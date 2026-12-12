@@ -27,6 +27,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 - **SHIFT** + **B1** tunes a keygroup of one sample on **TUNE**, as on a kit pad. The press did nothing on a keygroup (#127).
 - **Shimmer** no longer gets louder by itself. With a low **SIZE**, or a high **DECAY** or **SHIMMER**, it fed back until the output was at full level.
 - **Tape echo** always dies away. With **FEEDBACK** above 83 it rang for ever. Above 75, its repeats are now a little quieter.
+- `device.py install-sd` works on a card with a space in its name, such as **MPC Sample**. It stopped with "Expected one SD card in the MPC".
 - The cards on **USB DEVICE** say **OUT TO**, **OUT LEVEL** and **IN GAIN** again. All three said **VALUE**.
 
 ## 0.15.1 (2026-12-12)
