@@ -18,7 +18,9 @@ A kit pad can have its own chain of four effects before the track's chain,
 and its own sends to the four buses (see [Pad sends](#pad-sends)).
 
 The input you monitor goes through its own strip and joins the mix before
-the master chain. Its Rec Input FX are heard while you monitor.
+the master chain. It does not play through a track, so a track's effects do
+not change it. With **INPUT FX** and Knob FX on, you hear Knob FX on it while
+you monitor. See [Play a guitar through effects](#play-a-guitar-through-effects).
 
 ### Level meters
 
@@ -386,6 +388,45 @@ frame round the cards shows that the knobs are the effect's.
 - Press pads to send kit pads (on a kit) or tracks through the effect.
   **SHIFT** + **B2** (**ALL**) selects all the tracks, or the 16 pads of
   the kit's bank; again, none. **B3** bypasses the effect.
+
+## Play a guitar through effects
+
+This works for any instrument or microphone on the inputs. The steps use a
+guitar on the rear inputs.
+
+### One effect: Knob FX
+
+1. Press **SHIFT** + **SAMPLE** to open Record. Turn **K1** (**SOURCE**) to
+   the rear input the guitar is on.
+2. Press **B1** (**MONITOR**) until it is On.
+3. Press **B2** (**INPUT FX**). Its LED lights.
+4. Press **KNOB FX**. Turn the encoder to an effect and push it to load it.
+   **B3** (**BYPASS**) must be off.
+5. Play. **K1**–**K3** change the effect.
+
+**INPUT FX** has no sound of its own: it puts Knob FX on the input, so Knob FX
+must stay on. The effect is recorded with the take. Knob FX takes no plug-ins.
+
+### A full chain, with plug-ins: a MIDI track
+
+A MIDI track can play an input through its own chain of six effects.
+
+1. Select an empty track and make a [MIDI track](instrument-and-midi-tracks.md#midi-tracks).
+   Any port works.
+2. Press **B3** (**EDIT**) on Stage, then **B2** (**MAP**). Turn to **Audio**
+   and push the encoder.
+3. Turn **K1** (**SOURCE**) to the rear input the guitar is on, and **K2**
+   (**MONITOR**) to On.
+4. On Record, press **B1** (**MONITOR**) until it is Off. Otherwise you also
+   hear the guitar without the effects.
+5. Press **SHIFT** + **KNOB FX** to open the track's chain and add effects or
+   [plug-in effects](plug-ins.md#plug-in-effects).
+
+The mixer sets the track's level, pan and sends.
+
+Record cannot take a MIDI track as its source. To sample the guitar with these
+effects, set Record's **SOURCE** to **Resample**. It records the whole mix, so
+mute the other tracks or stop the clips first.
 
 ## Pad FX
 

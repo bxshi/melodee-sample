@@ -94,6 +94,7 @@ For the complete control reference, see [MELODEE.md](MELODEE.md).
    - [Pad sends](guide/mixer-and-effects.md#pad-sends)
    - [Effect chains](guide/mixer-and-effects.md#effect-chains)
    - [Knob FX](guide/mixer-and-effects.md#knob-fx)
+   - [Play a guitar through effects](guide/mixer-and-effects.md#play-a-guitar-through-effects)
    - [Pad FX](guide/mixer-and-effects.md#pad-fx)
    - [Compressor](guide/mixer-and-effects.md#compressor)
    - [Fader](guide/mixer-and-effects.md#fader)

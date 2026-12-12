@@ -757,8 +757,10 @@ that had a sound gives it the default settings; the message says
   to Off; choosing another source sets it back to what it was. With
   headphones or line out plugged in, Monitor stays as it is. While the
   mic is monitored the speaker goes quiet.
-- **B2** (**INPUT FX**): run Knob FX on the input. You hear them while the
-  input is monitored, and they are recorded. The LED shows on.
+- **B2** (**INPUT FX**): run Knob FX on the input. The LED shows on. Knob FX
+  must be on too: press **KNOB FX** and load an effect. You hear it while the
+  input is monitored, and it is recorded. See
+  [Play a guitar through effects](mixer-and-effects.md#play-a-guitar-through-effects).
 
 The mic and the rear inputs cannot be used at the same time. While a MIDI
 track uses the rear inputs, or a Looper loop waits for, records or overdubs a
