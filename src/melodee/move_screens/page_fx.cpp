@@ -88,6 +88,7 @@ void draw_chain(Screen& s, const Snapshot& snap) {
     else if (chain >= bus_chain(0) && chain < master_chain) where = std::string("Bus ") + char('A' + (chain - bus_chain(0)));
     else if (chain == master_chain) where = "Master";
     else if (ui.fx_loop >= 0) where = "Loop " + number(ui.fx_loop + 1);
+    else if (chain == input_chain) where = "Input";
     else if (ui.fx_sub >= 0) where = "Submix " + number(ui.fx_sub + 1);
     const Chain& c = snap.project.chain(chain);
     const unsigned cursor = std::min<unsigned>(ui.fx_cursor[UiState::cursor_of(chain)], c.size - 1);

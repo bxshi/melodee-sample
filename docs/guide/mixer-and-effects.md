@@ -17,10 +17,10 @@ master compressor and **MAIN VOLUME**.
 A kit pad can have its own chain of four effects before the track's chain,
 and its own sends to the four buses (see [Pad sends](#pad-sends)).
 
-The input you monitor goes through its own strip and joins the mix before
-the master chain. It does not play through a track, so a track's effects do
-not change it. With **INPUT FX** and Knob FX on, you hear Knob FX on it while
-you monitor. See [Play a guitar through effects](#play-a-guitar-through-effects).
+The input you monitor goes through Knob FX (when Record's **KNOB FX** is
+on), its own chain (six slots) and its own strip, and joins the mix before the
+master chain. It does not play through a track, so a track's effects do not
+change it. See [Play a guitar through effects](#play-a-guitar-through-effects).
 
 ### Level meters
 
@@ -173,7 +173,7 @@ select a track and see the tracks again.
 | --- | --- | --- | --- |
 | Submix | Its level | **SENDS**, again **FX** | **COMP** |
 | Bus | Its return | **FX** | **COMP** |
-| Input | Input Config's gain | **INPUT** | **COMP** |
+| Input | Input Config's gain | **INPUT**, again **FX** | **COMP** |
 | Master | Its trim | **FX** | The master compressor |
 
 Every channel has **EQ** on **B2**. Submixes have colours of their own;
@@ -183,8 +183,10 @@ buses have the Looper's.
 
 On the input, **INPUT** shows what it plays after its strip, with the peak
 in dB. **K1** trim, **K2** monitor (**OFF**, **AUTO**, **ON**, as on Input
-Config), **K3** record: **DRY** (takes record the input before its strip)
-or **WET** (after it).
+Config), **K3** record: **DRY** (takes record the input before its effects and strip)
+or **WET** (after it). On **FX**, the header shows
+**REC DRY** or **REC WET**. See
+[Play a guitar through effects](#play-a-guitar-through-effects).
 
 ![The input](../images/screens/mixerinput.png)
 
@@ -285,7 +287,7 @@ page shows the submix under the pad's name, in the submix's colour.
 
 ## Effect chains
 
-Each track, submix and bus, and the master, has an effect chain. In the
+Each track, submix and bus, the input and the master has an effect chain. In the
 mixer press **B1** again for the selected channel's chain in the card (see
 [FX](#fx)), or **SHIFT** + **KNOB FX** for its full FX page. **SHIFT** +
 **KNOB FX** opens the selected track's chain from any other page.
@@ -394,39 +396,35 @@ frame round the cards shows that the knobs are the effect's.
 This works for any instrument or microphone on the inputs. The steps use a
 guitar on the rear inputs.
 
-### One effect: Knob FX
+### A chain on the input
 
 1. Press **SHIFT** + **SAMPLE** to open Record. Turn **K1** (**SOURCE**) to
    the rear input the guitar is on.
 2. Press **B1** (**MONITOR**) until it is On.
-3. Press **B2** (**INPUT FX**). Its LED lights.
-4. Press **KNOB FX**. Turn the encoder to an effect and push it to load it.
-   **B3** (**BYPASS**) must be off.
-5. Play. **K1**–**K3** change the effect.
+3. Press **PAD FX** and **KNOB FX** together to open the mixer. Press
+   **PAD BANK**, then pad 15 for the Input channel.
+4. Press **B1** until **FX** shows. Push the encoder on the **+** and choose
+   an effect or a [plug-in](plug-ins.md#plug-in-effects). Add up to six.
+5. To record the guitar with the effects, press **B1** for **INPUT** and turn
+   **K3** (**RECORD**) to **WET**. With **DRY**, you hear the effects but
+   takes do not have them.
 
-**INPUT FX** has no sound of its own: it puts Knob FX on the input, so Knob FX
-must stay on. The effect is recorded with the take. Knob FX takes no plug-ins.
+A plug-in with latency delays the guitar you hear by that time, and a **WET**
+take is as late. The tracks are not delayed for it. With **WET** the effects
+run all the time; with **DRY**, only while you monitor.
 
-### A full chain, with plug-ins: a MIDI track
+The chain does not run with **Resample** as the source, or on USB-C while
+**USB-C in** is **Direct**.
 
-A MIDI track can play an input through its own chain of six effects.
+### One effect: Knob FX
 
-1. Select an empty track and make a [MIDI track](instrument-and-midi-tracks.md#midi-tracks).
-   Any port works.
-2. Press **B3** (**EDIT**) on Stage, then **B2** (**MAP**). Turn to **Audio**
-   and push the encoder.
-3. Turn **K1** (**SOURCE**) to the rear input the guitar is on, and **K2**
-   (**MONITOR**) to On.
-4. On Record, press **B1** (**MONITOR**) until it is Off. Otherwise you also
-   hear the guitar without the effects.
-5. Press **SHIFT** + **KNOB FX** to open the track's chain and add effects or
-   [plug-in effects](plug-ins.md#plug-in-effects).
+On Record, press **B2** (**KNOB FX**). Its light shows that Knob FX is heard on
+the input. If Knob FX is off, this turns it on with the effect it had last.
+**K1**–**K3** then change the effect, on Record too: press **KNOB FX** to get
+Record's knobs back, which also takes the effect off the input.
 
-The mixer sets the track's level, pan and sends.
-
-Record cannot take a MIDI track as its source. To sample the guitar with these
-effects, set Record's **SOURCE** to **Resample**. It records the whole mix, so
-mute the other tracks or stop the clips first.
+Knob FX on the input is recorded with the take, with **DRY** too. It takes no
+plug-ins.
 
 ## Pad FX
 

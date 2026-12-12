@@ -8,7 +8,7 @@
 //   Rear L / R, Resample, USB, USB L / R), K2 rec length (Free, Seq,
 //   1-16 bars, then 24 to 128), K3 threshold (-96 dB: at once) and B1 monitor
 //   (Off, Auto: while Record is in view, On); Shift + K3 is Melodee's gain.
-//   Input Config adds B2 Rec Input FX. They are kept with Melodee's
+//   Input Config adds B2 Rec Input FX (Record's KNOB FX). They are kept with Melodee's
 //   settings, a second after the last change.
 // - Record: a pad records onto itself (after the threshold, or with Seq
 //   while playing where the pattern comes round); during the take the other
@@ -158,9 +158,21 @@ void Context::cycle_monitor() {
 
 void Context::toggle_rec_fx() {
     auto& in = ui.settings.input;
-    in.fx = !in.fx;
+    auto& k = project.knob_fx;
+    if (stock_record()) {
+        in.fx = !in.fx;
+        notice(ui::Icon::Knob, in.fx ? "Input FX on" : "Input FX off"); // Rec Input FX
+    } else {
+        in.fx = !rec_fx_heard(in, k);
+        if (in.fx && !k.active()) { // it puts Knob FX on the input: Knob FX on too, with the effect it had
+            if (!k.kind) knob_fx_load(k.choice);
+            k.on = true; k.bypass = false;
+            ui.knob_cursor = k.choice;
+            dirty = true;
+        }
+        notice(ui::Icon::Knob, in.fx ? "On input" : "Not on input", in.fx ? "Knob FX: on the input" : "Knob FX: not on the input");
+    }
     input_changed();
-    notice(ui::Icon::Knob, in.fx ? "Input FX on" : "Input FX off"); // Rec Input FX
 }
 
 void Context::input_changed() {

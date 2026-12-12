@@ -2134,7 +2134,7 @@ the file holds, to the bit.
   one undo; then Stage's TRIM. **Save Sample** (Shift + Sample Select on a kit): at once,
   `Melodee/Samples/<NAME>.wav` named after the pad's sample (a number added when taken),
   as Trim Sample (D10-A; the stock profile keeps its Name sheet); the pad unchanged.
-- **Input Config** (Shift + Sample and the mixer's Input channel; R8-A: on
+- **Input Config** (Shift + Sample; R8-A: on
   Record, below; the stock profile keeps the page, B2 on its Record): K1 source (Mic, Rear,
   Rear L, Rear R, Resample, USB, USB L, USB R, then **Track n** for each
   track with a sound of its own: a synth, another kit; not the kit
@@ -2144,7 +2144,7 @@ the file holds, to the bit.
   still records) or **Pre FX** (the engine alone). B1 monitor Off / Auto / On (its LED amber on Auto, green on On;
   the speaker goes quiet while the mic is monitored; a monitored track
   leaves the mix and is heard through the input instead, so once), B2 Rec
-  Input FX (INPUT FX, its LED; Knob FX on the input during a take). The picture is the
+  Input FX (KNOB FX on Record, its LED lit while Knob FX is heard there; it turns Knob FX on). The picture is the
   back panel: the sources as the sockets they are (mic, rear jacks, USB-C,
   then Melodee's own: Resample and a track), the one chosen glowing, which
   sides it takes over its lead running into the stereo meter, the threshold

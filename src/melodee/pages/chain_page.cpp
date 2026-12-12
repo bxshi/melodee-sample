@@ -132,6 +132,12 @@ void draw(Paint& p, const Snapshot& s) {
         keys.accent = c;
         chain_of("LOOPER", "L" + juce::String(l + 1));
         h.right.push_back(chip("L" + juce::String(l + 1), c));
+    } else if (track && s.ui.fx_sub == UiState::fx_sub_input) { // the mixer's input's chain: B1 back to the mixer
+        c = channel_shade(strip_input, 0);
+        keys.accent = c;
+        chain_of("MIXER", "IN");
+        h.left.push_back(pill("INPUT FX", c));
+        h.right.push_back(label(s.project.input_wet ? "REC WET" : "REC DRY", colour::mid)); // whether takes have it (INPUT's K3)
     } else if (track && s.ui.fx_sub >= 0) { // a mixer submix's chain (Shift + Knob FX on the mixer): B1 back to the mixer
         unsigned sub = unsigned(s.ui.fx_sub) % sub_count;
         c = sub_colour(sub);
@@ -361,8 +367,8 @@ void soft(Context& c, int key) {
         if (key == 2) return;
     }
     if (ui.page == PageId::Rack && ui.fx_loop >= 0) { if (key == 0) c.open(PageId::Looper); return; } // a loop track's chain
-    if (ui.page == PageId::Rack && ui.fx_sub >= 0) { // a submix's: B1 the mixer, on it
-        if (key == 0) { pick_other(ui, strip_sub(unsigned(ui.fx_sub))); c.open(PageId::Mixer); }
+    if (ui.page == PageId::Rack && ui.fx_sub >= 0) { // a submix's or the input's: B1 the mixer, on it
+        if (key == 0) { pick_other(ui, fx_sub_strip(ui)); c.open(PageId::Mixer); }
         return;
     }
     mix_soft(c, key); // the MIX hub's row

@@ -21,6 +21,9 @@ inline unsigned input_code(const InputConfig& in) {
 }
 inline bool sounding_track(const Track& t) { return t.engine != EngineKind::None && t.engine != EngineKind::Midi; }
 
+// Record's KNOB FX lit: Knob FX is put on the input and Knob FX itself is on, so it is heard there.
+inline bool rec_fx_heard(const InputConfig& in, const KnobFx& k) { return in.fx && k.active(); }
+
 struct InputChoices {
     std::array<uint8_t, input_track_code + track_count> codes {};
     unsigned count = 0;

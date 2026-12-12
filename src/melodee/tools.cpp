@@ -829,6 +829,18 @@ void mixer_other_scene(Snapshot& s, unsigned strip, unsigned block) {
     for (unsigned n = 0; n < comp_columns; ++n) s.comp_trail[n] = {-10.0f, n % 7 < 2 ? 0.4f : 1.5f + 3.0f * float((n * 5) % 9) / 8.0f};
 }
 
+// The mixer on the input, with effects on its chain.
+void input_chain_scene(Snapshot& s) {
+    mixer_other_scene(s, strip_input, 0);
+    const EffectKind kinds[] {EffectKind::Gate, EffectKind::Drive, EffectKind::Reverb};
+    for (unsigned k = 0; k < 3; ++k) {
+        auto& slot = s.project.input_fx.slots[k];
+        slot.kind = uint8_t(kinds[k]);
+        for (unsigned q = 0; q < effect_params; ++q) slot.params[q] = effect_info(kinds[k]).params[q].initial;
+    }
+    s.ui.fx_cursor[UiState::cursor_of(input_chain)] = 1;
+}
+
 void looper_scene(Snapshot& s) {
     s.ui.page = PageId::Looper; s.playing = true; s.ui.loop = 0;
     s.project.looper.on = true; s.looper_on = true; s.loop_tick = 3840 * 2 + 960 * 2 + 100;
@@ -1430,6 +1442,8 @@ const Preview previews[] {
         fx.slots[2].bypass = true;
         s.ui.fx_cursor[UiState::cursor_of(2)] = 1;
     }},
+    {"mixerinputfx", [](Shell&, Snapshot& s) { input_chain_scene(s); s.ui.mixer_b1 = 1; }}, // B1 again on the input: its chain
+    {"fxinput", [](Shell&, Snapshot& s) { input_chain_scene(s); s.ui.page = PageId::Rack; s.ui.fx_sub = UiState::fx_sub_input; }}, // Shift + Knob FX there
     {"mixerfxbus", [](Shell&, Snapshot& s) { mixer_other_scene(s, bus_chain(0), 0); }}, // a bus: B1 is FX alone
     {"mixerrow", [](Shell&, Snapshot& s) { mixer_scene(s, 0); s.ui.mixer_row = 1; }},   // + on SENDS: its second row
     {"mixerstrips2", [](Shell&, Snapshot& s) { mixer_other_scene(s, strip_sub(1), 0); s.ui.mixer_card = false; }}, // the second row's strips
@@ -2508,7 +2522,8 @@ const Preview previews[] {
          s.monitoring = true; s.speaker_quieted = true;
          s.ui.turning = 0; s.ui.turned_at = s.now;
      }},
-    {"inputusb", [](Shell&, Snapshot& s) { // USB-C L, waiting for the computer; Rec Input FX on
+    {"inputusb", [](Shell&, Snapshot& s) { // USB-C L, waiting for the computer; KNOB FX on
+         s.project.knob_fx.on = true; s.project.knob_fx.kind = uint8_t(EffectKind::Filter);
          s.ui.page = PageId::Record; s.ui.track = 3; s.take.level = 0.0f;
          auto& in = s.ui.settings.input;
          in.source = InputSource::UsbL; in.threshold = InputConfig::threshold_min; in.monitor = Monitor::Off; in.fx = true; in.gain = 6;

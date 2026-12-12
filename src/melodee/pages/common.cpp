@@ -218,9 +218,9 @@ std::array<ui::KnobCard, 3> cards_of(const Snapshot& s) {
         c.knob_fx = b.kind == Binding::Kind::KnobParam; // Knob FX owns the pot: white, never the track's colours
         c.shade = neutral || c.knob_fx ? ui::colour::text : loop ? ui::loop_shade(l, n) : ui::knob_shade(s.ui.track, n);
         c.track = neutral || c.knob_fx ? ui::colour::text : loop ? ui::loop_colour(l) : colour_of(s);
-        if (s.ui.page == PageId::Rack && s.ui.fx_sub >= 0) { // a submix's chain: its colours
-            c.shade = channel_shade(strip_sub(unsigned(s.ui.fx_sub)), n);
-            c.track = channel_shade(strip_sub(unsigned(s.ui.fx_sub)), 0);
+        if (s.ui.page == PageId::Rack && s.ui.fx_sub >= 0) { // a submix's chain or the input's: its colours
+            c.shade = channel_shade(fx_sub_strip(s.ui), n);
+            c.track = channel_shade(fx_sub_strip(s.ui), 0);
         }
         if (s.ui.page == PageId::Mixer && s.ui.mixer_bank == 1) { // the mixer's second row: the channel in hand's colours
             c.shade = channel_shade(mixer_strip(s.ui), n);
@@ -1173,9 +1173,10 @@ unsigned key_pages(const Snapshot& s, unsigned key, std::array<juce::String, 6>&
             if (here.group == key && here.sub == sub) at = n;
             names[n++] = g.groups[key].pages[sub].key;
         }
-    } else if (s.ui.page == PageId::Mixer) { // B1: SENDS and FX on a track or submix; B2: the EQ's three groups (pages/mixer_page.cpp)
-        if (key == 0 && full_features(s.ui) && channel_sends(channel_kind(mixer_strip(s.ui)))) {
-            names[0] = "SENDS"; names[1] = "FX"; n = 2;
+    } else if (s.ui.page == PageId::Mixer) { // B1: SENDS (the input: INPUT) and FX; B2: the EQ's three groups (pages/mixer_page.cpp)
+        const auto kind = channel_kind(mixer_strip(s.ui));
+        if (key == 0 && full_features(s.ui) && channel_two_pages(kind)) {
+            names[0] = channel_sends(kind) ? "SENDS" : "INPUT"; names[1] = "FX"; n = 2;
             at = s.ui.mixer_b1 ? 1 : 0;
         }
         if (key == 1 && full_features(s.ui)) {

@@ -2,8 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // INPUT CONFIG, the stock app's (sample-purist): Shift + Sample, as printed,
 // and Record's B2 open it there. In Melodee's own profile Record draws this
-// page's picture itself (R8-A: Shift + Sample and the mixer's Input channel
-// land on Record). What Sample Record and Audio Recall hear, as Akai's
+// page's picture itself (R8-A: Shift + Sample lands on Record). What Sample Record and Audio Recall hear, as Akai's
 // input_configuration page lists it. K1 source (Mic, Rear, Rear L / R,
 // Resample, USB, USB L / R, then each track with a sound:
 // shell/input_choices.h; Shift + K1 its tap), K2 rec length (Free, Seq, 1-16

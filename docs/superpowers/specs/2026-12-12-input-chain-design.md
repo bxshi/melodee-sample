@@ -1,7 +1,7 @@
 # Effect chain on the mixer's input: design and build plan
 
-2026-12-12. Proposed. Kerem asked for the plan; the choices under
-[Decisions](#decisions) wait for him. Nothing is built.
+2026-12-12. Approved by Kerem the same day, with both recommendations under
+[Decisions](#decisions). Built; the checks on the MPC are open.
 
 ## Why
 
@@ -46,7 +46,8 @@ stops, Melodee's effects are cleared, so an old reverb tail does not return.
 
 ### What it does not do
 
-- With the source **Resample**, neither the chain nor the strip runs, as now.
+- With the source **Resample**, the chain does not run. The strip still acts on
+  a **WET** take, as now.
 - USB-C in on **Direct** goes to the jacks without it, as now.
 - MIDI tracks' **AUDIO** and Looper inputs of their own do not use it.
 - Its moves are not recorded as Motion, as the strip's are not.
@@ -76,7 +77,8 @@ stops, Melodee's effects are cleared, so an old reverb tail does not return.
 1. **Record's B2.** **INPUT FX** means Knob FX on the input, and would now be
    confused with the Input channel's **FX**. Recommended: rename B2 to
    **KNOB FX**, and when it is turned on while Knob FX is off, turn Knob FX
-   on too. The stock profile keeps its own wording.
+   on too. The stock profile keeps its own wording. Its LED is lit only while
+   Knob FX is heard on the input.
 2. **DRY or WET in a new project.** Recommended: keep **DRY**. A dry take can
    get its effects later.
 
@@ -128,10 +130,8 @@ sample for sample; `compensation()` unchanged by a Limiter on the input.
   and the **REC DRY** / **REC WET** label.
 - `context.cpp` `open_mixer_chain()`: Input opens `PageId::Rack` on
   `input_chain`. The stock profile still opens Input Config.
-- `ui_state.h`: `fx_sub` holds a submix. Add `fx_input` beside it, cleared
-  wherever `fx_sub` is (`context.cpp`, `menu.cpp`, `device_view.cpp`,
-  `shell.cpp`, `common.cpp`), and read in `page_chain()`,
-  `controls_rules.h` and `chain_page.cpp`.
+- `ui_state.h`: `fx_sub` holds a submix, or `fx_sub_input` for the input, so
+  every place that clears it clears both. `fx_sub_strip()` gives the channel.
 - `shell.cpp` `copy_light()`: both bindings lists and a `put` for `input_fx`.
 - Names: `scope_name()` **Input FX**; `plugins_page.cpp`, which now calls
   every chain past the master a loop; `move_screens/page_fx.cpp`.

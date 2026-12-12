@@ -28,7 +28,8 @@ juce::String target_text(const Snapshot& s) {
     if (s.ui.plugin_target == UiState::PluginTarget::Instrument) return "INSTRUMENT";
     unsigned n = s.ui.plugin_chain;
     juce::String where = n < track_count ? "TRACK" : n < master_chain ? juce::String("BUS ") + char('A' + (n - track_count) % bus_count)
-                       : n == master_chain ? juce::String("MASTER") : juce::String("LOOP");
+                       : n == master_chain ? juce::String("MASTER") : n == input_chain ? juce::String("INPUT")
+                       : is_sub_chain(n) ? juce::String("SUBMIX") : juce::String("LOOP");
     return where + " FX " + juce::String(s.ui.plugin_slot + 1);
 }
 

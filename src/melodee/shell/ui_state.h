@@ -666,7 +666,10 @@ struct UiState {
     int8_t loop_clear = -1;
     uint32_t loop_clear_at = 0;
     int8_t fx_loop = -1;
-    int8_t fx_sub = -1; // the effect page (Rack) on a mixer submix's chain (Shift + Knob FX on the mixer), -1 none
+    // The effect page (Rack) on a chain of the mixer's second row (Shift + Knob FX on the mixer): a submix's, or the
+    // input's (fx_sub_input); -1 none.
+    static constexpr int8_t fx_sub_input = int8_t(sub_count);
+    int8_t fx_sub = -1;
     // The door the effect picker came through ((b) step 6): the mixer's FX block or Stage's FX (its plus); done or
     // backed out, back there. None: a chain page's own, which stays.
     enum class PickerDoor : uint8_t { None, Mixer, Stage };

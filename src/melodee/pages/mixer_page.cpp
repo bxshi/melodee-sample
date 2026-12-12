@@ -506,13 +506,14 @@ void draw(Paint& p, const Snapshot& s) {
     h.right.push_back(row);
     static const char* const groups[] {"EQ LOW", "EQ MID", "EQ HIGH"};
     const unsigned block = mixer_block_of(s.ui, ch.kind);
-    const bool sends = channel_sends(ch.kind), fx = !basic && channel_fx(ch.kind);
-    // B1: SENDS, again FX (a bus or the master FX alone); B2 EQ, again the next bands; B3 COMP.
-    const char* b1 = block == block_fx || (!sends && fx) ? "FX" : sends ? "SENDS" : basic ? "" : "INPUT";
+    const bool sends = channel_sends(ch.kind), two = !basic && channel_two_pages(ch.kind);
+    // B1: SENDS (the input INPUT), again FX (a bus or the master FX alone); B2 EQ, again the next bands; B3 COMP.
+    const char* b1 = block == block_fx || (!basic && !two) ? "FX" : sends ? "SENDS" : basic ? "" : "INPUT";
+    if (ch.kind == ChannelKind::Input && block == block_fx) h.right.push_back(label(s.project.input_wet ? "REC WET" : "REC DRY", colour::mid)); // whether takes have it
     SoftKeys keys {{b1, basic ? "" : block == block_eq ? groups[s.ui.mixer_eq_group % 3] : "EQ", basic || !channel_comp(ch.kind) ? "" : "COMP"},
                    basic && !sends ? -1 : block == block_fx || block == block_input ? 0 : int(block), own};
     if (!basic) { keys.dots[1] = 3; keys.dot_at[1] = uint8_t(block == block_eq ? s.ui.mixer_eq_group % 3 : no_dot); }
-    if (sends && fx) { keys.dots[0] = 2; keys.dot_at[0] = uint8_t(block == block_fx ? 1 : block == block_sends ? 0 : no_dot); }
+    if (two) { keys.dots[0] = 2; keys.dot_at[0] = uint8_t(block == block_fx ? 1 : block == block_sends || block == block_input ? 0 : no_dot); }
     frame(p, s, keys, h);
     const float f = mixer_card_shown(s.ui, s.now);
     if (f <= 0) { strips_view(p, s); return; } // as it opens, and Minus held: every channel a strip
@@ -569,7 +570,7 @@ void push(Context& c) {
     c.apply(strip_card(n, part, strip), strip_get(strip, part) ? 0 : 1);
 }
 
-// B1 SENDS (again: FX, the chain; a bus or the master FX alone), B2 EQ (again: the next three bands), B3 COMP; a key
+// B1 SENDS, the input INPUT (again: FX, the chain; a bus or the master FX alone), B2 EQ (again: the next three bands), B3 COMP; a key
 // the channel in hand has no block for does nothing. A key pressed puts SENDS and COMP back on their first row.
 void soft(Context& c, int key) {
     if (!full_features(c.ui)) { c.ui.mixer_block = 0; return; }
@@ -577,7 +578,7 @@ void soft(Context& c, int key) {
     const auto kind = channel_kind(mixer_strip(c.ui));
     if (k == 2 && !channel_comp(kind)) return;
     const unsigned now = mixer_block_of(c.ui, kind);
-    if (k == 0 && channel_sends(kind) && (now == block_sends || now == block_fx)) c.ui.mixer_b1 = c.ui.mixer_b1 ? 0 : 1;
+    if (k == 0 && channel_two_pages(kind) && (now == block_sends || now == block_input || now == block_fx)) c.ui.mixer_b1 = c.ui.mixer_b1 ? 0 : 1;
     if (k == 1 && now == block_eq) c.ui.mixer_eq_group = uint8_t((c.ui.mixer_eq_group + 1) % 3);
     c.ui.mixer_block = uint8_t(k);
     c.ui.mixer_row = 0;

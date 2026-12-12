@@ -861,7 +861,7 @@ public:
     bool record_key_held(unsigned pad) const { return (record_key_pads >> (pad % 16)) & 1u; }
     void record_octave(int way);                          // Minus / Plus meanwhile: the source track's pads an octave
     void cycle_monitor();                                 // B1: Off -> Auto -> On
-    void toggle_rec_fx();                                 // B2 on Input Config: Rec Input FX
+    void toggle_rec_fx();                                 // B2 on Record (KNOB FX) and Input Config: Rec Input FX
     void input_changed();                                 // a setting moved: the engine hears it, the card keeps it (soon)
     void record_pad(unsigned kit);                        // a pad on Record: record onto it; during a take, cut it there
     void record_press();                                  // Push on Record: arm onto the next empty pad, start now, stop

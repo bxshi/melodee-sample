@@ -10378,18 +10378,19 @@ void track_move() {
         CHECK(mixer_strip(m) == strip_sub(0) && mixer_row_count(m) == 14 && mixer_row_at(m) == 0);
         pick_other(m, master_chain);
         CHECK(mixer_strip(m) == master_chain && mixer_row_at(m) == 13 && mixer_row_strip(m, 12) == strip_input);
-        // What each channel's keys reach: B1 SENDS, again FX (a bus or the master FX alone, the input INPUT); B3 COMP
+        // What each channel's keys reach: B1 SENDS (the input INPUT), again FX (a bus or the master FX alone); B3 COMP
         // everywhere (the master's the printed Compressor).
         m.mixer_block = 0;
         CHECK(mixer_block_of(m, ChannelKind::Bus) == block_fx && mixer_block_of(m, ChannelKind::Submix) == block_sends);
         CHECK(mixer_block_of(m, ChannelKind::Track) == block_sends && mixer_block_of(m, ChannelKind::Input) == block_input);
         m.mixer_b1 = 1;
         CHECK(mixer_block_of(m, ChannelKind::Track) == block_fx && mixer_block_of(m, ChannelKind::Submix) == block_fx);
+        CHECK(mixer_block_of(m, ChannelKind::Input) == block_fx && mixer_block_of(m, ChannelKind::Master) == block_fx);
         m.mixer_b1 = 0;
         m.mixer_block = 2;
         CHECK(mixer_block_of(m, ChannelKind::Master) == block_comp && mixer_block_of(m, ChannelKind::Input) == block_comp);
         CHECK(channel_chain(strip_sub(3)) == int(sub_chain(3)) && channel_chain(bus_chain(2)) == int(bus_chain(2))
-              && channel_chain(master_chain) == int(master_chain) && channel_chain(5) == 5 && channel_chain(strip_input) < 0);
+              && channel_chain(master_chain) == int(master_chain) && channel_chain(5) == 5 && channel_chain(strip_input) == int(input_chain));
         CHECK(mute_on_others(m) && !mute_on_kit(m, true)); // Mute + pad: the channels, never the kit's pads
         // Basic (decision 3): no submixes; the second row starts at the buses.
         UiState b = m; b.settings.full_features = false; b.mixer_other = 0;
@@ -10460,6 +10461,30 @@ void track_move() {
         auto inc = mixer_cards(*project, in, false);
         CHECK(mixer_block_of(in, ChannelKind::Input) == block_input && inc[0].kind == Binding::Kind::Strip);
         CHECK(inc[1].kind == Binding::Kind::InputMonitor && inc[2].kind == Binding::Kind::InputWet && !mixer_cards(*project, in, true)[0].bound());
+        { // B1 again: its chain, as a track's: the lit effect on K1-K3, Erase and undo on that chain.
+            in.mixer_b1 = 1;
+            project->input_fx.slots[0].kind = uint8_t(EffectKind::Drive);
+            auto fxi = mixer_cards(*project, in, false);
+            CHECK(mixer_fx_lit(in) && fxi[0].kind == Binding::Kind::FxParam && fxi[0].id == int(input_chain * 64));
+            CHECK(page_chain(*project, in) == input_chain && erase_tap_page(in));
+            const auto scope = press_scope(*project, in, SurfaceButton::Mute, false);
+            CHECK(scope.kind == UndoScope::Kind::Chain && scope.index == input_chain && scope_name(*project, in, scope) == "Input FX");
+            UiState page; page.page = PageId::Rack; page.fx_sub = UiState::fx_sub_input; // Shift + Knob FX: the effect page on it
+            CHECK(page_chain(*project, page) == input_chain && fx_sub_strip(page) == strip_input);
+            page.fx_sub = 2;
+            CHECK(fx_sub_strip(page) == strip_sub(2));
+        }
+        { // Record's KNOB FX is lit only while Knob FX itself is on and not bypassed.
+            InputConfig rec; rec.fx = true;
+            KnobFx k;
+            CHECK(!rec_fx_heard(rec, k));
+            k.on = true; k.kind = uint8_t(EffectKind::Filter);
+            CHECK(rec_fx_heard(rec, k));
+            k.bypass = true;
+            CHECK(!rec_fx_heard(rec, k));
+            k.bypass = false; rec.fx = false;
+            CHECK(!rec_fx_heard(rec, k));
+        }
         UiState mc = m; pick_other(mc, master_chain); mc.mixer_block = 2; mc.mixer_row = 0;
         CHECK(mixer_master_comp(mc) && mixer_cards(*project, mc, false)[0].kind == Binding::Kind::CompAttack);
         CHECK(mixer_cards(*project, mc, true)[2].kind == Binding::Kind::CompBoost);

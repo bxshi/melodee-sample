@@ -195,7 +195,7 @@ plays. For any other drum plug-in, set **K3** to Drums on **Keys**.
 ## Plug-in effects
 
 On an effect chain (see [Effect chains](mixer-and-effects.md#effect-chains)), open the effect
-picker and choose the last family, **Plug-ins**. Track, bus, master and
+picker and choose the last family, **Plug-ins**. Track, submix, bus, input, master and
 loop chains take plug-ins.
 
 ![A plug-in effect on a track chain](../images/screens/rackplugin.png)

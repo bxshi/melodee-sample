@@ -12,8 +12,8 @@
 // as the source (a track, Resample) the pads play the instrument from the tap
 // until the take ends (Context::record_keys(); the shell routes them before
 // this page).
-// Record is Input Config too (R8-A): Shift + Sample, as printed, and the
-// mixer's Input channel open it, B2 is INPUT FX, and the picture is the back
+// Record is Input Config too (R8-A): Shift + Sample, as printed, opens it,
+// B2 is KNOB FX (Knob FX on the input), and the picture is the back
 // panel's sockets (pages/input_config_page.cpp) while K1 SOURCE turns, before
 // a take and on a track that takes none; the take frame otherwise. On a track
 // that is not a kit the pads play it, as Input Config's did. The stock app's
@@ -23,6 +23,7 @@
 #include "melodee/pages/input_meter.h"
 #include "melodee/pages/pages.h"
 #include "melodee/shell/app_profile.h"
+#include "melodee/shell/input_choices.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -122,11 +123,11 @@ void draw(Paint& p, const Snapshot& s) {
     else if (s.speaker_quieted) h.left.push_back(pill(Icon::SpeakerOff, "", colour::amber));
     h.right.push_back(tag_of(s, s.ui.track));
     bool kit = s.track().engine == EngineKind::Sampler;
-    const bool merged = !stock_record(); // B2 INPUT FX here, or (the stock app's) INPUT opening Input Config
-    SoftKeys keys {{"MONITOR", merged ? "INPUT FX" : "INPUT", kit ? "PRINT" : ""}, -1, c}; // B3 PRINT (freeze plan F2c): the kit's PRINT sheet
+    const bool merged = !stock_record(); // B2 KNOB FX here, or (the stock app's) INPUT opening Input Config
+    SoftKeys keys {{"MONITOR", merged ? "KNOB FX" : "INPUT", kit ? "PRINT" : ""}, -1, c}; // B3 PRINT (freeze plan F2c): the kit's PRINT sheet
     if (kit) keys.glyphs[2] = Icon::Snow;
     keys.toggles = merged ? 1 | 2 : 1;
-    keys.lit = uint8_t((in.monitor != Monitor::Off ? 1 : 0) | (merged && in.fx ? 2 : 0));
+    keys.lit = uint8_t((in.monitor != Monitor::Off ? 1 : 0) | (merged && rec_fx_heard(in, s.project.knob_fx) ? 2 : 0));
     keys.leds[0] = in.monitor == Monitor::Auto ? colour::amber : colour::play;
     if (!merged) keys.glyphs[1] = source_icon(in.source);
     frame(p, s, keys, h);

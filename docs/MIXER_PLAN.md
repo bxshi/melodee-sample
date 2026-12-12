@@ -321,7 +321,7 @@ and the Compressor. Meters are one peak a track; buses have none.
    - The master: its strip before its chain, its compressor held off (the
      master's compressor is the Compressor; the engine sets a master strip's
      amount to 0).
-   - The input: its strip on the source after its gain and Rec Input FX.
+   - The input: its chain (33, `INFX`), then its strip on the source after its gain and Rec Input FX.
      Monitor always hears it after the strip. Takes, Audio Recall and the input
      meter hear it after the strip when `Project::input_wet` (file section
      INWT, command `InputWet`), else before. Its key is heard as the master's

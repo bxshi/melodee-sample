@@ -81,30 +81,33 @@ constexpr bool channel_mutes(ChannelKind k) { return k == ChannelKind::Track || 
 constexpr bool channel_solos(ChannelKind k) { return k == ChannelKind::Track || k == ChannelKind::Submix; }
 // Every channel has a COMP; the master's is the printed Compressor (Shift + Pad 5), never its strip's.
 constexpr bool channel_comp(ChannelKind) { return true; }
-// A channel's effect chain by its number (model/project.h), or -1: the input has none.
+// A channel's effect chain by its number (model/project.h).
 constexpr int channel_chain(unsigned strip) {
     switch (channel_kind(strip)) {
     case ChannelKind::Track: return int(strip % track_count);
     case ChannelKind::Bus: return int(bus_chain(channel_bus(strip)));
     case ChannelKind::Master: return int(master_chain);
     case ChannelKind::Submix: return int(sub_chain(channel_sub(strip)));
-    default: return -1;
+    default: return int(input_chain);
     }
 }
-// B1 on a channel: a track or submix has two pages (SENDS, FX); a bus or the master only FX; the input INPUT (it has
-// no chain).
-constexpr bool channel_fx(ChannelKind k) { return k != ChannelKind::Input; }
+// The channel whose chain the effect page shows while UiState::fx_sub is set.
+inline unsigned fx_sub_strip(const UiState& ui) {
+    return ui.fx_sub == UiState::fx_sub_input ? strip_input : strip_sub(ui.fx_sub < 0 ? 0 : unsigned(ui.fx_sub));
+}
+// B1 on a channel: a track or submix has two pages (SENDS, FX), the input too (INPUT, FX); a bus or the master only FX.
+constexpr bool channel_two_pages(ChannelKind k) { return channel_sends(k) || k == ChannelKind::Input; }
 
 // The mixer's blocks: what the card shows and K1-K3 turn.
 enum : unsigned { block_sends = 0, block_eq = 1, block_comp = 2, block_fx = 3, block_input = 4 };
-// The block for the channel in hand: B1 lit is SENDS or FX (as `mixer_b1` left it; a bus or the master FX alone, the
-// input INPUT), B2 EQ, B3 COMP. Basic: SENDS only.
+// The block for the channel in hand: B1 lit is SENDS (the input INPUT) or FX (as `mixer_b1` left it; a bus or the
+// master FX alone), B2 EQ, B3 COMP. Basic: SENDS only.
 inline unsigned mixer_block_of(const UiState& ui, ChannelKind k) {
     if (!full_features(ui)) return block_sends;
     const unsigned b = ui.mixer_block % 3;
     if (b == 0) {
-        if (channel_sends(k)) return ui.mixer_b1 ? block_fx : block_sends;
-        return channel_fx(k) ? block_fx : block_input;
+        if (!channel_two_pages(k) || ui.mixer_b1) return block_fx;
+        return k == ChannelKind::Input ? block_input : block_sends;
     }
     return b;
 }

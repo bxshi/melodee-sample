@@ -1765,7 +1765,9 @@ void Context::open_mixer_chain(bool picker) {
     case ChannelKind::Submix: open(PageId::Rack); ui.fx_sub = int8_t(channel_sub(n)); break;
     case ChannelKind::Bus: open(PageId::Bus); ui.sends_bus = uint8_t(channel_bus(n)); break;
     case ChannelKind::Master: open(PageId::Master); break;
-    case ChannelKind::Input: open(stock_record() ? PageId::InputConfig : PageId::Record); return; // Melodee's Input Config is on Record (R8-A)
+    case ChannelKind::Input:
+        if (stock_record()) { open(PageId::InputConfig); return; } // the stock app's: no chain
+        open(PageId::Rack); ui.fx_sub = UiState::fx_sub_input; break;
     default: open(PageId::Rack); break;
     }
     if (picker) door_picker(unsigned(channel_chain(n)), UiState::PickerDoor::Mixer);
