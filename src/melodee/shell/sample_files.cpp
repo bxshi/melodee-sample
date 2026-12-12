@@ -326,7 +326,8 @@ void Context::files_landed() {
         else if (!melodee::load_banks(bank_bytes.bytes, *set)) notice(ui::Icon::Warn, "Not a bank");
         else {
             for (auto& e : set->banks) samples_on_card_now(e.bank, library->card()); // saved on another card: this one's files
-            if (set->banks.size() == 1) load_bank(set->banks[0].bank, name);
+            if (bank_bytes.rack) load_bank(set->banks[0].bank, name, track().last_pad / bank_pads, bank_bytes.missing); // the bank of the pad it loads onto
+            else if (set->banks.size() == 1) load_bank(set->banks[0].bank, name, track().bank);
             else load_bank_set(std::move(set), name);
         }
     }
@@ -496,7 +497,7 @@ void Context::preview_cursor() {
     if (!library) return;
     auto files = library->files();
     const SampleFile* file = ui.files_cursor < files.size() ? &files[ui.files_cursor] : nullptr;
-    std::string path = ui.settings.preview && file &&!file->folder && !file->bank && !file->midi ? file->path : std::string(); // a MIDI file has no sound to preview
+    std::string path = ui.settings.preview && file &&!file->folder && (!file->bank || file->kit) && !file->midi ? file->path : std::string(); // a MIDI file has no sound to preview
     stop_preview(); // what played stops as the cursor moves on
     library->preview(path);
 }

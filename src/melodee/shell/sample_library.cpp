@@ -4,6 +4,8 @@
 #include "melodee/shell/card_paths.h"
 #include "melodee/model/card_folders.h"
 #include "melodee/shell/app_profile.h"
+#include "melodee/shell/device_places.h"
+#include "melodee/model/project_file.h"
 #include "melodee/shell/notice.h"
 #include "melodee/shell/sf2_file.h"
 #include "melodee/shell/chop.h"
@@ -534,6 +536,35 @@ bool owned_data(const fs::path& dir) {
 }
 bool is_expansion(const fs::path& path) { return upper(path.extension().string()) == ".XPN"; } // an MPC expansion: a zip to install
 bool is_midi_file(const fs::path& path) { auto e = upper(path.extension().string()); return e == ".MID" || e == ".MIDI" || e == ".SMF"; } // roadmap P4
+// An Ableton Drum Rack preset (shell/drum_rack.h), where the device has Ableton's libraries. Told by the file's start,
+// read once while its size and time stay the same: the folder in view is listed again every few seconds. Service thread.
+bool is_rack(const fs::path& path) {
+    if (!device_places().kits() || upper(path.extension().string()) != ".JSON") return false;
+    struct Known { uint64_t bytes = 0; fs::file_time_type time {}; bool rack = false; };
+    static std::map<std::string, Known> known;
+    std::error_code error;
+    Known now;
+    now.bytes = fs::file_size(path, error);
+    if (error) return false;
+    now.time = fs::last_write_time(path, error);
+    auto& had = known[path.string()];
+    if (had.bytes == now.bytes && had.time == now.time && now.bytes) return had.rack;
+    now.rack = is_drum_rack_preset(path.string());
+    had = now;
+    return had.rack;
+}
+// What a rack's preview plays: the sample of its lowest pad whose file is there.
+std::string rack_preview(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    DrumRack rack;
+    if (!parse_drum_rack(text, path, device_places().ableton, rack).empty()) return {};
+    const DrumRackPad* first = nullptr;
+    std::error_code error;
+    for (const auto& pad : rack.pads)
+        if (!pad.file.empty() && (!first || pad.note < first->note) && fs::is_regular_file(pad.file, error)) first = &pad;
+    return first ? first->file : std::string();
+}
 // One entry of a folder as the browser lists it: a folder, a sample file, a bank, an instrument, a kit, an expansion,
 // an .sf2 or a MIDI file; false for what it leaves out (hidden ones, lost+found, Melodee's own folders, the card's
 // boot folder at its top, a program's own data folder, any other file).
@@ -551,10 +582,12 @@ bool entry_of(const fs::directory_entry& it, SampleFile& f, bool card_top) {
     bool expansion = !folder_here && is_expansion(it.path());
     bool presets = !folder_here && is_sf2(it.path().string()); // roadmap P3: an .sf2 opens as a folder of its presets
     bool midi = !folder_here && is_midi_file(it.path());
-    if (!folder_here && !(it.is_regular_file(error) && (is_sample_file(it.path()) || bank || instrument || expansion || presets || midi))) return false;
+    const bool rack = !folder_here && is_rack(it.path());
+    if (!folder_here && !(it.is_regular_file(error) && (is_sample_file(it.path()) || bank || instrument || expansion || presets || midi || rack))) return false;
     f = SampleFile {};
     f.path = it.path().string(); f.folder = folder_here || presets; f.bank = bank; f.instrument = instrument; f.expansion = expansion;
     f.midi = midi;
+    if (rack) f.kit = f.bank = true; // a kit that loads as a bank does
     f.presets = presets;
     if (instrument && packs::drum_program(f.path)) { f.kit = true; f.instrument = false; } // a keygroup .xty told by its start
     f.name = upper(folder_here ? name : it.path().stem().string()); // whole: a row shrinks it to fit, never cuts it
@@ -671,7 +704,11 @@ void SampleLibrary::scan() {
         folder = list_parent;
     } else if (ask.pending && ask.up) {
         bool at_top = drive == Drive::Internal ? folder.empty() : (folder.empty() || folder == card_top);
-        if (!at_top) {
+        const DevicePlace* place = drive == Drive::Card && !path_within(folder, card_top) ? place_of(folder) : nullptr;
+        if (place && place->path == folder) { // out of one of the device's places: the card's top, on its row
+            left = folder;
+            folder = card_top;
+        } else if (!at_top) {
             left = folder;
             auto parent = fs::path(folder).parent_path().string();
             bool to_top = drive == Drive::Internal && std::find(tops.begin(), tops.end(), parent) != tops.end();
@@ -688,7 +725,7 @@ void SampleLibrary::scan() {
     const bool in_list = list_folder(folder) && !card_top.empty(); // the lists are the card's
     if (in_list && list_parent.empty()) list_parent = start_of(Drive::Card);
     // A card taken out, or a folder gone: back to the drive's start.
-    if (!in_list && drive == Drive::Card && (card_top.empty() || folder.rfind(card_top, 0) != 0)) folder = start_of(drive);
+    if (!in_list && drive == Drive::Card && (card_top.empty() || (folder.rfind(card_top, 0) != 0 && !place_of(folder)))) folder = start_of(drive);
     if (!in_list && !folder.empty() && !fs::is_directory(folder, error) && !(is_sf2(folder) && fs::is_regular_file(folder, error))) folder = start_of(drive);
     std::vector<SampleFile> files;
     if (in_list) list_paths(folder == starred_list ? starred_paths : recent_paths, files);
@@ -759,6 +796,14 @@ void SampleLibrary::scan() {
         star.path = starred_list; star.name = "STARRED"; star.folder = true; star.list = 1; star.where = std::to_string(starred_paths.size());
         recent.path = recent_list; recent.name = "RECENT"; recent.folder = true; recent.list = 2; recent.where = std::to_string(recent_paths.size());
         files.insert(files.begin(), {star, recent});
+        auto at = files.begin() + 2;
+        if (folder == card_top) // the device's own sounds (shell/device_places.h), those there are
+            for (const auto& place : device_places().rows) {
+                if (!fs::is_directory(place.path, error)) continue;
+                SampleFile row;
+                row.path = place.path; row.name = place.name; row.folder = true;
+                at = files.insert(at, row) + 1;
+            }
     }
     int came_from = -1;
     for (size_t n = 0; n < files.size() && !left.empty(); ++n) if (files[n].path == left) came_from = int(n);
@@ -846,6 +891,15 @@ void SampleLibrary::bank_files() {
     for (auto& path : reads) {
         BankBytes got;
         got.path = path;
+        if (is_rack(path)) { // its 16 pads as a bank file's, so it loads as one does
+            got.rack = true;
+            auto kit = std::make_unique<Project>();
+            got.error = import_drum_rack_preset(path, device_places().ableton, *kit, got.missing);
+            if (got.error.empty()) got.bytes = save_bank(bank_of(*kit, 0, 0, fs::path(path).stem().string().c_str()));
+            std::lock_guard<std::mutex> guard(lock);
+            banks_read.push_back(std::move(got));
+            continue;
+        }
         std::ifstream file(path, std::ios::binary);
         if (!file) got.error = "could not read";
         else got.bytes.assign(std::istreambuf_iterator<char>(file), {});
@@ -1008,7 +1062,10 @@ void SampleLibrary::load_written(unsigned slot, const std::string& path) {
 void SampleLibrary::hear(const std::string& path) {
     stop_hearing(); // the last one's file goes before anything takes its place in the preview slot
     // An MPC program with a preview of its own (an expansion's [Previews]): that, as the MPC plays it.
-    const std::string preview = is_mpc_program(path) ? program_preview(path) : std::string();
+    // A Drum Rack preset: its first pad's sample.
+    const bool rack = is_rack(path);
+    const std::string preview = rack ? rack_preview(path) : is_mpc_program(path) ? program_preview(path) : std::string();
+    if (rack && preview.empty()) return;
     if (preview.empty() && is_expansion(path)) return;
     if (preview.empty() && packs::drum_program(path)) return; // a kit with no preview: nothing to hear
     if (preview.empty() && is_instrument(path)) { hear_instrument(path); return; }

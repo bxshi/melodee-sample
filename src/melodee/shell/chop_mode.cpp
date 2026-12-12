@@ -13,6 +13,7 @@
 // crossing (Zero Snap is always on).
 #include "melodee/shell/app_profile.h"
 #include "melodee/shell/context.h"
+#include "melodee/shell/device_places.h"
 #include "melodee/engine/engine_host.h"
 #include "melodee/shell/ask.h"
 #include "melodee/shell/project_store.h"
@@ -376,6 +377,7 @@ void Context::write_chops() {
 // the project open (its copy there has its name); none for a file put on a pad from elsewhere until it has a copy there
 // under a name of the project's (the store gives it one), nor for a file the temp project's folder does not have.
 std::string Context::chop_file(const std::string& path) const {
+    if (library && in_read_only_place(path, library->card())) return {}; // the device's own sounds: never written
     if (!app_profile().stock_projects) return path;
     namespace fs = std::filesystem;
     const fs::path file(path), temp(stock_temp_data());

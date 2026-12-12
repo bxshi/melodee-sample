@@ -172,22 +172,23 @@ void Context::load_bank_set(std::unique_ptr<BankSet> set, const std::string& nam
     ui.sheet_row = 0; // LOAD
 }
 
-void Context::load_bank(const BankFile& bank, const std::string& name) {
+void Context::load_bank(const BankFile& bank, const std::string& name, unsigned into, unsigned missing) {
     auto& t = track();
     if (t.engine != EngineKind::Sampler) { notice(ui::Icon::Ban, "Kit tracks only"); return; }
     if (ui.recording) { notice(ui::Icon::Ban, "Not in take"); return; }
-    unsigned into = t.bank % sampler_banks;
+    into %= sampler_banks;
     std::string bank_name = std::string("Bank ") + char('A' + into), what = "Load " + bank_name; // the History's row and Undo's notice
     Edit edit = begin_edit(what.c_str(), ui.track, -1, false);
     edit.motion_before.reset(); // a bank brings no motion
     edit.track_before = std::make_unique<TrackState>(track_state(*this, ui.track));
     auto next = std::make_unique<TrackState>(*edit.track_before);
     auto result = import_bank(bank, into, next->track, [&](const SampleRef& ref) { return sample_slot(ref.path, ref.name); });
+    result.missing += missing;
     restore_track(*this, ui.track, *next);
     edit.track_after = std::move(next);
     edits.push(std::move(edit));
     dirty = true;
-    if (result.missing) notice(ui::Icon::Wav, std::to_string(result.missing) + " pads skipped"); // no sample slot for them
+    if (result.missing) notice(ui::Icon::Wav, std::to_string(result.missing) + " pads skipped"); // no sample slot for them, or no file
     else notice(ui::Icon::Folder, bank_name + " \xc2\xb7 " + notice_name(name));
 }
 

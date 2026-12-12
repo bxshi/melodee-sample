@@ -14,7 +14,8 @@
 //
 // Not deleted: what the open project plays (a sample or an instrument in
 // one of its slots, a plug-in on a track or in a chain), anything off the
-// card (the internal drive), the folders at the card's top, Melodee's own
+// card (the internal drive; on Ableton Move all but its My Samples and
+// Recordings, shell/device_places.h), the folders at the card's top, Melodee's own
 // folder from the sample browser, a SoundFont's presets, and the Plugins
 // folder itself.
 namespace melodee {

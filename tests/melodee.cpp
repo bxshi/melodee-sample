@@ -90,6 +90,7 @@
 #include "melodee/shell/settings.h"
 #include "melodee/shell/sample_lists.h"
 #include "melodee/shell/card_paths.h"
+#include "melodee/shell/device_places.h"
 #include "melodee/shell/history_list.h"
 #include "melodee/shell/capture_ring.h"
 #include "melodee/shell/place_bar.h"
@@ -9042,6 +9043,28 @@ void card_plugin_paths() {
     fs::remove_all(top);
 }
 
+// A device's own sound folders (shell/device_places.h), as melodee-move names Ableton Move's: the innermost place a path
+// is in says whether it may be written; the card's files always may, though a place holds the card; none, none.
+void places_off_the_card() {
+    const std::string card = "/data/UserData/melodee-card";
+    CHECK(!place_of("/data/CoreLibrary/Samples/Kick.wav") && !in_read_only_place("/data/CoreLibrary/Samples/Kick.wav", card) && !device_places().kits());
+    DevicePlaces move;
+    move.rows = {{"MY SAMPLES", "/data/UserData/UserLibrary/Samples", true}, {"CORE LIBRARY", "/data/CoreLibrary", false}, {"ALL USER DATA", "/data/UserData", false}};
+    move.ableton = {"/data/CoreLibrary", "/data/UserData/UserLibrary"};
+    set_device_places(move);
+    CHECK(device_places().kits());
+    CHECK(place_of("/data/CoreLibrary") && place_of("/data/CoreLibrary")->name == "CORE LIBRARY");
+    CHECK(!place_of("/data/CoreLibrary2/Kick.wav") && !place_of("/data") && !place_of(""));
+    CHECK(place_of("/data/UserData/UserLibrary/Samples/Take.wav")->name == "MY SAMPLES");
+    CHECK(place_of("/data/UserData/UserLibrary/Track Presets/Kit.json")->name == "ALL USER DATA");
+    CHECK(in_read_only_place("/data/CoreLibrary/Samples/Kick.wav", card));
+    CHECK(in_read_only_place("/data/UserData/UserLibrary/Track Presets/Kit.json", card));
+    CHECK(!in_read_only_place("/data/UserData/UserLibrary/Samples/Take.wav", card));
+    CHECK(!in_read_only_place(card + "/Melodee/Samples/Take.wav", card));
+    CHECK(!in_read_only_place("/media/card/Take.wav", "/media/card"));
+    set_device_places({});
+}
+
 // Files saved on another card (shell/card_paths.h, issue 72): a card mounts at /media/<its volume id>, so a project,
 // bank or settings file from another card names its files under a folder that is not there. They are looked for at
 // the same place on the card in now. A path on this card, off the mounts, relative, or still there stays as saved.
@@ -15971,6 +15994,7 @@ int main() {
     nam_page();
     card_plugin_paths();
     card_paths_moved();
+    places_off_the_card();
     qlink_pages();
     plugin_json();
     xpl_presets();

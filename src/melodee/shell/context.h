@@ -226,7 +226,7 @@ public:
     void keep_chop();         // Chop's slices as its sample's chop, written into the WAV when changed: before its region changes or a save
     void write_chops();       // every chop changed since, into its sample's WAV file (shell/mpc_wav_slices.h), off this thread
     std::vector<std::pair<unsigned, SampleChop>> chops_due; // the slots and chops write_chops() last sent (issue 90: into the project's copies too)
-    std::string chop_file(const std::string& path) const; // the file a sample's chop goes into ("": none yet)
+    std::string chop_file(const std::string& path) const; // the file a sample's chop goes into ("": none yet, or one Melodee only reads)
     unsigned free_unused_samples(); // roadmap P3, as the project is saved: slots nothing uses any more freed; how many
     bool restore_chop();      // the sample's chop (its WAV's slices, or changed here), whatever the pad's region; false: none
     // Chop's B1 CANCEL (D14-A): the chop as Chop opened with it (chop_visit, taken as open() brings Chop up) put back,
@@ -762,7 +762,8 @@ public:
     // loads it into the selected kit's bank in view, once the service thread has read it; a file of several banks
     // opens the LOAD KIT sheet, each of its banks into the bank it was saved from at first.
     void load_bank_file(const std::string& path, const std::string& name);
-    void load_bank(const BankFile& bank, const std::string& name); // into the bank in view, one undo
+    // Into bank `into`, one undo; `missing`: pads already known to have no file, counted in the notice.
+    void load_bank(const BankFile& bank, const std::string& name, unsigned into, unsigned missing = 0);
     void load_bank_set(std::unique_ptr<BankSet> set, const std::string& name); // several banks: the LOAD KIT sheet
     std::unique_ptr<BankSet> banks_held;      // the bank file read, while the sheet is open (kit_held is then empty)
     std::string bank_from;                    // the file Load Bank waits for

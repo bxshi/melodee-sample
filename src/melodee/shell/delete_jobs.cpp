@@ -5,6 +5,7 @@
 #include "melodee/plugin/plugin_rack.h"
 #include "melodee/shell/ask.h"
 #include "melodee/shell/context.h"
+#include "melodee/shell/device_places.h"
 #include "melodee/shell/sample_library.h"
 #include "melodee/shell/sample_lists.h"
 #include <algorithm>
@@ -15,12 +16,6 @@ namespace melodee {
 namespace fs = std::filesystem;
 
 namespace {
-// `path` is `folder` or lies in it.
-bool within(const std::string& path, const std::string& folder) {
-    if (folder.empty() || path.size() < folder.size() || path.compare(0, folder.size(), folder)) return false;
-    return path.size() == folder.size() || path[folder.size()] == '/' || folder.back() == '/';
-}
-
 // The data folder that is an MPC 3 track's, program's or project's own; empty for any other file.
 std::string owned_folder(const std::string& path) {
     const fs::path file(path);
@@ -37,14 +32,14 @@ bool sample_in_use(const Context& c, const std::string& path) {
         if (!ref.used()) continue;
         std::string file = ref.path;
         part_of_file(ref.path, &file); // "<file>#<pad>": a pad of a program (shell/sample_lists.h)
-        if (within(file, path) || (!data.empty() && within(file, data))) return true;
+        if (path_within(file, path) || (!data.empty() && path_within(file, data))) return true;
     }
     return false;
 }
 
 bool plugin_in_use(const Context& c, const std::string& path) {
     for (const auto& ref : c.project.plugins)
-        if (ref.used() && within(ref.path, path)) return true;
+        if (ref.used() && path_within(ref.path, path)) return true;
     return false;
 }
 
@@ -65,10 +60,12 @@ bool samples_erase(Context& c) {
     const std::string card = c.library->card(), samples = samples_folder(card); // <card>/Melodee/Samples
     const std::string name = fs::path(file.path).filename().string();
     if (part_of_file(file.path)) { c.notice(ui::Icon::Ban, "Part of file"); return true; }
-    if (card.empty() || !within(file.path, card) || file.path == card) { c.notice(ui::Icon::Ban, "Card files only"); return true; }
+    const DevicePlace* place = path_within(file.path, card) ? nullptr : place_of(file.path); // off the card, in one of the device's
+    if (place && (!place->writable || file.path == place->path)) { c.notice(ui::Icon::Ban, "Read only"); return true; }
+    if (card.empty() || (!place && !path_within(file.path, card)) || file.path == card) { c.notice(ui::Icon::Ban, "Card files only"); return true; }
     if (fs::path(file.path).parent_path().string() == card) { c.notice(ui::Icon::Ban, "Card top folder"); return true; }
     // In Melodee's folder only what is in its Samples folder: the samples are the user's, the rest Melodee's.
-    if (within(file.path, (fs::path(card) / "Melodee").string()) && (!within(file.path, samples) || file.path == samples)) {
+    if (path_within(file.path, (fs::path(card) / "Melodee").string()) && (!path_within(file.path, samples) || file.path == samples)) {
         c.notice(ui::Icon::Ban, "Melodee folder");
         return true;
     }
@@ -83,7 +80,7 @@ bool plugins_erase(Context& c) {
     const auto view = c.plugins->view();
     if (view.files.empty()) return false;
     const auto& file = view.files[std::min<size_t>(c.ui.plugins_cursor, view.files.size() - 1)];
-    if (view.root.empty() || !within(file.path, view.root) || file.path == view.root) { c.notice(ui::Icon::Ban, "Card plug-ins only"); return true; }
+    if (view.root.empty() || !path_within(file.path, view.root) || file.path == view.root) { c.notice(ui::Icon::Ban, "Card plug-ins only"); return true; }
     if (file.path == view.folder) { c.notice(ui::Icon::Ban, "Part of bundle"); return true; } // a bundle's plug-ins, listed
     if (plugin_in_use(c, file.path)) { c.notice(ui::Icon::Ban, "In use"); return true; }
     ask_delete(c, file.path, file.name.empty() ? fs::path(file.path).filename().string() : file.name,
