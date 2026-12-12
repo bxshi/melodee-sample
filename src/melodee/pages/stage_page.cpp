@@ -1254,7 +1254,7 @@ std::optional<SoftKeys> stage_shift_keys(const Snapshot& s, const StagePage& pag
         if (stems && !stock_kit) keys->glyphs[2] = Icon::Layers;
     }
     if (page.kind == StageKind::Layers && t.engine == EngineKind::Sampler) keys = layers_keys(s);
-    if (page.kind == StageKind::Tune && !stock_kit && tuner_shown(s)) keys = tune_keys(s);
+    if (page.kind == StageKind::Tune && !stock_kit && t.engine == EngineKind::Sampler && tuner_shown(s)) keys = tune_keys(s); // not a keygroup: soft() has no job there
     if (!frozen && t.engine == EngineKind::Plugin && stage_plugin_page(page.kind)) keys = plugin_shift_keys(s);
     return keys;
 }

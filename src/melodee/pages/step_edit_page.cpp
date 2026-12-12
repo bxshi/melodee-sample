@@ -30,6 +30,7 @@
 #include "melodee/shell/step_edit.h"
 #include "melodee/shell/step_lane.h"
 #include "melodee/shell/step_sounds.h"
+#include "melodee/ui/app_look.h"
 #include "melodee/ui/widgets.h"
 #include "melodee/ui/waveform.h"
 #include "melodee/pages/sampler_common.h"
@@ -267,6 +268,14 @@ void draw_sound_panel(Paint& p, const Snapshot& s, juce::Colour c, float px, flo
     for (unsigned k2 = 1; k2 < chop.count; ++k2) p.fill(wx + ww * float(chop.start[k2]) / frames, wy, 1, wh, colour::dim, 0);
 }
 
+// B1-B3 with Shift held, with the sounds on the pads too. PADS: its LED lit while the pads are the steps.
+SoftKeys shift_keys(const Snapshot& s, juce::Colour c) {
+    SoftKeys keys {{"PADS", "TIE", "INSERT"}, -1, c};
+    keys.toggles = 1; keys.lit = s.ui.step_pads() ? 1 : 0;
+    keys.glyphs = {Icon::Pads, Icon::Tie, Icon::Plus};
+    return keys;
+}
+
 // Step SOUND's sounds on the pads (SAMPLE SELECT with a step held): the shown track's bank as the pads sit, each its
 // waveform and name, the one the step plays lit; on SLICES the step's sample with its slices numbered.
 void draw_sounds(Paint& p, const Snapshot& s, juce::Colour c) {
@@ -282,6 +291,7 @@ void draw_sounds(Paint& p, const Snapshot& s, juce::Colour c) {
     h.right.push_back(tag_of(s, ui.sounds_slices ? ui.track : ui.sounds_track % track_count));
     SoftKeys keys {{"CLEAR", "SLICES", ""}, -1, c};
     keys.toggles = 2; keys.lit = ui.sounds_slices ? 2 : 0;
+    if (own_marks()) keys = key_rows(s, std::move(keys), shift_keys(s, c));
     frame(p, s, keys, h);
     if (n < 0) return;
     const auto& e = s.pattern.events[size_t(n)];
@@ -372,10 +382,7 @@ void draw(Paint& p, const Snapshot& s) {
     keys.glyphs = {Icon::None, Icon::ArrowRight, Icon::Trash};
     keys.tints[0] = c; keys.tints[2] = colour::rec;
     keys.dots[0] = uint8_t(sets); keys.dot_at[0] = uint8_t(step_set_place(s.track(), s.ui.step_cards));
-    SoftKeys shift {{"PADS", "TIE", "INSERT"}, -1, c}; // PADS: its LED lit while the pads are the steps
-    shift.toggles = 1; shift.lit = s.ui.step_pads() ? 1 : 0;
-    shift.glyphs = {Icon::Pads, Icon::Tie, Icon::Plus};
-    frame(p, s, key_rows(s, std::move(keys), std::move(shift)), h);
+    frame(p, s, key_rows(s, std::move(keys), shift_keys(s, c)), h);
     draw_bar(p, s, caret, c);
 
     // The panel: the pads held (bright), else what the caret's step holds (quiet); and where the caret goes next.
