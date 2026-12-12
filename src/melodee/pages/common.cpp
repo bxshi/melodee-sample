@@ -4,6 +4,7 @@
 #include "melodee/shell/levels_keys.h"
 #include "melodee/shell/mix_hub.h"
 #include "melodee/shell/mixer_channels.h"
+#include "melodee/shell/note_repeat.h"
 #include "melodee/shell/features.h"
 #include "melodee/shell/key_marks.h"
 #include "melodee/shell/pad_bank.h"
@@ -28,6 +29,7 @@
 #include "melodee/engine/macros.h"
 #include "melodee/engine/take_recorder.h"
 #include "melodee/engine/pad_fx_info.h"
+#include "melodee/ui/app_look.h"
 #include "melodee/engine/stock_knob_fx.h"
 #include "melodee/engine/sampler.h"
 #include "melodee/model/chords.h"
@@ -1190,6 +1192,8 @@ unsigned key_pages(const Snapshot& s, unsigned key, std::array<juce::String, 6>&
         at = s.ui.page == PageId::Motion ? 0 : s.ui.mod_view == 1 ? 2 : 1;
     } else if ((s.ui.page == PageId::Patterns || s.ui.page == PageId::Scenes) && key == 0 && sequences_on(s.ui)) { // Seq's B1: its two pages
         names[0] = "SCENES"; names[1] = "CLIPS"; n = 2; at = s.ui.page == PageId::Patterns ? 1 : 0;
+    } else if (s.ui.page == PageId::Roll && key == 1 && !s.ui.sheet_open && !repeat_keys(s.project, s.ui)) { // Seq's B2: its two sets of cards (not while B2 is Note Repeat's rate)
+        names[0] = "ROLL"; names[1] = "TRIG"; n = 2; at = s.ui.trig_cards ? 1 : 0;
     }
     return n > 1 ? n : 0;
 }
@@ -1227,8 +1231,17 @@ void mix_soft(Context& c, int key) {
     if (next != c.ui.page) c.open(next);
 }
 
-const char* seq_b1_key(const Snapshot& s) { return sequences_on(s.ui) ? "SCENES" : "CLIPS"; }
-const char* motion_key(const Snapshot& s) { return motion_shown(s.ui, s.pattern) ? "MOTION" : ""; }
+ui::SoftKeys seq_keys(const Snapshot& s, bool held) {
+    const SeqRow row = seq_row(s.ui, s.pattern, held);
+    ui::SoftKeys keys {{row.labels[0], row.labels[1], row.labels[2]}, row.active, colour_of(s)};
+    keys.dots = row.dots; keys.dot_at = row.dot_at;
+    if (!ui::own_marks()) {
+        keys.labels[1] = "ROLL";
+        for (int k = 0; k < 3; ++k)
+            if (k != row.active || row.dots[size_t(k)] < 2) keys.dots[size_t(k)] = keys.dot_at[size_t(k)] = 0;
+    }
+    return keys;
+}
 
 void seq_hub_soft(Context& c, int key) {
     const PageId pages[] {seq_home(c.ui), PageId::Roll, PageId::Motion}; // B1: Sequences (again there: Patterns; Sequences Off: Patterns)

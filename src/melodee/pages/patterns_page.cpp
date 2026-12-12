@@ -157,12 +157,14 @@ void draw(Paint& p, const Snapshot& s) {
         h.right.push_back(direction == PlayDirection::Forward ? pill(speed, c) : pill(direction_icon(s.track()), speed, c));
     }
     h.right.push_back(tag_of(s, s.ui.track));
-    SoftKeys keys {{"CLIPS", "ROLL", motion_key(s)}, 0, c};
-    if (sequences_on(s.ui)) { keys.dots[0] = 2; keys.dot_at[0] = 1; } // B1's two pages: Sequences, Patterns
-    if (s.ui.sheet_open) keys = SoftKeys {{"BACK", "", "DO IT"}, 2, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}};
-    else if (s.ui.shift) {
-        keys = SoftKeys {{sequences_on(s.ui) ? "SCENE" : "", follow_shown(s.ui) ? "FOLLOW" : "", vary_shown(s.ui) ? "VARY" : ""}, -1, c}; // FOLLOW and VARY are Full's
-        if (s.ui.patterns_cards == 1 || s.ui.patterns_cards == 2) keys.active = int(s.ui.patterns_cards) - 1; // whose cards K1-K3 hold: its bar
+    SoftKeys keys = seq_keys(s);
+    if (s.ui.sheet_open) {
+        keys = SoftKeys {{"BACK", "", "DO IT"}, -1, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}};
+        keys.bright = 4; // a Push does it too
+    } else {
+        SoftKeys shift {{sequences_on(s.ui) ? "SCENE" : "", follow_shown(s.ui) ? "FOLLOW" : "", vary_shown(s.ui) ? "VARY" : ""}, -1, c}; // FOLLOW and VARY are Full's
+        if (s.ui.patterns_cards == 1 || s.ui.patterns_cards == 2) shift.active = int(s.ui.patterns_cards) - 1; // whose cards K1-K3 hold: its bar
+        keys = key_rows(s, std::move(keys), std::move(shift));
     }
     frame(p, s, keys, h);
 

@@ -14032,6 +14032,73 @@ void key_marks() {
     std::puts("key marks ok");
 }
 
+// The SEQ pages' B1-B3 (shell/key_marks.h seq_row): their labels, dots and the page in view, and Roll's TRIG on the MENU.
+void seq_key_row() {
+    using Row = std::array<std::string, 3>;
+    using Dots = std::array<uint8_t, 3>;
+    Pattern plain, moved;
+    moved.motion.push_back(MotionPoint {});
+    UiState ui;
+    ui.settings.full_features = true; ui.settings.sequences = true;
+    auto is = [&](const SeqRow& row, const Row& labels, const Dots& dots, const Dots& at, int active) {
+        bool same = Row {row.labels[0], row.labels[1], row.labels[2]} == labels && row.dots == dots && row.active == active;
+        for (size_t k = 0; k < 3; ++k) same = same && (!dots[k] || row.dot_at[k] == at[k]); // no dots: the place does not matter
+        return same;
+    };
+    ui.page = PageId::Scenes;
+    CHECK(is(seq_row(ui, plain), {"SCENES", "ROLL", "MOTION"}, {2, 2, 3}, {0, no_dot, no_dot}, 0));
+    ui.page = PageId::Patterns;
+    CHECK(is(seq_row(ui, plain), {"CLIPS", "ROLL", "MOTION"}, {2, 2, 3}, {1, no_dot, no_dot}, 0));
+    ui.settings.sequences = false; // Scenes Off: Clips alone on B1
+    CHECK(is(seq_row(ui, plain), {"CLIPS", "ROLL", "MOTION"}, {0, 2, 3}, {0, no_dot, no_dot}, 0));
+    ui.page = PageId::Roll;
+    CHECK(is(seq_row(ui, plain), {"CLIPS", "ROLL", "MOTION"}, {0, 2, 3}, {0, 0, no_dot}, 1));
+    ui.settings.sequences = true;
+    ui.page = PageId::Patterns; ui.trig_cards = true; // TRIG left on in Roll: the key names it, its page not in view
+    CHECK(is(seq_row(ui, plain), {"CLIPS", "TRIG", "MOTION"}, {2, 2, 3}, {1, no_dot, no_dot}, 0));
+    ui.page = PageId::Roll;
+    CHECK(is(seq_row(ui, plain), {"SCENES", "TRIG", "MOTION"}, {2, 2, 3}, {no_dot, 1, no_dot}, 1));
+    ui.trig_cards = false;
+    CHECK(is(seq_row(ui, plain), {"SCENES", "ROLL", "MOTION"}, {2, 2, 3}, {no_dot, 0, no_dot}, 1));
+    ui.page = PageId::Motion;
+    CHECK(is(seq_row(ui, plain), {"SCENES", "ROLL", "MOTION"}, {2, 2, 3}, {no_dot, no_dot, 0}, 2));
+    ui.page = PageId::ModPage; ui.mod_view = 0;
+    CHECK(is(seq_row(ui, plain), {"SCENES", "ROLL", "MOD"}, {2, 2, 3}, {no_dot, no_dot, 1}, 2));
+    ui.mod_view = 1;
+    CHECK(is(seq_row(ui, plain), {"SCENES", "ROLL", "MACRO"}, {2, 2, 3}, {no_dot, no_dot, 2}, 2));
+    // Seq held: where its keys go from any page (shell/seq_layer.cpp), none of them in view.
+    for (PageId page : {PageId::Scenes, PageId::Patterns, PageId::Roll, PageId::Motion, PageId::ModPage, PageId::Stage}) {
+        ui.page = page;
+        CHECK(is(seq_row(ui, plain, true), {"SCENES", "ROLL", "MOTION"}, {2, 2, 3}, {no_dot, no_dot, no_dot}, -1));
+    }
+    // Basic: no MOTION key but for a clip that holds motion, and one page under it.
+    ui.settings.full_features = false; ui.page = PageId::ModPage;
+    CHECK(is(seq_row(ui, moved, true), {"SCENES", "ROLL", "MOTION"}, {2, 2, 0}, {no_dot, no_dot, 0}, -1));
+    ui.page = PageId::Roll;
+    CHECK(is(seq_row(ui, plain), {"SCENES", "ROLL", ""}, {2, 2, 0}, {no_dot, 0, 0}, 1));
+    CHECK(is(seq_row(ui, moved), {"SCENES", "ROLL", "MOTION"}, {2, 2, 0}, {no_dot, 0, 0}, 1));
+    ui.page = PageId::Motion; // its last point erased there: the page in view keeps its name
+    CHECK(is(seq_row(ui, plain), {"SCENES", "ROLL", "MOTION"}, {2, 2, 0}, {no_dot, no_dot, 0}, 2));
+
+    // The MENU on Roll: the cards K1-K3 do not hold, first; not on the pages that share the rest of its list, nor in the stock app.
+    auto project = std::make_unique<Project>();
+    std::array<MenuItem, menu_here_max> items {};
+    auto listed = [&] {
+        const unsigned n = menu_here(*project, ui, items);
+        return std::any_of(items.begin(), items.begin() + n, [](const MenuItem& m) { return m.job == MenuJob::RollTrig; });
+    };
+    ui.page = PageId::Roll;
+    CHECK(listed() && items[0].job == MenuJob::RollTrig && std::string(items[0].name) == "TRIG CARDS" && std::string(items[0].key) == "ROLL, B2");
+    ui.trig_cards = true;
+    CHECK(listed() && items[0].job == MenuJob::RollTrig && std::string(items[0].name) == "NOTE CARDS" && std::string(items[0].key) == "ROLL, B2");
+    for (PageId page : {PageId::Motion, PageId::StepEdit}) { ui.page = page; CHECK(!listed()); }
+    ui.page = PageId::Roll;
+    app_profile().stock_controls = true; CHECK(!listed());
+    app_profile() = AppProfile {}; app_profile().stock_sequencer = true; CHECK(!listed());
+    app_profile() = AppProfile {}; CHECK(listed());
+    std::puts("seq key row ok");
+}
+
 // The Brick's L1 / R1 (console/console.h SoftRow): the key whose dots they step, and the page it shows.
 void console_cycle_key() {
     console::SoftRow row;
@@ -15989,6 +16056,7 @@ int main() {
     usb_volume();
     controls_audit();
     key_marks();
+    seq_key_row();
     console_cycle_key();
     usage_log();
     free_length();

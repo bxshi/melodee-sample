@@ -96,7 +96,7 @@ inline unsigned menu_tile_turn(const UiState& ui, unsigned tile, int delta) {
 enum class MenuJob : uint8_t {
     None, SequenceCapture, SequenceName, SequenceFollowAll, SequenceLaunch, SequenceClear,
     PatternDouble, PatternHalf, PatternClear, TrackMove, TrackCopy, TrackClear, Looper, Freeze, ModAdd, Chords, ChordFile, Stems,
-    TrackName, TrackColour, SequenceColour, Flatten, SequenceToSong, SongCopyPart,
+    TrackName, TrackColour, SequenceColour, Flatten, SequenceToSong, SongCopyPart, RollTrig,
 };
 struct MenuItem {
     MenuJob job = MenuJob::None;
@@ -148,6 +148,8 @@ inline unsigned menu_here(const Project& project, const UiState& ui, std::array<
         add(J::PatternClear, "CLEAR CLIP", "SEQ + ERASE + PAD", true);
         break;
     case PageId::Roll: case PageId::Motion: case PageId::StepEdit:
+        if (ui.page == PageId::Roll && !stock_controls() && !stock_sequencer()) // K1-K3's other cards (the stock app has none)
+            add(J::RollTrig, ui.trig_cards ? "NOTE CARDS" : "TRIG CARDS", "ROLL, B2");
         add(J::PatternDouble, "DOUBLE", "SHIFT + PAD 3");
         add(J::PatternHalf, "HALF", "SHIFT + PAD 2");
         freeze();

@@ -24,6 +24,7 @@
 #include "melodee/shell/motion_cursor.h"
 #include "melodee/shell/motion_points.h"
 #include "melodee/shell/roll.h"
+#include "melodee/ui/app_look.h"
 #include <algorithm>
 #include <cmath>
 
@@ -62,10 +63,12 @@ void draw(Paint& p, const Snapshot& s) {
         h.left.push_back(pill(Icon::Motion, juce::String(unsigned(lanes.size())) + (lanes.size() == 1 ? " LANE" : " LANES")));
     }
     h.right.push_back(tag_of(s, s.ui.track));
-    SoftKeys keys {{seq_b1_key(s), "ROLL", "MOTION"}, 2, c};
-    if (mod_shown(s.ui)) { keys.dots[2] = 3; keys.dot_at[2] = 0; } // B3's cycle: MOTION, MOD, MACRO (pages/mod_page.cpp)
-    if (s.ui.shift) keys = SoftKeys {{seq_b1_key(s), "ROLL", "DRAW"}, drawing ? 2 : -1, c}; // Shift + B3: draw mode, lit while on
-    frame(p, s, keys, h);
+    const SoftKeys keys = seq_keys(s); // B3's cycle: MOTION, MOD, MACRO (pages/mod_page.cpp)
+    SoftKeys shift = keys; // Shift + B3: draw mode, its LED lit while on (an app's own row: its bar); B1, B2 as they are
+    shift.labels[2] = "DRAW"; shift.dots[2] = shift.dot_at[2] = 0;
+    shift.active = drawing && !own_marks() ? 2 : -1;
+    if (own_marks()) { shift.toggles = 4; shift.lit = drawing ? 4 : 0; }
+    frame(p, s, key_rows(s, keys, std::move(shift)), h);
 
     if (lanes.empty()) { // nothing recorded: a glyph and two words, no cards
         constexpr float g = 32;

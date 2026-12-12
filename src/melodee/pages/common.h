@@ -144,7 +144,8 @@ unsigned key_pages(const Snapshot& s, unsigned key, std::array<juce::String, 6>&
 ui::SoftKeys mix_keys(const Snapshot& s); // the MIX hub's row (shell/mix_hub.h): TRACKS SENDS FX, the page's lit
 void mix_soft(Context& c, int key);       // and where its keys go
 void seq_hub_soft(Context& c, int key); // the SEQ hub's row: B1-B3 open SCENES, ROLL, MOTION
-const char* seq_b1_key(const Snapshot& s); // the SEQ hub's B1 label: SCENES, or CLIPS with Sequences Off (issue 120)
-const char* motion_key(const Snapshot& s); // B3's label there: MOTION, or none when Basic leaves it out (shell/features.h)
+// The SEQ hub's row (shell/key_marks.h seq_row), the page's key lit; `held`: Seq held's own, none lit. In an app that
+// draws the row itself B2 is ROLL always and only the page's own key has dots.
+ui::SoftKeys seq_keys(const Snapshot& s, bool held = false);
 
 } // namespace melodee

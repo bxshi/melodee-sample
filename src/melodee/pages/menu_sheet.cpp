@@ -35,6 +35,7 @@ Icon job_icon(MenuJob job) {
     case J::TrackMove: return Icon::Swap;
     case J::TrackCopy: return Icon::Copy;
     case J::TrackColour: case J::SequenceColour: return Icon::Pads;
+    case J::RollTrig: return Icon::Knob; // the cards K1-K3 turn
     case J::Looper: return Icon::Loop;
     case J::Freeze: return Icon::Snow;
     case J::Stems: return Icon::Layers;
