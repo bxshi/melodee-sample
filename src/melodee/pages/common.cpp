@@ -884,7 +884,8 @@ void describe_card(const Snapshot& s, const Binding& b, ui::KnobCard& c) {
     case Kind::SettingRow: { // Settings: the row under the cursor, at the card's value (one that waits for K1 to rest too)
         Settings shown = s.ui.settings;
         shown.set_choice(unsigned(b.id), unsigned(b.value));
-        c.label = "VALUE"; // the row in hand names the setting: the card does not restate it (no mixed case, no second line)
+        // the row in hand names the setting: the card does not restate it; USB DEVICE has no rows, its cards say theirs
+        c.label = s.ui.page == PageId::UsbDevice ? juce::String(Settings::row_name(unsigned(b.id))).toUpperCase() : juce::String("VALUE");
         c.value = shown.value_text(unsigned(b.id));
         break;
     }
