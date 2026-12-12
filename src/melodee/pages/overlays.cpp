@@ -118,21 +118,21 @@ void draw_lesson(Paint& p, const Snapshot& s) {
 // Note Repeat on: B1-B3 are its rate, 1/8, 1/16, 1/32, and with Shift held their triplets; B1 and B3 again 1/4 and
 // 1/64 (dots under them, roadmap P1).
 void draw_repeat_keys(Paint& p, const Snapshot& s) {
-    bool shift = s.ui.shift;
-    int active = -1;
-    unsigned now = s.track().repeat_rate;
-    SoftKeys keys {{}, -1, colour_of(s)};
-    for (int k = 0; k < 3; ++k) {
-        unsigned rate = repeat_shown(now, k, shift);
-        keys.labels[size_t(k)] = arp_rate_name(rate);
-        if (now == rate) active = k;
-        if (repeat_other(k, shift) != repeat_rate(k, shift)) { // B1 and B3 again: 1/4 and 1/64 (roadmap P1)
-            keys.dots[size_t(k)] = 2; keys.dot_at[size_t(k)] = uint8_t(now != rate ? no_dot : now == repeat_other(k, shift) ? 1 : 0);
+    const unsigned now = s.track().repeat_rate;
+    auto row = [&](bool shift) {
+        SoftKeys keys {{}, -1, colour_of(s)};
+        for (int k = 0; k < 3; ++k) {
+            unsigned rate = repeat_shown(now, k, shift);
+            keys.labels[size_t(k)] = arp_rate_name(rate);
+            if (now == rate) keys.active = k;
+            if (repeat_other(k, shift) != repeat_rate(k, shift)) { // B1 and B3 again: 1/4 and 1/64 (roadmap P1)
+                keys.dots[size_t(k)] = 2; keys.dot_at[size_t(k)] = uint8_t(now != rate ? no_dot : now == repeat_other(k, shift) ? 1 : 0);
+            }
         }
-    }
-    keys.active = active;
+        return keys;
+    };
     p.fill(0, zone::soft_y, zone::width, zone::soft_h, colour::bg);
-    soft_keys(p, keys);
+    soft_keys(p, key_rows(s, row(false), row(true)));
 }
 
 void draw_shift_layer(Paint& p, const Snapshot& s) {

@@ -16,6 +16,7 @@
 #include "melodee/shell/knob_fx_names.h"
 #include "melodee/pages/common.h"
 #include "melodee/pages/pages.h"
+#include "melodee/ui/app_look.h"
 #include "melodee/ui/widgets.h"
 #include <algorithm>
 
@@ -34,6 +35,12 @@ void draw(Paint& p, const Snapshot& s) {
     SoftKeys keys {{"A", "B", "BYPASS"}, int(k.editing), colour::text};
     keys.toggles = 4;
     keys.lit = k.bypass ? 4 : 0;
+    if (own_marks()) { // Shift + B2 ALL: every pad or track; A and BYPASS as they are
+        SoftKeys shift = keys;
+        shift.labels[1] = "ALL";
+        if (shift.active == 1) shift.active = -1; // B in hand: its bar is not ALL's
+        keys = key_rows(s, std::move(keys), std::move(shift));
+    }
     frame(p, s, keys, h);
 
     // The effect the wheel has turned to: loaded, or amber with Push to load it; its place in the list.

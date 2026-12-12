@@ -372,12 +372,10 @@ void draw(Paint& p, const Snapshot& s) {
     keys.glyphs = {Icon::None, Icon::ArrowRight, Icon::Trash};
     keys.tints[0] = c; keys.tints[2] = colour::rec;
     keys.dots[0] = uint8_t(sets); keys.dot_at[0] = uint8_t(step_set_place(s.track(), s.ui.step_cards));
-    if (s.ui.shift) { // PADS (STEPS lit), TIE, INSERT
-        keys = SoftKeys {{"PADS", "TIE", "INSERT"}, -1, c};
-        keys.toggles = 1; keys.lit = s.ui.step_pads() ? 1 : 0;
-        keys.glyphs = {Icon::Pads, Icon::Tie, Icon::Plus};
-    }
-    frame(p, s, keys, h);
+    SoftKeys shift {{"PADS", "TIE", "INSERT"}, -1, c}; // PADS: its LED lit while the pads are the steps
+    shift.toggles = 1; shift.lit = s.ui.step_pads() ? 1 : 0;
+    shift.glyphs = {Icon::Pads, Icon::Tie, Icon::Plus};
+    frame(p, s, key_rows(s, std::move(keys), std::move(shift)), h);
     draw_bar(p, s, caret, c);
 
     // The panel: the pads held (bright), else what the caret's step holds (quiet); and where the caret goes next.

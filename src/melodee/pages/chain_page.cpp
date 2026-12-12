@@ -29,8 +29,10 @@
 #include "melodee/shell/bindings.h"
 #include "melodee/shell/mixer_channels.h"
 #include "melodee/shell/screen_view.h"
+#include "melodee/ui/app_look.h"
 #include "melodee/ui/widgets.h"
 #include <algorithm>
+#include <optional>
 
 namespace melodee {
 namespace {
@@ -149,17 +151,25 @@ void draw(Paint& p, const Snapshot& s) {
         h.right.push_back(label("MASTER", colour::mid));
     }
     if (pad) keys = mix_keys(s); // the pad's name is in the header
+    std::optional<SoftKeys> shift;
     if (pad) { // Flatten (shell/flatten_jobs.cpp): Shift + B1 renders the pad into a sample of its own; while it does, calls it off
         const unsigned last = s.track().last_pad % sampler_pads;
         const auto& sound = s.track().pads[last];
         const bool flattening = s.ui.flatten_track == int8_t(s.ui.track % track_count) && s.ui.flatten_pad == last;
         if (s.ui.flatten_track >= 0) h.left.push_back(pill(Icon::Wav, flattening ? "FLATTEN" : "FLATTEN T" + juce::String(s.ui.flatten_track + 1), colour::amber));
-        if (s.ui.shift && s.ui.flatten_track >= 0) keys = SoftKeys {{"CANCEL", "", ""}, -1, c};
-        else if (s.ui.shift && sound.used() && !s.project.samples[sound.sample % sample_slots].instrument()) {
-            keys = SoftKeys {{"FLATTEN", "", ""}, -1, c};
-            keys.glyphs[0] = Icon::Wav;
+        if (s.ui.flatten_track >= 0) shift = SoftKeys {{"CANCEL", "", ""}, -1, c};
+        else if (sound.used() && !s.project.samples[sound.sample % sample_slots].instrument()) {
+            shift = SoftKeys {{"FLATTEN", "", ""}, -1, c};
+            shift->glyphs[0] = Icon::Wav;
         }
+    } else if (own_marks() && cursor < count) { // Shift + B3 OPTIONS: the cards of the effect under the cursor; B1, B2 as they are
+        shift = keys;
+        shift->labels[2] = "OPTIONS";
+        shift->glyphs[2] = shift->after[2] = Icon::None;
+        shift->dots[2] = shift->dot_at[2] = 0;
+        if (shift->active == 2) shift->active = -1;
     }
+    if (shift && !s.ui.picker_open && !(s.ui.sheet_open && cursor < count)) keys = key_rows(s, std::move(keys), std::move(*shift));
     if (s.ui.sheet_open && cursor < count) // the device's cards: B1 BACK, the wheel and Push the rest
         keys = SoftKeys {{"BACK", "", ""}, -1, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}};
     if (s.ui.picker_open) {

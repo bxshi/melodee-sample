@@ -39,6 +39,7 @@
 #include "melodee/shell/print_engine.h"
 #include "melodee/shell/stage_map.h"
 #include "melodee/shell/zoom_view.h"
+#include "melodee/ui/app_look.h"
 #include "melodee/ui/waveform.h"
 #include "melodee/ui/widgets.h"
 #include "melodee/shell/free_length.h"
@@ -48,6 +49,7 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace melodee {
@@ -490,6 +492,7 @@ ui::SoftKeys tune_keys(const Snapshot& s) {
     const auto& pad = sampler_pad(s);
     const auto tuning = pad_tuning(s.project.samples[pad.sample % sample_slots], pad);
     ui::SoftKeys keys {{tuning.known ? "TUNE " + juce::String(note_letter(unsigned(tuning.pitch_class))) : juce::String("TUNE"), "", ""}, -1, colour_of(s)};
+    keys.same_name = 1; // no note found: TUNE, the page's own word, and still a Shift job
     if (!tuning.known || warped_by_pitch(s)) keys.tints[0] = colour::dim;
     return keys;
 }
@@ -1230,6 +1233,32 @@ HeaderItem kit_pill(const Snapshot& s) {
     return pill(juce::String(label) + (name.isNotEmpty() ? dot + name_case(name) : dot + "EMPTY"), colour_of(s));
 }
 
+// The page's Shift row, as soft() answers; none: the page has no Shift jobs on B1-B3.
+std::optional<SoftKeys> stage_shift_keys(const Snapshot& s, const StagePage& page, bool frozen) {
+    const auto& t = s.track();
+    if (!t.used()) return {}; // what it becomes: BACK or CANCEL alone
+    const auto c = colour_of(s);
+    std::optional<SoftKeys> keys;
+    if (frozen) { // freeze plan F2d: B3 DEEP FREEZE, the plug-ins let go; nothing on a track that is deep already
+        const bool deep = s.freeze[s.ui.track % track_count].state == FreezeState::Deep;
+        keys = SoftKeys {{"", "", deep ? "" : "DEEP FREEZE"}, -1, c};
+        if (!deep) { keys->glyphs[2] = Icon::DeepSnow; keys->tints[2] = colour::ice; }
+        if (own_marks()) return keys; // on a kit's TRIM, LAYERS and TUNE too: their own jobs wait while it is frozen
+    }
+    const bool stock_kit = stock_sample_mode() && stage_kit_page(page.kind) != PageId::Count; // the stock app's Sample mode: on every kit page
+    if ((page.kind == StageKind::Trim || stock_kit) && t.engine == EngineKind::Sampler && !instrument_pad(s)) { // the old Trim's Shift jobs on B1 and B2
+        // and STEMS on B3 (shell/stems_jobs.cpp), where the pad holds a sample; the stock app's FLATTEN (Resample Pad) there
+        const bool stems = sampler_pad(s).used();
+        keys = SoftKeys {{"LOOP LOCK", "NORMALIZE", stock_kit ? "FLATTEN" : stems ? "STEMS" : ""}, -1, c};
+        keys->toggles = 1; keys->lit = sampler_pad(s).loop_lock ? 1 : 0; keys->leds[0] = c;
+        if (stems && !stock_kit) keys->glyphs[2] = Icon::Layers;
+    }
+    if (page.kind == StageKind::Layers && t.engine == EngineKind::Sampler) keys = layers_keys(s);
+    if (page.kind == StageKind::Tune && !stock_kit && tuner_shown(s)) keys = tune_keys(s);
+    if (!frozen && t.engine == EngineKind::Plugin && stage_plugin_page(page.kind)) keys = plugin_shift_keys(s);
+    return keys;
+}
+
 void draw(Paint& p, const Snapshot& s) {
     const auto& t = s.track();
     const auto& page = stage_page_now(s.ui, t, skip_of(s));
@@ -1280,21 +1309,7 @@ void draw(Paint& p, const Snapshot& s) {
     h.right.push_back(tag_of(s, s.ui.track));
     auto keys = stage_keys(s);
     if (!frozen) page_led(keys, s, page.kind);
-    if (frozen && s.ui.shift) { // freeze plan F2d: B3 DEEP FREEZE, the plug-ins let go
-        bool deep = s.freeze[s.ui.track % track_count].state == FreezeState::Deep;
-        keys = SoftKeys {{"", "", deep ? "" : "DEEP FREEZE"}, -1, c};
-        if (!deep) { keys.glyphs[2] = Icon::DeepSnow; keys.tints[2] = colour::ice; }
-    }
-    const bool stock_kit = stock_sample_mode() && stage_kit_page(page.kind) != PageId::Count; // the stock app's Sample mode: on every kit page
-    if (s.ui.shift && (page.kind == StageKind::Trim || stock_kit) && t.engine == EngineKind::Sampler && !instrument_pad(s)) // the old Trim's Shift jobs on B1 and B2
-        { // and STEMS on B3 (shell/stems_jobs.cpp), where the pad holds a sample; the stock app's FLATTEN (Resample Pad) there
-            const bool stems = sampler_pad(s).used();
-            keys = SoftKeys {{"LOOP LOCK", "NORMALIZE", stock_kit ? "FLATTEN" : stems ? "STEMS" : ""}, -1, c}; keys.toggles = 1; keys.lit = sampler_pad(s).loop_lock ? 1 : 0; keys.leds[0] = c;
-            if (stems && !stock_kit) keys.glyphs[2] = Icon::Layers;
-        }
-    if (s.ui.shift && page.kind == StageKind::Layers && t.engine == EngineKind::Sampler) keys = layers_keys(s);
-    if (s.ui.shift && page.kind == StageKind::Tune && !stock_kit && tuner_shown(s)) keys = tune_keys(s);
-    if (s.ui.shift && !frozen && t.engine == EngineKind::Plugin && stage_plugin_page(page.kind)) keys = plugin_shift_keys(s);
+    if (auto shift = stage_shift_keys(s, page, frozen)) keys = key_rows(s, std::move(keys), std::move(*shift));
     if (!t.used()) { // what it becomes: B1 BACK to the types, or CANCEL to the nearest track that is not empty
         bool any = s.ui.new_sources;
         for (const auto& other : s.project.tracks) any |= other.used();
@@ -1481,8 +1496,9 @@ void kit_page(Paint& p, const Snapshot& s, StageKind kind, int row) {
     h.right.push_back(tag_of(s, s.ui.track));
     auto keys = sampler_keys(s.ui.page, colour_of(s));
     page_led(keys, s, kind);
-    frame(p, s, s.ui.shift && kind == StageKind::Layers ? layers_keys(s)
-                : s.ui.shift && kind == StageKind::Tune && tuner_shown(s) ? tune_keys(s) : keys, h);
+    if (kind == StageKind::Layers) keys = key_rows(s, std::move(keys), layers_keys(s));
+    else if (kind == StageKind::Tune && tuner_shown(s)) keys = key_rows(s, std::move(keys), tune_keys(s));
+    frame(p, s, keys, h);
     StagePage page {"", kind, StagePicture::Wave};
     wave_picture(p, s, page);
     if (row >= 0) page_dots(p, zone::width - zone::pad - 64, bottom - 9, 2, row, colour_of(s), true); // beside the length

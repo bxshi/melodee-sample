@@ -72,12 +72,10 @@ void punch_draw(Paint& p, const Snapshot& s) {
     keys.toggles = 1 | 4;
     keys.lit = uint8_t((latched ? 1 : 0) | (waiting ? 4 : 0));
     keys.glyphs = {Icon::None, Icon::None, Icon::Check};
-    if (s.ui.shift) { // Shift + B3: quantize, as Flex Beat's B3 (its LED says which)
-        keys = SoftKeys {{"", "", "QUANTIZE"}, -1, c};
-        keys.toggles = 4;
-        keys.lit = s.project.punch_quantize ? 4 : 0;
-    }
-    frame(p, s, keys, h);
+    SoftKeys shift {{"", "", "QUANTIZE"}, -1, c}; // Shift + B3: quantize, as Flex Beat's B3 (its LED says which)
+    shift.toggles = 4;
+    shift.lit = s.project.punch_quantize ? 4 : 0;
+    frame(p, s, key_rows(s, std::move(keys), std::move(shift)), h);
 
     // Across the top, the bar the selected track's pattern is in: what was punched in this pass of it, as it is
     // played, and what the pattern keeps; a row per punch named at the left.

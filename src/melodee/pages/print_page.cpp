@@ -66,12 +66,10 @@ void draw(Paint& p, const Snapshot& s) {
         keys.glyphs[2] = Icon::Snow;
         keys.tints[2] = midi || !picked ? colour::dim : colour::ice;
         if (frozen && !picked) { keys.labels[2] = "UNFREEZE"; keys.glyphs[2] = Icon::None; keys.tints[2] = colour::text; } // nothing lit: live again
-        if (s.ui.shift) { // freeze plan F2d: the whole track, its plug-ins let go after; B1 live again
-            keys.labels = {frozen ? "UNFREEZE" : "", "", "DEEP FREEZE"};
-            keys.icons = {};
-            keys.glyphs[2] = Icon::DeepSnow;
-            keys.tints[2] = midi || !notes || deep ? colour::dim : colour::ice;
-        }
+        SoftKeys shift {{frozen ? "UNFREEZE" : "", "", "DEEP FREEZE"}, -1, c}; // freeze plan F2d: the whole track, its plug-ins let go after; B1 live again
+        shift.glyphs[2] = Icon::DeepSnow;
+        shift.tints[2] = midi || !notes || deep ? colour::dim : colour::ice;
+        keys = key_rows(s, std::move(keys), std::move(shift));
     }
     frame(p, s, keys, h);
 

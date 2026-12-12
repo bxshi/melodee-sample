@@ -210,12 +210,14 @@ void draw_list(Paint& p, const Snapshot& s) {
     keys.lit = s.ui.settings.preview ? keys.toggles : 0;
     if (s.ui.browse.up()) keys.labels[0] = "BACK", keys.tints[size_t(drives)] = colour::dim; // the trim sheet: B1 lowers it, the drive key waits
     if (s.ui.sheet_open) keys = {{"BACK", "", ""}, -1, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}}; // LOAD KIT's cards
-    else if (s.ui.shift) { // Shift + B3 stars the file under the cursor: its LED says whether it is starred
+    else { // Shift + B3 stars the file under the cursor: its LED says whether it is starred
         const SampleFile* at = s.files.empty() ? nullptr : &s.files[std::min<size_t>(s.ui.files_cursor, s.files.size() - 1)];
-        keys.labels[2] = at && starrable(*at) ? "STAR" : "";
-        keys.glyphs[2] = keys.labels[2].isEmpty() ? Icon::None : Icon::Star;
-        keys.toggles |= 4;
-        keys.lit = uint8_t((keys.lit & ~4) | (at && at->starred ? 4 : 0));
+        SoftKeys shift = keys; // B1 and B2 as they are
+        shift.labels[2] = at && starrable(*at) ? "STAR" : "";
+        shift.glyphs[2] = shift.labels[2].isEmpty() ? Icon::None : Icon::Star;
+        shift.toggles |= 4;
+        shift.lit = uint8_t((shift.lit & ~4) | (at && at->starred ? 4 : 0));
+        keys = key_rows(s, std::move(keys), std::move(shift));
     }
     frame(p, s, keys, h);
     if (s.files.empty()) { // a glyph and two words: no card, or nothing here

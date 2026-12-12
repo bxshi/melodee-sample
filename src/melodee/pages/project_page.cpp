@@ -28,6 +28,7 @@
 #include "melodee/shell/ask.h"
 #include "melodee/shell/key_pick.h"
 #include "melodee/shell/project_store.h"
+#include "melodee/ui/app_look.h"
 #include "melodee/ui/widgets.h"
 #include <cstdio>
 #include <cstring>
@@ -102,11 +103,14 @@ void draw_tiles(Paint& p, const Snapshot& s, const ProjectStore::View& v) {
     unsigned pick = s.ui.project_pick % 3; // the wheel's tile, raised; Push presses its key
     // B1 saves the project to its file (SAVE AS while it has none), Shift + B1 SAVE AS, with Autosave on or off (D5-A;
     // issue 63). Shift + B2: Autosave on or off, here beside the saves (step 8; Settings keeps the value).
-    bool by_hand = !s.project_path.empty() && !s.ui.shift;
+    const bool saved = !s.project_path.empty(), by_hand = saved && !s.ui.shift;
     const bool autosave = s.ui.shift; // Shift held: B2 is Autosave's
-    SoftKeys keys {{by_hand ? "SAVE" : "SAVE AS", autosave ? "AUTOSAVE" : "OPEN", "NEW"}, int(pick), colour::text};
-    keys.glyphs = {Icon::Save, autosave ? Icon::Check : Icon::Folder, Icon::Plus};
-    frame(p, s, keys, h);
+    SoftKeys keys {{saved ? "SAVE" : "SAVE AS", "OPEN", "NEW"}, int(pick), colour::text};
+    keys.glyphs = {Icon::Save, Icon::Folder, Icon::Plus};
+    SoftKeys shift {{"SAVE AS", "AUTOSAVE", "NEW"}, int(pick), colour::text};
+    shift.glyphs = {Icon::Save, own_marks() ? Icon::None : Icon::Check, Icon::Plus};
+    if (own_marks()) { shift.toggles = 2; shift.lit = s.ui.settings.autosave ? 2 : 0; }
+    frame(p, s, key_rows(s, std::move(keys), std::move(shift)), h);
     unsigned projects = 0;
     for (const auto& e : v.entries) projects += e.kind == ProjectEntry::Kind::Project;
     juce::String fresh = !s.dirty ? juce::String() : s.project_path.empty() ? juce::String("CHANGES LOST")

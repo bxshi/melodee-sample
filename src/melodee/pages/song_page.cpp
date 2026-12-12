@@ -132,13 +132,14 @@ void draw_clip(Paint& p, const Snapshot& s, const Clip& clip, float y, unsigned 
     p.g.restoreState();
 }
 
-// B1-B3 follow what is under the cursor, or place what is in hand; with Shift, the clip's second jobs.
+// B1-B3 follow what is under the cursor, or place what is in hand.
 SoftKeys keys_of(const Snapshot& s, const Clip* clip, juce::Colour c) {
-    if (s.ui.shift) return {{"JAMS", clip ? "MOTION" : "", clip ? "OWN CLIP" : ""}, -1, c};
     if (in_hand(s.ui)) return {{"CANCEL", "", "PLACE"}, -1, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}};
     if (clip) return {{"EXPORT", clip->muted ? "UNMUTE" : "MUTE", "DUPLICATE"}, -1, c};
     return {{"EXPORT", "", s.project.tracks[s.ui.track].used() ? "PLACE" : ""}, -1, c};
 }
+// With Shift: JAMS, and the clip's second jobs.
+SoftKeys shift_keys_of(const Clip* clip, juce::Colour c) { return {{"JAMS", clip ? "MOTION" : "", clip ? "OWN CLIP" : ""}, -1, c}; }
 
 // JAMS (jam capture, shell/jam_jobs.cpp): the picked jam large (its sequences' markers, bars, each track that played
 // with its patterns; what FROM-TO leaves out dimmed; the place while B2 plays it), and under it the jams, newest
@@ -310,7 +311,8 @@ void draw(Paint& p, const Snapshot& s) {
                                  juce::String(bars) + (bars == 1 ? " BAR" : " BARS"))});
         return;
     }
-    frame(p, s, keys_of(s, selected_clip >= 0 ? &song.clips[size_t(selected_clip)] : nullptr, c), h);
+    const Clip* under = selected_clip >= 0 ? &song.clips[size_t(selected_clip)] : nullptr;
+    frame(p, s, key_rows(s, keys_of(s, under, c), shift_keys_of(under, c)), h);
 
     // Markers, the ruler and the loop brace.
     float label_every = zoom <= 8 ? 1 : zoom / 4.0f;

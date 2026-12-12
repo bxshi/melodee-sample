@@ -138,7 +138,6 @@ void draw(Paint& p, const Snapshot& s) {
         h.left.push_back(pill(Icon::Pads, "BANK " + juce::String::charToString(juce::juce_wchar('A' + slice_bank(s.ui.chop_slice))), colour::text));
     h.right.push_back(tag_of(s, s.ui.track));
     if (s.ui.sheet_open && slices.count) frame(p, s, {{"BACK", "", ""}, -1, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}}, h); // TO PADS' cards
-    else if (s.ui.shift) frame(p, s, {{"EXTRACT", "SPLIT", "MERGE"}, -1, c}, h);
     else {
         // B1 CANCEL: the slices as Chop opened with them (D14-A; while CLEAN separates, CLEAN called off); B2 CLEAN on
         // Auto, PREVIEW on the other types; each a toggle, its LED lit while on.
@@ -152,7 +151,7 @@ void draw(Paint& p, const Snapshot& s) {
             keys.toggles = 2;
             keys.lit = s.ui.settings.chop_preview ? 2 : 0;
         }
-        frame(p, s, keys, h);
+        frame(p, s, key_rows(s, std::move(keys), SoftKeys {{"EXTRACT", "SPLIT", "MERGE"}, -1, c}), h);
     }
     float x = zone::pad, w = zone::width - 2 * zone::pad;
     // The file's length at the top right: drawn after the slice's chip, and left out where the chip covers it.

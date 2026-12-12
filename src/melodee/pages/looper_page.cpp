@@ -168,7 +168,7 @@ void draw_mix(Paint& p, const Snapshot& s) {
     }
 }
 
-// The loop's sheet (B3 MORE, shell/loop_sheet.h): what each of B1-B3 does for the loop selected, Shift held the
+// The loop's sheet (B3 MORE, shell/loop_sheet.h): what each of B1-B3 does for the loop selected; `shift` the
 // second row. `key` is the soft key's label, `word` and `sub` its panel's; `can`: it does something now.
 struct SheetKey {
     Icon icon = Icon::None;
@@ -176,7 +176,7 @@ struct SheetKey {
     bool can = false, danger = false;
 };
 
-std::array<SheetKey, 3> sheet_keys(const Snapshot& s) {
+std::array<SheetKey, 3> sheet_keys(const Snapshot& s, bool shift) {
     unsigned loop = s.ui.loop % loop_tracks;
     const auto& v = s.loops[loop].view;
     const auto& t = s.track();
@@ -189,7 +189,7 @@ std::array<SheetKey, 3> sheet_keys(const Snapshot& s) {
         SheetKey out; out.icon = i; out.key = std::move(k); out.word = std::move(word); out.sub = std::move(sub); out.can = able; return out;
     };
     std::array<SheetKey, 3> keys;
-    if (s.ui.shift) { // the second row: CLEAR (asks), + NOTE, and the stop or play at once
+    if (shift) { // the second row: CLEAR (asks), + NOTE, and the stop or play at once
         keys[0] = key(Icon::Trash, "CLEAR", "CLEAR", "L" + juce::String(loop + 1), can(LoopJob::Clear));
         keys[0].danger = true;
         keys[1] = key(Icon::Note, "+ NOTE", "+ NOTE", "AT BAR 1", can(LoopJob::CommitNote));
@@ -254,14 +254,20 @@ void draw(Paint& p, const Snapshot& s) {
     bool sheet = on && !making && s.ui.loop_sheet;
     std::array<SheetKey, 3> sheet_row;
     if (sheet) { // the sheet's keys: BACK, COMMIT, PLAY or STOP (Shift: CLEAR, + NOTE, at once); dim where they do nothing
-        sheet_row = sheet_keys(s);
-        keys = SoftKeys {{sheet_row[0].key, sheet_row[1].key, sheet_row[2].key}, !s.ui.shift && sheet_row[2].can ? 2 : -1, loop_colour(loop),
-                         {s.ui.shift ? KeyIcon::None : KeyIcon::Back, KeyIcon::None, KeyIcon::None}};
-        for (size_t n = 0; n < 3; ++n) {
-            if (n || s.ui.shift) keys.glyphs[n] = sheet_row[n].icon;
-            if (!sheet_row[n].can) keys.tints[n] = colour::dim;
-            else if (sheet_row[n].danger) keys.tints[n] = colour::rec;
-        }
+        const std::array<std::array<SheetKey, 3>, 2> rows {sheet_keys(s, false), sheet_keys(s, true)};
+        sheet_row = rows[s.ui.shift ? 1 : 0]; // the panels under the row in use
+        auto row = [&](bool shift) {
+            const auto& jobs = rows[shift ? 1 : 0];
+            SoftKeys out {{jobs[0].key, jobs[1].key, jobs[2].key}, !shift && jobs[2].can ? 2 : -1, loop_colour(loop),
+                          {shift ? KeyIcon::None : KeyIcon::Back, KeyIcon::None, KeyIcon::None}};
+            for (size_t n = 0; n < 3; ++n) {
+                if (n || shift) out.glyphs[n] = jobs[n].icon;
+                if (!jobs[n].can) out.tints[n] = colour::dim;
+                else if (jobs[n].danger) out.tints[n] = colour::rec;
+            }
+            return out;
+        };
+        keys = key_rows(s, row(false), row(true));
     }
     frame(p, s, keys, h);
     if (!on || making) { // L1-L4 as ghost lanes in their colours, the power glyph of B3 over them
