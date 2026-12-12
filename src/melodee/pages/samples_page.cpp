@@ -41,6 +41,7 @@
 #include "melodee/shell/packs.h"
 #include "melodee/shell/app_profile.h"
 #include "melodee/pages/sampler_common.h"
+#include "melodee/ui/app_look.h"
 #include "melodee/ui/covers.h"
 #include "melodee/ui/waveform.h"
 #include "melodee/ui/widgets.h"
@@ -206,6 +207,7 @@ void draw_list(Paint& p, const Snapshot& s) {
     const int listen = preview_key(), drives = 3 - listen;
     SoftKeys keys {{s.files_top ? "CANCEL" : "BACK", "", ""}, -1, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}};
     keys.labels[size_t(listen)] = "PREVIEW"; keys.labels[size_t(drives)] = other;
+    keys.glyphs[size_t(drives)] = Icon::ArrowRight; // the other drive
     keys.toggles = uint8_t(1 << listen); // PREVIEW names a thing that is on or off: its LED, never ON / OFF (the row fills while it sounds)
     keys.lit = s.ui.settings.preview ? keys.toggles : 0;
     if (s.ui.browse.up()) keys.labels[0] = "BACK", keys.tints[size_t(drives)] = colour::dim; // the trim sheet: B1 lowers it, the drive key waits
@@ -217,6 +219,10 @@ void draw_list(Paint& p, const Snapshot& s) {
         shift.glyphs[2] = shift.labels[2].isEmpty() ? Icon::None : Icon::Star;
         shift.toggles |= 4;
         shift.lit = uint8_t((shift.lit & ~4) | (at && at->starred ? 4 : 0));
+        if (own_marks()) {
+            shift.tints[2] = {}; // over the trim sheet too: STAR does not wait
+            if (shift.labels[2].isEmpty()) { shift.toggles &= 3; shift.lit &= 3; } // nothing to star: no LED on the empty key
+        }
         keys = key_rows(s, std::move(keys), std::move(shift));
     }
     frame(p, s, keys, h);

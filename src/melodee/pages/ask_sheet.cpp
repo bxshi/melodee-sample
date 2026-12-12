@@ -283,8 +283,8 @@ void draw_ask_sheet(Paint& p, const Snapshot& s) {
         float column = zone::width / 3.0f, x = (s.ui.ask_pick == 2 ? 2 : 0) * column;
         p.fill(x + 8, zone::soft_y + 2, column - 16, zone::soft_h - 4, colour::raised, 4);
     }
-    bool on_verb = s.ui.ask_pick == 2; // the wheel's key, barred; Push presses it
-    SoftKeys keys {{cancel, middle, verb}, on_verb ? 2 : 0, on_verb ? accent : colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}};
+    SoftKeys keys {{cancel, middle, verb}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}};
+    keys.bright = s.ui.ask_pick == 2 ? 4 : 1; // the wheel's key
     keys.glyphs[2] = verb_glyph;
     keys.tints[2] = accent;
     soft_keys(p, keys);

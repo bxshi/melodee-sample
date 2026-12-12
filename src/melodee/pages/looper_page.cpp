@@ -258,8 +258,9 @@ void draw(Paint& p, const Snapshot& s) {
         sheet_row = rows[s.ui.shift ? 1 : 0]; // the panels under the row in use
         auto row = [&](bool shift) {
             const auto& jobs = rows[shift ? 1 : 0];
-            SoftKeys out {{jobs[0].key, jobs[1].key, jobs[2].key}, !shift && jobs[2].can ? 2 : -1, loop_colour(loop),
+            SoftKeys out {{jobs[0].key, jobs[1].key, jobs[2].key}, -1, loop_colour(loop),
                           {shift ? KeyIcon::None : KeyIcon::Back, KeyIcon::None, KeyIcon::None}};
+            if (!shift && jobs[2].can) out.bright = 4;
             for (size_t n = 0; n < 3; ++n) {
                 if (n || shift) out.glyphs[n] = jobs[n].icon;
                 if (!jobs[n].can) out.tints[n] = colour::dim;

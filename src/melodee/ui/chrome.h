@@ -38,6 +38,7 @@ struct SoftKeys {
     uint8_t same_name = 0;   // in a Shift row: a Shift job under the page's own word (TUNE)
     uint8_t shift = 0;       // keys with a Shift job: the Shift arrow after the label (pages/common.h key_rows)
     bool shift_held = false; // Shift is held: the arrow filled, in `accent`
+    SoftKeys with_bright(int key) const { SoftKeys row = *this; row.bright = uint8_t(1u << key); return row; } // the row with `key` (B1 0) bright
 };
 void soft_keys(Paint& p, const SoftKeys& keys);
 

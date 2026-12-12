@@ -61,7 +61,7 @@ void draw_menu(Paint& p, const Snapshot& s) {
     bool here = ui.menu == menu_here_view && n;
     p.fill(0, zone::soft_y, zone::width, zone::soft_h, colour::bg);
     if (ui.menu == menu_learn_view) { // LEARN: the lessons as cards, a check on those done
-        soft_keys(p, SoftKeys {{"BACK", "", "START"}, 2, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}});
+        soft_keys(p, SoftKeys {{"BACK", "", "START"}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}}.with_bright(2));
         CardSheet m;
         m.chip = "LEARN"; m.title = "LESSONS";
         unsigned done = 0;

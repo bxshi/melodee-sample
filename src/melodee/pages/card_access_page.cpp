@@ -56,8 +56,9 @@ void draw(Paint& p, const Snapshot& s) {
     const auto& card = s.ui.card;
     bool lent = card.state == 2, busy = card.state == 1 || card.state == 3, away = card.state != 0;
     SoftKeys keys {{"", "", ""}};
-    if (lent) { // B1 takes it back: lit once the computer has let it go
-        keys = SoftKeys {{"EJECT", "", ""}, card.ejected ? 0 : -1, colour::play};
+    if (lent) { // B1 takes it back: bright once the computer has let it go
+        keys = SoftKeys {{"EJECT", "", ""}};
+        keys.bright = card.ejected ? 1 : 0;
         keys.glyphs[0] = Icon::Card;
     } else if (!busy) {
         keys = SoftKeys {{"BACK", "", ""}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}};

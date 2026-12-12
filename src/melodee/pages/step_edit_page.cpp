@@ -379,7 +379,7 @@ void draw(Paint& p, const Snapshot& s) {
     std::array<uint8_t, cards_count> card_sets {};
     const unsigned sets = step_card_sets(s.track(), card_sets);
     SoftKeys keys {{step_cards_name(set), "REST", "BACKSPACE"}, -1, c}; // Shift + Seq (or Seq, or Push) closes (T-a)
-    keys.glyphs = {Icon::None, Icon::ArrowRight, Icon::Trash};
+    keys.glyphs[2] = Icon::Trash;
     keys.tints[0] = c; keys.tints[2] = colour::rec;
     keys.dots[0] = uint8_t(sets); keys.dot_at[0] = uint8_t(step_set_place(s.track(), s.ui.step_cards));
     frame(p, s, key_rows(s, std::move(keys), shift_keys(s, c)), h);

@@ -1132,6 +1132,7 @@ void frame(ui::Paint& p, const Snapshot& s, const ui::SoftKeys& keys, const ui::
 void frame_keys(ui::Paint& p, const Snapshot& s, const ui::SoftKeys& keys) {
     if (s.ui.pad_bank && !track_overlay_shown(s.ui) && !stock_controls()) { // Pad Bank held: its keys over the page's (shell/pad_bank.h; the stock app: the page's)
         ui::SoftKeys held {{"TRACKS", "MOVE", "COPY"}, -1, colour_of(s)};
+        held.glyphs[0] = ui::Icon::ArrowRight; // the mixer
         held.glyphs[1] = ui::Icon::Swap; held.glyphs[2] = ui::Icon::Copy;
         ui::soft_keys(p, held);
     } else if (auto k = levels_keys(s.track()); levels_held_cards(s.project, s.ui) && k.key[0] != LevelsKey::None
@@ -1213,7 +1214,8 @@ ui::SoftKeys mix_keys(const Snapshot& s) {
     auto here = mix_section(s.ui.page);
     std::array<PageId, 4> fx {};
     unsigned count = mix_fx_pages(kit, fx);
-    ui::SoftKeys keys {{"MIXER", "", "FX"}, here == MixSection::None ? -1 : int(here), colour_of(s)}; // decision 8
+    const int bar = here == MixSection::None ? -1 : here == MixSection::Fx && ui::own_marks() ? 2 : int(here); // an app's own row: as it was
+    ui::SoftKeys keys {{"MIXER", "", "FX"}, bar, colour_of(s)}; // decision 8
     keys.dots[2] = uint8_t(count);
     keys.dot_at[2] = uint8_t(here == MixSection::Fx ? mix_fx_at(s.ui.page, kit) : no_dot);
     return keys;

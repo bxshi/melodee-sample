@@ -142,8 +142,9 @@ void draw(Paint& p, const Snapshot& s) {
         // B1 CANCEL: the slices as Chop opened with them (D14-A; while CLEAN separates, CLEAN called off); B2 CLEAN on
         // Auto, PREVIEW on the other types; each a toggle, its LED lit while on.
         const bool auto_type = s.ui.chop_mode == ChopMode::Auto, clean = auto_type && !s.ui.chop_cleaning;
-        SoftKeys keys {{"CANCEL", clean ? "CLEAN" : auto_type ? "" : "PREVIEW", "TO PADS"}, 2, colour::text,
+        SoftKeys keys {{"CANCEL", clean ? "CLEAN" : auto_type ? "" : "PREVIEW", "TO PADS"}, -1, colour::text,
                        {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}};
+        keys.bright = 4;
         if (clean) {
             keys.toggles = 2;
             keys.lit = s.ui.chop_clean && s.ui.chop_clean_for == s.ui.chop_sample && s.ui.chop_clean_slot >= 0 ? 2 : 0;

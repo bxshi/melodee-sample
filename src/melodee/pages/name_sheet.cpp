@@ -26,7 +26,10 @@ void draw_name_sheet(Paint& p, const Snapshot& s) {
     bool sound = e.target == NameTarget::Sound || e.target == NameTarget::Sample || e.target == NameTarget::Bank || e.target == NameTarget::Kit;
     auto accent = sound ? colour_of(s) : colour::text;
     p.fill(0, 0, zone::width, zone::knobs_y, colour::bg);
-    soft_keys(p, {{"CANCEL", e.caps_only ? "" : "Aa", "SAVE"}, e.lower ? 1 : 2, accent, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}});
+    SoftKeys keys {{"CANCEL", e.caps_only ? "" : "Aa", "SAVE"}, -1, accent, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}};
+    keys.bright = 4; // a Push does it too
+    if (!e.caps_only && own_marks()) { keys.toggles = 2; keys.lit = e.lower ? 2 : 0; } // Aa: its LED lit while the pads write small letters
+    soft_keys(p, keys);
 
     juce::String what;
     switch (e.target) {

@@ -107,11 +107,10 @@ void draw(Paint& p, const Snapshot& s) {
     unsigned count = chain.count(), cursor = std::min<unsigned>(s.ui.fx_cursor[UiState::cursor_of(n)], count);
     Header h = header_of(s);
     SoftKeys keys {{"", "TRACK", "SENDS"}, 1, c};
-    // B1 and B3 the chains before and after, a chevron pointing the way.
-    auto ends = [&](juce::String before, juce::String here, juce::String after) {
-        keys.labels = {before, here, after};
-        keys.glyphs[0] = before.isEmpty() ? Icon::None : Icon::ChevronLeft;
-        keys.after[2] = after.isEmpty() ? Icon::None : Icon::ChevronRight;
+    // A loop's or a submix's chain: B1 goes to the page it belongs to, B2 is the chain in view.
+    auto chain_of = [&](const char* page, const juce::String& here) {
+        keys.labels = {page, here, ""};
+        keys.glyphs[0] = Icon::ArrowRight;
     };
     if (pad && !kit) { // pad effects belong to a kit's pads
         keys = mix_keys(s);
@@ -131,13 +130,13 @@ void draw(Paint& p, const Snapshot& s) {
         unsigned l = unsigned(s.ui.fx_loop) % loop_tracks;
         c = loop_colour(l);
         keys.accent = c;
-        ends("LOOPER", "L" + juce::String(l + 1), "");
+        chain_of("LOOPER", "L" + juce::String(l + 1));
         h.right.push_back(chip("L" + juce::String(l + 1), c));
     } else if (track && s.ui.fx_sub >= 0) { // a mixer submix's chain (Shift + Knob FX on the mixer): B1 back to the mixer
         unsigned sub = unsigned(s.ui.fx_sub) % sub_count;
         c = sub_colour(sub);
         keys.accent = c;
-        ends("MIXER", "S" + juce::String(sub + 1), "");
+        chain_of("MIXER", "S" + juce::String(sub + 1));
         h.left.push_back(pill("SUBMIX FX", c));
         const auto& name = s.project.subs[sub].name;
         h.right.push_back(label(name[0] ? name_case(name) : "S" + juce::String(sub + 1), colour::mid));
@@ -157,9 +156,13 @@ void draw(Paint& p, const Snapshot& s) {
         const auto& sound = s.track().pads[last];
         const bool flattening = s.ui.flatten_track == int8_t(s.ui.track % track_count) && s.ui.flatten_pad == last;
         if (s.ui.flatten_track >= 0) h.left.push_back(pill(Icon::Wav, flattening ? "FLATTEN" : "FLATTEN T" + juce::String(s.ui.flatten_track + 1), colour::amber));
-        if (s.ui.flatten_track >= 0) shift = SoftKeys {{"CANCEL", "", ""}, -1, c};
+        auto shift_b1 = [&](const char* job) { // B3 steps FX with Shift held too: it stays
+            shift = own_marks() ? keys : SoftKeys {{"", "", ""}, -1, c};
+            shift->labels[0] = job;
+        };
+        if (s.ui.flatten_track >= 0) shift_b1("CANCEL");
         else if (sound.used() && !s.project.samples[sound.sample % sample_slots].instrument()) {
-            shift = SoftKeys {{"FLATTEN", "", ""}, -1, c};
+            shift_b1("FLATTEN");
             shift->glyphs[0] = Icon::Wav;
         }
     } else if (own_marks() && cursor < count) { // Shift + B3 OPTIONS: the cards of the effect under the cursor; B1, B2 as they are
@@ -173,7 +176,8 @@ void draw(Paint& p, const Snapshot& s) {
     if (s.ui.sheet_open && cursor < count) // the device's cards: B1 BACK, the wheel and Push the rest
         keys = SoftKeys {{"BACK", "", ""}, -1, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}};
     if (s.ui.picker_open) {
-        keys = SoftKeys {{"BACK", "", s.ui.picker_replaces ? "CHANGE" : "ADD"}, 2, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}};
+        keys = SoftKeys {{"BACK", "", s.ui.picker_replaces ? "CHANGE" : "ADD"}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}};
+        keys.bright = 4; // a Push does it too
         h.left.clear();
         h.left.push_back(pill(juce::String(effect_count()) + " EFFECTS"));
         h.left.push_back(pill("SLOT " + juce::String(cursor + 1), c));

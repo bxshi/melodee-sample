@@ -33,6 +33,7 @@
 #include "melodee/shell/song_range.h"
 #include "melodee/model/print.h"
 #include "melodee/model/smf.h"
+#include "melodee/ui/app_look.h"
 #include "melodee/ui/widgets.h"
 #include "melodee/shell/pattern_name.h"
 #include <algorithm>
@@ -135,11 +136,19 @@ void draw_clip(Paint& p, const Snapshot& s, const Clip& clip, float y, unsigned 
 // B1-B3 follow what is under the cursor, or place what is in hand.
 SoftKeys keys_of(const Snapshot& s, const Clip* clip, juce::Colour c) {
     if (in_hand(s.ui)) return {{"CANCEL", "", "PLACE"}, -1, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}};
-    if (clip) return {{"EXPORT", clip->muted ? "UNMUTE" : "MUTE", "DUPLICATE"}, -1, c};
+    if (clip) {
+        SoftKeys keys {{"EXPORT", clip->muted && !own_marks() ? "UNMUTE" : "MUTE", "DUPLICATE"}, -1, c};
+        if (own_marks()) { keys.toggles = 2; keys.lit = clip->muted ? 2 : 0; }
+        return keys;
+    }
     return {{"EXPORT", "", s.project.tracks[s.ui.track].used() ? "PLACE" : ""}, -1, c};
 }
 // With Shift: JAMS, and the clip's second jobs.
-SoftKeys shift_keys_of(const Clip* clip, juce::Colour c) { return {{"JAMS", clip ? "MOTION" : "", clip ? "OWN CLIP" : ""}, -1, c}; }
+SoftKeys shift_keys_of(const Clip* clip, juce::Colour c) {
+    SoftKeys keys {{"JAMS", clip ? "MOTION" : "", clip ? "OWN CLIP" : ""}, -1, c};
+    if (clip) keys.glyphs[1] = Icon::ArrowRight; // its clip's Motion page
+    return keys;
+}
 
 // JAMS (jam capture, shell/jam_jobs.cpp): the picked jam large (its sequences' markers, bars, each track that played
 // with its patterns; what FROM-TO leaves out dimmed; the place while B2 plays it), and under it the jams, newest

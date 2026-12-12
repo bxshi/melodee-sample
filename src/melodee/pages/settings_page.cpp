@@ -142,7 +142,7 @@ Header settings_header(const Snapshot& s) {
 }
 
 void doors_draw(Paint& p, const Snapshot& s) {
-    frame(p, s, {{"BACK", "", "OPEN"}, 2, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}}, settings_header(s));
+    frame(p, s, SoftKeys {{"BACK", "", "OPEN"}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}}.with_bright(2), settings_header(s));
     constexpr float gap = 4, w = (zone::width - 2 * zone::pad - 3 * gap) / 4, h = 66, top = zone::picture_y + 4;
     for (unsigned n = 0; n < doors.size(); ++n) {
         float x = zone::pad + (n % 4) * (w + gap), y = top + (n / 4) * (h + gap);
@@ -228,7 +228,7 @@ void rows_draw(Paint& p, const Snapshot& s) {
 bool look_row(unsigned row) { return row == Settings::Palette || row == Settings::Font; }
 void look_draw(Paint& p, const Snapshot& s) {
     bool palette = s.ui.settings_cursor == Settings::Palette;
-    frame(p, s, {{"BACK", "", "KEEP"}, 2, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}}, header_of(s));
+    frame(p, s, SoftKeys {{"BACK", "", "KEEP"}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}}.with_bright(2), header_of(s));
     CardSheet m;
     m.chip = "SCREEN";
     m.title = palette ? "Palette" : "Font";
@@ -456,8 +456,7 @@ void usb_device_draw(Paint& p, const Snapshot& s) {
     Header h = header_of(s);
     h.left.push_back(chip(Icon::Usb, "USB DEVICE", colour::text));
     h.right.push_back(label(s.project.name));
-    SoftKeys keys {{"BACK", "", ""}, 0, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}};
-    frame(p, s, keys, h);
+    frame(p, s, SoftKeys {{"BACK", "", ""}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}}.with_bright(0), h);
     const auto& m = s.machine;
     constexpr float x = zone::pad + 6, right = zone::width - 12;
     if (m.usb_cards.empty()) {

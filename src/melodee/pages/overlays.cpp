@@ -321,7 +321,8 @@ void draw_exit_sheet(Paint& p, const Snapshot& s) {
     p.dim_zone(zone::knobs_y, zone::knobs_h);
     // Soft keys: STAY under B1, POWER OFF under B2, the MPC app under B3; a tile under each says it again. The wheel
     // moves the highlight from tile to tile (STAY first), Push presses that key.
-    SoftKeys keys {{"STAY", "POWER OFF", "MPC APP"}, s.ui.exit_off ? 1 : int(s.ui.exit_pick % 3), colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}};
+    SoftKeys keys {{"STAY", "POWER OFF", "MPC APP"}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}};
+    keys.bright = uint8_t(1u << (s.ui.exit_off ? 1 : s.ui.exit_pick % 3));
     keys.glyphs = {Icon::None, Icon::Power, Icon::Mpc};
     soft_keys(p, keys);
 

@@ -105,9 +105,10 @@ void draw_tiles(Paint& p, const Snapshot& s, const ProjectStore::View& v) {
     // issue 63). Shift + B2: Autosave on or off, here beside the saves (step 8; Settings keeps the value).
     const bool saved = !s.project_path.empty(), by_hand = saved && !s.ui.shift;
     const bool autosave = s.ui.shift; // Shift held: B2 is Autosave's
-    SoftKeys keys {{saved ? "SAVE" : "SAVE AS", "OPEN", "NEW"}, int(pick), colour::text};
+    SoftKeys keys {{saved ? "SAVE" : "SAVE AS", "OPEN", "NEW"}, -1, colour::text};
     keys.glyphs = {Icon::Save, Icon::Folder, Icon::Plus};
-    SoftKeys shift {{"SAVE AS", "AUTOSAVE", "NEW"}, int(pick), colour::text};
+    SoftKeys shift {{"SAVE AS", "AUTOSAVE", "NEW"}, -1, colour::text};
+    keys.bright = shift.bright = uint8_t(1u << pick);
     shift.glyphs = {Icon::Save, own_marks() ? Icon::None : Icon::Check, Icon::Plus};
     if (own_marks()) { shift.toggles = 2; shift.lit = s.ui.settings.autosave ? 2 : 0; }
     frame(p, s, key_rows(s, std::move(keys), std::move(shift)), h);
@@ -185,9 +186,14 @@ void draw(Paint& p, const Snapshot& s) {
     bool sheet = s.ui.sheet_open;
     unsigned count = project_rows(v.entries.size()), cursor = std::min<unsigned>(s.ui.project_cursor, std::max(count, 1u) - 1);
     const auto* in_hand = entry_at(v, cursor);
-    if (s.ui.move_open) frame(p, s, {{"BACK", "", "MOVE"}, 2, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}}, h);
+    if (s.ui.move_open) frame(p, s, SoftKeys {{"BACK", "", "MOVE"}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}}.with_bright(2), h);
     else if (sheet) frame(p, s, {{"BACK", "", ""}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}}, h); // the cards
-    else frame(p, s, {{"BACK", inside ? "CARD" : "INTERNAL", "OPEN"}, 2, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}}, h); // B2: the other drive
+    else {
+        SoftKeys keys {{"BACK", inside ? "CARD" : "INTERNAL", "OPEN"}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}};
+        keys.bright = 4;
+        keys.glyphs[1] = Icon::ArrowRight; // the other drive
+        frame(p, s, keys, h);
+    }
 
     unsigned first = cursor < 3 ? 0 : std::min(cursor - 3, count > visible ? count - visible : 0);
     for (unsigned row = 0; row < visible && first + row < count; ++row)

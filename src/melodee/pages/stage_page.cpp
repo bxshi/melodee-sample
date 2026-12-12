@@ -1115,6 +1115,7 @@ ui::SoftKeys stage_keys(const Snapshot& s) {
         keys.labels[n] = stage_page_at(t, n, sub).key;
         if (stage_page_at(t, n, sub).kind == StageKind::PluginSound && !plugin_has_presets(s)) keys.labels[n] = "PLUG-IN"; // its face
         if (stage_page_at(t, n, sub).kind == StageKind::Trim && instrument) keys.labels[n] = "ZONES"; // round 3 "instrument C"
+        if (stage_opens_edit(t, n)) keys.glyphs[n] = Icon::ArrowRight; // EDIT: a page of its own
         const unsigned shown = stage_shown(g, n, skip); // an instrument pad's B1: no LAYERS, three dots
         keys.dots[n] = uint8_t(shown > 1 ? shown : 0);
         keys.dot_at[n] = uint8_t(n == at.group ? stage_shown_at(g, n, sub, skip) : no_dot);
@@ -1134,6 +1135,8 @@ ui::SoftKeys plugin_shift_keys(const Snapshot& s) {
     const auto& t = s.track();
     const bool chosen = t.plugin < max_plugins;
     ui::SoftKeys keys {{"PLUG-INS", plugin_has_presets(s) ? "PRESETS" : "", chosen ? "TRANSPORT" : ""}, -1, colour_of(s)};
+    keys.glyphs[0] = Icon::ArrowRight; // PLUG-INS and PRESETS are pages of their own
+    if (keys.labels[1].isNotEmpty()) keys.glyphs[1] = Icon::ArrowRight;
     if (chosen) { keys.toggles = 4; keys.lit = s.project.plugins[t.plugin].transport ? 4 : 0; }
     return keys;
 }
@@ -1496,8 +1499,13 @@ void kit_page(Paint& p, const Snapshot& s, StageKind kind, int row) {
     h.right.push_back(tag_of(s, s.ui.track));
     auto keys = sampler_keys(s.ui.page, colour_of(s));
     page_led(keys, s, kind);
-    if (kind == StageKind::Layers) keys = key_rows(s, std::move(keys), layers_keys(s));
-    else if (kind == StageKind::Tune && tuner_shown(s)) keys = key_rows(s, std::move(keys), tune_keys(s));
+    if (kind == StageKind::Layers) {
+        auto shift = layers_keys(s);
+        if (own_marks()) { shift.labels[2] = keys.labels[2]; shift.dots[2] = keys.dots[2]; shift.dot_at[2] = keys.dot_at[2]; } // B3 steps its pages with Shift held too
+        keys = key_rows(s, std::move(keys), std::move(shift));
+    } else if (kind == StageKind::Tune && tuner_shown(s)) {
+        keys = key_rows(s, std::move(keys), tune_keys(s));
+    }
     frame(p, s, keys, h);
     StagePage page {"", kind, StagePicture::Wave};
     wave_picture(p, s, page);

@@ -223,8 +223,8 @@ void draw_levels_sheet(ui::Paint& p, const Snapshot& s) {
     h.right.push_back(tag_of(s, s.ui.track));
     if (s.ui.levels_sheet == levels_sheet_files) {
         const bool folder_in_hand = s.ui.prog_cursor_folder;
-        soft_keys(p, SoftKeys {{"BACK", "", folder_in_hand ? "OPEN" : "PICK"}, 2, c,
-                               {KeyIcon::Back, KeyIcon::None, folder_in_hand ? KeyIcon::None : KeyIcon::Check}});
+        soft_keys(p, SoftKeys {{"BACK", "", folder_in_hand ? "OPEN" : "PICK"}, -1, c,
+                               {KeyIcon::Back, KeyIcon::None, folder_in_hand ? KeyIcon::None : KeyIcon::Check}}.with_bright(2));
         const juce::String where = s.ui.prog_folder_name[0] ? juce::String::fromUTF8(s.ui.prog_folder_name).toUpperCase().substring(0, 14) : juce::String("FILE");
         h.left.push_back(pill(where + " " + juce::String(s.ui.prog_cursor + 1) + " / " + juce::String(s.ui.prog_view_count)));
         header(p, h);
@@ -256,7 +256,7 @@ void draw_levels_sheet(ui::Paint& p, const Snapshot& s) {
         chord_grid(p, s);
         return;
     }
-    soft_keys(p, SoftKeys {{"BACK", "", "DONE"}, 2, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}});
+    soft_keys(p, SoftKeys {{"BACK", "", "DONE"}, -1, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}}.with_bright(2));
     const unsigned index = s.ui.chord_index % prog_chords;
     auto name = prog_pad_name(track, index);
     juce::String chord = juce::String::fromUTF8(name.chord.c_str()) + (name.bass.empty() ? juce::String() : "/" + juce::String::fromUTF8(name.bass.c_str()));
