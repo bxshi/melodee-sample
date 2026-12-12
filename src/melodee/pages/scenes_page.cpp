@@ -53,8 +53,8 @@ void draw(Paint& p, const Snapshot& s) {
     // the pads chip names the page: SCENES (shell/pad_job.h)
     h.left.push_back(bank_pill(s));
     h.right.push_back(tag_of(s, s.ui.track));
-    // B1's first page, Seq's home: B1 again is Patterns. Shift + B2: what plays into a scene; Shift + B3: the follow onto
-    // every track's pattern.
+    // B1's first page, Seq's home: B1 again is Clips. Shift + B2: what plays into a scene; Shift + B3: the follow onto
+    // every track's clip.
     SoftKeys keys = key_rows(s, seq_keys(s), SoftKeys {{"", "CAPTURE", follow_shown(s.ui) ? "ALL" : ""}, -1, c});
     if (s.ui.scene_capture) keys = SoftKeys {{"CANCEL", "CAPTURE", ""}, 1, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}}; // a pad picks the scene
     frame(p, s, keys, h);
