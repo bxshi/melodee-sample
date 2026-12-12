@@ -2523,7 +2523,7 @@ const Preview previews[] {
          s.ui.turning = 0; s.ui.turned_at = s.now;
      }},
     {"inputusb", [](Shell&, Snapshot& s) { // USB-C L, waiting for the computer; KNOB FX on
-         s.project.knob_fx.on = true; s.project.knob_fx.kind = uint8_t(EffectKind::Filter);
+         s.project.knob_fx.on = true; load_knob(s.project.knob_fx, 0);
          s.ui.page = PageId::Record; s.ui.track = 3; s.take.level = 0.0f;
          auto& in = s.ui.settings.input;
          in.source = InputSource::UsbL; in.threshold = InputConfig::threshold_min; in.monitor = Monitor::Off; in.fx = true; in.gain = 6;

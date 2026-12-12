@@ -190,6 +190,8 @@ or **WET** (after it). On **FX**, the header shows
 
 ![The input](../images/screens/mixerinput.png)
 
+![The input's effect chain](../images/screens/mixerinputfx.png)
+
 On the master, **B3** is the master compressor (**SHIFT** + **Pad 5**,
 see [Compressor](#compressor)), with the same values: **K1** attack, **K2**
 release, **K3** amount, **SHIFT** + **K3** In Boost. Push the encoder to
