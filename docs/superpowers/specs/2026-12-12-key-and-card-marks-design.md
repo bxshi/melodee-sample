@@ -38,7 +38,7 @@ Anti-goals (a failure even if it works)
 - The TrimUI Brick's console code (`src/melodee/console`) reads the drawn row: the page's own key, the dots, the
   toggles. Its L1 / R1 keys must step the same pages as today.
 - The checkout is shared with other sessions. Commit named files only.
-- Checks run on the Mac: host tests and the Mac JUCE render. No Docker run without asking Kerem.
+- Checks run on the Mac: host tests and the Mac JUCE render. Docker only for the one run in section 9.
 
 ## 4. The rules
 
@@ -50,8 +50,10 @@ both choices on it.
    label.
 2. **Arrow before a label = goes elsewhere.** The key leaves for another place or switches to what it names. A key
    without an arrow that names one of two choices names the one in use (Pad FX: TRACK, MASTER). Keys that step between
-   a hub's pages, BACK, CANCEL and keys that open a sheet over the page have no arrow.
-3. **LED = on or off.** Every key that turns a thing on and off has the LED, and no bar.
+   a hub's pages, BACK, CANCEL and keys that open a sheet over the page have no arrow. Nor has a key named by its job
+   (LOAD), even where the job is done on another page.
+3. **LED = on or off.** Every key that turns a thing on and off has the LED. It has a bar only where it is also the page
+   in view: Stage's FOLLOW, CLOUD, ARP and CHORD keep both, as today.
 4. **Shift arrow = this key has a Shift job.** A hollow arrow after the label, in the same shape as on the cards. While
    Shift is held, the label is the Shift job's and the arrow is filled, in the row's accent colour. Every Shift job has
    a label.
@@ -98,6 +100,8 @@ B. **Hand-set flags.** A page marks which keys have a Shift job and keeps its ow
 
 - `draw_shift_layer` stops dimming the cards when no card has a Shift job. With an app's own card strip set
   (`app_look().knob_strip`: Purist) it dims as today.
+- With Shift held, a card without a Shift job stays as it is beside the ones that change. The code does this today: the
+  Shift layer draws only the changed cards, over the page's own.
 - `knob_strip` draws the frame when any card has `knob_fx` set: 314 x 50.5 px at x 3, y 188.5, 1.5 px line, 5 px
   corners. The Knob FX page has it too. Today's white cards, knob icon and header chip stay.
 - The frame's colour is a new palette entry, written by `tools/gen_palettes.py`: `#FF8A1F` on NIGHT; on every palette at
@@ -110,6 +114,9 @@ sets labels and dots for all three keys. Scenes Off, Basic mode and hidden MOTIO
 exist.
 
 ## 7. What changes, page by page
+
+The rules decide, on every key. The lists below are what reading the code found. A case found during the build follows
+the rules too, and is named to Kerem with the result.
 
 ### Shift rows (rule 4)
 
@@ -144,23 +151,30 @@ that state.
 
 These keys do a job. The label stays bright, the bar goes: Chop TO PADS, the effect picker's ADD and CHANGE, VARY's DO
 IT, the project list's OPEN, PICK, OPEN and DONE on the Keys page's sheets, the colour sheet's DONE, the loop sheet's
-PLAY, START in the Menu's lessons, the two keys of a question, the Exit sheet's three keys, Project's three keys, and
+PLAY, START in the Menu's lessons, Settings' OPEN and KEEP, the Name sheet's SAVE, the two keys of a question, the Exit sheet's three keys, Project's three keys, and
 BACK on the settings pages that light it.
 
 On questions, Exit and Project the wheel picks a key. The raised chip or the raised tile that shows the pick today
 stays.
 
-Card Access EJECT turns on and off: LED in place of its bar.
+Card Access EJECT is a job too: once the computer has let the card go, its label is bright, without a bar.
 
 Bars that stay: hub pages, Stage's groups, the mixer's blocks, LOOPS and MIX, A and B on Knob FX, HERE and GO in the
-Menu, SYSTEM, MAP while the map is open, MOVE and COPY while picking, GROOVE while held, CAPTURE while a pad is awaited,
+Menu, SYSTEM, SCENE or FOLLOW on Clips with Shift held while K1-K3 hold its cards, MAP while the map is open, MOVE and COPY while picking, GROOVE while held, CAPTURE while a pad is awaited,
 the rate in use.
+
+### New LEDs (rule 3)
+
+- Song: MUTE with an LED, lit while the clip is muted, in place of MUTE / UNMUTE.
+- The Name sheet's Aa, lit while the pads write small letters, in place of its bar.
+- Motion's DRAW and Project's AUTOSAVE (the table above).
 
 ### Arrows before labels (rule 2)
 
 - INTERNAL and CARD, in the browser and in the project list.
 - EDIT on a MIDI track's Stage.
 - LOOPER on a loop's chain, MIXER on a submix's chain, in place of their left chevron.
+- TRACKS while Pad Bank is held: it opens the mixer.
 - In Shift rows: PLUG-INS, PRESETS, Song's MOTION.
 - Step Edit's REST has this arrow as its glyph today and goes nowhere. Its glyph is taken off.
 
@@ -183,12 +197,15 @@ looks for the single key with dots.
 - Host tests: which keys get a Shift arrow from two rows (same label, empty label, different label); the SEQ row's
   labels and dots on each SEQ page with Scenes On and Off, Basic and Full; `cycle_key()`.
 - `shell/controls_rules.h`, run by the preview over every screen it draws, each also with Shift held:
-  - labels with Shift held differ from the normal ones only on keys that show the arrow without it;
-  - a key with an LED has no bar;
+  - labels with Shift held differ from the normal ones only on keys that show the arrow without it, or go blank. A
+    key goes blank where it does nothing with Shift held, as today;
+  - a key with an LED has no bar, Stage's four pages of rule 3 aside;
   - SEQ's row allows TRIG on B2 and has dots on every key with more than one page;
   - a group wider than its key is reported.
 - A handler that does a Shift job without any label cannot be found this way. Section 7's table was made by reading
   every page's key handler; the build checks it again the same way.
+- The preview over every screen runs only in the existing Docker image (`build.sh`). One run at the end, without
+  building the image again. Approving this design approves that run. Until then: host tests and Mac renders.
 - Renders on the Mac, looked at one by one: the mocked screens, the three newly named pages, the widest keys
   (`→ INTERNAL`, `DEEP FREEZE`, `BACKSPACE`), and the Knob FX frame on all nine palettes.
 - Purist: compiled against this tree and its screens compared before and after. They must be the same.
@@ -197,8 +214,8 @@ looks for the single key with dots.
 ## 10. Documentation
 
 - `docs/guide`: what the marks mean, once, in the basics page; the three newly named jobs; TRIG.
-- The guide's screenshots show the old row and need new ones. They come from the preview; if that needs Docker, ask
-  Kerem first.
+- The guide's screenshots show the old row and need new ones. They come from the same preview run
+  (section 9).
 - `CHANGELOG.md`, Unreleased.
 
 ## 11. Left to the builder
