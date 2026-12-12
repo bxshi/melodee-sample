@@ -14,6 +14,10 @@ namespace melodee {
 
 constexpr uint8_t no_dot = 0xff; // ui::SoftKeys::dot_at of a key none of whose pages is in view
 
+// The widest a key's glyph, label, LED and arrow may be: a third of the screen less 2 px at each side. ui::soft_keys
+// leaves the glyph out above it, the controls audit reports what is still wider.
+constexpr float key_group_max = 320.0f / 3.0f - 4.0f;
+
 // The keys with a Shift job, a bit each (B1 1, B2 2, B3 4): the Shift row's label is not empty, and is another than the
 // page's own or has its `same_name` bit set (a job under the page's own word).
 inline uint8_t shift_jobs(const std::array<std::string, 3>& now, const std::array<std::string, 3>& shift, uint8_t same_name = 0) {

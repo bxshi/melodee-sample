@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/ui/chrome.h"
+#include "melodee/shell/key_marks.h"
 #include "melodee/ui/app_look.h"
 #include "melodee/ui/knobs.h"
 #include <algorithm>
@@ -135,7 +136,7 @@ void soft_keys(Paint& p, const SoftKeys& keys) {
         bool has_after = keys.after[k] != Icon::None;
         float gw = has_glyph ? 10.5f + (tw > 0 ? 3.5f : 0) : 0, lw = toggle ? 4 + 6 : 0, aw = has_after ? 3.5f + 10.5f : 0;
         float sw = arrow ? 7 + (gw + tw + aw + lw > 0 ? 4 : 0) : 0; // the Shift arrow, alone on a key with no other job
-        if (has_glyph && tw > 0 && gw + tw + aw + lw + sw > column - 4) { has_glyph = false; gw = 0; } // too wide: the glyph goes, never the label
+        if (has_glyph && tw > 0 && gw + tw + aw + lw + sw > key_group_max) { has_glyph = false; gw = 0; } // too wide: the glyph goes, never the label
         const float group = gw + tw + aw + lw + sw, left = cx - group / 2;
         if (auto* seen = controls_sink()) seen->group[k] = group;
         if (has_glyph) icon(p, glyph, left, mid - 5.5f, 10.5f, style.colour, 1.5f);

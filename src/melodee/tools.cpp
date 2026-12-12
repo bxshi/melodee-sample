@@ -3737,6 +3737,7 @@ int preview(const std::string& folder, const std::vector<std::string>& names) {
                     ui::audit_controls(nullptr);
                     snapshot->ui.shift = false; snapshot->ui.shift_used = used;
                     row.shift_drawn = held.keys_drawn;
+                    row.shift_active = held.active; row.shift_toggles = held.toggles; row.shift_arrows = held.shift;
                     for (size_t k = 0; k < 3; ++k) {
                         row.shift_keys[k] = held.keys[k].toStdString();
                         row.group[k] = std::max(row.group[k], held.group[k]);

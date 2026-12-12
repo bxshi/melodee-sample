@@ -14226,7 +14226,7 @@ void controls_audit() {
     // The marks (shell/key_marks.h). Shift: an arrow on every key with a Shift job, on no other.
     auto held_row = [&](PageId page, std::array<std::string, 3> keys, std::array<std::string, 3> held, uint8_t arrows) {
         auto r = row(page, std::move(keys));
-        r.shift_drawn = true; r.shift_keys = std::move(held); r.shift = arrows;
+        r.shift_drawn = true; r.shift_keys = std::move(held); r.shift = r.shift_arrows = arrows;
         return r;
     };
     CHECK(controls_breaks(held_row(PageId::Scenes, {"SCENES", "ROLL", "MOTION"}, {"", "CAPTURE", "ALL"}, 6)).empty()); // B1 goes blank
@@ -14249,6 +14249,24 @@ void controls_audit() {
     CHECK(controls_breaks(barred).empty());
     barred.active = 1; barred.overlay = true;
     CHECK(controls_breaks(barred).empty());
+    // The same on the row with Shift held, whose LEDs may be its own (Motion's DRAW), and the arrows stay where they were.
+    auto draw_row = held_row(PageId::Motion, {"CLIPS", "ROLL", "MOTION"}, {"CLIPS", "ROLL", "DRAW"}, 4);
+    draw_row.active = 2; draw_row.shift_toggles = 4;
+    CHECK(controls_breaks(draw_row).empty());
+    draw_row.shift_active = 2;
+    auto draw_bar = controls_breaks(draw_row);
+    CHECK(draw_bar.size() == 1 && draw_bar[0] == "bar: LED and bar on B3 DRAW with Shift held");
+    draw_row.overlay = true;
+    CHECK(controls_breaks(draw_row).empty());
+    auto arp_row = held_row(PageId::Stage, {"DEVICE", "ARP", "EDIT"}, {"DEVICE", "ARP", "EDIT"}, 0); // no Shift row: the page's own again
+    arp_row.active = arp_row.shift_active = 1; arp_row.toggles = arp_row.shift_toggles = 2;
+    CHECK(controls_breaks(arp_row).empty());
+    arp_row.page = PageId::Song;
+    CHECK(controls_breaks(arp_row).size() == 1); // one fault, said once
+    auto lost_arrow = held_row(PageId::Scenes, {"SCENES", "ROLL", "MOTION"}, {"", "CAPTURE", "ALL"}, 6);
+    lost_arrow.shift_arrows = 4;
+    auto arrows_differ = controls_breaks(lost_arrow);
+    CHECK(arrows_differ.size() == 1 && arrows_differ[0] == "shift: the arrow on B2 is not the same with Shift held");
     for (const char* page : {"FOLLOW", "CLOUD", "ARP", "CHORD"}) {
         auto both = row(PageId::Stage, {"TRIM", page, "MIX"}); both.active = 1; both.toggles = 2;
         CHECK(controls_breaks(both).empty());
@@ -14266,7 +14284,7 @@ void controls_audit() {
     roll_row.keys[0] = "CLIPS"; roll_row.dots = {0, 2, 0};
     CHECK(controls_breaks(roll_row).empty());
     // Wide: a key's glyph, label, LED and arrow fit it, over a page too.
-    auto wide_row = row(PageId::Stage, {"TRIM", "PLAY", "DEEP FREEZE"}); wide_row.group = {40, 102.6f, 104};
+    auto wide_row = row(PageId::Stage, {"TRIM", "PLAY", "DEEP FREEZE"}); wide_row.group = {40, key_group_max, 104};
     auto wide = controls_breaks(wide_row);
     CHECK(wide.size() == 1 && wide[0] == "wide: B3 104");
     wide_row.overlay = true;

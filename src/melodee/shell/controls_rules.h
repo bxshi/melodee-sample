@@ -31,8 +31,9 @@
 //          K1, RESO K2 and K3 TYPE or nothing (the filter cards; Motion's lanes keep lane order).
 //   key:   PREVIEW is B2 (Chop, Samples).
 //   shift: a key with a Shift job shows the Shift arrow, one without it has none (the row drawn again with Shift held).
-//          A key may go blank with Shift held, and a job may keep the page's own word (TUNE).
-//   bar:   a key with an LED has no bar, Stage's FOLLOW, CLOUD, ARP and CHORD aside.
+//          A key may go blank with Shift held, and a job may keep the page's own word (TUNE). The arrows stay on the
+//          same keys while Shift is held.
+//   bar:   a key with an LED has no bar, on the row with Shift held too, Stage's FOLLOW, CLOUD, ARP and CHORD aside.
 //   wide:  a key's glyph, label, LED and arrow fit it, 2 px free at each side.
 //   word:  a level is LEVEL, not VOLUME (the stock profile prints VOLUME); what records is SOURCE, not INPUT.
 //
@@ -63,8 +64,10 @@ struct ControlsRow {
     uint8_t toggles = 0, shift = 0;      // a bit a key: an LED, the Shift arrow
     std::array<uint8_t, 3> dots {};
     std::array<float, 3> group {};       // each key's drawn width, the wider of the row and the one with Shift held
-    bool shift_drawn = false;            // the row was drawn with Shift held too: its labels
+    bool shift_drawn = false;            // the row was drawn with Shift held too: its labels, bar, LEDs and arrows
     std::array<std::string, 3> shift_keys;
+    int shift_active = -1;
+    uint8_t shift_toggles = 0, shift_arrows = 0;
 };
 
 // Whether something other than the page's own B1-B3 row may be drawn: held keys and Shift redraw it, sheets,
@@ -133,14 +136,19 @@ inline std::vector<std::string> controls_breaks(const ControlsRow& row) {
         const bool stage = row.page == PageId::Stage || row.page == PageId::FollowPage || row.page == PageId::CloudPage; // these two: Stage's own, opened alone
         for (unsigned k = 0; k < 3; ++k) {
             const auto key = "B" + std::to_string(k + 1);
-            const bool arrow = (row.shift >> k) & 1, led = (row.toggles >> k) & 1;
+            const bool arrow = (row.shift >> k) & 1;
             if (!row.overlay && row.shift_drawn) {
                 if (((jobs >> k) & 1) && !arrow) out.push_back("shift: " + row.shift_keys[k] + " on " + key + " without an arrow");
-                if (arrow && row.shift_keys[k].empty()) out.push_back("shift: an arrow on " + key + " without a job");
+                else if (arrow && row.shift_keys[k].empty()) out.push_back("shift: an arrow on " + key + " without a job");
+                else if (arrow != bool((row.shift_arrows >> k) & 1)) out.push_back("shift: the arrow on " + key + " is not the same with Shift held");
             }
-            if (!row.overlay && led && row.active == int(k) && !(stage && is(row.keys[k], {"FOLLOW", "CLOUD", "ARP", "CHORD"})))
-                out.push_back("bar: LED and bar on " + key + " " + row.keys[k]);
-            if (row.group[k] > 320.0f / 3 - 4) out.push_back("wide: " + key + " " + std::to_string(int(row.group[k] + 0.5f))); // ui::soft_keys' limit
+            const auto barred = [&](const std::string& label, int active, uint8_t toggles) {
+                return !row.overlay && active == int(k) && ((toggles >> k) & 1) && !(stage && is(label, {"FOLLOW", "CLOUD", "ARP", "CHORD"}));
+            };
+            if (barred(row.keys[k], row.active, row.toggles)) out.push_back("bar: LED and bar on " + key + " " + row.keys[k]);
+            else if (row.shift_drawn && barred(row.shift_keys[k], row.shift_active, row.shift_toggles))
+                out.push_back("bar: LED and bar on " + key + " " + row.shift_keys[k] + " with Shift held");
+            if (row.group[k] > key_group_max) out.push_back("wide: " + key + " " + std::to_string(int(row.group[k] + 0.5f)));
         }
     }
     // Same idea, same knob: a label on another pot than its own, a word the rules give another.
