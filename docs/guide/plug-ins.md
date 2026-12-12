@@ -234,7 +234,8 @@ Knob FX's again once you leave it.
 
 - **As an effect**: on a chain the plug-in draws everything under the slots,
   with no cards. Push opens its full page; **B3** or **SHIFT** + push goes
-  back. **SHIFT** + **B3** opens the slot's sheet (on any effect).
+  back. **SHIFT** + **B3** (**OPTIONS**) opens the slot's sheet, as on every
+  effect of a track, submix, bus, loop or the master.
 
 ![A plug-in effect's own strip](../images/screens/rackpluginscreen.png)
 

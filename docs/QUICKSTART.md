@@ -155,8 +155,9 @@ pad you hit.
   **FILTER** and **FILT ENV**. On **FILTER**, hold **SHIFT** for the kit
   filter.
 
-Press the lit key again to go to its next page. The dots under a key show
-which page of its cycle is open.
+Press the key with the bar again to go to its next page. The dots under a
+key are its pages; the long dot is the one that is open. See
+[The screen](guide/basics.md#the-screen) for the other marks on the keys.
 
 In Basic, a kit pad has the stock app's seven pages: **TRIM**, **TUNE** and
 **AMP ENV** on **B1**, **PLAY** on **B2**, and **MIX**, **FILTER** and

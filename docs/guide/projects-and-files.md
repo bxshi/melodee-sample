@@ -43,8 +43,9 @@ own the first time: **Project 1**, **Project 2** and so on.
   you go on.
 
 To save only when you choose, turn **Autosave** off: on the Project page,
-press **SHIFT** + **B2** (**AUTOSAVE**). It turns on or off and stays so
-for every project. Then:
+press **SHIFT** + **B2** (**AUTOSAVE**). With **SHIFT** held, the key's
+light is lit while Autosave is on. The setting is the same for every project.
+With Autosave off:
 
 - **B1** (**SAVE**) is the only way the project gets to its file.
 - To go back to what was last saved, open the list, push the open project
@@ -108,7 +109,8 @@ marker, scene or track.
 - Turn the encoder to move the cursor. **K1** chooses a suggested name.
 - **K2**, or **SHIFT** + encoder, changes the character under the cursor.
 - **ERASE** deletes. **SHIFT** + **ERASE** clears the name.
-- **B2** switches between capitals and lower case.
+- **B2** (**Aa**) switches between capitals and lower case. Its light is lit
+  for lower case.
 - **B3** (**SAVE**) or encoder push saves. **B1** cancels.
 
 ## MPC Sample projects

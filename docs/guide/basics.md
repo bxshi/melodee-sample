@@ -41,11 +41,24 @@ Lists work the same way on every page: the symbol before a name shows what
 the row is (folder, sample, instrument, plug-in), and facts about it are at
 the right edge. **K1** jumps through any list.
 
+These marks on the keys (**B1**–**B3**) and cards (**K1**–**K3**) are the
+same on every page:
+
+| Mark | Meaning |
+| --- | --- |
+| A bar over a key | The page, view or mode you are in, or the value in use (a Note Repeat rate). |
+| Dots under a key | Its pages, one dot each. The long dot is the page in view. With no long dot, none of them is in view, and a press opens the page the key names. |
+| An up arrow after a name | The key or card has a second job with **SHIFT**. Hold **SHIFT**: the name is the second job and the arrow is filled. |
+| A right arrow before a name | The key goes to another place, or switches to what it names (**INTERNAL**). |
+| A light after a name | On (lit) or off (a ring). |
+| A key or card darker than the others | It does nothing now. |
+| An orange frame round the cards | Knob FX has **K1**–**K3** (see [Knob FX](mixer-and-effects.md#knob-fx)). |
+
 ## Navigation
 
 | Control | Action |
 | --- | --- |
-| **B1**, **B2**, **B3** | Select the page or action named above each key. A lit key pressed again goes to its next page. A key with several pages lists them by name for a moment after each press. |
+| **B1**, **B2**, **B3** | Select the page or action named above each key. The key with the bar, pressed again, goes to its next page. A key with several pages lists them by name for a moment after each press. |
 | **K1**, **K2**, **K3** | Set the value on the card above each knob. |
 | **SHIFT** + **K1**–**K3** | Set the second value of a card with an arrow. |
 | Encoder (turn) | Move through a list, or fine-tune the outlined card. |

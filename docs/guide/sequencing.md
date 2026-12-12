@@ -85,8 +85,8 @@ rest of the page.
 
 ## Clips
 
-Press **B1** again on Scenes to open **Clips**. The dots under **B1**
-show which of the two pages is open. Clips is the page for one track: use
+Press **B1** again on Scenes to open **Clips**. The long dot under **B1**
+shows which of the two pages is open. Clips is the page for one track: use
 it to pick the clip the track plays in the scene in hand.
 
 **Clips** shows the selected track's 16 clips of the bank in view, laid
@@ -319,9 +319,12 @@ Roll is a piano roll. On a kit, each row is a pad.
 - Push the encoder for the note sheet: accent, slide, tie and delete as
   cards. A light after a card's word is lit while the note has it. Turn the
   encoder to pick one and push it. **B1** closes it.
-- Press **ROLL** again for the note's **TRIG** cards: **K1** ratchet, **K2**
-  ramp, **K3** trig condition, as on Step Edit. Press **ROLL** again to go
-  back.
+- Press **B2** (**ROLL**) again for the note's **TRIG** cards: **K1**
+  ratchet, **K2** ramp, **K3** trig condition, as on Step Edit. The key then
+  reads **TRIG**. Press it again to go back. The Menu's **HERE** has the same
+  switch: **TRIG CARDS** and **NOTE CARDS**. Roll keeps the cards you left it
+  on: while those are the **TRIG** cards, **B2** reads **TRIG** on Scenes,
+  Clips, Motion, MOD and MACRO too.
 - On a kit with 16 Levels on, Roll shows the 16 Levels pad, a row for each
   pitch. The rows are named from the sample's own note when it has one.
 
@@ -597,7 +600,7 @@ until the lane's next point.
 You can also draw Motion by hand, as points joined by straight lines,
 without **SEQ RECORD**. Hold **SHIFT** and press **B3** (**DRAW**) to turn
 draw mode on or off. While it is on, the header shows **DRAW** and where
-the cursor is.
+the cursor is, and the key's light is lit while you hold **SHIFT**.
 
 Points go on the lane in hand. To start a new lane, turn its parameter
 first, on any page: with draw mode on, Motion lists it as an empty row,
@@ -620,9 +623,9 @@ is one undo step.
 ![Motion points](../images/screens/motionpoints.png)
 
 **B3** has three pages: **MOTION**, **MOD** and **MACRO**. Press **B3** again
-to step through them. The dots under the key show which one is open. **B1**
-and **B2** stay **SCENES** (**CLIPS** with Scenes Off) and **ROLL**
-on all three.
+to step through them. The long dot under the key shows which one is open.
+**B1** and **B2** stay **SCENES** (**CLIPS** with Scenes Off) and **ROLL**
+(or **TRIG**) on all three.
 
 - **MOD**: eight modulators. Each is an LFO (synced or free) or an
   envelope follower of a track or bus. It moves up to four parameters

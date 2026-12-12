@@ -2,6 +2,20 @@
 
 Changes in Melodee for the Akai MPC Sample. Install and update steps, and the notes of earlier versions, are on the [releases page](https://github.com/keremimo/melodee-sample/releases).
 
+## Unreleased
+
+### Changed
+
+- **Keys show their SHIFT job.** A key on **B1**–**B3** with a second job has an up arrow after its name, as the cards have. With **SHIFT** held, the arrow is filled and the key names that job (issue 120).
+- **Three SHIFT jobs now have a name.** **SHIFT** + **B2** is **ALL** on Time Correct and on Knob FX, and **SHIFT** + **B3** is **OPTIONS** on the effect chains of tracks, submixes, buses, loops and the master. They worked before but were not on the screen (issue 120).
+- **A bar over a key means where you are.** It marks the page, view, mode or value in use. Keys that do a job, such as **SAVE**, **OPEN** and **TO PADS**, no longer have one. On the effect chains, the bar is now over **FX** (issue 120).
+- **Dots show a key's pages.** The page in view has a long dot. On Scenes, Clips, Roll, Motion, MOD and MACRO, every key with more than one page has dots (issue 120).
+- **B2 on Roll reads TRIG while the TRIG cards are shown.** On the other **SEQ** pages it reads **TRIG** when a press opens those cards. The Menu on Roll has **TRIG CARDS** and **NOTE CARDS** (issue 120).
+- **Lights for on and off.** **MUTE** on Song (**UNMUTE** before), **DRAW** on Motion, **AUTOSAVE** on Project and **Aa** on the Name sheet have a light that is lit while on (issue 120).
+- **An arrow before a name means another place.** For example **INTERNAL** and **CARD** in the browser, **EDIT** on a MIDI track and **TRACKS** with **PAD BANK** held. **REST** on Step Edit no longer has one (issue 120).
+- **An orange frame round the cards while Knob FX has the knobs** (issue 120).
+- **Cards stay bright with SHIFT held** when they have no **SHIFT** job. Before, they dimmed although the knobs worked (issue 120).
+
 ## 0.15.1 (2026-12-12)
 
 ### Fixed

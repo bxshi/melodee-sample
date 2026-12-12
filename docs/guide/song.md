@@ -20,7 +20,7 @@ cursor's bar and time, and the loop.
 | **K2** / **K3** | The next clip's source clip and length (1–128 bars), or those of the clip under the cursor. **K2** steps through the track's source clips that hold notes and the next empty one (A1, A2 … H16). |
 | **PAD BANK** | Show all 16 tracks at once, or the selected track's lanes again. With all tracks shown, copy, place and erase of a loop range work on every track. |
 | **B3** | Place a clip with the source clip on **K2** and the length on **K3** at the cursor. The cursor moves to the clip's end, where the next one goes. On a clip: duplicate it after itself, the cursor on the copy. |
-| **B2** | Mute or unmute the clip. |
+| **B2** (**MUTE**) | Mute or unmute the clip. The key's light is lit while the clip is muted. |
 | **SHIFT** + **B2** (**MOTION**) | Open the source clip on the Motion page. |
 | **SHIFT** + **B3** (**OWN CLIP**) | Give the clip its own copy of its source clip. |
 | **SHIFT** + **B1** (**JAMS**) | The jams you played outside Song, to put after the end of the song (see [Jam capture](#jam-capture)). |
@@ -202,7 +202,7 @@ is empty, and goes back to Song:
 - Each run of the same source clip on a track becomes one clip. A track that
   played nothing, or an empty source clip, gets no clip there.
 - Bars where a track was muted (or another track was soloed) become muted
-  clips. **B2** (**UNMUTE**) brings one back.
+  clips. **B2** (**MUTE**) brings one back.
 - Each launched scene gets a marker with its name, or **SCENE** and its
   number.
 - Tempo changes become steps in the tempo lane.

@@ -65,8 +65,8 @@ its pan and one block: the one **B1**–**B3** light. On the strips,
 | **B2** | **EQ**: the nine bands as a curve. **B2** again: the next three bands. | The three bands in hand. **SHIFT**: trim, width. |
 | **B3** | **COMP**: the compressor's curve and its gain reduction. | Amount, ratio, speed. **SHIFT**: key, mix, gain. |
 
-Each key's dots show which page of it is in view. The block you pick stays
-when you pick another channel.
+The dots under a key are its pages; the long dot is the one in view. The
+block you pick stays when you pick another channel.
 
 ### Controls
 
@@ -291,7 +291,7 @@ mixer press **B1** again for the selected channel's chain in the card (see
 On the FX page, **B1** (**MIXER**) goes back to the mixer on that channel.
 **B3** (**FX**) goes to the next chain: the track's, a bus's (the one last
 in view), the master's and, on a kit, the last pad's own chain (four slots). The header
-names the chain in view, and the dots under **FX** show where you are. A kit
+names the chain in view, and so does the long dot under **FX**. A kit
 pad's chain is also on the kit's Stage: press **SAMPLE**, then **B3** until
 **FX** (see [Kits and sampling](kits-and-sampling.md)). A synth or keygroup
 track's Stage **FX** shows the track's chain.
@@ -315,6 +315,8 @@ track's Stage **FX** shows the track's chain.
   and push it. **B1** closes it. A plug-in effect's sheet also has
   **TRANSPORT**: whether the plug-in hears **PLAY** and **STOP** (see
   [Plug-in effects](plug-ins.md#plug-in-effects)).
+- **SHIFT** + **B3** (**OPTIONS**) opens the selected effect's sheet too.
+  Not on a pad's own chain: push the encoder there.
 - Tap **MUTE** to turn the selected effect off or on (held, it mutes as
   everywhere).
 - **ERASE** pressed alone removes the selected effect. **SHIFT** +
@@ -369,7 +371,8 @@ puts the pad, its effects and its Motion back.
 ## Knob FX
 
 Press **KNOB FX** to turn on Knob FX mode. **K1**–**K3** control one
-performance effect on any page until you press **KNOB FX** again.
+performance effect on any page until you press **KNOB FX** again. An orange
+frame round the cards shows that the knobs are the effect's.
 
 ![Knob FX](../images/screens/knobfx.png)
 
@@ -381,7 +384,8 @@ performance effect on any page until you press **KNOB FX** again.
 - **B1** (**A**) and **B2** (**B**) hold two settings of the knobs. The
   fader moves the effect from A to B.
 - Press pads to send kit pads (on a kit) or tracks through the effect.
-  **SHIFT** + **B2** selects all. **B3** bypasses the effect.
+  **SHIFT** + **B2** (**ALL**) selects all the tracks, or the 16 pads of
+  the kit's bank; again, none. **B3** bypasses the effect.
 
 ## Pad FX
 

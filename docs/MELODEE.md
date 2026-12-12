@@ -300,8 +300,8 @@ beat; the meters show the mix.
   plays, B3 where it goes. Each holds a cycle of up to five pages (a MIDI
   track's B3 none: it does nothing): the lit one again
   steps to the next, another jumps to its first; the soft keys name each
-  button's page, with a dot a page under a cycle. Each track keeps its own
-  button and page. The pads play the track (a kit's pad played is the pad
+  button's page, with a dot a page under a cycle, the one in view
+  wider. Each track keeps its own button and page. The pads play the track (a kit's pad played is the pad
   edited), the **wheel** fine-edits the card touched last (ringed), **Push**
   moves to the next card (PRESETS: the whole list), Shift +
   Push is Back, −/+ the octave (a kit's bank; EDIT: the rows).
@@ -650,8 +650,8 @@ rolled once for all of them, an accent lifts every one. Its **ramp**
 between going evenly; on a kit pad a **pitch ramp** (−24..24 semitones)
 does the same to its tune. Slide and Tie wait for a note of one hit. The
 editors' TRIG row holds them: B1's TRIG set on Step Edit (ROLL again on
-Roll) turns the cards to K1 the hits, K2 the ramp, Shift + K2 the pitch
-ramp (a kit); again, back. Files keep them in RTCH.
+Roll, or TRIG CARDS on its MENU HERE; B2 then reads TRIG) turns the cards
+to K1 the hits, K2 the ramp, Shift + K2 the pitch ramp (a kit); again, back. Files keep them in RTCH.
 
 A **trig condition** (the TRIG row's K3, beside the chance on K3 of the
 main row) picks the passes a note plays on: ALWAYS, n:m (the n-th of every
@@ -674,8 +674,10 @@ hold to steer, Shift + Seq to zoom in**.
   one last open on that track (Clips, Roll or Motion), Clips until
   another is opened. On a hub page it goes home, Clips; on Step Edit
   back to the page under it. B1–B3 on all three are CLIPS, ROLL,
-  MOTION. Song is Shift + Pad 12, as printed; again on Song closes it (Song
-  keeps its own keys).
+  MOTION, each with a dot a page (`shell/key_marks.h`
+  `seq_row()`); B2 reads TRIG while Roll is left on its TRIG cards
+  (`UiState::trig_cards`). Song is Shift + Pad 12, as printed; again on
+  Song closes it (Song keeps its own keys).
 - **Seq held**, on any page, is the Seq layer. A track has 128
   clips, eight banks of sixteen (A–H, as the MPC's 128 sequences). The
   pads light at once as the track's clips in the bank in view (playing
@@ -1038,8 +1040,8 @@ hold to steer, Shift + Seq to zoom in**.
   is copied, doubled, halved or sped up, and a lock's lane goes back to what
   it holds as recorded (else the track's value) when the lock ends.
   **Points by hand** (shell/motion_points.h), in draw mode (Shift + B3,
-  `UiState::motion_draw`; DRAW lit while Shift is held, DRAW and the
-  cursor's place in the header; no Seq Record needed): points go on the
+  `UiState::motion_draw`; DRAW's LED, seen with Shift held, lit while on, DRAW
+  and the cursor's place in the header; no Seq Record needed): points go on the
   lane in hand. The list then also holds the lane a first point begins on
   (`motion_draw_lane()`: the parameter turned last on the track, on any
   page, MOD's learned lane; on a clip without motion the first lock
@@ -1168,7 +1170,7 @@ hold to steer, Shift + Seq to zoom in**.
   source clip and length (or those of the clip under the cursor); wheel by the bar,
   pads pick the lane, −/+ jump markers. Clip jobs are on buttons, each lit
   only when it can act on what the cursor is on:
-  **B3** Place (on a clip, Duplicate after it), **B2** Mute / Unmute,
+  **B3** Place (on a clip, Duplicate after it), **B2** Mute (its LED lit on a muted clip),
   **Shift + B2** its Motion, **Shift + B3** its Own Clip, **Push** opens
   its notes (Roll, or Step Edit on a kit; on empty time Places), **Chop**
   splits at the cursor, **Erase** deletes, **Note Repeat** repeats to the
@@ -2271,8 +2273,8 @@ frame) is made the device's, so Vinyl crackles as often, Crush holds as
 long and a reverb's damping stays where it was; hiss and clicks stay as
 loud in what is heard. At 44.1 kHz they play to the bit as before.
 
-- **FX Select** (Shift + Knob FX, round Track → Bus → Master; on the mixer the channel in hand's, a submix's on Rack; B1 /
-  B3 walk too, named with chevrons): Stage's six-slot strip (each slot its
+- **FX Select** (Shift + Knob FX, round Track → Bus → Master; on the mixer
+  the channel in hand's, a submix's on Rack; B3 FX walks too, its wide dot the chain in view): Stage's six-slot strip (each slot its
   family's glyph and name, empty ones dots, the next a plus) and under it
   the effect in hand, its name and family and what it does to sound drawn
   from its own values (a tail for space, taps for time, a wave for motion,
@@ -2285,8 +2287,9 @@ loud in what is heard. At 44.1 kHz they play to the bit as before.
   a KEY row, a plug-in's rows), Shift + K1–K3 the other row; Push on an
   effect opens its sheet: change, presets, bypass, move
   left / right, remove as cards, bypass lit (it stays open to hear the
-  difference); the wheel moves, Push does it, B1 back; Push on the
-  plus opens the picker, its families each with the strip's glyph. The
+  difference); the wheel moves, Push does it, B1 back; Shift + B3
+  OPTIONS opens it too, a pad's chain aside (its Shift + B1 is FLATTEN);
+  Push on the plus opens the picker, its families each with the strip's glyph. The
   picker returns to the door it opened from (UiState::picker_door): the
   mixer, or Stage's FX, after ADD or BACK. Stage's FX: Push on an effect
   opens this page on it (Pad FX on a kit), on the plus the picker. B1 MIXER
@@ -2326,7 +2329,7 @@ loud in what is heard. At 44.1 kHz they play to the bit as before.
   shell/knob_fx_names.h; the stock profile keeps the MPC's names) (the one turned to in amber until
   Push loads it, A and B both at its initial values). Pads switch it per
   kit pad (kit tracks) or per track, their lights showing which; Shift + B2
-  all, B3 bypass. Undo takes back A, B and the fader's place with the
+  ALL (a kit: the bank's sixteen; again none), B3 bypass. Undo takes back A, B and the fader's place with the
   values.
 - **Pad FX** (Pad FX): 47 punches in three banks (Pad Bank or −/+): the
   MPC's sixteen in its order, then Melodee 1 and 2, named on the pads as
@@ -2645,7 +2648,7 @@ while following.
   now bright (pad 14 space, 15 digits and `- _ .`, 16 delete, as glyphs); a
   thin gauge under the name shows how much of its room it takes; the wheel
   moves the cursor, Shift + wheel or K2 the character, K1 a ready name,
-  Erase deletes (Shift + Erase clears); B1 cancels, B2 Aa, B3 SAVE or Push
+  Erase deletes (Shift + Erase clears); B1 cancels, B2 Aa (its LED lit for small letters), B3 SAVE or Push
   keeps.
 - **Exit** (Power, short): a tile under each key. B3 MPC APP saves the
   project first, then returns to the stock app; B2 POWER OFF saves it, then
@@ -2663,7 +2666,8 @@ while following.
   `ui::icon`); explanations live in this file. B1 is back or cancel, B3 the
   verb (in REC when it erases); a key that turns something on or off names
   it and carries an LED, never ON / OFF. A pot with no job draws nothing.
-  Knob FX's cards are white with the knob glyph, and the header names its
+  Knob FX's cards are white with the knob glyph, one orange frame
+  (`colour::orange`) round the three, and the header names its
   effect while it holds the pots. The picture shows what the cards cannot:
   shapes, meters, routes, pads; never the three values again. Questions
   before an erase or a loss share one sheet, the one place with a line of
@@ -2683,6 +2687,18 @@ while following.
   acronyms kept); setting rows in sentence case; units as written (Hz,
   kHz, dB, ms, s, st, ct, BPM). The sample pages draw with Stage's own kit picture: the pad's
   region fills the width, the file a strip above with the region bracketed.
+- **Key and card marks** (issue 120; `shell/key_marks.h`, `ui::soft_keys`,
+  docs/superpowers/specs/2026-12-12-key-and-card-marks-design.md): a bar over a key
+  is the page, view or mode in use, or the value in use; a key that does a job
+  has none, and the key Push would press has a bright label. An arrow before a
+  label: the key goes elsewhere. An LED after it: on or off. A hollow Shift arrow
+  after it: the key has a Shift job; with Shift held the label is that job's and
+  the arrow is filled (`key_rows()` takes a page's row and its Shift row and
+  sets the arrows from the labels). Dots: the key's pages, the one in view 7 px
+  wide, the others 3 px; none wide when none is in view. Dim: does nothing now;
+  with Shift held a card without a Shift job stays as it is. Too wide a key
+  leaves its glyph out, never a letter. An app with a row of its own
+  (`ui/app_look.h`, Purist) draws none of this (`ui::own_marks()`).
 - **Header**: transport (play triangle, stop square, the red dot while
   recording, a red ring while Seq Record is armed), tempo, at most two
   state chips (the count-in first, an amber metronome chip; then the page's
@@ -3281,10 +3297,17 @@ K1-K3 cards each preview drew go into `DIR/controls.tsv` (with all pages), and
 a break prints a `MELODEE_CONTROLS` line and fails the run: BACK (or the Back
 icon) anywhere but B1; send cards out of SEND, BUS, RETURN order (Motion's
 lanes aside); a SEQ hub page (Scenes, Clips, Roll, Motion, Mod) without
-SCENES or CLIPS / ROLL / MOTION, MOD, MACRO or none; an effect chain page
-without MIXER / none / FX. The hub
+SCENES or CLIPS / ROLL or TRIG / MOTION, MOD, MACRO or none, or without dots
+under B2; an effect chain page without MIXER / none / FX. The hub
 rows count only with nothing over them: Shift, a held key, a sheet, a
 question, a picker, the MENU, Name, Exit, a lesson, or a Looper loop's chain.
+The marks on B1-B3 (Key and card marks, above), where Melodee draws the row itself:
+each page with nothing over it is drawn a second time with Shift held (the
+tsv's `shift` column). A break is a key whose label changes with Shift but has
+no Shift arrow, an arrow on a key with no Shift job, or arrows that differ with
+Shift held; a key with both an LED and a bar, on either row (Stage's FOLLOW,
+CLOUD, ARP and CHORD aside); and a key whose glyph, label, LED and arrow are
+wider than the key less 4 px (`key_group_max`).
 Same idea, same knob ((b) step 7): START anywhere but K1 or END anywhere but
 K2 (ZOOM START / ZOOM END too); Q ("Q", "A2 Q", not a plug-in's "Low Q") or
 RATIO anywhere but K2, THRESH beside RATIO anywhere but K1; CUTOFF and RESO
