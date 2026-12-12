@@ -3,6 +3,7 @@
 #pragma once
 #include "melodee/console/actions.h"
 #include "melodee/model/pattern.h"
+#include "melodee/shell/key_marks.h"
 #include "surface/gamepad.h"
 #include <array>
 #include <atomic>
@@ -45,17 +46,20 @@ enum class Gesture : uint8_t { Circle, Hold }; // D4: the right stick circled, o
 struct SoftRow {
     bool drawn = false;
     int active = -1;
-    std::array<uint8_t, 3> dots {}, dot_at {};
+    std::array<uint8_t, 3> dots {}, dot_at {}; // dot_at can hold no_dot: none of the key's pages is in view
     uint8_t toggles = 0;
     std::array<bool, 3> labelled {};
     std::array<std::array<char, 24>, 3> labels {}; // their names, for Actions
     // A grid of the pads' cells (Patterns, Sequences, the tracks: ui::report_cell), at 320 x 240; a bit each drawn.
     std::array<std::array<int16_t, 4>, 16> cells {};
     uint16_t cells_drawn = 0;
+    // The page in view of key k, 0 when none is (dot_at no_dot): where L1 / R1 count from.
+    int page_of(int k) const { return dot_at[size_t(k)] == no_dot ? 0 : dot_at[size_t(k)]; }
     // The key whose presses step a cycle of pages or sets (its dots): the page's own key when it has one, else
-    // the one key with dots (Step Edit's NOTE: its card sets); -1 none.
+    // the one key with dots (Step Edit's NOTE: its card sets); -1 none. A page's own key without a cycle (Clips
+    // with Scenes off) has none: another key's dots are not taken for it.
     int cycle_key() const {
-        if (active >= 0 && active < 3 && dots[size_t(active)] > 1) return active;
+        if (active >= 0 && active < 3) return dots[size_t(active)] > 1 ? active : -1;
         int found = -1;
         for (int k = 0; k < 3; ++k)
             if (dots[size_t(k)] > 1) { if (found >= 0) return -1; found = k; }

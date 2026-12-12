@@ -421,7 +421,7 @@ void Console::tab(int way, uint32_t now) {
     const bool cycle = cycle_key >= 0;
     const int k = cycle ? cycle_key : row.active;
     if (cycle) {
-        const int n = row.dots[size_t(k)], at = row.dot_at[size_t(k)];
+        const int n = row.dots[size_t(k)], at = row.page_of(k);
         if (way > 0 && at < n - 1) { tap(soft_button(unsigned(k)), now); return; }
         if (way < 0 && at > 0) { for (int i = 0; i < n - 1; ++i) tap(soft_button(unsigned(k)), now); return; }
     }

@@ -47,6 +47,7 @@
 #include "melodee/shell/usage_log.h"
 #include "melodee/shell/controls_rules.h"
 #include "melodee/shell/key_marks.h"
+#include "melodee/console/console.h"
 #include "melodee/shell/motion_cursor.h"
 #include "melodee/shell/light_show.h"
 #include "melodee/shell/xpm_write.h"
@@ -14031,6 +14032,22 @@ void key_marks() {
     std::puts("key marks ok");
 }
 
+// The Brick's L1 / R1 (console/console.h SoftRow): the key whose dots they step, and the page it shows.
+void console_cycle_key() {
+    console::SoftRow row;
+    row.active = 0; row.dots = {0, 2, 3};
+    CHECK(row.cycle_key() == -1);             // Clips, Scenes off: its own key has no cycle, ROLL's is not taken
+    row.dots = {0, 2, 0}; CHECK(row.cycle_key() == -1);
+    row.active = 1; CHECK(row.cycle_key() == 1);
+    row.active = -1; CHECK(row.cycle_key() == 1); // Step Edit: the one key with dots
+    row.dots = {2, 2, 3}; CHECK(row.cycle_key() == -1);
+    row.dots = {0, 3, 0}; row.dot_at = {0, no_dot, 0}; // Stage's keys over another page, no key active
+    CHECK(row.cycle_key() == 1);
+    CHECK(row.page_of(1) == 0);               // none in view reads as the first page, as before
+    row.dot_at[1] = 2; CHECK(row.page_of(1) == 2);
+    std::puts("console cycle key ok");
+}
+
 // The preview's controls audit (shell/controls_rules.h): BACK on B1 only, send cards in SEND / BUS / RETURN order
 // (not Motion's lanes), the SEQ and MIX hubs' rows kept unless something is drawn over them.
 void controls_audit() {
@@ -15972,6 +15989,7 @@ int main() {
     usb_volume();
     controls_audit();
     key_marks();
+    console_cycle_key();
     usage_log();
     free_length();
     spare_steps();
