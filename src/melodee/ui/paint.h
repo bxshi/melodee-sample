@@ -94,6 +94,8 @@ struct ControlsSeen {
     int active = -1;
     std::array<uint8_t, 3> dots {}, dot_at {};
     uint8_t toggles = 0;
+    uint8_t shift = 0;              // keys with the Shift arrow, a bit each
+    std::array<float, 3> group {};  // each key's drawn width: glyphs, label, LED and arrow
     // A grid of cells laid out as the pads (Patterns, Sequences, the tracks), each pad's (0-15) at 320 x 240, for
     // the console's cursor over them; a bit each drawn.
     std::array<juce::Rectangle<float>, 16> cells {};

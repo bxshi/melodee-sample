@@ -14,6 +14,7 @@
 #include "melodee/pages/pages.h"
 #include "melodee/shell/erase_copy.h"
 #include "melodee/shell/features.h"
+#include "melodee/shell/key_marks.h"
 #include "melodee/shell/mixer_channels.h"
 #include "melodee/shell/new_track.h"
 #include <cmath>
@@ -510,8 +511,8 @@ void draw(Paint& p, const Snapshot& s) {
     const char* b1 = block == block_fx || (!sends && fx) ? "FX" : sends ? "SENDS" : basic ? "" : "INPUT";
     SoftKeys keys {{b1, basic ? "" : block == block_eq ? groups[s.ui.mixer_eq_group % 3] : "EQ", basic || !channel_comp(ch.kind) ? "" : "COMP"},
                    basic && !sends ? -1 : block == block_fx || block == block_input ? 0 : int(block), own};
-    if (!basic) { keys.dots[1] = 3; keys.dot_at[1] = uint8_t(s.ui.mixer_eq_group % 3); }
-    if (sends && fx) { keys.dots[0] = 2; keys.dot_at[0] = uint8_t(block == block_fx ? 1 : 0); }
+    if (!basic) { keys.dots[1] = 3; keys.dot_at[1] = uint8_t(block == block_eq ? s.ui.mixer_eq_group % 3 : no_dot); }
+    if (sends && fx) { keys.dots[0] = 2; keys.dot_at[0] = uint8_t(block == block_fx ? 1 : block == block_sends ? 0 : no_dot); }
     frame(p, s, keys, h);
     const float f = mixer_card_shown(s.ui, s.now);
     if (f <= 0) { strips_view(p, s); return; } // as it opens, and Minus held: every channel a strip

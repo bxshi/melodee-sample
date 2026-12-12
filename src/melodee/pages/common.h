@@ -107,6 +107,9 @@ void effect_drawing(ui::Paint& p, const EffectSlot& slot, float x, float y, floa
 // Draws soft keys, header and knob strip; the page draws the picture.
 void frame(ui::Paint& p, const Snapshot& s, const ui::SoftKeys& keys, const ui::Header& header);
 void frame_keys(ui::Paint& p, const Snapshot& s, const ui::SoftKeys& keys); // B1-B3 alone (Pad Bank's and 16 Levels' held keys as frame() draws them)
+// A page's B1-B3 from its own row and its Shift row: the one in use, with the Shift arrow on the keys that have a Shift
+// job (shell/key_marks.h shift_jobs). A page without a Shift row as it stands does not call it.
+ui::SoftKeys key_rows(const Snapshot& s, ui::SoftKeys now, ui::SoftKeys shift);
 // A plug-in over the cards (pages/plugin_view.cpp): its name and format, then loading, why it failed, or its row of
 // parameters out of how many; Edit for a PLUGIN track, the chain pages for a plug-in effect.
 void draw_plugin_view(ui::Paint& p, const Snapshot& s, unsigned entry, float top);

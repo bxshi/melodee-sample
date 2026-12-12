@@ -46,6 +46,7 @@
 #include "melodee/shell/chop.h"
 #include "melodee/shell/usage_log.h"
 #include "melodee/shell/controls_rules.h"
+#include "melodee/shell/key_marks.h"
 #include "melodee/shell/motion_cursor.h"
 #include "melodee/shell/light_show.h"
 #include "melodee/shell/xpm_write.h"
@@ -14018,6 +14019,18 @@ void usage_log() {
     std::puts("usage log ok");
 }
 
+// The Shift arrows on B1-B3 (shell/key_marks.h): which keys have a Shift job, from the page's row and its Shift row.
+void key_marks() {
+    using Row = std::array<std::string, 3>;
+    CHECK(shift_jobs(Row {"SCENES", "ROLL", "MOTION"}, Row {"SCENES", "ROLL", "DRAW"}) == 4); // Motion: B3 alone
+    CHECK(shift_jobs(Row {"SCENES", "ROLL", "MOTION"}, Row {"", "CAPTURE", "ALL"}) == 6);     // an empty label: no job
+    CHECK(shift_jobs(Row {"", "", ""}, Row {"", "", "DEEP FREEZE"}) == 4);
+    CHECK(shift_jobs(Row {"TUNE", "AMP ENV", "FX"}, Row {"TUNE", "", ""}) == 0);
+    CHECK(shift_jobs(Row {"TUNE", "AMP ENV", "FX"}, Row {"TUNE", "", ""}, 1) == 1);           // no pitch found: still a job
+    CHECK(shift_jobs(Row {"A", "B", "C"}, Row {"", "", ""}, 7) == 0);
+    std::puts("key marks ok");
+}
+
 // The preview's controls audit (shell/controls_rules.h): BACK on B1 only, send cards in SEND / BUS / RETURN order
 // (not Motion's lanes), the SEQ and MIX hubs' rows kept unless something is drawn over them.
 void controls_audit() {
@@ -15958,6 +15971,7 @@ int main() {
     direct_monitoring();
     usb_volume();
     controls_audit();
+    key_marks();
     usage_log();
     free_length();
     spare_steps();

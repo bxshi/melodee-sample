@@ -6,6 +6,7 @@
 // short press of Power; and over all of them the place bar.
 #include "melodee/pages/pages.h"
 #include "melodee/shell/screen_view.h"
+#include "melodee/shell/key_marks.h"
 #include "melodee/shell/levels_keys.h"
 #include "melodee/shell/lesson.h"
 #include "melodee/shell/sample_mode.h"
@@ -126,7 +127,7 @@ void draw_repeat_keys(Paint& p, const Snapshot& s) {
         keys.labels[size_t(k)] = arp_rate_name(rate);
         if (now == rate) active = k;
         if (repeat_other(k, shift) != repeat_rate(k, shift)) { // B1 and B3 again: 1/4 and 1/64 (roadmap P1)
-            keys.dots[size_t(k)] = 2; keys.dot_at[size_t(k)] = uint8_t(now == repeat_other(k, shift) ? 1 : 0);
+            keys.dots[size_t(k)] = 2; keys.dot_at[size_t(k)] = uint8_t(now != rate ? no_dot : now == repeat_other(k, shift) ? 1 : 0);
         }
     }
     keys.active = active;

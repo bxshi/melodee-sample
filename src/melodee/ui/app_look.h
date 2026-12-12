@@ -24,5 +24,7 @@ inline AppLook& app_look() {
     static AppLook look;
     return look;
 }
+// Melodee's own key row, with its marks: false in an app that draws the row itself.
+inline bool own_marks() { return !app_look().soft_keys; }
 
 } // namespace melodee::ui

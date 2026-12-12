@@ -5,6 +5,7 @@
 #include "melodee/shell/mix_hub.h"
 #include "melodee/shell/mixer_channels.h"
 #include "melodee/shell/features.h"
+#include "melodee/shell/key_marks.h"
 #include "melodee/shell/pad_bank.h"
 #include "melodee/shell/pad_job.h"
 #include "melodee/shell/roll.h"
@@ -1193,6 +1194,16 @@ unsigned key_pages(const Snapshot& s, unsigned key, std::array<juce::String, 6>&
     return n > 1 ? n : 0;
 }
 
+ui::SoftKeys key_rows(const Snapshot& s, ui::SoftKeys now, ui::SoftKeys shift) {
+    std::array<std::string, 3> own, held;
+    for (size_t k = 0; k < 3; ++k) { own[k] = now.labels[k].toStdString(); held[k] = shift.labels[k].toStdString(); }
+    const uint8_t jobs = shift_jobs(own, held, shift.same_name);
+    ui::SoftKeys keys = s.ui.shift ? std::move(shift) : std::move(now);
+    keys.shift = jobs;
+    keys.shift_held = s.ui.shift;
+    return keys;
+}
+
 ui::SoftKeys mix_keys(const Snapshot& s) {
     bool kit = s.track().engine == EngineKind::Sampler;
     auto here = mix_section(s.ui.page);
@@ -1200,7 +1211,7 @@ ui::SoftKeys mix_keys(const Snapshot& s) {
     unsigned count = mix_fx_pages(kit, fx);
     ui::SoftKeys keys {{"MIXER", "", "FX"}, here == MixSection::None ? -1 : int(here), colour_of(s)}; // decision 8
     keys.dots[2] = uint8_t(count);
-    keys.dot_at[2] = uint8_t(here == MixSection::Fx ? mix_fx_at(s.ui.page, kit) : 0);
+    keys.dot_at[2] = uint8_t(here == MixSection::Fx ? mix_fx_at(s.ui.page, kit) : no_dot);
     return keys;
 }
 void mix_soft(Context& c, int key) {

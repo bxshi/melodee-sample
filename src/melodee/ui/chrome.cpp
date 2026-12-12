@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/ui/chrome.h"
 #include "melodee/ui/app_look.h"
+#include "melodee/ui/knobs.h"
 #include <algorithm>
 
 namespace melodee::ui {
@@ -108,6 +109,7 @@ void soft_keys(Paint& p, const SoftKeys& keys) {
         seen->keys = keys.labels;
         for (size_t k = 0; k < 3; ++k) seen->back[k] = keys.icons[k] == KeyIcon::Back;
         seen->active = keys.active; seen->dots = keys.dots; seen->dot_at = keys.dot_at; seen->toggles = keys.toggles;
+        seen->shift = keys.shift;
     }
     if (const auto own = app_look().soft_keys) { own(p, keys); return; } // an app's own row (ui/app_look.h)
     float column = zone::width / 3.0f;
@@ -124,28 +126,36 @@ void soft_keys(Paint& p, const SoftKeys& keys) {
         if (n == keys.active || (lit && !toggle)) p.fill(cx - 15, -2, 30, 4, keys.accent, 1.5f);
         const auto& text = keys.labels[k];
         auto tint = keys.tints[k];
-        auto style = caps_text(!tint.isTransparent() ? tint : on ? colour::text : colour::mid, type::soft);
+        const bool bright = on || ((keys.bright >> n) & 1), arrow = (keys.shift >> n) & 1;
+        auto style = caps_text(!tint.isTransparent() ? tint : bright ? colour::text : colour::mid, type::soft);
         // The glyph: Back and Check from the key's icon, else any glyph the page gives it.
         Icon glyph = keys.icons[k] == KeyIcon::Back ? Icon::Back : keys.icons[k] == KeyIcon::Check ? Icon::Check : keys.glyphs[k];
         bool has_glyph = glyph != Icon::None;
         float tw = text.isEmpty() ? 0 : p.width(text, style);
         bool has_after = keys.after[k] != Icon::None;
         float gw = has_glyph ? 10.5f + (tw > 0 ? 3.5f : 0) : 0, lw = toggle ? 4 + 6 : 0, aw = has_after ? 3.5f + 10.5f : 0;
-        float left = cx - (gw + tw + lw + aw) / 2;
+        float sw = arrow ? 7 + (gw + tw + aw + lw > 0 ? 4 : 0) : 0; // the Shift arrow, alone on a key with no other job
+        if (has_glyph && tw > 0 && gw + tw + aw + lw + sw > column - 4) { has_glyph = false; gw = 0; } // too wide: the glyph goes, never the label
+        const float group = gw + tw + aw + lw + sw, left = cx - group / 2;
+        if (auto* seen = controls_sink()) seen->group[k] = group;
         if (has_glyph) icon(p, glyph, left, mid - 5.5f, 10.5f, style.colour, 1.5f);
         if (tw > 0) p.text(text, left + gw, label_y, tw + 1, zone::soft_h, style);
         if (has_after) icon(p, keys.after[k], left + gw + tw + 3.5f, mid - 5.5f, 10.5f, style.colour, 1.5f);
         if (toggle) { // the LED: lit in its colour while on, a ring while off
-            float lx = left + gw + tw + 4 + 3;
+            float lx = left + gw + tw + aw + 4 + 3;
             if (lit) p.circle(lx, mid, 3, keys.leds[k]);
             else { p.g.setColour(colour::dim); p.g.drawEllipse(lx - 2.6f, mid - 2.6f, 5.2f, 5.2f, 1.1f); }
         }
+        if (arrow) shift_mark(p, left + group - 7, mid - 4, keys.shift_held ? keys.accent : colour::mid, keys.shift_held);
         unsigned dots = keys.dots[k];
-        if (dots > 1) { // 3 px dots, 3 px apart, the page in view in the accent
-            float dw = dots * 3.0f + (dots - 1) * 3.0f, dx = cx - dw / 2;
+        if (dots > 1) { // 3 px dots, 3 px apart; the page in view 7 px wide, in the accent on a bright key
+            const unsigned at = keys.dot_at[k]; // no_dot: none of its pages is in view
+            float dw = dots * 3.0f + (dots - 1) * 3.0f + (at < dots ? 4 : 0), dx = cx - dw / 2;
             for (unsigned d = 0; d < dots; ++d) {
-                auto c = on && d == keys.dot_at[k] ? keys.accent : on ? colour::mid : colour::dim;
-                p.fill(dx + d * 6.0f, zone::soft_h - 6.0f, 3, 3, c, 1.5f);
+                const float w = d == at ? 7 : 3;
+                auto c = d == at ? (bright ? keys.accent : colour::mid) : bright ? colour::mid : colour::dim;
+                p.fill(dx, zone::soft_h - 6.0f, w, 3, c, 1.5f);
+                dx += w + 3;
             }
         }
     }

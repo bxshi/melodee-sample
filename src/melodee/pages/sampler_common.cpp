@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/pages/sampler_common.h"
+#include "melodee/shell/key_marks.h"
 #include "melodee/ui/widgets.h"
 #include <algorithm>
 #include <array>
@@ -24,7 +25,7 @@ SoftKeys sampler_keys(PageId page, juce::Colour c) {
         unsigned first = sampler_group_first(g), size = sampler_group_size(g);
         out.labels[g] = keys[g == here ? n : first];
         out.dots[g] = uint8_t(size);
-        out.dot_at[g] = uint8_t(g == here ? n - first : 0);
+        out.dot_at[g] = uint8_t(g == here ? n - first : no_dot);
     }
     return out;
 }

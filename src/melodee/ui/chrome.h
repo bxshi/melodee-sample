@@ -21,7 +21,8 @@ struct SoftKeys {
     uint8_t lit = 0;                    // toggles side by side: each key that is on, a bit each (B1 1, B2 2, B3 4)
     juce::Colour accent = colour::text; // the bar's colour, usually the track's
     std::array<KeyIcon, 3> icons {};
-    // Stage: a button with a cycle of pages shows a dot for each under its label, the page in view lit.
+    // Stage: a button with a cycle of pages shows a dot for each under its label, the page in view
+    // a wider one; dot_at no_dot (shell/key_marks.h): none of the key's pages is in view.
     std::array<uint8_t, 3> dots {}, dot_at {};
     // Any glyph before a label (a key's icon wins), and toggles: a key in `toggles` (a bit each, as `lit`)
     // names a thing that is on or off and carries an LED after its label, lit while its `lit` bit is set,
@@ -32,6 +33,11 @@ struct SoftKeys {
     std::array<juce::Colour, 3> leds {colour::play, colour::play, colour::play};
     // A key whose label and glyph are drawn in this colour (a destructive verb in REC); transparent: the usual.
     std::array<juce::Colour, 3> tints {};
+    // The marks' bits, a key each as `lit`.
+    uint8_t bright = 0;      // a bright label without a bar: the key a Push would press
+    uint8_t same_name = 0;   // in a Shift row: a Shift job under the page's own word (TUNE)
+    uint8_t shift = 0;       // keys with a Shift job: the Shift arrow after the label (pages/common.h key_rows)
+    bool shift_held = false; // Shift is held: the arrow filled, in `accent`
 };
 void soft_keys(Paint& p, const SoftKeys& keys);
 

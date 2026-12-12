@@ -30,6 +30,7 @@
 #include "melodee/model/scales.h"
 #include "melodee/pages/input_meter.h"
 #include "melodee/pages/sampler_common.h"
+#include "melodee/shell/key_marks.h"
 #include "melodee/shell/key_pick.h"
 #include "melodee/shell/meter_lights.h"
 #include "melodee/shell/new_track.h"
@@ -1113,7 +1114,7 @@ ui::SoftKeys stage_keys(const Snapshot& s) {
         if (stage_page_at(t, n, sub).kind == StageKind::Trim && instrument) keys.labels[n] = "ZONES"; // round 3 "instrument C"
         const unsigned shown = stage_shown(g, n, skip); // an instrument pad's B1: no LAYERS, three dots
         keys.dots[n] = uint8_t(shown > 1 ? shown : 0);
-        keys.dot_at[n] = uint8_t(stage_shown_at(g, n, sub, skip));
+        keys.dot_at[n] = uint8_t(n == at.group ? stage_shown_at(g, n, sub, skip) : no_dot);
     }
     return keys;
 }
@@ -1490,7 +1491,7 @@ void kit_page(Paint& p, const Snapshot& s, StageKind kind, int row) {
 // Stage's B1-B3 for the selected track, as Sample held's pads (Pads, Keys) name them: where each opens Stage.
 ui::SoftKeys sound_keys(const Snapshot& s) {
     auto keys = stage_keys(s);
-    if (s.ui.page != PageId::Stage) keys.active = -1; // not on Stage: none lit
+    if (s.ui.page != PageId::Stage) { keys.active = -1; keys.dot_at.fill(no_dot); } // not on Stage: none lit
     if (!s.track().used()) keys = ui::SoftKeys {{"", "", ""}, -1, colour_of(s)};
     return keys;
 }
