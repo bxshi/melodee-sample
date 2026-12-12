@@ -14129,6 +14129,7 @@ void controls_audit() {
         UiState ui; ui.page = page;
         ControlsRow r = controls_row(ui);
         r.keys = std::move(keys); r.knobs = std::move(knobs);
+        if (controls_seq_hub(page)) r.dots = {2, 2, 3};
         return r;
     };
     CHECK(controls_breaks(row(PageId::SettingsPage, {"BACK", "", "OPEN"})).empty());
@@ -14222,6 +14223,66 @@ void controls_audit() {
     auto stock = row(PageId::Samples, {"BACK", "CARD", "PREVIEW"}, {"VOLUME", "", ""});
     stock.stock_words = stock.stock_preview = true; // the stock profile prints VOLUME, its browser's PREVIEW on B3
     CHECK(controls_breaks(stock).empty());
+    // The marks (shell/key_marks.h). Shift: an arrow on every key with a Shift job, on no other.
+    auto held_row = [&](PageId page, std::array<std::string, 3> keys, std::array<std::string, 3> held, uint8_t arrows) {
+        auto r = row(page, std::move(keys));
+        r.shift_drawn = true; r.shift_keys = std::move(held); r.shift = arrows;
+        return r;
+    };
+    CHECK(controls_breaks(held_row(PageId::Scenes, {"SCENES", "ROLL", "MOTION"}, {"", "CAPTURE", "ALL"}, 6)).empty()); // B1 goes blank
+    auto unmarked = held_row(PageId::Scenes, {"SCENES", "ROLL", "MOTION"}, {"", "CAPTURE", "ALL"}, 4);
+    auto no_arrow = controls_breaks(unmarked);
+    CHECK(no_arrow.size() == 1 && no_arrow[0] == "shift: CAPTURE on B2 without an arrow");
+    unmarked.shift_drawn = false; // not drawn with Shift held: nothing to compare
+    CHECK(controls_breaks(unmarked).empty());
+    unmarked.shift_drawn = true; unmarked.overlay = true;
+    CHECK(controls_breaks(unmarked).empty());
+    auto no_job = controls_breaks(held_row(PageId::Chop, {"BACK", "PREVIEW", "TO PADS"}, {"", "SPLIT", "MERGE"}, 7));
+    CHECK(no_job.size() == 1 && no_job[0] == "shift: an arrow on B1 without a job");
+    CHECK(controls_breaks(held_row(PageId::Stage, {"TRIM", "PLAY", "MIX"}, {"TRIM", "PLAY", "MIX"}, 0)).empty());
+    CHECK(controls_breaks(held_row(PageId::Stage, {"TUNE", "PLAY", "MIX"}, {"TUNE", "", ""}, 1)).empty()); // a job under the page's word
+    // Bar: a key with an LED has none, Stage's four pages that are on or off aside.
+    auto barred = row(PageId::Chop, {"BACK", "PREVIEW", "TO PADS"}); barred.active = 1; barred.toggles = 2;
+    auto bar = controls_breaks(barred);
+    CHECK(bar.size() == 1 && bar[0] == "bar: LED and bar on B2 PREVIEW");
+    barred.active = 0;
+    CHECK(controls_breaks(barred).empty());
+    barred.active = 1; barred.overlay = true;
+    CHECK(controls_breaks(barred).empty());
+    for (const char* page : {"FOLLOW", "CLOUD", "ARP", "CHORD"}) {
+        auto both = row(PageId::Stage, {"TRIM", page, "MIX"}); both.active = 1; both.toggles = 2;
+        CHECK(controls_breaks(both).empty());
+        both.page = PageId::Song;
+        CHECK(controls_breaks(both).size() == 1);
+    }
+    auto follow_page = row(PageId::FollowPage, {"TRIM", "FOLLOW", "MIX"}); follow_page.active = 1; follow_page.toggles = 2; // Stage's page opened alone
+    CHECK(controls_breaks(follow_page).empty());
+    // SEQ: dots under B2, whose pages are always two; B1 has none with Scenes off, B3 none in Basic. TRIG is B2's too.
+    auto roll_row = row(PageId::Roll, {"SCENES", "ROLL", "MOTION"}); roll_row.dots = {2, 0, 3};
+    auto no_dots = controls_breaks(roll_row);
+    CHECK(no_dots.size() == 1 && no_dots[0] == "seq: no dots on B2");
+    roll_row.keys[1] = "TRIG"; roll_row.dots = {2, 2, 3};
+    CHECK(controls_breaks(roll_row).empty());
+    roll_row.keys[0] = "CLIPS"; roll_row.dots = {0, 2, 0};
+    CHECK(controls_breaks(roll_row).empty());
+    // Wide: a key's glyph, label, LED and arrow fit it, over a page too.
+    auto wide_row = row(PageId::Stage, {"TRIM", "PLAY", "DEEP FREEZE"}); wide_row.group = {40, 102.6f, 104};
+    auto wide = controls_breaks(wide_row);
+    CHECK(wide.size() == 1 && wide[0] == "wide: B3 104");
+    wide_row.overlay = true;
+    CHECK(controls_breaks(wide_row).size() == 1);
+    // An app's own key row draws none of these marks.
+    auto own = held_row(PageId::Roll, {"SCENES", "ROLL", "MOTION"}, {"", "CAPTURE", ""}, 0);
+    own.own_marks = false; own.dots = {}; own.active = 1; own.toggles = 2;
+    CHECK(controls_breaks(own).empty());
+    // A device's options, the update and the tracks draw over the row too.
+    ui = UiState {}; ui.options = UiState::Options::Browser;
+    CHECK(controls_overlay(ui));
+    ui = UiState {}; ui.update.phase = 1;
+    CHECK(controls_overlay(ui));
+    ui = UiState {}; CHECK(!controls_overlay(ui));
+    ui.tracks_shown = UiState::TracksShown::Latched;
+    CHECK(controls_overlay(ui));
     // One type vocabulary for the filter cards: the Filter insert's and the kit filter's types are a pad filter's names.
     auto pad_type = [](const char* name) {
         for (unsigned f = 0; f < pad_filter_count; ++f) if (std::string(pad_filter_name(PadFilter(f))) == name) return true;

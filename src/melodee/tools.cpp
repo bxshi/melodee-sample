@@ -77,6 +77,7 @@
 #include "melodee/move_screens/move_screens.h"
 #include "melodee/shell/shell.h"
 #include "melodee/shell/midi_config_rows.h"
+#include "melodee/ui/app_look.h"
 #include "melodee/ui/boot.h"
 #include "melodee/ui/shades.h"
 #include "melodee/ui/tokens.h"
@@ -1531,6 +1532,7 @@ const Preview previews[] {
          s.position = 40 * sixteenth_ticks; s.ui.recording = true; s.ui.turning = 0; s.ui.turned_at = s.now;
      }},
     {"patterns", [](Shell&, Snapshot& s) { patterns_scene(s); }},
+    {"rolltrigclips", [](Shell&, Snapshot& s) { patterns_scene(s); s.ui.trig_cards = true; }}, // the TRIG cards left on in Roll: B2 says TRIG
     {"patternssteps", [](Shell&, Snapshot& s) { // SHIFT held: K1 STEPS in sixteenths, K2 P2's own time signature (7/8) under BPM per pattern
          patterns_scene(s);
          s.ui.shift = true; s.ui.patterns_cards = 0; // the pattern's own cards, not FOLLOW's
@@ -1905,6 +1907,11 @@ const Preview previews[] {
          time_correct_scene(shell, s);
          s.ui.turning = 1; s.ui.turned_at = s.now;
      }},
+    {"timecorrectshift", [](Shell& shell, Snapshot& s) { // and Shift held: B2 ALL, the feel on the track's other clips
+         s.ui.page = PageId::TimeCorrect; s.ui.track = 0;
+         time_correct_scene(shell, s);
+         s.ui.shift = true;
+     }},
     {"timecorrectgroove", [](Shell& shell, Snapshot& s) { // B2 GROOVE held: track 1's patterns of bank A, A3's lit, A1 in hand ringed
          s.ui.page = PageId::TimeCorrect; s.ui.track = 0;
          time_correct_scene(shell, s);
@@ -1969,6 +1976,10 @@ const Preview previews[] {
     {"rack", [](Shell&, Snapshot& s) {
          s.ui.page = PageId::Rack; s.ui.track = 2; s.ui.fx_cursor[2] = 1; s.playing = true;
          s.ui.turning = 0; s.ui.turned_at = s.now;
+     }},
+    {"rackshift", [](Shell&, Snapshot& s) { // and Shift held: B3 OPTIONS, the effect under the cursor's
+         s.ui.page = PageId::Rack; s.ui.track = 2; s.ui.fx_cursor[2] = 1; s.playing = true;
+         s.ui.shift = true;
      }},
     {"bus", [](Shell&, Snapshot& s) {
          s.ui.page = PageId::Bus; s.ui.track = 2; s.playing = true;
@@ -2758,6 +2769,14 @@ const Preview previews[] {
          for (unsigned pad : {0u, 1u, 4u}) k.set_pad(3, pad, true);
          knob_settings(k, {0.2f, 0.35f, 0.6f}, {0.7f, 0.9f, 0.15f}, 51);
          s.ui.knob_cursor = 19; s.ui.turning = 1; s.ui.turned_at = s.now;
+     }},
+    {"knobfxpageshift", [](Shell&, Snapshot& s) { // and Shift held: B2 ALL, every pad
+         s.ui.page = PageId::KnobFx; s.ui.track = 3; s.playing = true; s.sample = break_sample();
+         auto& k = s.project.knob_fx;
+         load_knob(k, 19); k.on = true;
+         for (unsigned pad : {0u, 1u, 4u}) k.set_pad(3, pad, true);
+         knob_settings(k, {0.2f, 0.35f, 0.6f}, {0.7f, 0.9f, 0.15f}, 51);
+         s.ui.knob_cursor = 19; s.ui.shift = true;
      }},
     {"knobfxb", [](Shell&, Snapshot& s) { // B in hand, at B; the wheel turned to another effect, Push to load it
          s.ui.page = PageId::KnobFx; s.ui.track = 3; s.sample = break_sample();
@@ -3616,7 +3635,8 @@ int preview(const std::string& folder, const std::vector<std::string>& names) {
     demo_covers();
     unsigned written = 0, text_issues = 0, control_breaks = 0;
     // The controls audit (shell/controls_rules.h): every preview's B1-B3 and K1-K3, as a table beside the PNGs.
-    std::string table = "preview\tpage\tover\tB1\tB2\tB3\tK1\tK2\tK3\tbreaks\n";
+    // `shift`: the row's labels with Shift held, where nothing is over the page's own row.
+    std::string table = "preview\tpage\tover\tB1\tB2\tB3\tshift\tK1\tK2\tK3\tbreaks\n";
     // and every engine's Stage table, once (stage_table_breaks)
     for (EngineKind kind : {EngineKind::None, EngineKind::Sampler, EngineKind::Midi, EngineKind::Plugin, EngineKind::Keygroup, EngineKind::Audio})
         for (const auto& b : stage_table_breaks(stage_table(kind))) {
@@ -3698,8 +3718,30 @@ int preview(const std::string& folder, const std::vector<std::string>& names) {
             if (scale == 1) {
                 auto row = controls_row(snapshot->ui, snapshot->project.tracks[snapshot->ui.track % track_count].repeat);
                 row.keys_drawn = seen.keys_drawn;
+                row.own_marks = ui::own_marks();
+                row.active = seen.active; row.toggles = seen.toggles; row.shift = seen.shift; row.dots = seen.dots; row.group = seen.group;
                 for (size_t k = 0; k < 3; ++k) {
                     row.keys[k] = seen.keys[k].toStdString(); row.knobs[k] = seen.knobs[k].toStdString(); row.back[k] = seen.back[k];
+                }
+                std::string shifted;
+                if (!row.overlay && row.keys_drawn) { // the page again with Shift held, for its row alone
+                    const bool used = snapshot->ui.shift_used;
+                    snapshot->ui.shift = true; snapshot->ui.shift_used = false;
+                    juce::Image scratch(juce::Image::ARGB, screen_width, screen_height, true);
+                    ui::ControlsSeen held;
+                    ui::audit_controls(&held);
+                    {
+                        juce::Graphics g(scratch);
+                        draw(g, *snapshot);
+                    }
+                    ui::audit_controls(nullptr);
+                    snapshot->ui.shift = false; snapshot->ui.shift_used = used;
+                    row.shift_drawn = held.keys_drawn;
+                    for (size_t k = 0; k < 3; ++k) {
+                        row.shift_keys[k] = held.keys[k].toStdString();
+                        row.group[k] = std::max(row.group[k], held.group[k]);
+                    }
+                    shifted = row.shift_keys[0] + " / " + row.shift_keys[1] + " / " + row.shift_keys[2];
                 }
                 auto breaks = controls_breaks(row);
                 std::string said;
@@ -3709,7 +3751,7 @@ int preview(const std::string& folder, const std::vector<std::string>& names) {
                     ++control_breaks;
                 }
                 table += std::string(preview.name) + '\t' + usage_page_name(row.page) + '\t' + (row.overlay ? "yes" : "") + '\t' + row.keys[0]
-                       + '\t' + row.keys[1] + '\t' + row.keys[2] + '\t' + row.knobs[0] + '\t' + row.knobs[1] + '\t' + row.knobs[2] + '\t' + said + '\n';
+                       + '\t' + row.keys[1] + '\t' + row.keys[2] + '\t' + shifted + '\t' + row.knobs[0] + '\t' + row.knobs[1] + '\t' + row.knobs[2] + '\t' + said + '\n';
             }
             for (const auto& i : issues) {
                 if (known_issue(preview.name, i)) {

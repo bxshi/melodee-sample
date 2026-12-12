@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #pragma once
+#include "melodee/shell/key_marks.h"
 #include "melodee/shell/note_repeat.h"
+#include "melodee/shell/pad_bank.h"
 #include "melodee/shell/ui_state.h"
 #include <array>
 #include <string>
@@ -15,17 +17,23 @@
 //   back:  BACK (or a key drawn with the Back icon) is B1 only.
 //   sends: the cards go SEND, BUS, RETURN from K1 (a kit's KIT SEND counts as SEND); not on Motion, whose cards
 //          are the lanes it holds, in lane order.
-//   seq:   a page of the SEQ hub keeps its row: B1 SCENES or CLIPS, B2 ROLL, B3 MOTION, MOD, MACRO or none.
+//   seq:   a page of the SEQ hub keeps its row: B1 SCENES or CLIPS, B2 ROLL or TRIG, B3 MOTION, MOD, MACRO or none.
+//          B2 has dots, as it always has two pages (B1 has one with Scenes off, B3 none in Basic).
 //   mix:   a page of the MIX hub keeps its row: B1 MIXER, B2 empty, B3 FX. Loop and submix chains have their own row.
 //   repeat: Note Repeat latched (on, NOTE REPEAT not held) draws its rates (1/8, 1/16 ...) on B1-B3 only where the
 //          pads write notes (shell/note_repeat.h repeat_latched_page); elsewhere B1 keeps BACK or the hub's key.
-// The hub rows count only when nothing is over the page's own row (controls_overlay).
+// The hub rows, Shift and the bar count only when nothing is over the page's own row (controls_overlay); these marks
+// and the dots only where Melodee draws the row (ControlsRow::own_marks).
 // Same idea, same knob ((b) step 7, 2026-12-09), the stock profile's own pages aside where it words them otherwise:
 //   knob:  START is K1 and END K2 (Trim, Chop, the browser's trim sheet, an audio clip; ZOOM START / ZOOM END too);
 //          Q is K2 (Patterns, Seq held, Time Correct: "Q" or "A2 Q", not a plug-in's "Low Q"); RATIO is K2 (the
 //          strip COMP and the Compressor insert, THRESH / AMOUNT on K1); where CUTOFF and RESO both show, CUTOFF
 //          K1, RESO K2 and K3 TYPE or nothing (the filter cards; Motion's lanes keep lane order).
 //   key:   PREVIEW is B2 (Chop, Samples).
+//   shift: a key with a Shift job shows the Shift arrow, one without it has none (the row drawn again with Shift held).
+//          A key may go blank with Shift held, and a job may keep the page's own word (TUNE).
+//   bar:   a key with an LED has no bar, Stage's FOLLOW, CLOUD, ARP and CHORD aside.
+//   wide:  a key's glyph, label, LED and arrow fit it, 2 px free at each side.
 //   word:  a level is LEVEL, not VOLUME (the stock profile prints VOLUME); what records is SOURCE, not INPUT.
 //
 // Once a run, every engine's Stage table as the profile gives it (shell/stage_map.h stage_table), stage_table_breaks:
@@ -49,15 +57,23 @@ struct ControlsRow {
     bool stock_preview = false;  // stock_browser(): the stock browser's PREVIEW on B3
     std::array<std::string, 3> keys, knobs;
     std::array<bool, 3> back {};
+    // The row's marks as drawn (ui::ControlsSeen). own_marks: Melodee's own row (ui::own_marks()), not an app's.
+    bool own_marks = true;
+    int active = -1;
+    uint8_t toggles = 0, shift = 0;      // a bit a key: an LED, the Shift arrow
+    std::array<uint8_t, 3> dots {};
+    std::array<float, 3> group {};       // each key's drawn width, the wider of the row and the one with Shift held
+    bool shift_drawn = false;            // the row was drawn with Shift held too: its labels
+    std::array<std::string, 3> shift_keys;
 };
 
 // Whether something other than the page's own B1-B3 row may be drawn: held keys and Shift redraw it, sheets,
-// questions, pickers, the MENU, the undo list, Name and Exit draw their own.
+// questions, pickers, the MENU, the undo list, a device's options, the tracks, Name, Exit and the update draw their own.
 inline bool controls_overlay(const UiState& ui) {
     return ui.shift || ui.ask != UiState::Ask::None || ui.menu || ui.history || ui.exit_open || ui.sheet_open || ui.map_open || ui.picker_open
         || ui.scene_capture || ui.sample_held || ui.seq_held || ui.move_open || ui.settings_look || ui.loop_sheet || ui.loop_held
         || ui.levels_held || ui.levels_sheet || ui.colour_sheet || ui.pad_bank || ui.erase || ui.repeat_held || ui.copying != UiState::Copying::Off
-        || ui.name.open() || ui.loading || ui.lesson;
+        || ui.name.open() || ui.loading || ui.lesson || ui.options != UiState::Options::None || track_overlay_shown(ui) || ui.update.phase;
 }
 
 inline bool controls_seq_hub(PageId page) {
@@ -105,11 +121,28 @@ inline std::vector<std::string> controls_breaks(const ControlsRow& row) {
         for (unsigned k = 0; k < 3; ++k)
             if (row.keys[k].rfind("1/", 0) == 0) { out.push_back("repeat: " + row.keys[k] + " on B" + std::to_string(k + 1)); break; }
     if (!row.overlay && !rates && row.keys_drawn && controls_seq_hub(row.page)
-        && !(is(row.keys[0], {"SCENES", "CLIPS"}) && row.keys[1] == "ROLL" && is(row.keys[2], {"MOTION", "MOD", "MACRO", ""})))
+        && !(is(row.keys[0], {"SCENES", "CLIPS"}) && is(row.keys[1], {"ROLL", "TRIG"}) && is(row.keys[2], {"MOTION", "MOD", "MACRO", ""})))
         out.push_back("seq: " + row.keys[0] + " / " + row.keys[1] + " / " + row.keys[2]);
+    else if (!row.overlay && !rates && row.keys_drawn && row.own_marks && controls_seq_hub(row.page) && row.dots[1] < 2)
+        out.push_back("seq: no dots on B2");
     if (!row.overlay && !rates && row.keys_drawn && !row.loop_chain && controls_mix_hub(row.page)
         && !(row.keys[0] == "MIXER" && row.keys[1].empty() && row.keys[2] == "FX"))
         out.push_back("mix: " + row.keys[0] + " / " + row.keys[1] + " / " + row.keys[2]);
+    if (row.own_marks && row.keys_drawn) { // the marks: shell/key_marks.h
+        const uint8_t jobs = shift_jobs(row.keys, row.shift_keys);
+        const bool stage = row.page == PageId::Stage || row.page == PageId::FollowPage || row.page == PageId::CloudPage; // these two: Stage's own, opened alone
+        for (unsigned k = 0; k < 3; ++k) {
+            const auto key = "B" + std::to_string(k + 1);
+            const bool arrow = (row.shift >> k) & 1, led = (row.toggles >> k) & 1;
+            if (!row.overlay && row.shift_drawn) {
+                if (((jobs >> k) & 1) && !arrow) out.push_back("shift: " + row.shift_keys[k] + " on " + key + " without an arrow");
+                if (arrow && row.shift_keys[k].empty()) out.push_back("shift: an arrow on " + key + " without a job");
+            }
+            if (!row.overlay && led && row.active == int(k) && !(stage && is(row.keys[k], {"FOLLOW", "CLOUD", "ARP", "CHORD"})))
+                out.push_back("bar: LED and bar on " + key + " " + row.keys[k]);
+            if (row.group[k] > 320.0f / 3 - 4) out.push_back("wide: " + key + " " + std::to_string(int(row.group[k] + 0.5f))); // ui::soft_keys' limit
+        }
+    }
     // Same idea, same knob: a label on another pot than its own, a word the rules give another.
     auto quantize = [](const std::string& l) { // "Q" or a pattern's "A2 Q" / "H16 Q"
         if (l == "Q") return true;
