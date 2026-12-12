@@ -93,6 +93,9 @@ void knob_strip(Paint& p, const std::array<KnobCard, 3>& cards) {
             icon(p, Icon::Snow, x + w - 16 - (c.shift ? 10 : 0), top + 4.5f, 10, colour::ice, 1.4f);
         }
     }
+    // Knob FX has the knobs: one orange frame round the three cards, clear of them.
+    if (std::any_of(cards.begin(), cards.end(), [](const KnobCard& c) { return c.knob_fx; }))
+        p.ring(3, 188.5f, 314, 50.5f, colour::orange, 5, 1.5f);
 }
 
 } // namespace melodee::ui

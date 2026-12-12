@@ -90,7 +90,7 @@ def mix(a, b, t):
 
 # NIGHT: the design's own tokens, as ui/tokens.h and ui/shades.h had them before palettes.
 NIGHT = dict(bg=0x17141F, panel=0x1D1926, surf=0x221E2C, raised=0x262033, quiet=0x1A1722, line=0x2E2939, text=0xF3EEF8,
-             sec=0xC9C2D6, mid=0x9A93A8, dim=0x5A5468, rec=0xFF4848, amber=0xFFC145, play=0x5FD97A, ice=0xBFE3FF)
+             sec=0xC9C2D6, mid=0x9A93A8, dim=0x5A5468, rec=0xFF4848, amber=0xFFC145, play=0x5FD97A, ice=0xBFE3FF, orange=0xFF8A1F)
 
 
 def night_shades():
@@ -160,7 +160,7 @@ def build(name, bg, surf, text, chroma, shift, tracks, loops, subs):
     p["mid"] = neutral_at(bg, text, 0.60, [bg, surf], MID_MIN)
     p["dim"] = neutral_at(bg, text, 0.30, [bg], DIM_MIN)
     grounds = [bg, surf, p["raised"]]
-    for key in ("rec", "amber", "play", "ice"):
+    for key in ("rec", "amber", "play", "ice", "orange"):
         p[key] = fit_colour(hexrgb(NIGHT[key]), grounds, chroma, shift, light)
     p["tracks"] = [[fit_colour(hexrgb(v), grounds, chroma, shift, light) for v in row] for row in tracks]
     p["loops"] = [[fit_colour(hexrgb(v), grounds, chroma, shift, light) for v in row] for row in loops]
@@ -180,7 +180,7 @@ def build_lcd(name, bg, surf, text):
     p["dim"] = neutral_at(bg, text, 0.40, [bg], DIM_MIN)
     grounds = [bg, surf, p["raised"]]
     shades = [text, neutral_at(bg, text, 0.85, grounds, READ), neutral_at(bg, text, 0.78, grounds, READ)]
-    for key in ("rec", "amber", "play", "ice"):
+    for key in ("rec", "amber", "play", "ice", "orange"):
         p[key] = text
     p["tracks"] = [list(shades) for _ in range(16)]
     p["loops"] = [list(shades) for _ in range(4)]
@@ -190,7 +190,7 @@ def build_lcd(name, bg, surf, text):
 
 def weakest(p):
     pairs = [("text", "bg"), ("sec", "bg"), ("mid", "bg"), ("mid", "surf"), ("dim", "bg"), ("rec", "bg"), ("amber", "bg"),
-             ("play", "bg"), ("ice", "bg")]
+             ("play", "bg"), ("ice", "bg"), ("orange", "bg")]
     worst = min(((contrast(p[a], p[b]), f"{a}/{b}") for a, b in pairs))
     tr = min(contrast(c, g) for row in p["tracks"] for c in row for g in (p["bg"], p["surf"], p["raised"]))
     return worst, tr
@@ -206,7 +206,7 @@ def main():
     all_ = [("NIGHT", night)] + [(n, build(n, bg, surf, text, c, s, tracks, loops, subs)) for n, bg, surf, text, c, s in PALETTES]
     all_.append((LCD[0], build_lcd(*LCD)))
 
-    keys = ["bg", "panel", "surf", "raised", "quiet", "line", "text", "sec", "mid", "dim", "rec", "amber", "play", "ice"]
+    keys = ["bg", "panel", "surf", "raised", "quiet", "line", "text", "sec", "mid", "dim", "rec", "amber", "play", "ice", "orange"]
     h = lambda c: f"0x{rgbhex(c):06X}"
     lines = ["// SPDX-License-Identifier: AGPL-3.0-only",
              "// Copyright (C) 2026 Kerem Kilic (Ellic Studio)",

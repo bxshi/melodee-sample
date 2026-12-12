@@ -1178,6 +1178,13 @@ void settings() {
     CHECK(c.font + 1u == ui::face_choices && c.value_text(Settings::Font) == "VT323");
     { Settings back; back.read(c.text()); CHECK(back.palette == 1 && back.font + 1u == ui::face_choices); }
     { Settings lcd; lcd.palette = uint8_t(ui::palettes.size() - 1); CHECK(lcd.value_text(Settings::Palette) == "LCD" && lcd.value_text(Settings::Font) == "Melodee Pixel"); }
+    { // the Knob FX frame's orange reads on every palette's ground (WCAG contrast 3.0), NIGHT's is the design's
+        auto lin = [](uint32_t c) { double v = c / 255.0; return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+        auto lum = [&](uint32_t rgb) { return 0.2126 * lin(rgb >> 16 & 255) + 0.7152 * lin(rgb >> 8 & 255) + 0.0722 * lin(rgb & 255); };
+        auto contrast = [&](uint32_t a, uint32_t b) { double x = lum(a), y = lum(b); return (std::max(x, y) + 0.05) / (std::min(x, y) + 0.05); };
+        CHECK(ui::palettes[0].orange == 0xFF8A1F);
+        for (const auto& pal : ui::palettes) CHECK(contrast(pal.orange, pal.bg) >= 3.0);
+    }
     { Settings odd; odd.read("palette=99\nfont=99\n"); CHECK(odd.palette + 1u == ui::palettes.size() && odd.font + 1u == ui::face_choices); }
     // Double Seq: Copy notes (the MPC's) or Empty, kept in the text.
     CHECK(c.double_copies && c.value_text(Settings::DoubleSeq) == "Copy notes");

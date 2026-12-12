@@ -21,7 +21,8 @@ namespace colour {
 inline juce::Colour bg, panel, surf, raised, quiet, line, text, sec, mid, dim,
     rec, amber,
     play, // the transport playing (the place bar), apart from any track's colour
-    ice;  // freeze plan F2c: a print, a frozen track or pattern
+    ice,  // freeze plan F2c: a print, a frozen track or pattern
+    orange; // the frame round the cards while Knob FX has the knobs
 }
 inline unsigned palette_in_use = ~0u;
 inline void use_palette(unsigned n) {
@@ -32,7 +33,7 @@ inline void use_palette(unsigned n) {
     colour::bg = hex(p.bg); colour::panel = hex(p.panel); colour::surf = hex(p.surf); colour::raised = hex(p.raised);
     colour::quiet = hex(p.quiet); colour::line = hex(p.line); colour::text = hex(p.text); colour::sec = hex(p.sec);
     colour::mid = hex(p.mid); colour::dim = hex(p.dim); colour::rec = hex(p.rec); colour::amber = hex(p.amber);
-    colour::play = hex(p.play); colour::ice = hex(p.ice);
+    colour::play = hex(p.play); colour::ice = hex(p.ice); colour::orange = hex(p.orange);
 }
 namespace detail { inline const bool night_first = (use_palette(0), true); }
 inline const PaletteSpec& palette() { return palettes[palette_in_use % palettes.size()]; }
