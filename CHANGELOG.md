@@ -16,6 +16,11 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 - **An orange frame round the cards while Knob FX has the knobs** (issue 120).
 - **Cards stay bright with SHIFT held** when they have no **SHIFT** job. Before, they dimmed although the knobs worked (issue 120).
 
+### Fixed
+
+- **SHIFT** + **B1** tunes a keygroup of one sample on **TUNE**, as on a kit pad. The press did nothing on a keygroup (#127).
+- The cards on **USB DEVICE** say **OUT TO**, **OUT LEVEL** and **IN GAIN** again. All three said **VALUE**.
+
 ## 0.15.1 (2026-12-12)
 
 ### Fixed

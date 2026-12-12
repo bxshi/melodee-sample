@@ -2356,6 +2356,11 @@ const Preview previews[] {
      }},
     {"kgtrim", [](Shell&, Snapshot& s) { keygroup_scene(s, StageKind::Trim, true); }},
     {"kgtune", [](Shell&, Snapshot& s) { keygroup_scene(s, StageKind::Tune); }},
+    {"kgtunenote", [](Shell&, Snapshot& s) { // one sample on A, 18 cents flat: the tuner, as a kit pad's (issue 127)
+         keygroup_scene(s, StageKind::Tune, true);
+         auto& ref = s.project.samples.edit(s.project.tracks[3].pads[0].sample % sample_slots);
+         ref.root = 9; ref.cents = -18;
+     }},
     {"kgampenv", [](Shell&, Snapshot& s) { keygroup_scene(s, StageKind::AmpEnv); }},
     {"kgfilter", [](Shell&, Snapshot& s) { keygroup_scene(s, StageKind::Filter); }},
     {"kgfiltenv", [](Shell&, Snapshot& s) { keygroup_scene(s, StageKind::FiltEnv); }},

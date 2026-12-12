@@ -15,6 +15,7 @@
 #include "melodee/shell/fader_job.h"
 #include "melodee/shell/motion_points.h"
 #include "melodee/shell/roll.h"
+#include "melodee/shell/stage_map.h"
 #include "melodee/shell/step_edit.h"
 #include "melodee/shell/track_copy.h"
 #include "melodee/model/limits.h"
@@ -665,6 +666,58 @@ unsigned song_script() {
     std::printf("MELODEE_MONKEY song script: %u checks, %u failed\n", checked, failed);
     return failed;
 }
+
+// Shift + B1 on Stage's TUNE puts the pad in tune: a kit pad, and a keygroup's one sample (issue 127). The number of
+// checks broken.
+unsigned tune_script() {
+    unsigned failed = 0, checked = 0;
+    for (auto engine : {EngineKind::Sampler, EngineKind::Keygroup}) {
+        auto host = std::make_unique<EngineHost>();
+        auto shell = std::make_unique<Shell>(*host);
+        shell->load_engine();
+        auto& c = shell->context();
+        auto& ui = shell->ui();
+        SurfaceLights lights;
+        uint32_t now = 1000;
+        auto expect = [&](bool ok, const char* what) {
+            ++checked;
+            if (ok) return;
+            ++failed;
+            std::printf("MELODEE_MONKEY tune script, %s: %s (notice \"%s\")\n", engine == EngineKind::Sampler ? "kit" : "keygroup", what, ui.notice);
+        };
+        auto button = [&](B b, bool pressed) {
+            SurfaceEvent e;
+            e.input.kind = SurfaceInput::Kind::Button;
+            e.input.index = uint8_t(b);
+            e.input.pressed = pressed;
+            now += 40;
+            shell->surface(e, now);
+            shell->lights(lights, now);
+        };
+
+        auto& track = c.project.tracks[0]; // one sample on A, 18 cents flat
+        track.engine = engine;
+        track.last_pad = 0;
+        auto& pad = track.pads[0];
+        pad.sample = 0;
+        pad.pitch = 0; pad.fine = 0;
+        auto& ref = c.project.samples.edit(0);
+        std::snprintf(ref.path, sizeof(ref.path), "/media/card/Melodee/Samples/A.wav");
+        std::snprintf(ref.name, sizeof(ref.name), "A");
+        ref.frames = 44100;
+        ref.root = 9; ref.cents = -18;
+        ui.track = 0;
+        const auto tune = stage_find(engine, StageKind::Tune).at;
+        ui.stage_group[0] = uint8_t(tune.group); ui.stage_sub[0] = uint8_t(tune.sub);
+        c.open(PageId::Stage);
+
+        button(B::Shift, true); button(B::TopLeft, true); button(B::TopLeft, false); button(B::Shift, false);
+        expect(track.pads[0].fine == 18, "Shift + B1 sets Fine to +18");
+        expect(ui.page == PageId::Stage && ui.stage_group[0] == tune.group && ui.stage_sub[0] == tune.sub, "TUNE stays open");
+    }
+    std::printf("MELODEE_MONKEY tune script: %u checks, %u failed\n", checked, failed);
+    return failed;
+}
 } // namespace
 
 int monkey(unsigned first, unsigned seeds, unsigned steps) {
@@ -673,7 +726,7 @@ int monkey(unsigned first, unsigned seeds, unsigned steps) {
         std::puts("MELODEE_MONKEY retained preview edit or light snapshot check failed");
         return 1;
     }
-    if (motion_script() || song_script() || roll_script()) return 1;
+    if (motion_script() || song_script() || roll_script() || tune_script()) return 1;
     unsigned failed = 0;
     for (unsigned s = first; s < first + seeds; ++s) {
         auto m = std::make_unique<Monkey>(s); // large: off the stack

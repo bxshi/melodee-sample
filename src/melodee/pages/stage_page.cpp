@@ -1257,7 +1257,7 @@ std::optional<SoftKeys> stage_shift_keys(const Snapshot& s, const StagePage& pag
         if (stems && !stock_kit) keys->glyphs[2] = Icon::Layers;
     }
     if (page.kind == StageKind::Layers && t.engine == EngineKind::Sampler) keys = layers_keys(s);
-    if (page.kind == StageKind::Tune && !stock_kit && t.engine == EngineKind::Sampler && tuner_shown(s)) keys = tune_keys(s); // not a keygroup: soft() has no job there
+    if (page.kind == StageKind::Tune && !stock_kit && tuner_shown(s)) keys = tune_keys(s); // a kit pad, or a keygroup's one sample
     if (!frozen && t.engine == EngineKind::Plugin && stage_plugin_page(page.kind)) keys = plugin_shift_keys(s);
     return keys;
 }
@@ -1385,8 +1385,8 @@ void soft(Context& c, int key) {
         else if (key == 2) c.open_stems_sheet(); // Shift + B3: the pad's sample into its stems
         return;
     }
-    if (c.ui.shift && page.kind == StageKind::Tune && !stock_kit && c.track().engine == EngineKind::Sampler && !zones) {
-        if (key == 0) c.tune_pad(); // Shift + B1 TUNE
+    if (c.ui.shift && page.kind == StageKind::Tune && !stock_kit && c.track().sampled() && !zones) {
+        if (key == 0) c.tune_pad(); // Shift + B1 TUNE, a keygroup's one sample too
         return;
     }
     if (c.ui.shift && page.kind == StageKind::Layers && c.track().engine == EngineKind::Sampler) {
