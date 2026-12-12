@@ -18,9 +18,10 @@ A kit pad can have its own chain of four effects before the track's chain,
 and its own sends to the four buses (see [Pad sends](#pad-sends)).
 
 The input you monitor goes through Knob FX (when Record's **KNOB FX** is
-on), its own chain (six slots) and its own strip, and joins the mix before the
-master chain. It does not play through a track, so a track's effects do not
-change it. See [Play a guitar through effects](#play-a-guitar-through-effects).
+on), its own chain (six slots) and its own strip. An audio track's input then
+plays through that track, as its takes do: its effects, strip, level, pan and
+sends (see [Hear the track's effects](audio-tracks.md#hear-the-tracks-effects)).
+Any other input joins the mix before the master chain. See [Play a guitar through effects](#play-a-guitar-through-effects).
 
 ### Level meters
 
@@ -414,6 +415,10 @@ guitar on the rear inputs.
 A plug-in with latency delays the guitar you hear by that time, and a **WET**
 take is as late. The tracks are not delayed for it. With **WET** the effects
 run all the time; with **DRY**, only while you monitor.
+
+On an audio track, you can put the effects on the track instead. You hear them
+while you play, and its takes stay without them (see
+[Hear the track's effects](audio-tracks.md#hear-the-tracks-effects)).
 
 The chain does not run with **Resample** as the source, or on USB-C while
 **USB-C in** is **Direct**.

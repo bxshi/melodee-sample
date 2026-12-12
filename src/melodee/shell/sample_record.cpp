@@ -292,9 +292,11 @@ void Context::record_tick(uint32_t at) {
     for (unsigned t = 0; t < track_count; ++t)
         if (((quiet ^ audio_quiet_sent) >> t) & 1) host.send({Type::AudioQuiet, uint8_t(t), 0, 0, int16_t((quiet >> t) & 1)});
     audio_quiet_sent = quiet;
-    if (!monitor_known || monitoring != monitor_sent) {
-        send({Type::Monitor, 0, 0, 0, int16_t(monitoring)});
-        monitor_sent = monitoring; monitor_known = true;
+    // An audio track's input is heard through the track, with its effects, level, pan and sends, as its take will be.
+    const int through = autosample_source < 0 ? audio_t : -1;
+    if (!monitor_known || monitoring != monitor_sent || through != monitor_track_sent) {
+        send({Type::Monitor, 0, 0, uint16_t(through + 1), int16_t(monitoring)});
+        monitor_sent = monitoring; monitor_track_sent = through; monitor_known = true;
     }
     // Audio Recall's ring: the mix while Input Config says Resample, whatever source an audio track's input takes; the
     // source itself while the auto sampler has it (it reads the ring, so its length is not changed under it then).

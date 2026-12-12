@@ -42,6 +42,24 @@ While a MIDI track uses the other input (the rear inputs for Mic, the mic
 for Rear), or a Looper loop records or overdubs from it, the source shows **IN USE**, is silent and does
 not record.
 
+### Hear the track's effects
+
+The input you hear plays through the track, as its takes do: the track's
+effects, EQ and compressor, level, pan and sends. **MUTE** on the track
+silences it too.
+
+- Takes are recorded without the track's effects, so you can change the
+  effects later.
+- Effects on the mixer's Input channel come before the track's. With
+  **RECORD** on **WET** there, takes have those effects, and the track's
+  effects are added when the take plays.
+- An effect with latency on the track delays the input you hear. An effect
+  with latency on another track does not. One on a submix the track plays to,
+  on a bus or on the master does.
+- A USB source with **USB-C in** set to **Direct** plays without effects, at
+  the track's level and pan. Set it to **Tracks** (Settings, **AUDIO**) to
+  hear them.
+
 ## Record
 
 1. Select the clip to record into. An empty clip is **Free**: the take

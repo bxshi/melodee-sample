@@ -873,6 +873,7 @@ public:
     uint32_t settings_wait_at = 0;                        // ms: K1 last moved ui.settings_wait_row's value
     uint32_t rec_armed_at = 0;                            // ms
     bool monitor_sent = false, monitor_known = false;
+    int monitor_track_sent = -1; // the audio track the input is heard through (Command::Monitor's index)
     int taken_sent = -1;                                  // InputTaken as last sent; -1 not yet
     int loop_monitor_sent = -1;
     int recall_mix_sent = -1; // RecallMix as last sent
