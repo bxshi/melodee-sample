@@ -552,7 +552,8 @@ the clip on the right. The header shows how many lanes the clip
 holds. A lane whose effect slot has since been emptied is listed too,
 by its slot and parameter (**FX 2 PARAM 1**), so its points can be
 erased. To record Motion, turn a knob while **SEQ RECORD** is on, on any
-page. On a plug-in or MIDI track, pad pressure records too, one
+page. A move recorded over an older one replaces it: the old points go
+while the knob moves, and stay where you leave it alone. On a plug-in or MIDI track, pad pressure records too, one
 **PRESSURE** lane for each note (**PRESSURE C4**). A clip with none
 shows **No motion**.
 

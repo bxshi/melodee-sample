@@ -1841,6 +1841,7 @@ void Context::record_motion(int lane, int value, uint32_t snap) {
     constexpr uint32_t thin = ticks_per_quarter / 96;
     for (size_t n = p.motion_lower(m.tick); n-- > 0 && p.motion[n].tick + thin > m.tick;)
         if (p.motion[n].on(m.param, m.pad) && !p.motion[n].lock()) { p.motion.erase(p.motion.begin() + long(n)); break; }
+    if (!snap) motion_sweep.pass(p, int((ui.track % track_count) << 8 | (t.pattern % pattern_count)), lane, m.param, m.pad, m.tick, now); // issue 123
     if (!p.write_motion(m)) return; // full: the move still sounds, it is just not kept
     sync_motion(ui.track, t.pattern);
 }

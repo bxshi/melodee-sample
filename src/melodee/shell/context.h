@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #pragma once
+#include "melodee/shell/motion_sweep.h"
 #include "melodee/shell/project_samples.h"
 #include "melodee/engine/command.h"
 #include "melodee/model/sound_file.h"
@@ -358,6 +359,7 @@ public:
     // playhead passes them, as held pads' notes do.
     struct LiveErase { std::unique_ptr<Edit> edit; std::array<int16_t, 16> keys {}; uint16_t pads = 0; uint8_t track = 0, pattern = 0; int from = -1; bool found = false; int motion = -1; };
     LiveErase live_erase;
+    MotionSweep motion_sweep; // Seq Record: the move being recorded (record_motion)
     void live_erase_press(unsigned pad, unsigned kit);
     bool live_motion_erase_press(); // Erase down on Motion: false when nothing plays or the pattern holds no motion
     void live_motion_erase_cancel(); // Erase + K on Motion: the lane in hand's points the pass took come back

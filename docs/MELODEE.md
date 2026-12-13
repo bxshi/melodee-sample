@@ -1000,7 +1000,8 @@ hold to steer, Shift + Seq to zoom in**.
   150 ms, so a fast turn plays one note. The last preview stops when the
   next is asked for. Pads and MIDI keys sound as they play, either way.
 - **Motion** (B3): the lanes of recorded pot moves (Seq Record + a pot
-  writes at the playing tick; a kit pad's level, tune, pan, envelopes,
+  writes at the playing tick, and takes the place of the older points it
+  passes while it moves, shell/motion_sweep.h, issue 123; a kit pad's level, tune, pan, envelopes,
   filter and more are lanes of that pad, and so is its mute, issue 32:
   Seq Record + Mute + pad writes the pad's MUTE lane, 1 or 0 with no glide,
   `motion_pad_mute`; the clip's start and Stop put the pads' mutes back

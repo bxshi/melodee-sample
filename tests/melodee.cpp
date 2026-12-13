@@ -83,6 +83,7 @@
 #include "melodee/model/scales.h"
 #include "melodee/shell/bindings.h"
 #include "melodee/shell/motion_points.h"
+#include "melodee/shell/motion_sweep.h"
 #include "melodee/shell/step_sounds.h"
 #include "melodee/shell/new_track.h"
 #include "melodee/shell/pad_colour.h"
@@ -2720,6 +2721,34 @@ void parity_1c() {
         CHECK(!pad_muted_now(drums, p, 9 * sixteenth_ticks, 4) && !pad_muted_now(drums, p, 5 * sixteenth_ticks, 5));
         drums.set_pad_muted(4, true);
         CHECK(pad_muted_now(drums, p, 0, 4) && pad_muted_now(drums, p, -1, 4) && !pad_muted_now(drums, p, 9 * sixteenth_ticks, 4));
+    }
+    { // Issue 123: a move recorded over an older one takes its place. Every point the control passed while it moved
+      // goes; another lane's, a lock, and what plays while the control rests stay; over the pattern's end and backwards too.
+        Pattern p; p.length = 16 * sixteenth_ticks;
+        auto put = [&](uint32_t tick, int value, unsigned pad = 4, uint32_t hold = 0) {
+            MotionPoint m; m.tick = tick; m.param = uint8_t(motion_pad_mute); m.pad = uint8_t(pad); m.value = int16_t(value); m.hold = hold;
+            CHECK(p.write_motion(m));
+        };
+        auto fill = [&] { p.motion.clear(); for (uint32_t n = 0; n < 64; ++n) put(n * 60 + 30, 1); put(95, 5, 5); put(100, 6, 4, 60); };
+        auto left = [&](uint32_t from, uint32_t to) { return std::count_if(p.motion.begin(), p.motion.end(), [&](const MotionPoint& m) { return m.pad == 4 && !m.lock() && m.value == 1 && m.tick >= from && m.tick < to; }); };
+        const unsigned param = motion_pad_mute;
+        fill();
+        MotionSweep sweep;
+        uint32_t now = 1000;
+        for (uint32_t tick = 0; tick <= 480; tick += 48, now += 25) { sweep.pass(p, 0, 7, param, 4, tick, now); put(tick, 2); }
+        CHECK(left(0, 480) == 0 && left(480, p.length) == 56);                 // only the new move where it moved
+        CHECK(p.motion.size() == 56 + 11 + 2);                                  // its 11 points, the other pad's and the lock
+        now += MotionSweep::rest_ms + 1;                                        // rested: what played meanwhile stays
+        CHECK(sweep.pass(p, 0, 7, param, 4, 900, now) == 0 && left(480, 900) == 7);
+        CHECK(sweep.pass(p, 0, 8, param, 4, 1000, now + 10) == 0);              // another lane's write begins its own move
+        CHECK(sweep.pass(p, 1, 8, param, 4, 1100, now + 20) == 0);              // and another clip's
+        fill(); sweep = {};
+        sweep.pass(p, 0, 7, param, 4, p.length - 100, now);
+        CHECK(sweep.pass(p, 0, 7, param, 4, 100, now + 100) == 4);              // over the end
+        fill(); sweep = {};
+        sweep.pass(p, 0, 7, param, 4, 400, now);
+        CHECK(sweep.pass(p, 0, 7, param, 4, 200, now + 100) == 4 && left(200, 400) == 0); // backwards
+        CHECK(sweep.pass(p, 0, 7, param, 4, 200 + MotionSweep::reach + 1, now + 200) == 0); // a jump clears nothing
     }
     { // Motion's point cursor: the encoder walks the lane in hand's points (locks too, other lanes passed over), held
       // at either end; Erase takes out the point under it and the cursor goes on to the next, past the last the one before.
