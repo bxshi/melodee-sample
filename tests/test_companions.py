@@ -24,7 +24,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / 'build/companion-test'
-# The Profit-5 panel's rows (experiments/profit5-screen/screen.cpp): the parameters K1-K3 turn on each.
+# The Profit-5 panel's rows: the parameters K1-K3 turn on each.
 ROWS = [(2, 3, 10), (27, 28, 29), (6, 7, 8), (38, 39, 40), (41, 42, 11), (10, 11, 12), (13, 14, 15), (43, 57, 48),
         (16, 17, 18), (19, 44, 15), (20, 21, 22), (23, 44, 49), (0, 1, 26), (24, 25, 26), (4, 5, 56), (30, 31, 32),
         (33, 34, 37), (35, 36, 37), (46, 47, 55), (9, 45, 54), (50, 51, 52), (58, 53, 54)]

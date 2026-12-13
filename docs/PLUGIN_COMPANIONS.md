@@ -10,8 +10,6 @@ host library.
 
 - Reference: [Companion screens](https://github.com/keremimo/sample-plugin-sdk/blob/main/docs/companions.md)
 - The header: [include/sample_companion.h](https://github.com/keremimo/sample-plugin-sdk/blob/main/include/sample_companion.h)
-- An example: the Profit-5 panel,
-  [experiments/profit5-screen](../experiments/profit5-screen/README.md).
 
 ## In Melodee
 
