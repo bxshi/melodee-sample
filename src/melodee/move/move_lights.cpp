@@ -208,7 +208,7 @@ void track_steps(const LightScene& s, MoveLights& out) {
     for (unsigned t = 0; t < track_count && t < move_surface::steps; ++t) {
         const auto& track = c.project.tracks[t];
         out.step(t, !track.used() ? (t == c.ui.track ? sh::dark_grey : sh::off) : t == c.ui.track ? sh::white : track.mix.solo ? sh::blue
-                    : track.mix.mute ? sh::dark_grey : track_colour(t, sh::dim));
+                    : c.track_muted(t) ? sh::dark_grey : track_colour(t, sh::dim));
     }
 }
 
@@ -322,7 +322,7 @@ void buttons(const LightScene& s, MoveLights& out) {
         const auto& row = c.project.tracks[at];
         const bool selected = at == t;
         out.button(rows[n], !row.used() ? (selected ? sh::dark_grey : sh::off) : row.mix.solo ? sh::blue
-                                : row.mix.mute ? (selected ? sh::light_grey : sh::dark_grey) : selected ? track_colour(at) : track_colour(at, sh::dim));
+                                : c.track_muted(at) ? (selected ? sh::light_grey : sh::dark_grey) : selected ? track_colour(at) : track_colour(at, sh::dim));
     }
     out.button(MB::Play, playing ? sh::green : sh::dark_grey);
     // Rec: flashing through the count-in or while armed, red recording, dim where it can record.
@@ -336,7 +336,7 @@ void buttons(const LightScene& s, MoveLights& out) {
     out.button(MB::Capture, c.capture_ring && c.capture_ring->count() ? sh::white_bright : 0);
     // Shift: bright while held, blinking while locked (a double press).
     out.button(MB::Shift, s.shift_locked ? (blink(s.now, 300) ? sh::white_bright : sh::white_dim) : s.shift ? sh::white_bright : sh::white_dim);
-    out.button(MB::Mute, track.mix.mute || ui.mute_mode() ? sh::white_bright : has_job(s, Control::Mute) ? sh::white_dim : 0);
+    out.button(MB::Mute, c.track_muted(t) || ui.mute_mode() ? sh::white_bright : has_job(s, Control::Mute) ? sh::white_dim : 0);
     out.button(MB::Loop, ui.loop_mode || ui.page == PageId::Looper ? sh::white_bright : has_job(s, Control::Loop) ? sh::white_dim : 0);
     out.button(MB::Menu, s.where.screen == Screen::Session ? sh::white_bright : has_job(s, Control::NoteSession) ? sh::white_dim : 0);
     // The rest lit where they do something here; Copy and Delete bright while held.

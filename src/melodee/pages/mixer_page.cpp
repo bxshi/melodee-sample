@@ -76,7 +76,7 @@ Channel channel_of(const Snapshot& s, unsigned n) {
     case ChannelKind::Track: {
         const auto& t = s.project.tracks[n];
         ch.number = juce::String(n + 1); ch.name = track_title(t); ch.colour = track_colour(n); ch.used = t.used();
-        ch.level = t.mix.level / 127.0f; ch.mute = t.mix.mute; ch.solo = t.mix.solo; ch.pan = t.mix.pan;
+        ch.level = t.mix.level / 127.0f; ch.mute = s.track_muted(n); ch.solo = t.mix.solo; ch.pan = t.mix.pan;
         break;
     }
     case ChannelKind::Submix: {

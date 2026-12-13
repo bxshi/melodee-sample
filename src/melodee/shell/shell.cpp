@@ -1138,7 +1138,12 @@ void Shell::snapshot(Snapshot& out, uint32_t now) {
     for (unsigned t = 0; t < track_count; ++t)
         out.has_notes[t] = !patterns_->at[t][project_->tracks[t].pattern].empty();
     out.playing = host.playing();
+    out.mutes_moved = out.mutes_on = 0;
     for (unsigned t = 0; t < track_count; ++t) {
+        if (const bool muted = track_muted_now(*project_, host, t); muted != project_->tracks[t].mix.mute) { // issue 179
+            out.mutes_moved = uint16_t(out.mutes_moved | 1u << t);
+            if (muted) out.mutes_on = uint16_t(out.mutes_on | 1u << t);
+        }
         out.positions[t] = host.position_of(t);
         out.playing_patterns[t] = uint8_t(host.pattern_of(t));
     }

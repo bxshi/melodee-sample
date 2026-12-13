@@ -1004,7 +1004,8 @@ hold to steer, Shift + Seq to zoom in**.
   passes while it moves, shell/motion_sweep.h, issue 123; a kit pad's level, tune, pan, envelopes,
   filter and more are lanes of that pad, and so is its mute, issue 32:
   Seq Record + Mute + pad writes the pad's MUTE lane, 1 or 0 with no glide,
-  `motion_pad_mute`; the clip's start and Stop put the pads' mutes back
+  `motion_pad_mute`, and a track's own mute the TRACK MUTE lane of the clip
+  that track plays, `motion_track_mute`, issue 179; the clip's start and Stop put the mutes back
   as set, and in mute mode the pads light the mute heard now). Layout B
   (picked 2026-11-29): every lane holding points is listed, nothing picked
   for the player (`motion_lane_list()`, shell/bindings.h), in one fixed
@@ -2745,7 +2746,8 @@ while following.
 - **Mute mode** (Mute): the pads mute kit pads (bank in view) where they
   play a kit, tracks elsewhere; Shift + pad solos. Muted pads red, soloed
   white. Shift + Mute unmutes everything. Kit pad mutes are saved. With Seq
-  Record on, kit pad mutes land on the pads' MUTE lanes (Motion). Settings'
+  Record on, kit pad mutes land on the pads' MUTE lanes and track mutes on
+  the muted track's TRACK MUTE lane (Motion). Settings'
   Mute: Audio or Notes (issue 27).
 - **Erase**: + pad on a kit, stopped, empties the pad; + an empty pad closes
   the gap: the pads after it move down one through its bank and the next

@@ -115,7 +115,7 @@ UndoScope binding_scope(const Project& project, const UiState& ui, const Binding
     case Kind::RecThreshold: case Kind::RecLength: case Kind::RecGain: case Kind::RecSource: case Kind::RecTap:
     case Kind::InputMonitor: case Kind::AudioSource: case Kind::AudioMonitorMode:
     // Played: the wheel, the bend, a macro, a mute, the pattern launched, the Looper.
-    case Kind::ModWheel: case Kind::PitchBend: case Kind::MacroValue: case Kind::PadMute: case Kind::TrackPattern:
+    case Kind::ModWheel: case Kind::PitchBend: case Kind::MacroValue: case Kind::PadMute: case Kind::TrackMute: case Kind::TrackPattern:
     case Kind::LoopLength: case Kind::LoopLevel: case Kind::LoopFeedback: case Kind::LoopQuantize: case Kind::LoopThen:
     case Kind::LoopPan: case Kind::LoopSend: case Kind::LoopBus: case Kind::LoopSource:
     // Of the project or a whole track, with no scope that holds them.

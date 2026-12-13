@@ -49,6 +49,9 @@ struct Snapshot {
     bool playing = false;
     uint32_t position = 0;                   // where the selected track is in its pattern, ticks
     uint32_t pass = 0;                       // and its pattern's passes since it began (a kit lane's place, roadmap P1)
+    // Issue 179: the tracks whose mute Motion moved, and those it muted, a bit each; the rest are as set (track_muted()).
+    uint16_t mutes_moved = 0, mutes_on = 0;
+    bool track_muted(unsigned t) const { t %= track_count; return mutes_moved >> t & 1 ? (mutes_on >> t & 1) != 0 : project.tracks[t].mix.mute; }
     std::array<int, track_count> positions {}; // each track's, -1 none
     unsigned count_in = 0;                   // the Count-In's beat, 0 none
     unsigned tempo = 1200;                   // tenths of a BPM, as it plays (BPM per pattern or global, or MIDI clock in's)

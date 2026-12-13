@@ -226,7 +226,7 @@ bool MoveLayer::step_job(Job job, const Use& u, const Where& w, uint32_t now) {
                 else c.set_channel_solo(strip_sub(step), !mix.solo);
                 return;
             }
-            if (mute) c.set_mute(step, !c.project.tracks[step].mix.mute);
+            if (mute) c.set_mute(step, !c.track_muted(step));
             else c.set_solo(step, !c.project.tracks[step].mix.solo);
         });
         return true;
@@ -336,7 +336,7 @@ bool MoveLayer::track_job(Job job, const Use& u, const Where& w, uint32_t now) {
             if (!c.track().used()) offer_new_track(c);
         });
         return true;
-    case J::MuteTrack: edit(now, [&](Context& c) { c.set_mute(t, !c.project.tracks[t].mix.mute); }); return true;
+    case J::MuteTrack: edit(now, [&](Context& c) { c.set_mute(t, !c.track_muted(t)); }); return true;
     case J::SoloTrack:
         edit(now, [&](Context& c) { if (c.project.tracks[t].used()) c.set_solo(t, !c.project.tracks[t].mix.solo); });
         return true;
@@ -537,7 +537,7 @@ bool MoveLayer::key_job(Job job, const Use& u, const Where& w, uint32_t now) {
         if (w.screen != Screen::Play && w.screen != Screen::Loop) return true;
         look(now, [&](Context& c) { if (c.host.playing()) { c.fill(true); filling = true; } });
         return true;
-    case J::MuteSelected: edit(now, [](Context& c) { c.set_mute(c.ui.track, !c.track().mix.mute); }); return true;
+    case J::MuteSelected: edit(now, [](Context& c) { c.set_mute(c.ui.track, !c.track_muted(c.ui.track)); }); return true;
     case J::UnmuteAll: edit(now, [&](Context& c) { if (!solos_off(c, soloed_pad)) unmute_all(c); }); return true; // the solos first
     case J::Undo: look(now, [](Context& c) { c.undo(); }); return true;
     case J::Redo: look(now, [](Context& c) { c.redo(); }); return true;

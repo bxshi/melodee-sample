@@ -247,6 +247,10 @@ public:
     void sync_punches();
     // Mix
     void set_mute(unsigned track, bool on);
+    // Issue 179: a track muted as heard now: where its Motion's mute lane put it, else (and while a press waits for its
+    // step of Q) as set. A press on MUTE turns this.
+    bool track_muted(unsigned track) const;
+    void record_mute(unsigned track, bool on, uint32_t snap);
     void set_solo(unsigned track, bool on);
     // Issue 40: with Mute quantize on (Settings > SEQ) and the transport running, a mute or solo of the track waits for
     // the next step of its pattern's Q: that step in ticks as the track plays it; 0 at once.
@@ -272,6 +276,7 @@ public:
     // Motion: a pot move while recording and playing (`lane` as in
     // bindings.h: a parameter, or a kit pad's value on one pad); Erase + pot
     // on Motion (one undo).
+    void write_moved(unsigned track, unsigned pattern, uint32_t at, int lane, int value, uint32_t snap);
     void record_motion(int lane, int value, uint32_t snap = 0); // snap: on the next multiple of that many ticks (issue 40)
     void record_pressure(unsigned t, int key, int value);  // a held key's pressure on track `t`, as its PRESSURE lane
     void record_pad_motion(PadParam which, int value);

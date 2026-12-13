@@ -160,7 +160,7 @@ void draw_mixer(Screen& s, const Snapshot& snap) {
             const int lh = std::min(h - 10, int(mix.level) * (h - 10) / 127);
             s.frame(x + 1, top + 10, 4, h - 10);
             s.fill(x + 2, top + h - lh, 2, lh);
-            if (mix.mute) s.invert(x, top + 10, sw, h - 10);
+            if (snap.track_muted(ch)) s.invert(x, top + 10, sw, h - 10);
             if (mix.solo) s.frame(x, top + 9, sw, h - 8);
         }
     }

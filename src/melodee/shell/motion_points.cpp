@@ -16,7 +16,7 @@ constexpr uint32_t move_gesture = 0x40710000u;  // Shift + wheel's moves, one un
 constexpr uint32_t value_gesture = 0x40720000u; // a control's turns of a point's value (^ its card's key)
 
 // A lane of picks, not of a value that moves: its points hold, no lines between.
-bool lane_holds(unsigned param) { return param == motion_pad_mute || param == motion_flex; }
+bool lane_holds(unsigned param) { return param == motion_pad_mute || param == motion_track_mute || param == motion_flex; }
 
 int hand_lane(Context& c) { return motion_hand_lane(c.project, c.ui, c.pattern()); }
 

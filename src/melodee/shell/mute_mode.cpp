@@ -95,7 +95,7 @@ void mute_pad(Context& c, unsigned pad, bool kit_pads) {
             if (!track.used() && !mix.solo) { c.notice(ui::Icon::Ban, "Track " + std::to_string(pad + 1) + " empty"); return; }
             c.set_solo(pad, !mix.solo);
         }
-        else c.set_mute(pad, !mix.mute);
+        else c.set_mute(pad, !c.track_muted(pad));
         return;
     }
     auto& t = c.track();
@@ -118,7 +118,7 @@ void mute_pad(Context& c, unsigned pad, bool kit_pads) {
 void unmute_all(Context& c) {
     for (unsigned t = 0; t < track_count; ++t) {
         auto& track = c.project.tracks[t];
-        if (track.mix.mute) c.set_mute(t, false);
+        if (track.mix.mute || c.track_muted(t)) c.set_mute(t, false); // set, or put there by its Motion (issue 179)
         if (track.mix.solo) c.set_solo(t, false);
         if (track.any_pad_muted() || track.sampled()) { // a kit's: a mute lane may have muted a pad (issue 32)
             if (t == c.ui.track % track_count) // Seq Record keeps the unmutes on the selected kit's lanes

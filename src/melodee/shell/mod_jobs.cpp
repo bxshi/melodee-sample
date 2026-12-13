@@ -34,7 +34,7 @@ void mod_add(Context& c) {
     if (ui.learn_lane < 0) { c.notice(ui::Icon::Knob, "Turn first"); return; } // a knob, then add it
     unsigned t = ui.learn_track % track_count, param = lane_param(ui.learn_lane), pad = lane_pad(ui.learn_lane) % sampler_pads;
     auto info = motion_param(c.project.tracks[t], ui.learn_lane, &c.project);
-    if (!info.info || is_flex_lane(param)) { c.notice(ui::Icon::Ban, "Nothing to move"); return; } // Flex Beat's lanes are Motion's only
+    if (!info.info || is_flex_lane(param) || is_mute_lane(param)) { c.notice(ui::Icon::Ban, "Nothing to move"); return; } // Flex Beat's lanes are Motion's only
     if (ui.mod_view == 0) {
         auto& m = c.project.modulators[ui.mod_index % modulator_count];
         for (const auto& g : m.targets) if (g.used() && g.track == t && g.param == param && g.pad == pad) { c.notice(ui::Icon::Ban, "Already added"); return; }
@@ -89,7 +89,7 @@ void set_lane(Context& c, unsigned t, unsigned param, unsigned pad, int value) {
         else c.set_effect_param(master_chain, (param - motion_master_fx_base) / 6, (param - motion_master_fx_base) % 6, value);
         return;
     }
-    if (param == motion_wheel || param == motion_bend || is_flex_lane(param)) return; // the fader's own, and Flex Beat's
+    if (param == motion_wheel || param == motion_bend || is_flex_lane(param) || is_mute_lane(param)) return; // the fader's own, and Flex Beat's
     if (int which = pad_param_of(param); which >= 0) {
         auto& sound = track.pads[pad % sampler_pads];
         set_pad_param(sound, PadParam(which), value);

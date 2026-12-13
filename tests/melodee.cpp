@@ -2722,6 +2722,24 @@ void parity_1c() {
         drums.set_pad_muted(4, true);
         CHECK(pad_muted_now(drums, p, 0, 4) && pad_muted_now(drums, p, -1, 4) && !pad_muted_now(drums, p, 9 * sixteenth_ticks, 4));
     }
+    { // Issue 179: a track's own mute lane, on any kind of track: Motion lists it as TRACK MUTE, its card turns the
+      // track's mute.
+        auto lanes_project = std::make_unique<Project>();
+        auto& keys = lanes_project->tracks[0];
+        for (EngineKind kind : {EngineKind::Plugin, EngineKind::Audio, EngineKind::Sampler, EngineKind::Midi}) {
+            keys.engine = kind;
+            keys.mix.mute = true;
+            Pattern p;
+            MotionPoint on; on.tick = 4 * sixteenth_ticks; on.param = uint8_t(motion_track_mute); on.value = 1;
+            CHECK(p.write_motion(on));
+            UiState mui; mui.page = PageId::Motion;
+            const int lane = motion_lane(motion_track_mute);
+            CHECK(motion_lanes(*lanes_project, mui, p)[0] == lane && lane_name(keys, lane) == "TRACK MUTE");
+            auto card = page_bindings(*lanes_project, mui, p)[0];
+            CHECK(card.kind == Binding::Kind::MotionLane && card.id == lane && card.min == 0 && card.max == 1 && card.value == 1);
+            CHECK(lane_binding(keys, 0, lane, lanes_project.get(), true).kind == Binding::Kind::TrackMute);
+        }
+    }
     { // Issue 123: a move recorded over an older one takes its place. Every point the control passed while it moved
       // goes; another lane's, a lock, and what plays while the control rests stay; over the pattern's end and backwards too.
         Pattern p; p.length = 16 * sixteenth_ticks;

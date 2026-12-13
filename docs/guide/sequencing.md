@@ -586,6 +586,14 @@ on or off, with no steps between. Each pass of the clip starts with the
 mutes as you set them, and **STOP** puts them back. The lane shows on
 Motion as **A05 MUTE**; turn its knob to mute or unmute the pad there.
 
+A whole track's mute is recorded the same way, on any kind of track. With
+**SEQ RECORD** on, open the mixer, hold **MUTE** and press the track's pad.
+The mute goes into the clip that track plays, whichever track is selected,
+and shows on that track's Motion as **TRACK MUTE**. One undo takes back the
+whole recording, with the mutes on every track. The mixer and the pads show
+the mute you hear, and **MUTE** + pad turns that. Frozen tracks and empty
+clips take no mutes, and solos are not recorded.
+
 Flex Beat is recorded too. With **SEQ RECORD** on, press a pad on Flex Beat
 (**SHIFT** + **PAD FX**): the effect goes on the selected track's **FLEX
 BEAT** lane, and **K3** on its **FLEX MIX** lane. Each pass of the clip

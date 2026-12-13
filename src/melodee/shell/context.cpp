@@ -1313,6 +1313,7 @@ void Context::apply(const Binding& b, int value) {
     case Kind::FollowAction: case Kind::FollowOther: case Kind::FollowAfter: case Kind::FollowChance: set_follow(b.kind, value); break; // roadmap P5
     case Kind::SceneTempo: set_scene_tempo(unsigned(b.id), value * 10); break; // Patterns' SCENE: below 30, none of its own
     case Kind::SceneColour: set_scene_colour(unsigned(b.id), value); break;
+    case Kind::TrackMute: set_mute(ui.track, value != 0); break; // issue 179: Motion's card, likewise
     case Kind::PadMute: set_pad_mute(*this, ui.track, unsigned(b.id), value != 0); break; // issue 32: Motion's card, kept while Seq Record runs
     case Kind::AutoLow: case Kind::AutoHigh: case Kind::AutoStep: case Kind::AutoLayers: case Kind::AutoHold: case Kind::AutoTail:
     case Kind::AutoTap: case Kind::AutoLoop: case Kind::AutoLevel: auto_sheet_set(b.kind, value); break; // shell/auto_sample.cpp
@@ -1732,12 +1733,31 @@ uint32_t Context::mute_grid(unsigned t) const {
     const auto& p = patterns.at[t][host.pattern_of(t) % pattern_count];
     return uint32_t(std::max<uint64_t>(played_ticks(p.q(), project.tracks[t].speed), 1));
 }
+bool Context::track_muted(unsigned t) const { return track_muted_now(project, host, t); }
 void Context::set_mute(unsigned t, bool on) {
     project.tracks[t % track_count].mix.mute = on;
     Command c {Type::Mute, uint8_t(t), 0, 0, int16_t(on)};
     c.position = mute_grid(t); // issue 40: on the next step of Q while Mute quantize is on
     send(c);
     keep_mute(t, on); // kept in the sequence in hand (model/scene_links.h)
+    record_mute(t % track_count, on, c.position ? patterns.at[t % track_count][host.pattern_of(t) % pattern_count].q() : 0);
+}
+
+// Issue 179: Seq Record on, a track's mute is a point of the clip that track plays, whichever track is selected. The
+// take's undo takes it back too: a clip that is not the take's own is kept there as it was before its first mute.
+void Context::record_mute(unsigned t, bool on, uint32_t snap) {
+    const int position = host.position_of(t);
+    if (!ui.recording || !host.playing() || host.count_in() || position < 0 || !project.tracks[t].used() || frozen(t)) return;
+    const unsigned n = host.pattern_of(t) % pattern_count;
+    auto& p = patterns.at[t][n];
+    if (p.empty() && t != ui.track % track_count) return; // nothing plays there to mute
+    if (!in_take(t, n)) {
+        if (!take_edit) { take_edit = std::make_unique<Edit>(begin_edit("Take", t, -1, false)); take_track = -1; } // an audio track's take
+        auto& kept = take_edit->patterns_before;
+        if (std::none_of(kept.begin(), kept.end(), [&](const Edit::PatternAt& k) { return k.track == t && k.pattern == n; }))
+            kept.push_back({uint8_t(t), uint8_t(n), p});
+    }
+    write_moved(t, n, uint32_t(position), motion_lane(motion_track_mute), on, snap);
 }
 void Context::set_solo(unsigned t, bool on) {
     project.tracks[t % track_count].mix.solo = on;
@@ -1830,9 +1850,15 @@ void Context::record_motion(int lane, int value, uint32_t snap) {
     if (frozen(ui.track)) return; // freeze plan F2b
     auto& t = track();
     auto& p = pattern();
-    MotionPoint m;
     uint32_t at = uint32_t(std::max(host.position_of(ui.track), 0));
     if (int before = 0; launch_waits(host.ticks(), before)) at = wrap_tick(before, p.length); // the launched pattern's last bars
+    write_moved(ui.track % track_count, t.pattern % pattern_count, at, lane, value, snap);
+}
+
+// A control moved at tick `at` of a track's pattern: its point there.
+void Context::write_moved(unsigned t, unsigned pattern, uint32_t at, int lane, int value, uint32_t snap) {
+    auto& p = patterns.at[t][pattern];
+    MotionPoint m;
     if (snap) at = (at / snap + 1) * snap; // where it is heard (issue 40: a quantized mute)
     m.tick = at % std::max<uint32_t>(p.length, 1);
     m.param = uint8_t(lane_param(lane)); m.pad = uint8_t(lane_pad(lane) % sampler_pads); m.value = int16_t(value);
@@ -1841,9 +1867,9 @@ void Context::record_motion(int lane, int value, uint32_t snap) {
     constexpr uint32_t thin = ticks_per_quarter / 96;
     for (size_t n = p.motion_lower(m.tick); n-- > 0 && p.motion[n].tick + thin > m.tick;)
         if (p.motion[n].on(m.param, m.pad) && !p.motion[n].lock()) { p.motion.erase(p.motion.begin() + long(n)); break; }
-    if (!snap) motion_sweep.pass(p, int((ui.track % track_count) << 8 | (t.pattern % pattern_count)), lane, m.param, m.pad, m.tick, now); // issue 123
+    if (!snap) motion_sweep.pass(p, int(t << 8 | pattern), lane, m.param, m.pad, m.tick, now); // issue 123
     if (!p.write_motion(m)) return; // full: the move still sounds, it is just not kept
-    sync_motion(ui.track, t.pattern);
+    sync_motion(t, pattern);
 }
 
 // Seq Record: a held key's pressure, from a pad or MIDI in, as that key's PRESSURE lane on the selected track, when
@@ -2223,6 +2249,12 @@ void Context::commit_edit(Edit&& edit) {
         auto now_motion = track_motion(edit.motion_before->track);
         if (!(now_motion == *edit.motion_before)) { edit.motion_after = std::make_unique<TrackMotion>(std::move(now_motion)); changed = true; }
         else edit.motion_before.reset();
+    }
+    if (edit.patterns_after.empty() && !edit.patterns_before.empty()) { // other tracks' clips a take muted (issue 179)
+        auto& was = edit.patterns_before;
+        was.erase(std::remove_if(was.begin(), was.end(), [&](const Edit::PatternAt& k) { return patterns.at[k.track][k.pattern] == k.value; }), was.end());
+        for (const auto& k : was) edit.patterns_after.push_back({k.track, k.pattern, patterns.at[k.track][k.pattern]});
+        changed |= !was.empty();
     }
     if (changed) edits.push(std::move(edit));
 }
@@ -3035,6 +3067,8 @@ void Context::set_recording(bool on) {
         } else {
             end_song_take(); // first: the bar the take is on, before it ends
             if (!close_audio_free()) end_audio(true); // a Free take ends where its pattern now comes round
+            if (take_edit) commit_edit(std::move(*take_edit)); // the tracks muted meanwhile (issue 179)
+            take_edit.reset();
         }
         ui.recording = on;
         if (ui.settings.click == 2) send_click();

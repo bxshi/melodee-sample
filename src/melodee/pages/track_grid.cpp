@@ -39,7 +39,7 @@ void cell(Paint& p, const Snapshot& s, unsigned t, float x, float y, int copying
         p.text(number, x + 6, y + 2, 24, 16, plain(colour::dim, type::body, Weight::Bold));
         return;
     }
-    bool selected = t == s.ui.track, muted = track.mix.mute;
+    bool selected = t == s.ui.track, muted = s.track_muted(t);
     auto c = track_colour(t);
     p.fill(x, y, cell_w, cell_h, selected ? colour::raised : colour::surf, 3);
     if (selected) p.fill(x, y, 2.5f, cell_h, c, 1);
@@ -73,8 +73,8 @@ void strip(Paint& p, const Snapshot& s) {
     for (int l = 0; l < lines.size(); ++l) p.text(lines[l], x + 6, y + 19 + l * 12, iw, 14, p.fit(lines[l], name, iw, type::floor));
     float fy = y + 48, fh = h - 56;
     column(p, x + 8, fy, 7, fh, track.mix.level / 127.0f, c);
-    column(p, x + 18, fy, 3, fh, track.mix.mute ? 0 : meter_of(s, t), c.withAlpha(0.6f));
-    if (track.mix.mute) icon(p, Icon::SpeakerOff, x + 40, fy + fh - 14, 12, colour::rec, 1.4f);
+    column(p, x + 18, fy, 3, fh, s.track_muted(t) ? 0 : meter_of(s, t), c.withAlpha(0.6f));
+    if (s.track_muted(t)) icon(p, Icon::SpeakerOff, x + 40, fy + fh - 14, 12, colour::rec, 1.4f);
     // Pan: an arc over the top, the needle where it points.
     float cx = x + 46, cy = fy + 22, r = 12;
     juce::Path arc;

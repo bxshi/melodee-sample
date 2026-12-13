@@ -337,7 +337,7 @@ Look tracks_look(const PadScene& s, unsigned pad) {
     }
     if (ui.erase) return track_clearable(t, s.patterns.at[pad]) ? red(faint) : Look {}; // Erase held: the tracks Erase + pad would clear
     if (!t.used()) return {};
-    if (t.mix.mute) return red(faint);
+    if (track_muted_now(s.project, s.host, pad)) return red(faint);
     if (queued(s, pad)) return blink(s.now, blink_ms) ? track(pad, full) : track(pad, faint);
     if (pad == selected_index(s)) return track(pad, full);
     if (any_solo(s.project) && !t.mix.solo) return track(pad, faint); // silenced by a solo
@@ -415,7 +415,7 @@ Look scenes_look(const PadScene& s, unsigned pad) {
 Look song_look(const PadScene& s, unsigned pad) {
     const auto& t = s.project.tracks[pad];
     if (!t.used()) return {};
-    if (t.mix.mute) return red(faint);
+    if (track_muted_now(s.project, s.host, pad)) return red(faint);
     if (pad == selected_index(s)) return track(pad, full);
     const auto& song = s.project.song;
     if (song.clip_at(pad, s.ui.song_cursor) >= 0) return flare(track(pad, mid), s.host.playing() ? 0.6f * meter(s, pad) : 0);
@@ -917,7 +917,7 @@ void pad_looks(const PadScene& s, std::array<Look, 16>& out) {
             }
             if (const auto& tr = s.project.tracks[pad]; tr.used()) {
                 float m = meter(s, pad);
-                look = tr.mix.mute ? red(dim) : tr.mix.solo ? white(between(mid, full, m))
+                look = track_muted_now(s.project, s.host, pad) ? red(dim) : tr.mix.solo ? white(between(mid, full, m))
                      : any_solo(s.project) ? track(pad, faint) : track(pad, between(mid, full, m));
                 if ((s.host.mutes_waiting() >> pad & 1) && !blink(s.now, blink_ms)) look = track(pad, faint); // issue 40, as a pad's
             }

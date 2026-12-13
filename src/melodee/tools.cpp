@@ -5189,6 +5189,51 @@ unsigned move_navigation() {
     check(ui().colour_sheet && ui().colour_track == 2 && ui().track == 0, "Shift + a track button: its colour sheet, the selection kept");
     press(M::Back);
     check(!ui().colour_sheet, "Back closes the colour sheet");
+    // Issue 179: with Seq Record on, a track's mute goes into the clip that track plays, whichever track is selected;
+    // the mute heard then follows it, and a press turns what is heard. All of it is part of the take's one undo.
+    {
+        auto points = [&](unsigned t) {
+            return shell.console(now, [&](Context& c) {
+                std::vector<MotionPoint> out;
+                for (const auto& m : c.patterns.at[t][c.host.pattern_of(t)].motion) if (m.param == motion_track_mute) out.push_back(m);
+                return out;
+            });
+        };
+        auto mute = [&] { shell.console(now, [](Context& c) { c.ui.page = PageId::Mixer; c.ui.mixer_bank = 0; mute_pad(c, 1, false); }); block(); block(); };
+        auto run = [&](uint32_t tick) { for (unsigned n = 0; n < 4000 && host.position_of(1) < int(tick); ++n) block(); };
+        auto heard = [&] { return shell.console(now, [](Context& c) { return c.track_muted(1); }); };
+        shell.console(now, [](Context& c) {
+            c.select_track(0);
+            auto& p = c.patterns.at[1][c.project.tracks[1].pattern];
+            p = Pattern {}; p.free = false; p.length = c.project.bar_ticks();
+            Event e; e.length = p.q(); e.key = 60; e.velocity = 100; p.add(e);
+            c.sync_pattern(1, c.project.tracks[1].pattern);
+            c.close_gesture();
+            c.ui.settings.count_in = false; c.ui.settings.mute_quantize = false;
+            c.play(); c.set_recording(true);
+        });
+        block(); block();
+        const auto steps = undo_steps();
+        run(1000); mute();
+        check(points(1).size() == 1 && points(1)[0].value == 1 && points(1)[0].tick >= 1000 && points(1)[0].tick < 1100, "a track muted while recording: its own clip holds it");
+        check(points(0).empty() && heard(), "not the selected track's, and it is heard");
+        run(2000); mute();
+        check(points(1).size() == 2 && points(1)[1].value == 0 && !heard(), "unmuted: a second point");
+        shell.console(now, [](Context& c) { c.set_recording(false); });
+        check(undo_steps() == steps + 1, "the mutes are one undo step");
+        run(3500); for (unsigned n = 0; n < 4000 && host.position_of(1) > 1200; ++n) block();
+        run(1200);
+        check(heard() && !project().tracks[1].mix.mute, "the next pass: muted by the clip, not as set");
+        mute();
+        check(!heard() && points(1).size() == 2, "a press turns what is heard; Seq Record off, nothing is written");
+        stop();
+        check(!heard(), "stopped: as set");
+        shell.console(now, [](Context& c) { c.undo(); });
+        check(points(1).empty(), "undo: the clip as before the take");
+        shell.console(now, [](Context& c) { c.redo(); });
+        check(points(1).size() == 2, "redo: both points back");
+        shell.console(now, [](Context& c) { c.undo(); });
+    }
     // Shift + Mute: the solos first, then every mute.
     shell.console(now, [](Context& c) { c.set_solo(0, true); c.set_mute(2, true); });
     shifted([&] { press(M::Mute); });

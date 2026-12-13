@@ -523,6 +523,7 @@ void describe_card(const Snapshot& s, const Binding& b, ui::KnobCard& c) {
     case Kind::Swing: c.label = "SWING"; c.value = juce::String(b.value); c.unit = "%"; break;
     case Kind::JamFrom: c.label = "FROM"; c.value = juce::String(b.value); c.unit = "bar"; break;
     case Kind::JamTo: c.label = "TO"; c.value = juce::String(b.value); c.unit = "bar"; break;
+    case Kind::TrackMute: c.label = "TRACK MUTE"; c.value = b.value ? "On" : "Off"; break; // issue 179
     case Kind::PadMute: { // issue 32: a kit pad's mute lane on Motion
         char label[4];
         pad_label(unsigned(b.id), label);
