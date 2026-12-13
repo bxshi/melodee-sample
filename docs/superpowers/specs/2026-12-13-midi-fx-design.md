@@ -3,8 +3,9 @@
 2026-12-13. Draft for Kerem's approval. Nothing is built.
 
 Decided by Kerem: MIDI FX change clip notes and live pads, the chain has a
-plug-in slot, and it works on a whole audio block (approach A). Everything
-else here is a proposal.
+plug-in slot, it works on a whole audio block (approach A), and it never
+changes a clip: remove the effect and everything it did is gone. Everything else
+here is a proposal.
 
 ## Why
 
@@ -19,10 +20,12 @@ plug-in slot lets other developers add more.
 - The same result for a clip and for the same notes played by hand.
 - Four built-in effects: **STRUM**, **ECHO**, **SCALE**, **RANDOM**.
 - Plug-ins in the same slots, in any order with the built-in effects.
-- Clips keep the notes as played, so an effect can be changed or removed later.
+- Nothing destructive. Clips keep the notes as played. Removing or bypassing an
+  effect brings back what was there before it, always.
 
 ## Not in this version
 
+- Writing the result into a clip. No key or menu does it.
 - Kits. Their keys are pads, not pitches.
 - MIDI FX parameters in Motion.
 - Controllers, pitch bend or program changes made by a plug-in. Its notes and
@@ -34,7 +37,7 @@ plug-in slot lets other developers add more.
 
 - a note hangs, in any order of editing, stopping, muting and launching;
 - a track with no MIDI FX sounds different, or plays later, than today;
-- a clip is recorded with the effect in it and then goes through it again.
+- a clip's notes are ever changed by an effect, or recorded with it in them.
 
 ## What the user gets
 
@@ -68,7 +71,7 @@ page is built.
 | **ERASE** tap | Remove. **SHIFT** + **ERASE** copies it. |
 
 These are the keys of Stage's **FX** page. The sheet has **CHANGE**,
-**BYPASS**, **MOVE**, **REMOVE** and **TO NOTES**; a plug-in's also has
+**BYPASS**, **MOVE** and **REMOVE**; a plug-in's also has
 **PRESETS** and **TRANSPORT**. A plug-in that draws its own screen draws under
 the slots, as an audio plug-in effect does.
 
@@ -101,26 +104,12 @@ Defaults are in brackets.
   song plays the same way each time from the top. Notes by hand are drawn
   freely.
 
-### Recording, TO NOTES and export
+### Recording and export
 
 - **SEQ RECORD** writes the notes before the chain. ARP and NOTE REPEAT are
   before it too and are written as today.
-- **TO NOTES** replaces the notes of **all the track's clips** with what the
-  chain plays on each clip's first pass, then turns the chain's effects off so
-  they are not applied twice. It is one undo step. The chain belongs to the
-  track, so converting one clip would leave the others without their effects.
-  **Open: Kerem to confirm** (see [Open](#open)).
-- It works for plug-ins too. Notes past a clip's end go round to the start. If
-  a result does not fit in its clip, nothing changes and a notice says so.
-- **TO NOTES** settles the clip's feel (swing, strength, humanize, groove),
-  trig conditions and chance as that pass played them, and clears them, as
-  `apply_feel()` does for the feel. Results are written in ticks, so the
-  project's swing still applies once. Track speed stays, and the notes are
-  converted back through it, to the nearest tick. With a direction other than
-  Forward there is no exact way back, so **TO NOTES** does nothing and a notice
-  says why.
 - Live Set, MPC and MIDI file exports have the clip's notes before the chain.
-  The guide says to use **TO NOTES** first.
+  The guide says so.
 - The auto sampler leaves the chain out: it needs the key it asks for.
 
 ## Approaches
@@ -132,8 +121,8 @@ Defaults are in brackets.
 2. **B. Note by note.** Each note goes through as it happens. Simpler, but
    each plug-in's notes come a block late, and the slot would need this part
    done again.
-3. **Write the result into the clip.** Live pads would not hear it. Kept as
-   **TO NOTES**.
+3. **Write the result into the clip.** Live pads would not hear it, and it
+   changes the clip. Ruled out.
 
 ## How it works
 
@@ -318,7 +307,7 @@ source, and a page on what the host gives and expects.
 
 Each step works alone and can be released.
 
-1. **The chain, the four effects, the page**, the file, freeze and TO NOTES.
+1. **The chain, the four effects, the page**, the file and freeze.
 2. **The plug-in slot**: CLAP and 64-bit VST2, the picker and the SDK example.
 3. **VST3 and LV2**, after a test with one real plug-in of each.
 
@@ -341,8 +330,8 @@ Host tests, no Docker:
 - Frozen and deep-frozen tracks, with and without a MIDI output, with a plug-in
   slot. A note from MIDI in through a plug-in slot does not go back out.
 - A print equals the live track. A changed chain makes it out of date.
-- TO NOTES with the effects off plays what the chain played, on the first pass,
-  with feel, project swing and each track speed. It refuses other directions.
+- After playing, recording, saving and removing every effect, the clips hold the
+  notes as played, and the track sounds as it did before the chain.
 - Save and load; a file without `MIFX`; a project from this build without its
   section.
 - The CLAP and VST2 test plug-ins get a note-sending mode: frames kept, no
@@ -372,10 +361,3 @@ On the MPC:
 - Whether **CHORD**'s notes reach the engine on one frame. If not, they must be
   made to, or STRUM Down gets the order wrong.
 - How plug-ins marked by hand are kept in the plug-in index on the card.
-
-## Open
-
-**What TO NOTES does to the track's other clips.** Proposed: it converts them
-all, as above. The other way is one clip only, with a notice. The other clips
-and the pads then play without the effects until they are turned on again, and
-the converted clip would then have them twice.
