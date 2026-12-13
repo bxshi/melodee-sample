@@ -80,6 +80,12 @@ struct MixState {
         return true;
     }
 };
+// The mixer's buses and submixes, for a kit loaded with the ones its pads use (issue 109): their effects, strips,
+// levels and names. Mutes and solos are performance, as in MixState.
+struct MixEffects {
+    std::array<Bus, bus_count> buses {};
+    std::array<Submix, sub_count> subs {};
+};
 // A track's name and whether it is one of its own (Tracks, Shift + Push): nothing else of the track changes with it.
 struct TrackName {
     char text[name_length] {};
@@ -210,6 +216,7 @@ struct Edit {
     int16_t chain = -1;
     std::unique_ptr<Chain> chain_before, chain_after;
     std::unique_ptr<MixState> mix_before, mix_after;
+    std::unique_ptr<MixEffects> effects_before, effects_after; // a kit loaded with its send effects (issue 109)
     std::unique_ptr<SoundState> sound_before, sound_after;
     std::unique_ptr<TrackName> name_before, name_after; // a track named (`track`)
     int16_t colour_before = -1, colour_after = -1;        // a track's colour picked (`track`, issue 69): Track::colour
@@ -261,6 +268,7 @@ inline size_t edit_bytes(const Edit& e) {
        + (e.mix_after ? sizeof(MixState) : 0) + (e.sound_before ? sizeof(SoundState) : 0) + (e.sound_after ? sizeof(SoundState) : 0)
        + (e.master_before ? sizeof(MasterState) : 0) + (e.master_after ? sizeof(MasterState) : 0)
        + (e.chop_before ? sizeof(ChopState) : 0) + (e.chop_after ? sizeof(ChopState) : 0);
+    n += (e.effects_before ? sizeof(MixEffects) : 0) + (e.effects_after ? sizeof(MixEffects) : 0);
     if (e.plugin) n += sizeof(PluginSwap) + e.plugin->state_before.size() + e.plugin->state_after.size();
     for (const auto& k : e.kept_plugins) n += sizeof(KeptPlugin) + k.state.size();
     for (const auto* j : {e.jams_before.get(), e.jams_after.get()})

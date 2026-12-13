@@ -5950,6 +5950,198 @@ void card_access() {
     CHECK(std::string(card_title(none)) == "No card");
 }
 
+// Issue 109: a kit's pads bring the buses they send to and the submixes they play into.
+void kit_sends() {
+    auto from = std::make_unique<Project>();
+    auto patterns = std::make_unique<PatternBank>();
+    load_sound(from->tracks[6], EngineKind::Sampler, 0);
+    auto& kit = from->tracks[6];
+    std::snprintf(from->samples.edit(0).path, sizeof(SampleRef::path), "/card/TOM.wav");
+    std::snprintf(from->samples.edit(0).name, sizeof(SampleRef::name), "TOM");
+    const auto reverb = uint8_t(EffectKind::Reverb), echo = uint8_t(EffectKind::Echo), comp = uint8_t(EffectKind::Compressor);
+    for (unsigned n : {0u, 1u, 2u, 16u}) kit.pads[n].sample = 0;
+    kit.pads[0].sends[0] = 60;                           // A01 to bus A, a reverb
+    kit.pads[1].out = out_sub(2);                        // A02 into submix 3, which sends to bus B
+    kit.pads[16].sends[3] = 20;                          // B01 to bus D, a plug-in alone
+    kit.pads[5].sends[2] = 90;                           // no sample: bus C is not needed
+    from->buses[0].fx.slots[0] = {reverb, false, {70, 50, 40, 50, 0, 0}};
+    from->buses[0].level = 88; from->buses[0].strip.trim = -30; from->buses[0].mute = true;
+    from->buses[1].fx.slots[0] = {echo, false, {10, 20, 30, 0, 0, 0}};
+    from->buses[2].fx.slots[0] = {echo, false, {1, 1, 1, 0, 0, 0}};
+    from->buses[3].fx.slots[0] = {plugin_effect_kind, false, {4, 0, 0, 0, 0, 0}};
+    auto& sub = from->subs[2];
+    std::snprintf(sub.name, sizeof(sub.name), "TOMS");
+    sub.mix.level = 90; sub.mix.sends[1] = 35; sub.mix.solo = true;
+    sub.fx.slots[0] = {plugin_effect_kind, false, {2, 0, 0, 0, 0, 0}};
+    sub.fx.slots[1] = {comp, false, {20, 0, 0, 0, 0, 0}, fx_key_track(6)};
+    sub.fx.slots[2] = {comp, false, {30, 0, 0, 0, 0, 0}, fx_key_track(1)};
+    KitPads all; all.set();
+
+    // What travels: only what the kit's filled pads use, without plug-ins, mutes and solos.
+    auto fx = kit_effects(*from, 6, all);
+    CHECK(fx.any() && fx.has_buses == 0b0011 && fx.has_subs == 0b100 && fx.bare_buses == 0b1000 && fx.lost == 2);
+    CHECK(fx.buses[0].level == 88 && fx.buses[0].strip.trim == -30 && !fx.buses[0].mute && fx.buses[0].fx.slots[0].kind == reverb);
+    CHECK(fx.subs[2].fx.count() == 2 && fx.subs[2].fx.slots[0].kind == comp && fx.subs[2].fx.slots[0].key == fx_key_track(0)
+          && fx.subs[2].fx.slots[1].key == 0 && !fx.subs[2].mix.solo);
+    KitPads first; first.set(2);
+    CHECK(!kit_effects(*from, 6, first).any()); // A03 uses none
+
+    auto to = std::make_unique<Project>();
+    auto load = [&](Project& p, const KitEffects& e) {
+        Track into = kit;
+        auto placed = place_kit_effects(e, p, *patterns, 2, into, all, all);
+        p.tracks[2] = into;
+        return placed;
+    };
+    // An empty project: each keeps its number.
+    auto placed = load(*to, fx);
+    CHECK(placed.changed && placed.dry == 1); // B01: its bus had a plug-in alone
+    CHECK(to->buses[0].level == 88 && to->buses[0].strip.trim == -30 && to->buses[0].fx.slots[0].kind == reverb && to->buses[1].fx.slots[0].kind == echo);
+    CHECK(!to->buses[2].fx.count() && !to->buses[3].fx.count() && to->subs[2].mix.sends[1] == 35 && std::string(to->subs[2].name) == "TOMS");
+    CHECK(to->subs[2].fx.slots[0].key == fx_key_track(2)); // its own track, where it is now
+    CHECK(to->tracks[2].pads[0].sends[0] == 60 && to->tracks[2].pads[1].out == out_sub(2) && to->tracks[2].pads[16].sends[3] == 0);
+    // Again onto another track: the same buses and submix but for the key, which is that track's.
+    {
+        Track into = kit;
+        auto again = place_kit_effects(fx, *to, *patterns, 4, into, all, all);
+        CHECK(again.changed && into.pads[0].sends[0] == 60 && !to->buses[2].fx.count() && into.pads[1].out == out_sub(0));
+        CHECK(to->subs[0].fx.slots[0].key == fx_key_track(4));
+        Track same = kit; // onto track 3 once more: nothing new
+        again = place_kit_effects(fx, *to, *patterns, 2, same, all, all);
+        CHECK(!again.changed && same.pads[1].out == out_sub(2) && same.pads[0].sends[0] == 60);
+    }
+    // Bus A and submix 3 taken: the next free ones, the pads and the submix's send renumbered; what is there stays.
+    to = std::make_unique<Project>();
+    to->buses[0].fx.slots[0] = {echo, false, {9, 9, 9, 0, 0, 0}};
+    to->tracks[0].mix.sends[1] = 10;
+    to->tracks[0].mix.out = out_sub(2);
+    placed = load(*to, fx);
+    CHECK(to->buses[0].fx.slots[0].kind == echo && to->buses[0].level == 70 && !to->buses[1].fx.count());
+    CHECK(to->tracks[2].pads[0].sends[0] == 0 && to->tracks[2].pads[0].sends[2] == 60 && to->buses[2].fx.slots[0].kind == reverb);
+    CHECK(to->buses[3].fx.slots[0].kind == echo && to->tracks[2].pads[1].out == out_sub(0) && to->subs[0].mix.sends[3] == 35 && to->subs[0].mix.sends[1] == 0);
+    CHECK(to->subs[2].plain());
+    // None free: the project's own stay, the pads dry.
+    to = std::make_unique<Project>();
+    for (unsigned b = 0; b < bus_count; ++b) to->buses[b].fx.slots[0] = {echo, false, {int16_t(b), 5, 5, 0, 0, 0}};
+    for (unsigned n = 0; n < sub_count; ++n) to->subs[n].mix.level = uint8_t(50 + n);
+    placed = load(*to, fx);
+    CHECK(!placed.changed && placed.dry == 3 && to->tracks[2].pads[0].sends == PadSound {}.sends && to->tracks[2].pads[1].out == out_master);
+    CHECK(to->buses[0].fx.slots[0].params[0] == 0 && to->subs[2].mix.level == 52);
+
+    // Buses all in use and a submix free: the submix comes without its send, and its pad counts as dry too.
+    to = std::make_unique<Project>();
+    for (unsigned b = 0; b < bus_count; ++b) to->buses[b].fx.slots[0] = {echo, false, {int16_t(b), 5, 5, 0, 0, 0}};
+    placed = load(*to, fx);
+    CHECK(placed.changed && placed.dry == 3 && to->tracks[2].pads[1].out == out_sub(2) && to->subs[2].mix.sends == Mix {}.sends);
+    // A pad whose sample found no slot is not there: what it alone used does not come.
+    to = std::make_unique<Project>();
+    {
+        Track into = kit;
+        into.pads[1] = PadSound {}; // A02, the one in submix 3
+        placed = place_kit_effects(fx, *to, *patterns, 2, into, all, all);
+        CHECK(placed.changed && to->buses[0].fx.count() == 1 && !to->buses[1].fx.count() && to->subs[2].plain());
+        for (auto& pad : into.pads) pad = PadSound {};
+        *to = Project {};
+        CHECK(!place_kit_effects(fx, *to, *patterns, 2, into, all, all).changed);
+    }
+
+    // A bus and a submix that are as they come (an MPC program's) are not effects: nothing travels, the pads keep their
+    // numbers as before, and what does travel does not land on those numbers.
+    {
+        auto bare = std::make_unique<Project>();
+        load_sound(bare->tracks[0], EngineKind::Sampler, 0);
+        auto& pads = bare->tracks[0].pads;
+        for (unsigned n : {0u, 1u}) pads[n].sample = 0;
+        pads[0].sends[0] = 60; pads[0].out = out_sub(0);
+        CHECK(!kit_effects(*bare, 0, all).any());
+        pads[1].sends[1] = 40; pads[1].out = out_sub(1);
+        bare->buses[1].fx.slots[0] = {echo, false, {10, 20, 30, 0, 0, 0}};
+        bare->subs[1].mix.level = 33;
+        const auto some = kit_effects(*bare, 0, all);
+        CHECK(some.has_buses == 0b10 && some.has_subs == 0b10);
+        to = std::make_unique<Project>();
+        to->buses[1].fx.slots[0] = {reverb, false, {1, 2, 3, 0, 0, 0}};
+        to->subs[1].mix.level = 44;
+        Track into = bare->tracks[0];
+        place_kit_effects(some, *to, *patterns, 2, into, all, all);
+        CHECK(into.pads[0].sends[0] == 60 && into.pads[0].out == out_sub(0));
+        CHECK(!to->buses[0].fx.count() && to->buses[2].fx.slots[0].kind == echo && into.pads[1].sends[2] == 40);
+        CHECK(to->subs[0].plain() && to->subs[2].mix.level == 33 && into.pads[1].out == out_sub(2));
+    }
+
+    // Free: nothing feeds it, hears it or moves it.
+    const Track none;
+    const KitPads no_pads;
+    auto takes = [&](unsigned b, auto&& change) { // `change` makes bus b busy
+        auto p = std::make_unique<Project>();
+        auto motion = std::make_unique<PatternBank>();
+        const bool before = bus_free(*p, *motion, b, 9, none, no_pads);
+        change(*p, *motion);
+        return before && !bus_free(*p, *motion, b, 9, none, no_pads);
+    };
+    auto lane = [](PatternBank& m, unsigned param) { MotionPoint x; x.param = uint8_t(param); m.at[5][77].motion.push_back(x); };
+    CHECK(takes(1, [](Project& p, PatternBank&) { p.buses[1].mute = true; }));
+    CHECK(takes(1, [](Project& p, PatternBank&) { p.buses[1].strip.width = 50; }));
+    CHECK(takes(1, [](Project& p, PatternBank&) { p.tracks[3].mix.sends[1] = 1; }));
+    CHECK(takes(1, [](Project& p, PatternBank&) { p.tracks[3].pads[90].sends[1] = 1; }));
+    CHECK(takes(1, [](Project& p, PatternBank&) { p.subs[7].mix.sends[1] = 1; }));
+    CHECK(takes(1, [](Project& p, PatternBank&) { p.loop_mix[3].bus = 1; p.loop_mix[3].send = 1; }));
+    CHECK(takes(1, [](Project& p, PatternBank&) { p.master_strip.comp_key = fx_key_bus(1); }));
+    CHECK(takes(1, [](Project& p, PatternBank&) { p.tracks[8].fx.slots[0] = {uint8_t(EffectKind::Gate), false, {}, fx_key_bus(1)}; }));
+    CHECK(takes(1, [](Project& p, PatternBank&) { p.modulators[2].kind = ModKind::Follower; p.modulators[2].source = 17; }));
+    CHECK(takes(1, [](Project& p, PatternBank&) { p.modulators[2].targets[1] = {0, uint8_t(motion_send(1))}; }));
+    CHECK(takes(1, [](Project& p, PatternBank&) { p.macros[0].targets[0] = {0, uint8_t(motion_return(1))}; }));
+    CHECK(takes(1, [&](Project&, PatternBank& m) { lane(m, motion_send(1)); }));
+    CHECK(takes(1, [&](Project&, PatternBank& m) { lane(m, motion_return(1)); }));
+    CHECK(takes(1, [&](Project&, PatternBank& m) { lane(m, motion_pad_param(PadParam::SendB)); }));
+    CHECK(!takes(0, [&](Project& p, PatternBank& m) { lane(m, motion_send(1)); p.tracks[3].mix.sends[1] = 1; p.loop_mix[0].bus = 0; })); // B's, not A's
+    auto sub_takes = [&](auto&& change) {
+        auto p = std::make_unique<Project>();
+        const bool before = sub_free(*p, 4, 9, none, no_pads);
+        change(*p);
+        return before && !sub_free(*p, 4, 9, none, no_pads);
+    };
+    CHECK(sub_takes([](Project& p) { p.tracks[0].mix.out = out_sub(4); }) && sub_takes([](Project& p) { p.tracks[0].pads[3].out = out_sub(4); }));
+    CHECK(sub_takes([](Project& p) { p.subs[4].strip.trim = 5; }) && sub_takes([](Project& p) { p.subs[4].name[0] = 'X'; }));
+    CHECK(sub_takes([](Project& p) { p.input_strip.comp_key = fx_key_sub(4); }));
+    // The track's own pads: those the kit replaces do not count, those that stay do.
+    {
+        Project& p = *to;
+        p = Project {};
+        Track into;
+        into.pads[20].sends[0] = 5; into.pads[20].out = out_sub(1);
+        KitPads replaced; replaced.set(20);
+        CHECK(!bus_free(p, *patterns, 0, 2, into, no_pads) && bus_free(p, *patterns, 0, 2, into, replaced));
+        CHECK(!sub_free(p, 1, 2, into, no_pads) && sub_free(p, 1, 2, into, replaced));
+        p.tracks[2].pads[40].sends[0] = 5; // as the track was: `into` stands for it
+        CHECK(bus_free(p, *patterns, 0, 2, into, replaced));
+    }
+
+    // Saved banks carry them, each bank what its own pads use; a project without any writes none.
+    auto set = banks_of(*from, 6, 0b11, "TOMS");
+    BankSet back;
+    CHECK(load_banks(save_banks(set), back) && back.banks.size() == 2);
+    const auto& a = back.banks[0].bank.effects;
+    CHECK(a.has_buses == 0b0011 && a.has_subs == 0b100 && !a.bare_buses && a.buses[0].level == 88 && a.buses[0].strip.trim == -30);
+    CHECK(a.subs[2].fx.slots[0].key == fx_key_track(0) && std::string(a.subs[2].name) == "TOMS" && a.subs[2].mix.sends[1] == 35 && a.lost == 1);
+    CHECK(back.banks[1].bank.effects.has_buses == 0 && back.banks[1].bank.effects.bare_buses == 0b1000);
+    auto plain = bank_of(*from, 6, 0, "X");
+    const auto with = save_bank(plain).size();
+    plain.effects = KitEffects {};
+    CHECK(save_bank(plain).size() < with);
+    BankFile old;
+    CHECK(load_bank(save_bank(plain), old) && !old.effects.any() && old.pads[0].sends[0] == 60); // a file from before: the sends as they are
+
+    // Which pads an import put in.
+    Track onto; onto.engine = EngineKind::Sampler;
+    auto slot = [](const SampleRef&) { return 3; };
+    auto got = import_kit_bank(*from, 6, 0, 3, onto, slot);
+    CHECK(got.loaded.count() == 3 && got.loaded[48] && got.loaded[49] && got.loaded[50]);
+    got = import_bank(plain, 1, onto, slot);
+    CHECK(got.loaded.count() == bank_pads && got.loaded[16] && got.loaded[31]);
+    CHECK(import_kit(*from, 6, onto, slot).loaded.all());
+}
+
 void projects_and_polish() {
     // B1 Trim -> Layers -> Tune -> Amp Env, B2 Play -> Follow -> Cloud, B3 Mix -> Filter -> Filt Env -> Kit filter (as
     // Stage's kit, hubs plan S-B); another group's key: its first.
@@ -6232,6 +6424,8 @@ void projects_and_polish() {
     Track same = mine;
     in = import_kit_bank(*from, 6, 1, 0, same, [&](const SampleRef&) { return 70; }); // an empty bank of the kit
     CHECK(in.pads == 0 && in.replaced == 0 && same.pads[0].sample == 53);
+
+    kit_sends(); // issue 109
 
     // Erase + an empty pad: the pads after it move down one through its bank and the next; the bank after stays.
     {

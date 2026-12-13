@@ -1894,6 +1894,14 @@ the file holds, to the bit.
   (shell/project_kits.h `import_banks`), one undo; the pads play the bank loaded last.
   On a kit with no pad filled neither sheet opens: the program or file loads as WHOLE KIT
   (D10-B, `project_jobs.cpp` `kit_empty`).
+- **A kit's send effects** (issue 109, `model/kit_effects.h`): Load Kit, LOAD KIT's banks and bank files
+  bring the buses and submixes the loaded pads use (and the buses those submixes send to), without
+  plug-ins. `kit_effects()` collects them, `place_kit_effects()` finds the same one in the project or a
+  free one (`bus_free`, `sub_free`: as it comes, and no send, output, Motion lane, modulator, macro or
+  compressor key names it) and renumbers the pads; with none free the pads are dry there. A bus or
+  submix without effects does not travel and the pads keep its number. Bank files keep them in BFXB,
+  BFXS and BFXL. B2 **SEND FX** on the sheet, only when the kit has any, leaves them out. The kit and
+  its effects are one Edit (`Edit::effects_before`, `effects_after`).
 - **The eleven sample pages**, in Stage's kit groups: **B1** Trim → Layers →
   Tune → Amp Env, **B2** Play → Follow → Cloud, **B3** Mix → Filter → Filt
   Env → Kit filter (Stage's kit B3 is MIX → SENDS → FX → FILTER → FILT ENV, the kit filter on

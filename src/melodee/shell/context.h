@@ -354,6 +354,7 @@ public:
     std::unique_ptr<Edit> scope_edit(const UndoScope& scope, const std::string& what); // what may change, as it is now
     bool finish_scope(Edit& edit);                // as it is after; false when nothing changed
     void restore_mix(const MixState& value);
+    void restore_effects(const MixEffects& value); // the buses and submixes a kit brought, or as they were
     void restore_sound(unsigned track, const SoundState& value);
     void restore_master(const MasterState& value);
     void restore_chain(unsigned chain, const Chain& value);
@@ -779,7 +780,8 @@ public:
     void start_new_project(bool kit = false); // its B3: saved first if it has a file, then a new one with no tracks and the track types on track 1 (B2 KIT: the factory kit on track 1, Stage)
     std::string lesson_return;                // a lesson runs (shell/lesson_jobs.h): the file of the project open before it, "" none
     void load_kit_file(const std::string& path, const std::string& name, bool ask = false); // a project's kit onto the selected track, once loaded (ask: the LOAD KIT sheet first)
-    void load_kit(const Project& from, const std::string& name);          // that kit onto the selected track, one undo
+    // That kit onto the selected track, one undo; `effects`: with the buses and submixes its pads use (issue 109).
+    void load_kit(const Project& from, const std::string& name, bool effects = true);
     std::string kit_from;                     // the file Load Kit waits for
     // Samples' LOAD KIT sheet: Push on a KIT over a kit track reads it, then asks which of its filled banks go into
     // which of the track's banks (ui.kit_sheet); LOAD puts those in as one undo, WHOLE KIT loads it as Load Kit.

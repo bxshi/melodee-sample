@@ -2344,6 +2344,7 @@ void Context::apply_edit(const Edit& e, bool after) {
     const auto& chain = after ? e.chain_after : e.chain_before;
     if (e.chain >= 0 && chain) restore_chain(unsigned(e.chain), *chain);
     if (const auto& m = after ? e.mix_after : e.mix_before) restore_mix(*m);
+    if (const auto& m = after ? e.effects_after : e.effects_before) restore_effects(*m);
     if (const auto& m = after ? e.sound_after : e.sound_before) restore_sound(e.track, *m);
     if (const auto& m = after ? e.name_after : e.name_before) { auto& tr = project.tracks[e.track % track_count]; tr.set_name(m->text); tr.named = m->named; }
     if (e.colour_before >= 0) project.tracks[e.track % track_count].colour = uint8_t(after ? e.colour_after : e.colour_before); // issue 69

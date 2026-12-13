@@ -2284,6 +2284,19 @@ const Preview previews[] {
          k.pads[0] = 16; k.pads[1] = 1;
          k.into[2] = 0;
      }},
+    {"samplesloadkitfx", [](Shell&, Snapshot& s) { // issue 109: a kit whose pads use buses or submixes, B2 SEND FX
+         s.ui.page = PageId::Samples; s.ui.track = 3; s.sample_root = "/media/card/Melodee/Samples";
+         s.files_folder = s.sample_root + "/Drums"; s.files_top = false;
+         SampleFile f;
+         f.path = s.files_folder + "/Toms.mldp"; f.name = "TOMS"; f.kit = true;
+         s.files.push_back(f);
+         s.ui.files_count = 1; s.ui.files_cursor = 0;
+         s.ui.sheet_open = true; s.ui.sheet_row = 4; // BANK C
+         auto& k = s.ui.kit_sheet;
+         std::snprintf(k.name, sizeof(k.name), "Toms");
+         k.pads[0] = 16; k.pads[1] = 1;
+         k.into[2] = 0; k.carries = true;
+     }},
     {"samplespreview", [](Shell&, Snapshot& s) { // B3 on: the file under the cursor fills its row as it plays, 1.2 of 3.1 s
          s.ui.page = PageId::Samples; s.ui.track = 3; s.ui.settings.preview = true; s.ui.files_cursor = 5; s.sample_root = "/media/card/Melodee/Samples";
          s.files_folder = s.sample_root; s.files_top = false;
@@ -5164,6 +5177,42 @@ unsigned move_navigation() {
     auto project = [&] { Project o; shell.console(now, [&](Context& c) { o = c.project; }); return o; };
     auto undo_steps = [&] { return shell.console(now, [](Context& c) { return c.edits.size(); }); };
     auto stop = [&] { shell.console(now, [](Context& c) { c.stop(); }); block(); block(); };
+
+    // Load Kit with the buses its pads use (issue 109): one undo takes the kit and the bus back, redo brings both again.
+    {
+        auto kit = std::make_unique<Project>();
+        load_sound(kit->tracks[0], EngineKind::Sampler, 0);
+        std::snprintf(kit->samples.edit(0).path, sizeof(SampleRef::path), "/card/TOM.wav");
+        kit->tracks[0].pads[0].sample = 0; kit->tracks[0].pads[0].sends[0] = 60; kit->tracks[0].pads[0].out = out_sub(1);
+        kit->buses[0].fx.slots[0] = {uint8_t(EffectKind::Reverb), false, {70, 50, 40, 50, 0, 0}};
+        kit->buses[0].level = 91; kit->subs[1].mix.level = 64;
+        auto before = std::make_unique<Project>(project());
+        auto edit = [&](auto&& what) { shell.console(now, what); block(); };
+        auto bus_with = [&](const Project& p, unsigned level) { int n = -1; for (unsigned b = 0; b < bus_count; ++b) if (p.buses[b].level == level) n = int(b); return n; };
+        const unsigned steps = unsigned(undo_steps());
+        uint8_t was = 0;
+        edit([&](Context& c) { // its sample is in the project already: this shell reads no files
+            c.project.samples.edit(sample_slots - 1) = kit->samples[0];
+            was = c.ui.track; c.ui.track = 10; c.load_kit(*kit, "TOMS");
+        });
+        auto p = std::make_unique<Project>(project());
+        const int at = bus_with(*p, 91);
+        check(undo_steps() == steps + 1, "a kit with its bus is one undo");
+        check(at >= 0 && p->buses[unsigned(at)].fx.count() == 1 && p->tracks[10].pads[0].sends[unsigned(at)] == 60, "a kit's bus comes with it");
+        check(p->tracks[10].pads[0].out && p->subs[p->tracks[10].pads[0].out - 1u].mix.level == 64, "a kit's submix comes with it");
+        edit([](Context& c) { c.undo(); });
+        *p = project();
+        check(bus_with(*p, 91) < 0 && !p->tracks[10].pads[0].used(), "undo takes the kit and its bus back");
+        for (unsigned b = 0; b < bus_count; ++b) check(p->buses[b].fx.count() == before->buses[b].fx.count() && p->buses[b].level == before->buses[b].level, "undo leaves the buses as they were");
+        for (unsigned n = 0; n < sub_count; ++n) check(p->subs[n].plain() == before->subs[n].plain(), "undo leaves the submixes as they were");
+        edit([](Context& c) { c.redo(); });
+        check(bus_with(project(), 91) == at, "redo brings the bus again");
+        edit([](Context& c) { c.undo(); });
+        edit([&](Context& c) { c.load_kit(*kit, "TOMS", false); }); // SEND FX off: the pads' sends go to the project's own buses
+        *p = project();
+        check(bus_with(*p, 91) < 0 && p->tracks[10].pads[0].sends[0] == 60, "SEND FX off leaves the buses alone");
+        edit([&](Context& c) { c.undo(); c.ui.track = was; c.project.samples.edit(sample_slots - 1) = SampleRef {}; });
+    }
 
     // Session: stopped, a pad launches its pattern and the transport starts with it.
     shell.console(now, [](Context& c) { c.open(PageId::Patterns); c.ui.track_bank = 0; c.ui.session_page = 0; });

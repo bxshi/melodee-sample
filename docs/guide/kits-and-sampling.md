@@ -478,6 +478,31 @@ their own tune, volume and pan, so all of the layers play from that pad. A
 linked pad in another bank with a different filter, envelope or sends is left
 out.
 
+### A kit's send effects
+
+A pad can send to a bus (**A** to **D**) or play into a submix. When you load
+such a kit from another project or from a bank file, the effects on those
+buses and submixes come with it, with their levels, EQ and compressor.
+
+- Only the buses and submixes that the loaded pads use come along.
+- If your project already has the same one, the pads use it. If not, it goes
+  into a free bus or submix, and the pads' sends follow it. Free means that it
+  has no effects and nothing in the project uses it.
+- If none is free, your project's effects stay as they are. The pads play
+  without that effect, and a message tells you how many (`2 pads dry`).
+- Plug-ins on those buses and submixes do not come along (`Plug-ins left
+  out`).
+
+One **UNDO** takes back the kit and its effects.
+
+To load a kit without them, press **B2** (**SEND FX**) on **LOAD KIT**: its
+light goes off. The pads then send to your project's own buses. The key is
+there only when the kit has such effects.
+
+![LOAD KIT with SEND FX](../images/screens/samplesloadkitfx.png)
+
+Bank files have the effects if you saved them with this version or later.
+
 ## Chop
 
 Press **CHOP** to slice the last pad's sample. The pads play the slices: tap

@@ -11,6 +11,7 @@
 #include "melodee/shell/ask.h"
 #include "melodee/shell/audio_tracks.h"
 #include "melodee/shell/card_access.h"
+#include "melodee/model/kit_effects.h"
 #include "melodee/shell/context.h"
 #include "melodee/shell/lesson.h"
 #include "melodee/shell/new_track.h"
@@ -62,9 +63,52 @@ bool kit_empty(const Track& t) {
     for (auto n : kit_bank_pads(t)) if (n) return false;
     return true;
 }
+// Every pad of the kit on `track`.
+KitEffects whole_kit_effects(const Project& from, unsigned track) { return kit_effects(from, track, KitPads {}.set()); }
+KitPads bank_mask(unsigned bank) {
+    KitPads pads;
+    for (unsigned k = 0; k < bank_pads; ++k) pads.set((bank % sampler_banks) * bank_pads + k);
+    return pads;
+}
+
+// Issue 109: the buses and submixes a kit's pads use, placed in the project as part of the edit that loads it
+// (model/kit_effects.h). Made once the pads are in `into`, numbered as where they come from.
+class KitEffectsLoad {
+public:
+    KitEffectsLoad(Context& c, Track& into, const KitPads& loaded) : c(c), into(into), loaded(loaded), waiting(loaded) {
+        was.buses = c.project.buses; was.subs = c.project.subs;
+    }
+    void put(const KitEffects& from, const KitPads& pads) {
+        const KitPads now = pads & loaded;
+        auto placed = place_kit_effects(from, c.project, c.patterns, c.ui.track, into, now, waiting);
+        waiting &= ~now;
+        dry += placed.dry; lost += from.lost; changed |= placed.changed;
+    }
+    // Kept in `edit` and told to the audio thread; before the track is, so that its pads find them there.
+    void finish(Edit& edit) {
+        if (!changed) return;
+        edit.effects_after = std::make_unique<MixEffects>(MixEffects {c.project.buses, c.project.subs});
+        edit.effects_before = std::make_unique<MixEffects>(was);
+        c.project.buses = was.buses; c.project.subs = was.subs; // restore_effects() sends what differs
+        c.restore_effects(*edit.effects_after);
+    }
+    // The notice of a load that left something out: false when it left nothing.
+    bool said() const {
+        if (dry) c.notice(ui::Icon::Ban, std::to_string(dry) + (dry == 1 ? " pad dry" : " pads dry")); // no free bus or submix
+        else if (lost) c.notice(ui::Icon::PlugBroken, "Plug-ins left out");
+        return dry || lost;
+    }
+private:
+    Context& c;
+    Track& into;
+    KitPads loaded, waiting;
+    MixEffects was;
+    unsigned dry = 0, lost = 0;
+    bool changed = false;
+};
 } // namespace
 
-void Context::load_kit(const Project& from, const std::string& name) {
+void Context::load_kit(const Project& from, const std::string& name, bool effects) {
     int k = kit_track(from);
     if (k < 0) { notice(ui::Icon::Ban, "No kit \xc2\xb7 " + notice_name(name)); return; }
     if (ui.recording) { notice(ui::Icon::Ban, "Not in take"); return; }
@@ -79,6 +123,7 @@ void Context::load_kit(const Project& from, const std::string& name) {
         sheet.pads = kit_bank_pads(from.tracks[unsigned(k)]);
         for (unsigned b = 0; b < sampler_banks; ++b)
             if (sheet.pads[b]) { sheet.into[track().bank % sampler_banks] = int8_t(b); break; }
+        sheet.carries = whole_kit_effects(from, unsigned(k)).any();
         ui.sheet_open = true;
         ui.sheet_row = 0; // LOAD
         return;
@@ -90,11 +135,14 @@ void Context::load_kit(const Project& from, const std::string& name) {
     edit.track_before = std::make_unique<TrackState>(track_state(*this, ui.track));
     auto next = std::make_unique<TrackState>(*edit.track_before);
     auto result = import_kit(from, unsigned(k), next->track, [&](const SampleRef& ref) { return sample_slot(ref.path, ref.name); });
+    KitEffectsLoad fx(*this, next->track, result.loaded);
+    if (effects) fx.put(whole_kit_effects(from, unsigned(k)), result.loaded);
+    fx.finish(edit);
     restore_track(*this, ui.track, *next);
     edit.track_after = std::move(next);
     edits.push(std::move(edit));
     if (result.missing) notice(ui::Icon::Wav, std::to_string(result.missing) + " pads skipped"); // no sample slot for them
-    else notice(ui::Icon::Folder, notice_name(name));
+    else if (!fx.said()) notice(ui::Icon::Folder, notice_name(name));
     if (ui.page == PageId::Project) open(PageId::Stage); // the kit's sound (Sample held shows its pads)
 }
 
@@ -127,15 +175,22 @@ void Context::load_kit_banks(bool whole) {
     else for (unsigned b = 0; b < sampler_banks; ++b) {
         if (into[b] < 0) continue;
         auto r = import_kit_bank(*from, unsigned(k), unsigned(into[b]), b, next->track, slot_for);
-        result.pads += r.pads; result.missing += r.missing;
+        result.pads += r.pads; result.missing += r.missing; result.loaded |= r.loaded;
     }
+    KitEffectsLoad fx(*this, next->track, result.loaded);
+    if (ui.kit_sheet.effects) for (unsigned b = 0; b < sampler_banks; ++b) { // each bank what its own pads use
+        if (into[b] < 0) continue;
+        if (set) for (const auto& e : set->banks) { if (e.from == into[b]) { fx.put(e.bank.effects, bank_mask(b)); break; } }
+        else fx.put(kit_effects(*from, unsigned(k), bank_mask(unsigned(into[b]))), bank_mask(b));
+    }
+    fx.finish(edit);
     next->track.bank = uint8_t(last); // the pads play the bank loaded last
     restore_track(*this, ui.track, *next);
     edit.track_after = std::move(next);
     edits.push(std::move(edit));
     dirty = true;
     if (result.missing) notice(ui::Icon::Wav, std::to_string(result.missing) + " pads skipped"); // no sample slot for them
-    else notice(ui::Icon::Folder, loaded + " \xc2\xb7 " + notice_name(name));
+    else if (!fx.said()) notice(ui::Icon::Folder, loaded + " \xc2\xb7 " + notice_name(name));
 }
 
 // A bank's card on the LOAD KIT sheet: the kit's next filled bank into it, after the last one none.
@@ -169,6 +224,7 @@ void Context::load_bank_set(std::unique_ptr<BankSet> set, const std::string& nam
     std::snprintf(sheet.name, sizeof(sheet.name), "%s", name.c_str());
     sheet.pads = bank_set_pads(*set);
     for (unsigned b = 0; b < sampler_banks; ++b) if (sheet.pads[b]) sheet.into[b] = int8_t(b);
+    for (const auto& e : set->banks) sheet.carries |= e.bank.effects.any();
     banks_held = std::move(set);
     if (kit_empty(track())) { load_kit_banks(true); return; }
     ui.sheet_open = true;
@@ -187,12 +243,15 @@ void Context::load_bank(const BankFile& bank, const std::string& name, unsigned 
     auto next = std::make_unique<TrackState>(*edit.track_before);
     auto result = import_bank(bank, into, next->track, [&](const SampleRef& ref) { return sample_slot(ref.path, ref.name); });
     result.missing += missing;
+    KitEffectsLoad fx(*this, next->track, result.loaded);
+    fx.put(bank.effects, result.loaded);
+    fx.finish(edit);
     restore_track(*this, ui.track, *next);
     edit.track_after = std::move(next);
     edits.push(std::move(edit));
     dirty = true;
     if (result.missing) notice(ui::Icon::Wav, std::to_string(result.missing) + " pads skipped"); // no sample slot for them, or no file
-    else notice(ui::Icon::Folder, bank_name + " \xc2\xb7 " + notice_name(name));
+    else if (!fx.said()) notice(ui::Icon::Folder, bank_name + " \xc2\xb7 " + notice_name(name));
 }
 
 // SD card access (parity phase 10b): the service thread lends the card; the

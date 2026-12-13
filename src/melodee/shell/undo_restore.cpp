@@ -211,6 +211,30 @@ void Context::restore_chain(unsigned n, const Chain& value) {
     sync_chain(n);
 }
 
+void Context::restore_effects(const MixEffects& m) {
+    auto same_chain = [](const Chain& a, const Chain& b) {
+        if (a.size != b.size) return false;
+        for (unsigned k = 0; k < max_slots; ++k) {
+            const auto &x = a.slots[k], &y = b.slots[k];
+            if (x.kind != y.kind || x.bypass != y.bypass || x.params != y.params || x.key != y.key) return false;
+        }
+        return true;
+    };
+    MixState mix = mix_of(project); // the rest of the mix stays as it is
+    for (unsigned b = 0; b < bus_count; ++b) {
+        if (!same_chain(project.buses[b].fx, m.buses[b].fx)) restore_chain(bus_chain(b), m.buses[b].fx);
+        mix.returns[b] = m.buses[b].level;
+        mix.strips[bus_chain(b)] = m.buses[b].strip;
+    }
+    for (unsigned s = 0; s < sub_count; ++s) {
+        if (!same_chain(project.subs[s].fx, m.subs[s].fx)) restore_chain(sub_chain(s), m.subs[s].fx);
+        std::memcpy(project.subs[s].name, m.subs[s].name, sizeof(project.subs[s].name));
+        mix.sub_level[s] = m.subs[s].mix.level; mix.sub_pan[s] = m.subs[s].mix.pan; mix.sub_sends[s] = m.subs[s].mix.sends;
+        mix.strips[strip_sub(s)] = m.subs[s].strip;
+    }
+    restore_mix(mix);
+}
+
 void Context::restore_chop(const ChopState& c) {
     chop_dropped = no_sample; // an undo or redo of Chop's slices: kept as they come back
     ui.slices = c.slices; ui.chop_hand = c.hand; ui.chop_mode = ChopMode(c.mode); ui.chop_slice = c.slice; ui.chop_amount = c.amount;

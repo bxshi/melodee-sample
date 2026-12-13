@@ -97,7 +97,8 @@ In the list:
   Move to folder, New folder here, Open at start (a light after the word
   is lit while it opens at start) and Delete. Another
   project has Load and **Load kit** (no clips) first, which loads its
-  first kit onto the selected track.
+  first kit onto the selected track, with the
+  [send effects](kits-and-sampling.md#a-kits-send-effects) its pads use.
 - Save (or Load) is picked when the sheet opens. Turn the encoder to pick
   another card and push it. **B1** closes the sheet. Delete asks first:
   **B3** (**DELETE**) deletes the file, **B1** cancels. Undo can't bring

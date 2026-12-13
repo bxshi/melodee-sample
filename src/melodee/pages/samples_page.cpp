@@ -211,7 +211,11 @@ void draw_list(Paint& p, const Snapshot& s) {
     keys.toggles = uint8_t(1 << listen); // PREVIEW names a thing that is on or off: its LED, never ON / OFF (the row fills while it sounds)
     keys.lit = s.ui.settings.preview ? keys.toggles : 0;
     if (s.ui.browse.up()) keys.labels[0] = "BACK", keys.tints[size_t(drives)] = colour::dim; // the trim sheet: B1 lowers it, the drive key waits
-    if (s.ui.sheet_open) keys = {{"BACK", "", ""}, -1, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}}; // LOAD KIT's cards
+    if (s.ui.sheet_open) { // LOAD KIT's cards
+        const auto& kit = s.ui.kit_sheet;
+        keys = {{"BACK", kit.carries ? "SEND FX" : "", ""}, -1, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}};
+        if (kit.carries) { keys.toggles = 2; keys.lit = kit.effects ? 2 : 0; } // issue 109: its buses and submixes come with it
+    }
     else { // Shift + B3 stars the file under the cursor: its LED says whether it is starred
         const SampleFile* at = s.files.empty() ? nullptr : &s.files[std::min<size_t>(s.ui.files_cursor, s.files.size() - 1)];
         SoftKeys shift = keys; // B1 and B2 as they are
@@ -499,7 +503,7 @@ void push(Context& c) {
         else if (card == 1) {
             if (c.banks_held) { c.load_kit_banks(true); return; } // a bank file's banks, each into its own
             c.ui.sheet_open = false;
-            if (auto from = std::move(c.kit_held)) c.load_kit(*from, c.ui.kit_sheet.name);
+            if (auto from = std::move(c.kit_held)) c.load_kit(*from, c.ui.kit_sheet.name, c.ui.kit_sheet.effects);
         } else c.kit_sheet_step(card - 2);
         return;
     }
@@ -532,7 +536,11 @@ void soft_preview(Context& c) {
 
 void soft(Context& c, int key) {
     auto& ui = c.ui;
-    if (ui.sheet_open) { if (key == 0) { c.kit_held.reset(); c.banks_held.reset(); c.back(); } return; } // LOAD KIT's or SAVE BANK's cards: B1 BACK
+    if (ui.sheet_open) { // LOAD KIT's or SAVE BANK's cards: B1 BACK, B2 SEND FX where the kit has any
+        if (key == 0) { c.kit_held.reset(); c.banks_held.reset(); c.back(); }
+        if (key == 1 && ui.kit_sheet.carries) ui.kit_sheet.effects = !ui.kit_sheet.effects;
+        return;
+    }
     if (!c.library) return;
     const int listen = preview_key();
     if (ui.browse.up() && !(ui.shift && key == 2)) { // the trim sheet: B1 lowers it, PREVIEW, the drive key waits (Shift + B3: STAR)
