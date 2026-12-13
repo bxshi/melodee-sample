@@ -215,11 +215,14 @@ void Context::switch_to(const Project& next, const PatternBank& bank, const std:
     // copies them in only when the listing changes, so a new UiState would show an empty folder until then.
     const auto files_cursor = ui.files_cursor, files_count = ui.files_count;
     const auto files_drive = ui.files_drive;
+    const auto project_cursor = ui.project_cursor, project_rows = ui.project_rows; // the Project list's, as it was left
     ui = UiState {};
     ui.pots = keep;
     ui.held_pads = pads_down;
     ui.settings = settings;
     ui.files_cursor = files_cursor; ui.files_count = files_count; ui.files_drive = files_drive;
+    ui.project_cursor = project_cursor; ui.project_rows = project_rows;
+    if (!path.empty()) project_list_opened = false; // it opens next on the project loaded (issue 178)
     for (auto& pot : ui.pots) pot.bound = 0; // pick the new values up again
     edits.clear();                            // its edits were made to another project
     chain_lead = -1;                          // and its chain of sequences

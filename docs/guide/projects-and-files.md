@@ -74,8 +74,8 @@ In the list:
   (**INTERNAL**). The internal drive holds the stock app's projects, its
   **Autosave**, and the factory **Demos** and **Kits**. It is read only:
   its projects have Load and Load kit.
-- The list opens on the open project the first time, then where you left
-  it. A project not yet saved on the card opens it at the card's top. Each
+- The list opens on the open project the first time and after you load a
+  project, else where you left it. A project not yet saved on the card opens it at the card's top. Each
   drive keeps its own folder and row.
 - Push the encoder or press **B3** on a project to open its sheet. Its jobs
   are cards. The open project has Save, Save as new, Rename, Duplicate,

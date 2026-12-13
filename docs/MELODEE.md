@@ -2499,8 +2499,8 @@ while following.
   OPEN (after an amber dot while unsaved). K1 jumps, K2 sorts. B2 picks
   the drive, as on Samples: the card, or INTERNAL (the stock app's projects,
   with its Autosave and the factory Demos and Kits as folders; read only,
-  Load and Load kit). The list keeps its place: it first opens on the open
-  project, then where it was left, each drive its own folder and row; going
+  Load and Load kit). The list keeps its place: it opens on the open
+  project the first time and after a load (issue 178), else where it was left, each drive its own folder and row; going
   up lands on the folder come out of. Push or B3 on
   a project opens its sheet: its jobs as cards, the likely one first and
   lit (SAVE on the open one, LOAD on another), the wheel moving, Push doing

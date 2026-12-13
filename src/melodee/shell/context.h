@@ -716,7 +716,7 @@ public:
     std::string project_row_path;     // Project: the entry to land on once the folder lists (the open project, at first)
     std::string delete_path;          // Erase in a browser (shell/delete_jobs.h): what the question on screen would delete
     unsigned removals_seen = 0;       // the library's deletions the plug-in picker has listed again for
-    bool project_list_opened = false; // the list has been opened since start
+    bool project_list_opened = false; // the list has been opened since start, or since a project was loaded (issue 178)
     bool dirty = false;               // changed since it was saved or loaded
     uint32_t sent = 0;                // commands sent to the audio thread so far (the usage log: did a press do anything)
     // Moves whenever a kit (a track's pads, their chains, its zone trims) or a pattern may have changed: with every
