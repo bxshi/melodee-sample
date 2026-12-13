@@ -5519,6 +5519,20 @@ void midi_and_sync() {
         CHECK(remote_cc(remote, 16, 64, 0).kind == RemoteJob::Kind::Ignored && remote_cc(remote, 16, 64, 63).kind == RemoteJob::Kind::Ignored);
         CHECK(remote_cc(remote, 16, 65, 127).kind == RemoteJob::Kind::Record && remote_cc(remote, 16, 65, 0).kind == RemoteJob::Kind::Ignored);
         CHECK(remote_cc(remote, 15, 64, 127).kind == RemoteJob::Kind::None); // another channel: the tracks' sustain pedal
+        // The Looper's (issue 151): Off until learned, a press each.
+        CHECK(remote_cc(MidiConfig {}, 0, 0, 127).kind == RemoteJob::Kind::None);
+        remote.loop_record_cc = 20; remote.loop_play_cc = 21; remote.loop_undo_cc = 22; remote.loop_next_cc = 23;
+        CHECK(remote_cc(remote, 16, 20, 127).kind == RemoteJob::Kind::LoopRecord && remote_cc(remote, 16, 21, 64).kind == RemoteJob::Kind::LoopPlay);
+        CHECK(remote_cc(remote, 16, 22, 127).kind == RemoteJob::Kind::LoopUndo && remote_cc(remote, 16, 23, 127).kind == RemoteJob::Kind::LoopNext);
+        CHECK(remote_cc(remote, 16, 20, 0).kind == RemoteJob::Kind::Ignored && remote_cc(remote, 15, 20, 127).kind == RemoteJob::Kind::None);
+        {   // A CC learned twice does the last job only: CC 102 is the track row's first.
+            Settings set; const Track track;
+            CHECK(set.midi.track_cc == 102 && midi_row_learns(LoopRecordCcRow) && midi_row_learns(LoopNextCcRow));
+            midi_row_learned(set, track, LoopRecordCcRow, 102);
+            CHECK(set.midi.loop_record_cc == 102 && set.midi.track_cc == 0 && set.midi.pattern_cc == 103);
+            midi_row_learned(set, track, PlayCcRow, 102);
+            CHECK(set.midi.play_cc == 102 && set.midi.loop_record_cc == 0);
+        }
         remote.track_cc = 0;
         CHECK(remote_cc(remote, 16, 0, 3).kind == RemoteJob::Kind::None); // a CC row Off
         std::ostringstream text;
@@ -6771,7 +6785,7 @@ void midi_tracks() {
         Settings set; Track track;
         CHECK(std::string(midi_row_name(PanicRow)) == "MIDI panic" && PanicRow + 1 == ResetRow);
         // Step 8: the page lists neither the takeover rows (Settings > KNOBS) nor Reset (Settings > SYSTEM); the rows stay.
-        CHECK(midi_rows_shown == 25 && midi_shown_row(midi_rows_shown - 1) == PanicRow && midi_shown_row(0) == MidiPortRow);
+        CHECK(midi_rows_shown == 29 && midi_shown_row(midi_rows_shown - 1) == PanicRow && midi_shown_row(0) == MidiPortRow);
         for (unsigned row : {unsigned(KnobTakeoverRow), unsigned(KnobFxTakeoverRow), unsigned(FaderTakeoverRow), unsigned(ResetRow)}) CHECK(!midi_row_shown(row));
         for (unsigned n = 0; n < midi_rows_shown; ++n) CHECK(midi_row_shown(midi_shown_row(n)) && midi_shown_index(midi_shown_row(n)) == n);
         CHECK(midi_shown_index(FaderTakeoverRow) == midi_shown_index(CvDivisionRow)); // a row not listed: the one before it

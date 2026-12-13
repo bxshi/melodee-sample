@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+#include "melodee/shell/looper_jobs.h"
 #include "melodee/shell/midi_io.h"
 #include "melodee/shell/app_profile.h"
 #include "melodee/engine/engine_host.h"
@@ -115,15 +116,13 @@ void Context::midi_learn(unsigned row) {
     if (midi_learning() && ui.midi_learn_row == row) { ui.midi_learn_until = 0; notice(ui::Icon::Din, "Learn off"); return; }
     ui.midi_learn_row = uint8_t(row);
     ui.midi_learn_until = std::max<uint32_t>(now + learn_ms, 1);
-    notice(ui::Icon::Din, row == PresetCcRow ? "Turn knob right" : row == PlayCcRow || row == RecordCcRow ? "Press button" : "Move control");
+    notice(ui::Icon::Din, row == PresetCcRow ? "Turn knob right" : row == PlayCcRow || row == RecordCcRow || midi_row_loops(row) ? "Press button" : "Move control");
 }
 
 bool Context::midi_learning() const { return ui.midi_learn_until && now < ui.midi_learn_until && ui.page == PageId::MidiConfig; }
 
 void Context::learned_midi(unsigned row) {
-    const auto& m = ui.settings.midi;
-    const unsigned cc = row == TrackCcRow ? m.track_cc : row == PatternCcRow ? m.pattern_cc : row == SceneCcRow ? m.scene_cc
-                      : row == PlayCcRow ? m.play_cc : row == RecordCcRow ? m.record_cc : m.preset_cc;
+    const unsigned cc = midi_row_choice(ui.settings, track(), row);
     notice(ui::Icon::Din, "CC " + std::to_string(cc) + " learned"); // the row, its channel and the knob's mode: on the page
     if (store) store->save_settings(ui.settings.text());
 }
@@ -354,15 +353,11 @@ void MidiIo::remote_knob(Context& c, unsigned channel, unsigned cc, unsigned val
     if (c.midi_learning()) {
         const unsigned row = c.ui.midi_learn_row;
         if (!learn.take(c.ui.midi_learn_until, channel, cc, value, row == PresetCcRow ? learn_values : 1, c.now)) return;
+        midi_row_learned(c.ui.settings, c.track(), row, cc);
         if (row == PresetCcRow) {
-            m.preset_cc = uint8_t(cc);
             m.preset_knob = guess_knob(learn.values);
             preset_last = -1;
-        } else if (row == TrackCcRow) m.track_cc = uint8_t(cc);
-        else if (row == PatternCcRow) m.pattern_cc = uint8_t(cc);
-        else if (row == PlayCcRow) m.play_cc = uint8_t(cc);
-        else if (row == RecordCcRow) m.record_cc = uint8_t(cc);
-        else m.scene_cc = uint8_t(cc);
+        }
         m.remote_channel = uint8_t(channel);
         c.ui.midi_learn_until = 0;
         c.learned_midi(row);
@@ -374,7 +369,8 @@ void MidiIo::remote_knob(Context& c, unsigned channel, unsigned cc, unsigned val
 }
 
 // Remote: a CC on MIDI Config's Remote channel selects a track, launches a pattern on the selected track or a scene, or
-// presses Play (Stop while playing) or Seq Record (issue 7: a foot pedal, the hands on the keys).
+// presses Play (Stop while playing) or Seq Record (issue 7: a foot pedal, the hands on the keys), or works the Looper
+// (issue 151: the hands on a guitar).
 void MidiIo::do_remote(Context& c, const RemoteJob& job) {
     using K = RemoteJob::Kind;
     switch (job.kind) {
@@ -395,6 +391,9 @@ void MidiIo::do_remote(Context& c, const RemoteJob& job) {
         else c.play();
         break;
     case K::Record: c.seq_record(); break; // as the button: arm, record now, or stop recording
+    case K::LoopRecord: case K::LoopPlay: case K::LoopUndo: case K::LoopNext:
+        loop_pedal(c, job.kind == K::LoopRecord ? looper::Do::Primary : job.kind == K::LoopPlay ? looper::Do::Toggle : looper::Do::Undo, job.kind == K::LoopNext);
+        break;
     default: break;
     }
 }

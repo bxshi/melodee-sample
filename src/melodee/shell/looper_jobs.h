@@ -38,6 +38,9 @@ void loop_mute_pad(Context& c, unsigned pad); // mute mode on the Looper: a colu
 void set_loop_mix(Context& c, unsigned loop, Binding::Kind kind, int value);
 void set_loop_mute(Context& c, unsigned loop, bool on);
 void set_loop_solo(Context& c, unsigned loop, bool on);
+// A pedal's press (MIDI Config's Remote loop rows, issue 151), on any page: `what` on the loop in hand, or `next`: the
+// next loop in hand. With the Looper off, Primary turns it on (the next press records) and the rest say so.
+void loop_pedal(Context& c, looper::Do what, bool next);
 // Often (ms): Loop held, a clear pad held, what the audio thread refused, the metronome while a loop records.
 void looper_tick(Context& c, uint32_t now);
 // Commit to pad (shell/looper_files.cpp): the loop as a WAV onto the selected kit's next empty pad; `note`

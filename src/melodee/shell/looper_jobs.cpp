@@ -194,6 +194,19 @@ void loop_grid_pad(Context& c, unsigned pad, bool down) {
     }
 }
 
+void loop_pedal(Context& c, Do what, bool next) {
+    if (!c.project.looper.on) {
+        if (next || what != Do::Primary) c.notice(ui::Icon::Ban, "Looper off");
+        else set_looper(c, true);
+        return;
+    }
+    auto& loop = c.ui.loop;
+    if (next) {
+        loop = uint8_t((loop + 1) % loop_tracks);
+        c.notice(ui::Icon::Loop, "Loop " + loop_name(loop));
+    } else looper_do(c, what, loop);
+}
+
 void loop_mute_pad(Context& c, unsigned pad) {
     unsigned loop = pad % 4;
     auto& m = c.project.loop_mix[loop];

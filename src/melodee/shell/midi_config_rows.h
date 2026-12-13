@@ -8,7 +8,7 @@
 
 // MIDI Config's rows (Shift + Pad 8, parity phase 9) in the MPC's order, with
 // Melodee's track channel and its input after Out channel, Scale on white keys after Pad MIDI in, the Remote rows after
-// Receive and Send program change (the transport's play and record CCs, issue 7, after the sequence CC; the preset CC and
+// Receive and Send program change (the transport's play and record CCs, issue 7, after the sequence CC, the Looper's, issue 151; the preset CC and
 // how its knob sends after them; Push on a Remote CC row learns it) and the
 // three takeover rows the
 // MPC keeps here (Melodee lists them in Settings > KNOBS only: midi_row_shown), then Melodee's MIDI Panic
@@ -17,7 +17,7 @@ namespace melodee {
 
 enum MidiRow : uint8_t {
     MidiPortRow, InChannelRow, OutChannelRow, TrackChannelRow, TrackInRow, PadInRow, ScaleKeysRow, PadOutRow, SyncInRow, SyncOutRow, ThruRow,
-    ProgramChangeRow, SendProgramRow, RemoteChannelRow, TrackCcRow, PatternCcRow, SceneCcRow, PlayCcRow, RecordCcRow, PresetCcRow, PresetKnobRow, CvOutRow, CvBaseRow, CvDivisionRow, KnobTakeoverRow, KnobFxTakeoverRow, FaderTakeoverRow, PanicRow, ResetRow,
+    ProgramChangeRow, SendProgramRow, RemoteChannelRow, TrackCcRow, PatternCcRow, SceneCcRow, PlayCcRow, RecordCcRow, LoopRecordCcRow, LoopPlayCcRow, LoopUndoCcRow, LoopNextCcRow, PresetCcRow, PresetKnobRow, CvOutRow, CvBaseRow, CvDivisionRow, KnobTakeoverRow, KnobFxTakeoverRow, FaderTakeoverRow, PanicRow, ResetRow,
     MidiRows
 };
 
@@ -41,7 +41,8 @@ inline const char* midi_row_name(unsigned row) {
     static const char* const names[] {"MIDI port", "MIDI in channel", "MIDI out channel", "Track channel", "Track MIDI in",
                                       "Pad MIDI in", "Scale on white keys", "Pad MIDI out", "MIDI sync in", "MIDI sync out", "MIDI thru",
                                       "Receive program change", "Send program change", "Remote channel", "Remote track CC", "Remote clip CC",
-                                      "Remote scene CC", "Remote play CC", "Remote record CC", "Remote preset CC", "Remote preset knob", "CV/sync out", "CV/sync base", "CV/sync division", "Parameter takeover",
+                                      "Remote scene CC", "Remote play CC", "Remote record CC", "Remote loop record CC", "Remote loop play CC",
+                                      "Remote loop undo CC", "Remote next loop CC", "Remote preset CC", "Remote preset knob", "CV/sync out", "CV/sync base", "CV/sync division", "Parameter takeover",
                                       "Knob FX takeover", "Fader takeover", "MIDI panic", "Reset factory settings"};
     return names[row % MidiRows];
 }
@@ -68,6 +69,10 @@ inline std::string midi_row_value(const Settings& s, const Track& track, unsigne
     case SceneCcRow: return midi_channel_text(m.scene_cc, "Off");
     case PlayCcRow: return midi_channel_text(m.play_cc, "Off");
     case RecordCcRow: return midi_channel_text(m.record_cc, "Off");
+    case LoopRecordCcRow: return midi_channel_text(m.loop_record_cc, "Off");
+    case LoopPlayCcRow: return midi_channel_text(m.loop_play_cc, "Off");
+    case LoopUndoCcRow: return midi_channel_text(m.loop_undo_cc, "Off");
+    case LoopNextCcRow: return midi_channel_text(m.loop_next_cc, "Off");
     case PresetCcRow: return midi_channel_text(m.preset_cc, "Off");
     case PresetKnobRow: return knob_mode_name(m.preset_knob);
     case CvOutRow: return m.cv_out ? "On" : "Off";
@@ -107,6 +112,10 @@ inline void midi_row_step(Settings& s, Track& track, unsigned row, int way) {
     case SceneCcRow: m.scene_cc = uint8_t(stop(m.scene_cc, 0, 127)); break;
     case PlayCcRow: m.play_cc = uint8_t(stop(m.play_cc, 0, 127)); break;
     case RecordCcRow: m.record_cc = uint8_t(stop(m.record_cc, 0, 127)); break;
+    case LoopRecordCcRow: m.loop_record_cc = uint8_t(stop(m.loop_record_cc, 0, 127)); break;
+    case LoopPlayCcRow: m.loop_play_cc = uint8_t(stop(m.loop_play_cc, 0, 127)); break;
+    case LoopUndoCcRow: m.loop_undo_cc = uint8_t(stop(m.loop_undo_cc, 0, 127)); break;
+    case LoopNextCcRow: m.loop_next_cc = uint8_t(stop(m.loop_next_cc, 0, 127)); break;
     case PresetCcRow: m.preset_cc = uint8_t(stop(m.preset_cc, 0, 127)); break;
     case PresetKnobRow: m.preset_knob = uint8_t(round(m.preset_knob, knob_modes)); break;
     case CvOutRow: m.cv_out = !m.cv_out; break;
@@ -123,8 +132,9 @@ inline void midi_row_step(Settings& s, Track& track, unsigned row, int way) {
 // MIDI Panic and Reset Factory Settings have none (Push does them).
 // The Remote CC rows, which Push learns (shell/midi_io.cpp): a control moved takes the row and its channel the
 // Remote channel (a foot pedal pressed for the play and record rows).
+inline bool midi_row_loops(unsigned row) { return row >= LoopRecordCcRow && row <= LoopNextCcRow; }
 inline bool midi_row_learns(unsigned row) {
-    return row == TrackCcRow || row == PatternCcRow || row == SceneCcRow || row == PlayCcRow || row == RecordCcRow || row == PresetCcRow;
+    return row == TrackCcRow || row == PatternCcRow || row == SceneCcRow || row == PlayCcRow || row == RecordCcRow || midi_row_loops(row) || row == PresetCcRow;
 }
 
 inline unsigned midi_row_choices(unsigned row) {
@@ -136,7 +146,8 @@ inline unsigned midi_row_choices(unsigned row) {
     case PadOutRow: return unsigned(PadMidiOut::Count);
     case SyncInRow: case SyncOutRow: return unsigned(MidiSync::Count);
     case ProgramChangeRow: return program_choices;
-    case TrackCcRow: case PatternCcRow: case SceneCcRow: case PlayCcRow: case RecordCcRow: case PresetCcRow: return 128;
+    case TrackCcRow: case PatternCcRow: case SceneCcRow: case PlayCcRow: case RecordCcRow: case PresetCcRow:
+    case LoopRecordCcRow: case LoopPlayCcRow: case LoopUndoCcRow: case LoopNextCcRow: return 128;
     case PresetKnobRow: return knob_modes;
     case CvBaseRow: return 8;
     case CvDivisionRow: return 24;
@@ -168,6 +179,10 @@ inline unsigned midi_row_choice(const Settings& s, const Track& track, unsigned 
     case SceneCcRow: return m.scene_cc;
     case PlayCcRow: return m.play_cc;
     case RecordCcRow: return m.record_cc;
+    case LoopRecordCcRow: return m.loop_record_cc;
+    case LoopPlayCcRow: return m.loop_play_cc;
+    case LoopUndoCcRow: return m.loop_undo_cc;
+    case LoopNextCcRow: return m.loop_next_cc;
     case PresetCcRow: return m.preset_cc;
     case PresetKnobRow: return m.preset_knob;
     case CvOutRow: return m.cv_out;
@@ -204,6 +219,10 @@ inline void midi_row_set(Settings& s, unsigned row, unsigned n) {
     case SceneCcRow: m.scene_cc = uint8_t(n); break;
     case PlayCcRow: m.play_cc = uint8_t(n); break;
     case RecordCcRow: m.record_cc = uint8_t(n); break;
+    case LoopRecordCcRow: m.loop_record_cc = uint8_t(n); break;
+    case LoopPlayCcRow: m.loop_play_cc = uint8_t(n); break;
+    case LoopUndoCcRow: m.loop_undo_cc = uint8_t(n); break;
+    case LoopNextCcRow: m.loop_next_cc = uint8_t(n); break;
     case PresetCcRow: m.preset_cc = uint8_t(n); break;
     case PresetKnobRow: m.preset_knob = uint8_t(n); break;
     case CvOutRow: m.cv_out = n; break;
@@ -220,6 +239,14 @@ inline void midi_row_set(Settings& s, Track& track, unsigned row, unsigned n) {
     if (row == TrackChannelRow) track.midi_channel = uint8_t(std::min(n, count - 1));
     else if (row == TrackInRow) track.midi_in = TrackMidiIn(std::min(n, count - 1));
     else midi_row_set(s, row, n);
+}
+
+// A Remote CC row learned `cc`: any other Remote row that had it goes Off, as a control does one job (a pedal on CC 102,
+// the track row's first CC, would otherwise pick a track).
+inline void midi_row_learned(Settings& s, const Track& track, unsigned row, unsigned cc) {
+    for (unsigned r = 0; r < MidiRows; ++r)
+        if (r != row && midi_row_learns(r) && midi_row_choice(s, track, r) == cc) midi_row_set(s, r, 0);
+    midi_row_set(s, row, cc);
 }
 
 } // namespace melodee

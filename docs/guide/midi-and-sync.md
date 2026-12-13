@@ -30,6 +30,10 @@ as MIDI passes.
 | Remote scene CC | Launches a scene. Value 0 is the first scene. Default CC 104. |
 | Remote play CC | Off or a CC: a press plays, and stops while playing. See [Example 7](#example-7-start-and-stop-with-a-foot-pedal). |
 | Remote record CC | Off or a CC: a press does what **SEQ RECORD** does |
+| Remote loop record CC | Off or a CC: a press records, closes, overdubs or plays the loop in hand, as its top pad on **LOOPER** does. With the Looper off, the first press turns it on. See [Example 8](#example-8-work-the-looper-with-foot-pedals). |
+| Remote loop play CC | Off or a CC: a press plays or stops the loop in hand at the next boundary |
+| Remote loop undo CC | Off or a CC: a press undoes the last overdub, and the next press brings it back |
+| Remote next loop CC | Off or a CC: a press takes the next loop in hand, L1 to L4 and round again |
 | Remote preset CC | Off or a CC: a knob that steps the selected track's presets. See [Example 6](#example-6-step-presets-with-a-knob). |
 | Remote preset knob | How that knob sends: Absolute, Binary offset, 2's complement, Signed bit or Signed bit 2 |
 | CV/sync out | On or off: clock pulses on the sync output. **CV/sync base** (1–8) and **CV/sync division** (1–24) set how many a quarter note. |
@@ -267,6 +271,23 @@ A press is a value of 64 or more. The pedal's release (a value below 64) does
 nothing. A pedal set to latch sends 127 on one press and 0 on the next, so it
 acts on every other press: set it to momentary. Remote CCs do not reach the
 tracks, so use a pedal other than the sustain pedal, or another channel.
+
+### Example 8: work the Looper with foot pedals
+
+1. Open **MIDI** (**SHIFT** + **Pad 8**). Turn the encoder to **Remote loop record CC**.
+2. Press **Push**, then press the pedal. The row shows its CC.
+3. Do the same for **Remote loop play CC**, **Remote loop undo CC** and
+   **Remote next loop CC**, if you have more pedals. All of them must send on
+   the same channel.
+4. Press the record pedal. If the Looper is off, this turns it on; press
+   again to record. The next presses close the loop, overdub and play.
+
+A loop waits for **PLAY** while playback is stopped, as it does from the pads,
+so start playback first, or learn **Remote play CC** too.
+
+The pedals work on every page, on the loop last used (L1 at first). No pedal
+clears a loop: hold its bottom pad on **LOOPER** for that. A CC does one job:
+a row that learns it takes it from the row that had it.
 
 ### Send program changes
 
