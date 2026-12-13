@@ -279,9 +279,8 @@ is not enough.
 - Tempo, position and **TRANSPORT** work as for plug-in effects.
 - An output note counts as played by hand while a note by hand is held into the
   slot, else as a clip's note.
-- It must not sleep while notes are held, the transport plays or it has sent
-  a note in the last two seconds. One that has played a note of its own since it
-  was loaded does not sleep at all.
+- It does not sleep while it is not bypassed. It may be about to play a note with
+  nothing to show for it yet.
 - Its output is limited to 512 events a block. Offs are kept first. Frames
   outside the block are moved to its nearest end.
 - Latency it reports counts with the track's instrument in
@@ -299,11 +298,27 @@ after it.
   with an empty note list.
 - Notes into the slot are heard only if the plug-in passes them on.
 - Its notes are never written into a clip, **SEQ RECORD** included.
+- Both CLAP note events and raw MIDI notes count, on any channel. The slot decides
+  the track, not the channel.
 - Stop ends the notes that sound. A plug-in that ignores the transport may start
   new ones. **BYPASS**, the track's mute and removing it silence it.
 - A print has what it played in that pass. On a frozen track its notes sound only
   while a note by hand is held, so it does not play over its own print.
 - On a MIDI track its notes go out to the external instrument.
+
+The first plug-in to work this way is **Rotomatic**
+(github.com/m-brudi/rotomatic-mpc), a CLAP plug-in made for Melodee. It has its
+own sound and a **MIDI only** output. In a slot on a synth track, set to **MIDI
+only**, it plays that synth. It may describe itself as an instrument, so it is
+picked under **ALL PLUG-INS**. Pushing the encoder on its slot opens its full
+page, where the wheel, **−** / **+**, pads and pad lights are the plug-in's, as on
+**PANEL**.
+
+Its author's fork of Melodee does it another way: a plug-in's notes go to every
+track whose **Track channel** matches, as if a MIDI port had sent them. One
+plug-in can then play several tracks. The notes come about a block later, the
+user sets channels, and two plug-ins can feed each other. It is left out of this
+version and can be added beside the slot later, with the author's credit.
 
 MPC sequencer plug-ins made for the stock app often do not send notes to the
 host, because the stock app ignores them. They open a MIDI port of their own
@@ -330,7 +345,8 @@ is remembered on the card as a MIDI FX and is listed from then on.
 ### For developers
 
 The Sample Plugin SDK gets two small examples, CLAP and VST2 from one source:
-one changes notes, one plays its own. It also gets a page on what the host gives and expects.
+one changes notes, one plays its own. It also gets a page on what the host gives
+and expects.
 
 ## Build order
 
@@ -373,6 +389,8 @@ On the MPC:
 - Sixteen tracks with four effects each: dropouts and load.
 - STRUM and ECHO from pads, by ear, against a clip.
 - A hand-played MIDI track, timed with and without a chain.
+- Rotomatic's release in a slot: on a plug-in, a keygroup and a MIDI track, with
+  its Sync on and off, the transport running and stopped.
 
 ## Risks
 
