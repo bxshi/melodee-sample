@@ -65,6 +65,10 @@ inline std::vector<uint32_t> find_projects(const std::vector<ProjectFound>& all,
     std::vector<Hit> hits;
     for (uint32_t n = 0; n < all.size(); ++n)
         if (const auto match = find_in(all[n].name, want); match.rank < 3) hits.push_back({n, match.rank});
+    // By keys, inside a word only when none starts with them: the list gets shorter with each tap.
+    const bool keys = std::any_of(want.by.begin(), want.by.end(), [](char k) { return k != 0; });
+    if (keys && std::any_of(hits.begin(), hits.end(), [](const Hit& h) { return h.rank < 2; }))
+        hits.erase(std::remove_if(hits.begin(), hits.end(), [](const Hit& h) { return h.rank == 2; }), hits.end());
     std::stable_sort(hits.begin(), hits.end(), [&](const Hit& a, const Hit& b) {
         return a.rank != b.rank ? a.rank < b.rank : all[a.at].modified > all[b.at].modified;
     });

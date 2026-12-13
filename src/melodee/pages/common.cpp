@@ -873,7 +873,7 @@ void describe_card(const Snapshot& s, const Binding& b, ui::KnobCard& c) {
     case Kind::NameSuggest: {
         if (s.ui.name.choices) { // the open word's readings, then longer words
             const size_t at = size_t(std::max(b.value, 0));
-            c.label = "WORD"; c.value = at < s.name_choices.size() ? juce::String(s.name_choices[at]) : juce::String("None");
+            c.label = "WORD"; c.value = at >= s.name_choices.size() ? juce::String("None") : s.name_choices[at] == " " ? juce::String("Space") : juce::String(s.name_choices[at]);
             break;
         }
         std::array<const char*, max_suggestions> names {};

@@ -1395,7 +1395,8 @@ void names() {
         // By keys, one tap a letter: any of a key's characters fits; one or two keys find the starts of words alone.
         auto keyed = [](std::string_view word) { std::string by; for (char c : word) by += char(NameEntry::pad_of(c) + 1); return FindQuery(std::string(word.size(), '?'), by); };
         CHECK((find_projects(all, keyed("DR")) == std::vector<uint32_t> {3, 1, 0}));   // 3 7: not Overdrive
-        CHECK((find_projects(all, keyed("DRI")) == std::vector<uint32_t> {3, 1, 0, 2})); // three: anywhere
+        CHECK((find_projects(all, keyed("DRI")) == std::vector<uint32_t> {3, 1, 0})); // the list only gets shorter
+        CHECK((find_projects(all, keyed("VERD")) == std::vector<uint32_t> {2}) && find_projects(all, keyed("VE")).empty()); // no word starts so: inside one, from three keys on
         CHECK((find_projects(all, keyed("ER")) == std::vector<uint32_t> {3, 1, 0}));   // the same keys
         CHECK((find_projects(all, keyed("R 2")) == std::vector<uint32_t> {3}));         // the space and the digit too
         NameTyper typer; // on the sheet: its letters are the best match's

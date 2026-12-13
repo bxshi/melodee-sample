@@ -118,8 +118,9 @@ out and back in.
 1. In the list, press **SHIFT** + **B2** (**FIND**).
 2. Tap one key for each letter of a part of the name, as on the Name sheet:
    **3** **7** finds Drive home and Night Drive. The letters found are
-   underlined in the list, and the list gets shorter as you type. One or two
-   keys find the start of a word, three or more find any part of a name.
+   underlined in the list, and the list gets shorter as you type. The keys
+   find the start of a word. If no word starts with them, three keys or more
+   find a part inside a word.
    Names that start with the letters come first. With nothing typed, the
    newest project is first.
 3. Turn the encoder, or press pad 1 or 3, to pick one. **FOLDER** shows where it is. **−** and
@@ -145,9 +146,10 @@ marker, scene or track.
   **6** on pads 9–11, **7** **8** **9** on pads 5–7 and **0** on pad 2. Tap
   each key once for each letter: **3** **7** **8** **6** types Drum. You do
   not wait between taps.
-- The word you type is underlined. `1/4` at the right of the name means that
-  the same keys make four words. Pad 3 (**›**) shows the next one, pad 1
-  (**‹**) the one before.
+- The word you type is underlined. `1/4` at the right of the name means the
+  first of four choices: the words that the same keys make, then the other
+  letters of the last key. Pad 3 (**›**) shows the next one, pad 1 (**‹**)
+  the one before.
 - If no word fits, only the last letter is underlined. Pad 3 changes that
   letter to the next one on its key, with the digit last. Any name can be
   typed this way.

@@ -25,7 +25,8 @@ no wait between two letters of one key and no setting to switch it on or off.
 - K1: the readings, then longer words; with no word open the ready names, with
   the next number (Kick 2: Kick 3).
 - FIND matches key classes against the names themselves, so it needs no word
-  list. One or two keys match at word starts only.
+  list. They match at word starts; inside a
+  word from three keys on, and only when no word starts with them.
 - The words of a saved name go in the settings file (`name_words=`), the
   oldest dropped past 511 bytes. No new file on the card.
 

@@ -1132,6 +1132,7 @@ void Shell::snapshot(Snapshot& out, uint32_t now) {
         out.name_choices = context_.typer.choices;
         const unsigned from = ui_.name.open_from();
         for (auto& word : out.name_choices) for (size_t n = 0; n < word.size(); ++n) word[n] = n ? ui_.name.cased_after(word[n], word[n - 1]) : ui_.name.cased(word[n], from);
+        if (ui_.name.reading < out.name_choices.size()) out.name_choices[ui_.name.reading].assign(ui_.name.text + from, ui_.name.cursor - from); // as it stands: opened again after B2, in its old case
     }
     // The kits and pattern sketches are most of what a frame copied (nine tenths of 0.8 MB) and change only with
     // a control, a MIDI message or something told to the audio thread: Context::heavy_serial moves with each of
