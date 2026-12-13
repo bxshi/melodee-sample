@@ -26,8 +26,8 @@
 // Expansion.xml's <type>, which says "drum" on the keygroup packs too.
 //
 // The pure parts are here, for the tests; packs.cpp reads the card (juce_core's zip and gzip) on a thread of its own
-// (what the browser lists), the service thread (the folder in view) and ui/covers.cpp's, and keeps what it found for
-// the screen thread, which never reads the card.
+// (the folder in view and what the browser lists) and ui/covers.cpp's, and keeps what it found for the screen thread,
+// which never reads the card, and the service thread, whose listing does not wait for it.
 namespace melodee::packs {
 
 inline std::string lowered(std::string s) {
@@ -284,8 +284,8 @@ Art art_for(const std::string& path);    // any file or folder (an instrument's 
 void read_soon(const std::vector<Soon>& paths);
 Kind program_kind(const std::string& path);
 // Whether `path` is an MPC drum program, as is_drum_program (shell/mpc_program.h) answers, for the browser's rows:
-// an .xty or .xtd is told kit or keygroup by its first 256 KB (xty_drum) without reading the megabytes of JSON after
-// it; an .xpm, or one whose start does not say, is read as it was. An answer is kept while the file's size and time
+// an .xpm or an MPC 3 keygroup is told by its first 4 KB, an MPC 3 kit by its first 256 KB (xty_drum), without reading
+// the megabytes of JSON after it; one whose start does not say is read as it was. An answer is kept while the file's size and time
 // stay, so a folder listed again reads nothing.
 bool drum_program(const std::string& path);
 // How many of a folder's own folders hold an Expansion.xml: one lookup a folder (the card's driver reads a folder a

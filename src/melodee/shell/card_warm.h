@@ -33,6 +33,10 @@ struct CardWarmth {
 // The exFAT volume on `device` (a partition's node): its FAT and its folders' entries read into the page cache.
 // `most_folders`: where to stop on a card of very many; `stop` set from another thread ends it at the next folder.
 CardWarmth warm_exfat(const std::string& device, const std::atomic<bool>& stop, unsigned most_folders = 6000);
+// Only the folders straight inside `folder` (its path from the card's top, '/' between), and those on the way to it:
+// before something walks them, when the system has let the card's folders go since warm_exfat. `folders` counts the
+// way there too; `whole` is false when the folder is not found or holds more than `most_folders`.
+CardWarmth warm_exfat_below(const std::string& device, const std::string& folder, unsigned most_folders = 1000);
 // The device node mounted at `mount` when it is exFAT ("" otherwise), from /proc/mounts.
 std::string exfat_device(const std::string& mount);
 

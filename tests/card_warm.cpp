@@ -95,6 +95,16 @@ int main(int argc, char** argv) {
     check(few.folders == 3 && !few.whole, "it stops at the most folders allowed");
     check(few.bytes == 512 + fat_bytes + 4 + 4 * cluster, "Melodee's folders before the others");
 
+    // One folder's own folders, for what is about to walk them: found by name from the root, in any case.
+    CardWarmth below = warm_exfat_below(path, "Other");
+    check(below.exfat && below.whole && below.folders == 3, "the root, the folder named and the folder in it");
+    check(below.bytes == 512 + 4 + 4 * cluster, "the root's two clusters, Other's and Deep's, and no FAT read whole");
+    CardWarmth deeper = warm_exfat_below(path, "samples/DRUMS");
+    check(deeper.whole && deeper.folders == 3, "a folder in a folder, past its first cluster, in any case");
+    check(!warm_exfat_below(path, "Other/Missing").whole, "a folder that is not there reads none below");
+    CardWarmth capped = warm_exfat_below(path, "", 2);
+    check(!capped.whole && capped.folders == 3, "the card's top itself, two of its three folders at most");
+
     stop.store(true);
     CardWarmth stopped = warm_exfat(path, stop);
     check(stopped.exfat && stopped.folders == 0 && !stopped.whole, "a stop asked for before it begins reads no folder");

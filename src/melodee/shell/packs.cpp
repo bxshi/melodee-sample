@@ -1,22 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/shell/packs.h"
+#include "melodee/shell/card_warm.h"
 #include "melodee/shell/mpc_program.h"
 #include <juce_core/juce_core.h>
 #include <atomic>
 #include <condition_variable>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
 #include <mutex>
 #include <thread>
+#include <unistd.h>
 
 namespace melodee::packs {
 namespace fs = std::filesystem;
 namespace {
 
 constexpr size_t head_bytes = 16384; // enough of a program to tell its kind (packs.h)
+constexpr size_t start_bytes = 4096; // a file's first page: enough for most (drum_program)
 constexpr size_t json_head_bytes = 256u << 10; // enough of an MPC 3 program to tell it is a kit (xty_drum)
 constexpr unsigned most_programs = 400; // counted in one expansion; past that its counts stand as they are
 
@@ -69,11 +73,35 @@ fs::file_time_type changed(const std::string& path) {
     auto t = fs::last_write_time(path, error);
     return error ? fs::file_time_type {} : t;
 }
+// A folder's own folders read ahead in large requests before they are looked into: the MPC's exFAT driver takes about
+// 90 ms for each one the system no longer has in memory (shell/card_warm.h), 9 s for a hundred, and everything else
+// that reads the card waits behind it. Nothing on a card that is not exFAT.
+void warm_below(const std::string& path) {
+    std::string top;
+    { std::lock_guard<std::mutex> guard(lock); top = card; }
+    if (top.empty() || path.rfind(top, 0) != 0 || (path.size() > top.size() && path[top.size()] != '/')) return;
+    const auto device = exfat_device(top);
+    if (!device.empty()) warm_exfat_below(device, path.substr(top.size()));
+}
 std::string read_head(const std::string& path, size_t bytes) {
     std::ifstream in(path, std::ios::binary);
     std::string out(bytes, '\0');
     in.read(out.data(), std::streamsize(bytes));
     out.resize(size_t(std::max<std::streamsize>(0, in.gcount())));
+    return out;
+}
+// A file's first `bytes` and no more: the kernel reads 128 KB ahead of a file read from its start, which a folder of
+// hundreds of programs would wait for.
+std::string read_start(const std::string& path, size_t bytes) {
+    const int file = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (file < 0) return {};
+#if defined(__linux__)
+    posix_fadvise(file, 0, 0, POSIX_FADV_RANDOM);
+#endif
+    std::string out(bytes, '\0');
+    const auto got = read(file, out.data(), bytes);
+    close(file);
+    out.resize(size_t(std::max<ssize_t>(0, got)));
     return out;
 }
 // Up to `bytes` of a gzip stream (an .xty), unpacked.
@@ -127,6 +155,7 @@ Pack read_folder(const std::string& path) {
         out.maker = card_xml.maker;
         // Its programs by their own type, at its top and a folder down, a program's own data folders left out.
         unsigned seen = 0;
+        warm_below(path);
         for (auto it = fs::recursive_directory_iterator(path, fs::directory_options::skip_permission_denied, error);
              !error && it != fs::recursive_directory_iterator() && seen < most_programs; it.increment(error)) {
             const auto name = it->path().filename().string();
@@ -216,10 +245,18 @@ bool drum_program(const std::string& path) {
         std::lock_guard<std::mutex> guard(lock);
         if (auto it = drums.find(path); it != drums.end() && it->second.bytes == bytes && it->second.when == when) return it->second.drum;
     }
-    // An MPC 3 program (gzipped JSON) by its start; an .xpm, or one whose start does not say, as it always was read.
-    const std::string start = read_head(path, 2);
-    const bool gzipped = start.size() == 2 && uint8_t(start[0]) == 0x1f && uint8_t(start[1]) == 0x8b;
-    const int said = gzipped && !ends_with(path, ".xpm") ? xty_drum(gunzip_head(new juce::FileInputStream(juce::File(path)), json_head_bytes)) : -1;
+    // By its first 4 KB where they say: an .xpm's <Program type>, an MPC 3 keygroup's (gzipped JSON) type. An MPC 3 kit
+    // by its first 256 KB unpacked. One whose start does not say, as it always was read.
+    const std::string start = read_start(path, start_bytes);
+    const bool gzipped = start.size() >= 2 && uint8_t(start[0]) == 0x1f && uint8_t(start[1]) == 0x8b;
+    int said = -1;
+    if (!gzipped) {
+        const auto kind = xpm_kind(start);
+        if (kind != Kind::None) said = kind == Kind::Kit;
+    } else if (!ends_with(path, ".xpm")) {
+        if (xty_type(gunzip_head(new juce::MemoryInputStream(start.data(), start.size(), false), head_bytes)) == 1) said = 0;
+        else said = xty_drum(gunzip_head(new juce::FileInputStream(juce::File(path)), json_head_bytes));
+    }
     const bool drum = said >= 0 ? said == 1 : is_drum_program(path);
     std::lock_guard<std::mutex> guard(lock);
     if (drums.size() > 4000) drums.clear(); // a long session's worth: start the list again
@@ -334,6 +371,7 @@ unsigned pack_folders(const std::string& path) {
         std::lock_guard<std::mutex> guard(lock);
         if (auto it = held.find(path); it != held.end() && it->second.when == when) return it->second.packs;
     }
+    warm_below(path);
     const unsigned packs = count_pack_folders(path);
     std::lock_guard<std::mutex> guard(lock);
     if (held.size() > 2000) held.clear();

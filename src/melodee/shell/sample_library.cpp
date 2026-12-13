@@ -732,10 +732,10 @@ void SampleLibrary::scan() {
     else if (drive == Drive::Internal && folder.empty()) for (const auto& t : tops) list_into(t, files);
     else if (is_sf2(folder)) list_presets(folder, files); // inside an .sf2: its presets
     else list_into(folder, files, drive == Drive::Card && folder == card_top);
-    // Covers and packs (shell/packs.h). The folder's own (its cover band) is read here. Each row's (the Expansions
-    // folder's packs, each .xpn, STARRED's and RECENT's files' covers) is read on packs' own thread, after the listing
-    // is out: a folder of hundreds of expansions lists at once, and each pack's cover, maker and programs come in as
-    // they are read.
+    // Covers and packs (shell/packs.h): the folder's own (its cover band), then each row's (the Expansions folder's
+    // packs, each .xpn, STARRED's and RECENT's files' covers), read on packs' own thread after the listing is out.
+    // Reading an expansion walks its folders too, seconds on one with a folder of samples an instrument: its rows do
+    // not wait for that, nor does a folder of hundreds of expansions. Covers, makers and programs come in as read.
     packs::set_card(card_top, root_seen);
     // A folder lists as the Expansions folder does by its name, or when expansions are half its rows or more
     // (packs::shelf_folder): how many of its folders hold an Expansion.xml is looked at on packs' own thread, once.
@@ -746,7 +746,6 @@ void SampleLibrary::scan() {
     const bool shelf = !in_list && !is_sf2(folder) && packs::shelf_folder(folder, xpns, unsigned(files.size()), &probed);
     const bool keygroups = packs::keygroups_first();
     const uint8_t sort = packs::shelf_sort();
-    if (!in_list && !folder.empty() && !is_sf2(folder)) packs::folder(folder);
     auto pack_row = [&](const SampleFile& f) { return f.expansion || (shelf && f.folder && !f.presets); };
     // The Expansions folder by Settings' Expansions row (issue 105): Name always by name; Track type packs with the
     // track's kind first, then the others (packs::shelf_rank); Maker by <manufacturer>, then name. Those two when every
@@ -782,7 +781,8 @@ void SampleLibrary::scan() {
             return a.folder != b.folder ? a.folder : a.name != b.name ? a.name < b.name : a.path < b.path;
         });
     if (files.size() > browse_rows_most) files.resize(browse_rows_most); // sorted first: the plain files past it go (browse_count)
-    std::vector<packs::Soon> later; // in the rows' order: those at the top first
+    std::vector<packs::Soon> later; // the folder's own, then in the rows' order: those at the top first
+    if (!in_list && !folder.empty() && !is_sf2(folder)) later.push_back({folder, packs::Read::Folder});
     if (!probed && has_folders && !in_list && !folder.empty()) later.push_back({folder, packs::Read::Shelf}); // before its rows
     for (const auto& f : files) {
         if (in_list) later.push_back({f.path, packs::Read::Art});

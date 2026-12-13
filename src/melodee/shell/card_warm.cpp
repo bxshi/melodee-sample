@@ -93,8 +93,28 @@ bool named(const std::vector<uint16_t>& name, const char* word) {
     return true;
 }
 
-// A folder's entries read up to its end mark; the folders in it handed to `found`.
-template <class Found> void read_folder(const Volume& v, const Folder& folder, bool top, std::vector<uint8_t>& piece, Found found) {
+// An entry's name as a path has it (UTF-8).
+std::string utf8(const std::vector<uint16_t>& name) {
+    std::string out;
+    for (size_t i = 0; i < name.size(); ++i) {
+        uint32_t c = name[i];
+        if (c >= 0xd800 && c < 0xdc00 && i + 1 < name.size() && name[i + 1] >= 0xdc00 && name[i + 1] < 0xe000)
+            c = 0x10000 + ((c - 0xd800) << 10) + (name[++i] - 0xdc00u);
+        if (c < 0x80) out += char(c);
+        else if (c < 0x800) { out += char(0xc0 | c >> 6); out += char(0x80 | (c & 63)); }
+        else if (c < 0x10000) { out += char(0xe0 | c >> 12); out += char(0x80 | (c >> 6 & 63)); out += char(0x80 | (c & 63)); }
+        else { out += char(0xf0 | c >> 18); out += char(0x80 | (c >> 12 & 63)); out += char(0x80 | (c >> 6 & 63)); out += char(0x80 | (c & 63)); }
+    }
+    return out;
+}
+bool same_name(const std::string& a, const std::string& b) { // exFAT's names are one in any case; its letters past ASCII as written
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](unsigned char x, unsigned char y) {
+        return (x >= 'A' && x <= 'Z' ? x + 32 : x) == (y >= 'A' && y <= 'Z' ? y + 32 : y);
+    });
+}
+
+// A folder's entries read up to its end mark; the folders in it handed to `found`, with their names when `names`.
+template <class Found> void read_folder(const Volume& v, const Folder& folder, bool names, std::vector<uint8_t>& piece, Found found) {
     // An entry set: a file entry, its stream entry (where it starts, how long it is), then its name.
     bool open = false, is_folder = false, has_stream = false, contiguous = false;
     unsigned left = 0, name_length = 0;
@@ -126,7 +146,7 @@ template <class Found> void read_folder(const Volume& v, const Folder& folder, b
                     name_length = entry[3];
                     first = u32(entry + 20);
                     length = u64(entry + 24);
-                } else if (type == 0xc1 && top) { // names matter at the card's top only
+                } else if (type == 0xc1 && names) { // not read when nothing asks for them
                     for (unsigned c = 0; c < 15 && name.size() < name_length; ++c) name.push_back(uint16_t(entry[2 + c * 2] | entry[3 + c * 2] << 8));
                 }
                 if (!left) {
@@ -176,6 +196,44 @@ CardWarmth warm_exfat(const std::string& device, const std::atomic<bool>& stop, 
     }
     close(v.fd);
     out.ms = took();
+    return out;
+}
+
+CardWarmth warm_exfat_below(const std::string& device, const std::string& path, unsigned most_folders) {
+    CardWarmth out;
+    const auto began = std::chrono::steady_clock::now();
+    Volume v;
+    v.told = &out;
+    if (!open_volume(device, v)) { if (v.fd >= 0) close(v.fd); return out; }
+    out.exfat = true;
+    std::vector<uint8_t> piece(size_t(std::min<uint64_t>(v.cluster, stretch_bytes)));
+    Folder at {v.root, 0, false, 2};
+    bool found = true;
+    std::istringstream parts(path);
+    std::string part;
+    while (found && std::getline(parts, part, '/')) {
+        if (part.empty()) continue;
+        found = false;
+        Folder next;
+        read_folder(v, at, true, piece, [&](const Folder& child, const std::vector<uint16_t>& name) {
+            if (!found && same_name(utf8(name), part)) { next = child; found = true; }
+        });
+        ++out.folders;
+        at = next;
+    }
+    if (found) {
+        std::vector<Folder> inside;
+        read_folder(v, at, false, piece, [&](const Folder& child, const std::vector<uint16_t>&) { inside.push_back(child); });
+        ++out.folders;
+        out.whole = inside.size() <= most_folders;
+        if (!out.whole) inside.resize(most_folders);
+        for (const auto& child : inside) {
+            read_folder(v, child, false, piece, [](const Folder&, const std::vector<uint16_t>&) {});
+            ++out.folders;
+        }
+    }
+    close(v.fd);
+    out.ms = unsigned(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count());
     return out;
 }
 
