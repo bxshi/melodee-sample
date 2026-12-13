@@ -4,8 +4,8 @@
 
 Decided by Kerem: MIDI FX change clip notes and live pads, the chain has a
 plug-in slot, it works on a whole audio block (approach A), and it never
-changes a clip: remove the effect and everything it did is gone. Everything else
-here is a proposal.
+changes a clip: remove the effect and everything it did is gone. A plug-in in the
+slot can play notes of its own. Everything else here is a proposal.
 
 ## Why
 
@@ -20,6 +20,8 @@ plug-in slot lets other developers add more.
 - The same result for a clip and for the same notes played by hand.
 - Four built-in effects: **STRUM**, **ECHO**, **SCALE**, **RANDOM**.
 - Plug-ins in the same slots, in any order with the built-in effects.
+- A plug-in can play notes of its own, with no note coming in: a sequencer or a
+  generator, not only an arp.
 - Nothing destructive. Clips keep the notes as played. Removing or bypassing an
   effect brings back what was there before it, always.
 
@@ -31,6 +33,9 @@ plug-in slot lets other developers add more.
 - Controllers, pitch bend or program changes made by a plug-in. Its notes and
   key pressure are played; the rest is ignored.
 - Loading Ableton devices or presets.
+- A plug-in playing other tracks than its own.
+- Notes a plug-in sends through a MIDI port it opens itself (see
+  [Notes of its own](#notes-of-its-own)).
 - ARP and CHORD as chain effects. They stay where they are, before the chain.
 
 ## It fails if
@@ -272,15 +277,39 @@ is not enough.
   no audio outputs must load.
 - It runs at the device's rate, with no rate converter.
 - Tempo, position and **TRANSPORT** work as for plug-in effects.
-- An output note counts as played by hand, or not, as the last note in did.
+- An output note counts as played by hand while a note by hand is held into the
+  slot, else as a clip's note.
 - It must not sleep while notes are held, the transport plays or it has sent
-  a note in the last two seconds.
+  a note in the last two seconds. One that has played a note of its own since it
+  was loaded does not sleep at all.
 - Its output is limited to 512 events a block. Offs are kept first. Frames
   outside the block are moved to its nearest end.
 - Latency it reports counts with the track's instrument in
   `plan_compensation()`. On a MIDI track it is not corrected.
 - A missing or loading plug-in lets notes through, and the slot shows its
   name and state.
+
+### Notes of its own
+
+A plug-in may send a note at any time, with no note in, an empty clip, or the
+transport stopped. Melodee plays it on the plug-in's track, through the slots
+after it.
+
+- The chain runs every block while it has a plug-in that is not bypassed, even
+  with an empty note list.
+- Notes into the slot are heard only if the plug-in passes them on.
+- Its notes are never written into a clip, **SEQ RECORD** included.
+- Stop ends the notes that sound. A plug-in that ignores the transport may start
+  new ones. **BYPASS**, the track's mute and removing it silence it.
+- A print has what it played in that pass. On a frozen track its notes sound only
+  while a note by hand is held, so it does not play over its own print.
+- On a MIDI track its notes go out to the external instrument.
+
+MPC sequencer plug-ins made for the stock app often do not send notes to the
+host, because the stock app ignores them. They open a MIDI port of their own
+(open-mpc's `docs/PORTING.md` tells authors to). Those notes do not reach the
+slot. Such a plug-in needs a build that also sends notes to the host. The SDK
+page says how.
 
 ### Formats
 
@@ -300,8 +329,8 @@ is remembered on the card as a MIDI FX and is listed from then on.
 
 ### For developers
 
-The Sample Plugin SDK gets a small MIDI FX example, CLAP and VST2 from one
-source, and a page on what the host gives and expects.
+The Sample Plugin SDK gets two small examples, CLAP and VST2 from one source:
+one changes notes, one plays its own. It also gets a page on what the host gives and expects.
 
 ## Build order
 
@@ -327,6 +356,8 @@ Host tests, no Docker:
 - Notes at frame 0, 127 and across the block's end; blocks shorter than 128.
 - A MIDI track at DELAY -50, 0 and 50 ms: clip times equal to today's with a
   chain that changes nothing, and notes by hand at most a block later.
+- A plug-in that plays with no note in: transport running and stopped, an empty
+  clip, bypass, mute, removal, and after ten seconds of silence.
 - Frozen and deep-frozen tracks, with and without a MIDI output, with a plug-in
   slot. A note from MIDI in through a plug-in slot does not go back out.
 - A print equals the live track. A changed chain makes it out of date.
