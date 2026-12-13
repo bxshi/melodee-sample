@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/tools.h"
 #include "melodee/plugin/clap_instance.h"
+#include "melodee/shell/stems.h"
 #include "melodee/shell/app_profile.h"
 #include <sample_host/companion_host.h>
 #include "melodee/plugin/companion_screen.h"
@@ -2351,6 +2352,8 @@ const Preview previews[] {
      }},
     // The STEMS sheet (Shift + B3 on a kit pad's TRIM): before SEPARATE, and the job two thirds done.
     {"stems", [](Shell&, Snapshot& s) { stems_scene(s); }},
+    {"stemstwo", [](Shell&, Snapshot& s) { stems_scene(s); s.ui.settings.stems_make = uint8_t(StemsMake::VocalsRest); }}, // K1 MAKE (issue 144)
+    {"stemsone", [](Shell&, Snapshot& s) { stems_scene(s); s.ui.settings.stems_make = uint8_t(StemsMake::Instrumental); }},
     {"stemsrun", [](Shell&, Snapshot& s) {
          stems_scene(s);
          s.ui.stems_sheet.running = true;
@@ -2670,6 +2673,35 @@ const Preview previews[] {
     {"projectlist", [](Shell&, Snapshot& s) { // OPEN: the list, the open project in hand
          s.ui.page = PageId::Project; s.playing = true; s.ui.project_list = true; s.ui.project_cursor = 3;
          preview_projects(s);
+     }},
+    {"projectlistshift", [](Shell&, Snapshot& s) { // Shift held on the list: B2 FIND (issue 94)
+         s.ui.page = PageId::Project; s.playing = true; s.ui.project_list = true; s.ui.project_cursor = 3; s.ui.shift = true; s.ui.shift_used = true;
+         preview_projects(s);
+     }},
+    {"projectfind", [](Shell&, Snapshot& s) { // FIND, "DR" typed: what is found beside the pads
+         s.ui.page = PageId::Project; s.ui.project_list = true; s.ui.project_cursor = 3;
+         preview_projects(s);
+         s.ui.name.start(NameTarget::ProjectFind, "DR", NameEntry::capacity - 1, true);
+         s.find_rows = {{"Drive home", "Live"}, {"DRIVER 2", ""}, {"Night Drive", ""}, {"Late night drum study", "Songs/2026"}, {"Hydra", "Beats"}};
+         s.ui.find.count = 7; s.ui.find.cursor = 3;
+     }},
+    {"projectfindnone", [](Shell&, Snapshot& s) {
+         s.ui.page = PageId::Project; s.ui.project_list = true; s.ui.project_cursor = 3;
+         preview_projects(s);
+         s.ui.name.start(NameTarget::ProjectFind, "ZEBRA", NameEntry::capacity - 1, true);
+     }},
+    {"saveas", [](Shell&, Snapshot& s) { // SAVE AS, its folder on K3 (issue 168)
+         s.ui.page = PageId::Project;
+         preview_projects(s);
+         s.ui.name.start(NameTarget::ProjectSaveAs, "Project 1", sizeof(s.project.name) - 1, false);
+         s.save_folders.offer(s.ui.name, s.projects.folders, "Songs/2026");
+     }},
+    {"saveasnewfolder", [](Shell&, Snapshot& s) {
+         s.ui.page = PageId::Project;
+         preview_projects(s);
+         s.ui.name.start(NameTarget::ProjectSaveAs, "Project 1", sizeof(s.project.name) - 1, false);
+         s.save_folders.offer(s.ui.name, s.projects.folders, "");
+         s.ui.name.folder = uint16_t(s.ui.name.folder_count() - 1);
      }},
     {"filesheet", [](Shell&, Snapshot& s) { // Push on the open project: its jobs as cards, SAVE lit
          s.ui.page = PageId::Project; s.playing = true; s.ui.project_list = true; s.ui.project_cursor = 3; s.ui.sheet_open = true;

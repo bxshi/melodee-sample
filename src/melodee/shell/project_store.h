@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #pragma once
+#include "melodee/shell/project_find.h"
 #include "melodee/model/sound_file.h"
 #include "melodee/shell/mpc_project_save.h"
 #include "melodee/shell/project_samples.h"
@@ -152,6 +153,12 @@ public:
     // A project path in the folder in view for a typed name: the name itself,
     // or with " 2", " 3"... when a project has it already.
     std::string named_path(const std::string& name) const;
+    // The same in `folder` of the projects' ("" their own), there or not (SAVE AS, issue 168).
+    std::string path_in(const std::string& folder, const std::string& name) const;
+    // FIND (issue 94): every project on the card (Melodee's and the stock app's), or with `internal` on the internal
+    // drive, in folders too; it comes back through take_found().
+    void find(bool internal);
+    bool take_found(std::vector<ProjectFound>& out); // MIDI thread
     // The same in the projects' Kits folder (Save Kit; Load Kit finds them there).
     std::string kit_path(const std::string& name) const;
     // stock_projects: where the stock app's Save puts a typed name: the internal drive's projects
@@ -202,7 +209,7 @@ public:
 
 private:
     struct Request {
-        enum class Kind : uint8_t { List, Save, SaveCopy, Pad, Load, Duplicate, Remove, NewFolder, OpenAtStart, Opened, Settings, Rename, SaveSound, Move, ExportMpc3, Usage, ExportLive, NewStock, SaveTemp, Settle, Relink } kind;
+        enum class Kind : uint8_t { List, Find, Save, SaveCopy, Pad, Load, Duplicate, Remove, NewFolder, OpenAtStart, Opened, Settings, Rename, SaveSound, Move, ExportMpc3, Usage, ExportLive, NewStock, SaveTemp, Settle, Relink } kind;
         std::string path;
         std::vector<uint8_t> bytes;
         std::string from = {}; // Save: the project's file before (Save As), whose prints come along; ExportMpc3, ExportLive: its file
@@ -221,6 +228,7 @@ private:
     void push(Request* request);
     void run(Request& request);
     void scan();
+    void find_all(bool internal); // FIND's list
     void publish_message(const std::string& message);
     // Service thread: the MPC project open as itself (stock_projects): its text, where each part came from, and the
     // project as last read or saved, which the next SAVE compares with.
@@ -271,6 +279,8 @@ private:
     std::unordered_map<std::string, Scanned> scanned;
     mutable std::mutex lock;
     View known;
+    std::vector<ProjectFound> found; // under `lock`: FIND's list until take_found()
+    bool found_ready = false;
     std::atomic<unsigned> changes {0}, saved {0};
     std::atomic<unsigned> load_count {0};
     std::atomic<bool> overview_used {false}; // use_overview()

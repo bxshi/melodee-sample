@@ -808,30 +808,39 @@ Stems separates a pad's sample into four new samples: its drums, its bass,
 its music (all other instruments) and its vocals.
 
 1. Select the pad and open **TRIM**.
-2. Press **SHIFT** + **B3** (**STEMS**). The STEMS sheet shows the four
+2. Press **SHIFT** + **B3** (**STEMS**). The STEMS sheet shows the
    empty pads the stems go on, the sample's length and how long the job
    takes. **STEMS** in the Menu on Stage opens the same sheet.
 3. **B2** (**BEST**) is on at first: the stems are separated up to
    16 kHz, in two passes. Turn it off for a job about three times
    quicker that separates up to 11 kHz in one pass; the highs above that
    are shared out as the band below them is.
-4. Press **B3** (**SEPARATE**) or **Push**.
+4. **K1** (**MAKE**) sets what you get. The sheet keeps your choice:
+   - **4 stems**: drums, bass, music and vocals, a pad each.
+   - **Vocals + instr.**: the vocals on one pad, and the drums, bass and
+     music together on the next (the instrumental).
+   - **Vocals** or **Instrumental**: only that, on one pad.
+   - **Drums + rest**: the drums on one pad, and everything else together
+     on the next.
+5. Press **B3** (**SEPARATE**) or **Push**.
 
 ![STEMS](../images/screens/stems.png)
+
+![STEMS making vocals and an instrumental](../images/screens/stemstwo.png)
 
 With **BEST** on, a 13-second sample takes about 40 seconds and a
 60-second sample under 2 minutes; with it off, about 15 and 40 seconds.
 You can leave the sheet and keep playing while the job runs. To stop it,
 press **B1** (**CANCEL**) on the sheet.
 
-When the job is done, **DRUMS**, **BASS**, **MUSIC** and **VOCALS** are on
-the next four empty pads after the sample's pad. Each plays as the
+When the job is done, the stems are on the next empty pads after the
+sample's pad. Each plays as the
 sample's pad does: the same start, end, loop, tuning, warp, envelope and
-filter, and the same slices in Chop. Played together, the four give the
-sample back. One Undo removes all four. The files are in `Melodee/Samples/Stems`.
+filter, and the same slices in Chop. Played together, all the parts
+give the sample back. One Undo removes them all. The files are in `Melodee/Samples/Stems`.
 
-Stems needs a sample of one second or more and four empty pads on the
-track. It does not work on a sampled instrument. **BEST** needs more
+Stems needs a sample of one second or more and an empty pad on the track
+for each part. It does not work on a sampled instrument. **BEST** needs more
 memory: when a long sample does not fit, the notice says **MEMORY FULL**, or
 **BEST OFF FITS** when it fits with **BEST** off.
 

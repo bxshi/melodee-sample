@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/shell/bindings.h"
+#include "melodee/shell/stems.h"
 #include "melodee/shell/workflow.h"
 #include "melodee/shell/screen_view.h"
 #include "melodee/shell/stock_seq.h"
@@ -1206,12 +1207,14 @@ std::array<Binding, 3> page_bindings(const Project& project, const UiState& ui, 
 
 std::array<Binding, 3> base_bindings(const Project& project, const UiState& ui, const Pattern& pattern) {
     const auto& track = project.tracks[ui.track % track_count];
+    if (ui.name.target == NameTarget::ProjectFind) return {}; // FIND: the pads type, the wheel walks what is found
     if (ui.name.open()) { // the Name sheet over the page: ready names, the character at the cursor
         std::array<const char*, max_suggestions> names {};
         unsigned count = name_suggestions(ui.name, names);
         return {Binding {Kind::NameSuggest, 0, 0, int(std::max(count, 2u)) - 1, std::min<int>(ui.name.suggestion, int(count) - 1)},
                 Binding {Kind::NameChar, 0, 0, int(NameEntry::charset_size()) - 1, int(ui.name.char_at())},
-                ui.name.place ? Binding {Kind::NamePlace, 0, 0, 1, ui.name.internal ? 0 : 1} : Binding {}}; // K3: the stock app's Save sheet's place
+                ui.name.place ? Binding {Kind::NamePlace, 0, 0, 1, ui.name.internal ? 0 : 1}                    // K3: the stock app's Save sheet's place,
+                : ui.name.picks_folder() ? Binding {Kind::NameFolder, 0, 0, int(ui.name.folder_count()) - 1, int(ui.name.folder)} : Binding {}}; // or the folder
     }
     if (ui.seq_held) return pattern_cards(project, ui, pattern); // Seq held: the pattern's, on any page
     if ((ui.pad_bank && !stock_controls()) || ui.copying == UiState::Copying::Tracks) { // Pad Bank held (the stock app: the page's cards), or a track move or copy picking its tracks:
@@ -1424,7 +1427,9 @@ std::array<Binding, 3> base_bindings(const Project& project, const UiState& ui, 
         }
         }
     }
-    case PageId::Stems: return {}; // the STEMS sheet: no cards
+    case PageId::Stems: // the STEMS sheet: what the job makes; none while it runs
+        if (ui.stems_sheet.running) return {};
+        return {Binding {Kind::StemsMake, 0, 0, int(StemsMake::Count) - 1, ui.settings.stems_make}, Binding {}, Binding {}};
     case PageId::Print: { // freeze plan F2c: K1 TAP, K2 TAIL; K3 empty (no Song lane print yet); still while printing
         const auto& sheet = ui.print_sheet;
         if (sheet.printing || project.tracks[sheet.track % track_count].engine == EngineKind::Midi) return {};

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/shell/note_jobs.h"
+#include "melodee/shell/stems.h"
 #include "melodee/shell/stock_seq.h"
 #include "melodee/shell/stock_song.h"
 #include "melodee/shell/app_profile.h"
@@ -1183,6 +1184,11 @@ void Context::apply(const Binding& b, int value) {
         ui.settings.project_sort = uint8_t(std::clamp(value, 0, 1));
         settings_save_at = std::max<uint32_t>(now, 1) + 1000;
         break;
+    case Kind::StemsMake: // kept in the settings file, as BEST is
+        if (ui.settings.stems_make == value) break;
+        ui.settings.stems_make = uint8_t(std::clamp(value, 0, int(StemsMake::Count) - 1));
+        settings_save_at = std::max<uint32_t>(now, 1) + 1000;
+        break;
     case Kind::PadFine: pad().fine = int8_t(value); send_pad(ui.track, t.last_pad); record_pad_motion(PadParam::Fine, value); break;
     case Kind::PadPlayMode: pad().play = PadPlay(value); send_pad(ui.track, t.last_pad); break;
     case Kind::PadGroup: pad().group = uint8_t(value); send_pad(ui.track, t.last_pad); break; // 0 none, 1..16
@@ -1226,6 +1232,7 @@ void Context::apply(const Binding& b, int value) {
         break;
     }
     case Kind::NameChar: ui.name.set_char(unsigned(value)); break;
+    case Kind::NameFolder: ui.name.folder = uint16_t(std::clamp(value, 0, int(ui.name.folder_count()) - 1)); break;
     case Kind::NamePlace: ui.name.internal = value == 0; break;
     case Kind::PunchDepth:
         project.punch_depth = uint8_t(value);
@@ -1495,6 +1502,26 @@ void Context::name_project(bool as_new) {
     }
     std::string suggestion = as_new ? std::string(project.name) : std::filesystem::path(store->free_path("")).stem().string();
     open_name(as_new ? NameTarget::ProjectSaveAs : NameTarget::ProjectSave, suggestion, sizeof(project.name) - 1, false);
+    // Issue 168: K3 the folder it goes into. At first the one in the list; until the list has been opened, the open project's.
+    ProjectStore::View v;
+    store->view(v);
+    if (v.root.empty()) return;
+    std::string here = project_list_opened ? project_folder : std::string();
+    if (!project_list_opened && project_path.rfind(v.root + "/", 0) == 0) {
+        const std::string dir = std::filesystem::path(project_path).parent_path().string();
+        if (dir.size() > v.root.size()) here = dir.substr(v.root.size() + 1);
+    }
+    save_folders.offer(ui.name, v.folders, here);
+}
+
+// A project saved under a typed name in `folder` of the projects' ("" their own), which the list then shows, on it.
+void Context::save_project_in(const std::string& folder, const std::string& name) {
+    if (!store) return;
+    save_project_to(store->path_in(folder, name));
+    project_folder = folder;
+    project_row_path = project_path;
+    project_list_opened = true;
+    store->list(project_folder);
 }
 
 void Context::rename_project(const std::string& path, const std::string& name) {
@@ -1605,6 +1632,7 @@ void Context::save_kit() {
 
 void Context::finish_name() {
     auto& e = ui.name;
+    if (e.target == NameTarget::ProjectFind) { if (find_go()) cancel_name(); return; } // nothing found: the sheet stays
     std::string text(e.text, e.length);
     while (!text.empty() && text.back() == ' ') text.pop_back();
     while (!text.empty() && text.front() == ' ') text.erase(text.begin());
@@ -1623,8 +1651,23 @@ void Context::finish_name() {
             save_project_to(path);
             store->list(project_folder);
             if (ui.page == PageId::Project) back(); // from Project: the page before it, as the stock app's Save Project
-        } else if (store) { save_project_to(store->named_path(text)); store->list(project_folder); }
+        } else if (store && e.new_folder()) { // its folder's name next; CANCEL there saves nothing
+            name_project_text = text;
+            const auto& names = save_folders.names;
+            std::string ready;
+            for (unsigned n = 1; ready.empty() && n < 1000; ++n)
+                if (std::find(names.begin(), names.end(), "Folder " + std::to_string(n)) == names.end()) ready = "Folder " + std::to_string(n);
+            open_name(NameTarget::ProjectFolder, ready, NameEntry::capacity - 1, false);
+        } else if (store && e.picks_folder()) save_project_in(save_folders.picked(e), text);
+        else if (store) { save_project_to(store->named_path(text)); store->list(project_folder); }
         break;
+    case NameTarget::ProjectFolder: {
+        const std::string folder = folder_name(text);
+        if (folder.empty()) { notice(ui::Icon::Ban, "No name"); break; }
+        save_project_in(folder, name_project_text);
+        break;
+    }
+    case NameTarget::ProjectFind: break; // above
     case NameTarget::ProjectRename:
         if (name_path.empty() || name_path == project_path) std::snprintf(project.name, sizeof(project.name), "%s", text.c_str());
         if (!name_path.empty() && store) {

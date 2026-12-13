@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #pragma once
+#include "melodee/shell/project_find.h"
 #include "melodee/shell/motion_sweep.h"
 #include "melodee/shell/project_samples.h"
 #include "melodee/engine/command.h"
@@ -178,6 +179,18 @@ public:
     void save_bank_name(bool whole);
     void save_kit();                                        // a browser's options: the Name sheet for Save Kit (the whole kit as a project in Kits)
     std::string name_path;                                  // Rename: the file being renamed
+    std::string name_project_text;                          // SAVE AS into a new folder: the project's name, while the folder's is typed
+    SaveFolders save_folders;                               // what its K3 picks from (ui.name.folder)
+    void save_project_in(const std::string& folder, const std::string& name); // a typed name, in a folder of the projects' (issue 168)
+    // FIND in the project list (shell/project_find.cpp).
+    void open_find();
+    void find_tick();          // the text changed, or the card's projects are read: what is found
+    void find_move(int by);    // the wheel, Minus and Plus
+    bool find_go();            // the one in hand: its folder listed, its sheet open; false with none
+    std::vector<ProjectFound> find_all;
+    std::vector<uint32_t> find_hits;
+    std::vector<FindRow> find_rows; // in view, from ui.find.first
+    std::string find_text;
     unsigned name_bar = 0;                                  // Marker: its bar
     // Sounds of one's own on the card, copied in by the shell; the k-th of an engine's.
     std::vector<UserSound> user_sounds;
@@ -728,6 +741,7 @@ public:
     void browse_for_track();         // Samples opened: the selected track's kind's place
     std::array<BrowserPlace, 2> project_places {};
     int files_row_wanted = -1;        // Samples: the row to land on once the folder asked for lists
+    bool project_sheet_due = false;   // ... and its sheet opened there (FIND)
     std::string project_row_path;     // Project: the entry to land on once the folder lists (the open project, at first)
     std::string delete_path;          // Erase in a browser (shell/delete_jobs.h): what the question on screen would delete
     unsigned removals_seen = 0;       // the library's deletions the plug-in picker has listed again for

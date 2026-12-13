@@ -3,29 +3,35 @@
 // Stems for a kit pad (shell/stems.h): Shift + B3 on the pad's TRIM, or the
 // MENU's STEMS, opens the STEMS sheet for the pad in hand; B3 SEPARATE there
 // starts the job in the sample library (shell/sample_library_stems.cpp) and
-// B1 calls it off. The job goes on with the sheet closed. Its four files,
-// Samples/Stems/<name> DRUMS.wav, BASS, MUSIC and VOCALS, are loaded as any
-// file is and land together on the next four empty pads after the pad they
-// came from, as one undo. Each stem is as long as the sample to the frame, so
-// a stem's pad plays as the pad did: its start and end, loop, tune, warp,
-// envelope and filter, and the sample's slices in Chop. It leaves the pad's
-// layers, mute group and Pad Link behind, so the stems can play together.
+// B1 calls it off. The job goes on with the sheet closed. K1 MAKE (a setting)
+// is what it makes: the four stems, one of them, or some of them mixed
+// (StemsMake). Its one, two or four files, Samples/Stems/<name> DRUMS.wav,
+// BASS, MUSIC, VOCALS, INSTR and REST, are loaded as any file is and land
+// together on the next empty pads after the pad they came from, as one undo.
+// Each file is as long as the sample to the frame, so its pad plays as the pad
+// did: its start and end, loop, tune, warp, envelope and filter, and the
+// sample's slices in Chop. It leaves the pad's layers, mute group and Pad Link
+// behind, so the stems can play together.
 #include "melodee/shell/context.h"
 #include "melodee/shell/pad_tuner.h"
 #include "melodee/shell/project_store.h"
 #include "melodee/shell/sample_library.h"
 #include "melodee/shell/stems_room.h"
+#include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 
 namespace melodee {
 namespace {
-constexpr uint8_t stems_land = 3; // pending_files' land for DRUMS; BASS, MUSIC and VOCALS follow
+constexpr uint8_t stems_land = 3; // pending_files' land for a job's first file; the others follow
 
-// The sample's name with room after it for the longest stem's word, as the files' and the slots' name.
-std::string stems_base(const SampleRef& ref) {
+// The sample's name with room after it for the longest word of what the job makes, as the files' and the slots' name.
+std::string stems_base(const SampleRef& ref, const StemsParts& parts) {
+    size_t word = 0;
+    for (unsigned n = 0; n < parts.count; ++n) word = std::max(word, std::strlen(stems_part_suffix(parts.sums[n])));
     std::string base = ref.name[0] ? ref.name : "SAMPLE";
-    base = base.substr(0, sizeof(ref.name) - 1 - 7); // " VOCALS"
+    base = base.substr(0, sizeof(ref.name) - 1 - (1 + word)); // the space and the word
     while (!base.empty() && base.back() == ' ') base.pop_back();
     return base.empty() ? std::string("SAMPLE") : base;
 }
@@ -76,11 +82,17 @@ void Context::stems_sheet_go() {
     const auto& t = project.tracks[sheet.track % track_count];
     const auto& sound = t.pads[sheet.pad % sampler_pads];
     if (!sound.used() || sound.sample != sheet.sample) { notice(ui::Icon::Ban, "Pad changed"); back(); return; }
-    if (!stems_room(project, sheet.track, sheet.pad).enough()) { notice(ui::Icon::Pads, "4 pads needed"); return; } // 4 empty ones after it
+    const auto make = StemsMake(ui.settings.stems_make);
+    const auto parts = stems_parts(make);
+    if (!stems_room(project, sheet.track, sheet.pad).enough(parts.count)) { // empty ones after it, one a file
+        notice(ui::Icon::Pads, std::to_string(parts.count) + (parts.count == 1 ? " pad needed" : " pads needed"));
+        return;
+    }
     SampleLibrary::StemsRequest request;
     request.source = uint16_t(sheet.sample % sample_slots);
-    std::snprintf(request.name, sizeof(request.name), "%s", stems_base(project.samples[sheet.sample % sample_slots]).c_str());
+    std::snprintf(request.name, sizeof(request.name), "%s", stems_base(project.samples[sheet.sample % sample_slots], parts).c_str());
     request.best = ui.settings.stems_best;
+    request.make = make;
     if (!library->separate(request)) { notice(ui::Icon::Ban, "Busy"); return; }
     stems_from = {sheet.track, sheet.pad, sound};
     sheet.running = true;
@@ -130,8 +142,9 @@ void Context::chop_clean_key() {
     if (ref.frames < stems_least_frames) { notice(ui::Icon::Ban, "Under 1 second"); return; }
     SampleLibrary::StemsRequest request;
     request.source = uint16_t(ui.chop_sample);
-    std::snprintf(request.name, sizeof(request.name), "%s", stems_base(ref).c_str());
+    std::snprintf(request.name, sizeof(request.name), "%s", stems_base(ref, stems_parts(StemsMake::Four)).c_str());
     request.best = false;
+    request.make = StemsMake::Four; // whatever MAKE says: DRUMS is its first file
     if (!library->separate(request)) { notice(ui::Icon::Ban, "Stems busy"); return; }
     ui.chop_cleaning = true;
     ui.chop_clean_for = uint16_t(ui.chop_sample);
@@ -157,7 +170,7 @@ void Context::stems_tick() {
             continue;
         }
         if (!ours) continue; // asked for in a project since closed: the files stay on the card
-        for (unsigned n = 0; n < stem_count; ++n) {
+        for (unsigned n = 0; n < made.parts.count; ++n) { // as asked for at SEPARATE
             unsigned held = 0;
             while (held < pending_files.size() && pending_files[held].slot >= 0) ++held;
             const int slot = held < pending_files.size() ? sample_slot(made.paths[n], std::filesystem::path(made.paths[n]).stem().string()) : -1;
@@ -184,7 +197,7 @@ void Context::stems_tick() {
     }
 }
 
-// The stems' files as they come in: all four together, once each is read or could not be.
+// The stems' files as they come in: all of a job's together, once each is read or could not be.
 void Context::stems_landed() {
     if (!library) return;
     std::array<PendingFile*, stem_count> held {};

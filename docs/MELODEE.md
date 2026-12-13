@@ -2215,11 +2215,16 @@ the file holds, to the bit.
   with the sheet closed (the pads play the kit meanwhile). The files are
   `Melodee/Samples/Stems/<NAME> DRUMS.wav`, `<NAME> BASS.wav`, `<NAME> MUSIC.wav`
   and `<NAME> VOCALS.wav`, 44.1 kHz and as long as the sample to the frame.
+  K1 MAKE (issue 144; `Settings::stems_make`, `StemsMake` in `shell/stems.h`)
+  makes fewer, some of them mixed: vocals and the other three together
+  (`<NAME> INSTR.wav`), either of the two alone, or the drums and the other
+  three together (`<NAME> REST.wav`). Only those files are written and only
+  that many pads are needed. A mix over full scale is written as 32-bit float.
   They land together on those pads, one undo, each pad as the sample's pad
   was at SEPARATE: its region, loop, tune, warp, envelope and filter, and
   the sample's slices in Chop; without its layers, mute group and Pad Link,
   so the stems play together. Not for an instrument, nor a sample under a
-  second; it needs four empty pads on the track, and without them SEPARATE
+  second; it needs an empty pad on the track for each file, and without them SEPARATE
   is dim (`shell/stems_room.h`).
   The separating is a program of its own, `melodee-stems`
   (`tools/stems/stems_engine.c`; `shell/stems.h`): Spleeter's 4-stem
@@ -2519,6 +2524,17 @@ while following.
   another project says CHANGES LOST and asks once more; Exit's POWER OFF
   and MPC APP leave without saving (DISCARDS under them). An update's
   install still saves first.
+- **SAVE AS into a folder** (issue 168): K3 FOLDER on the Name sheet
+  (`NameEntry::folders`): Projects, each folder in it, or New folder, whose
+  name is asked next (`NameTarget::ProjectFolder`). It starts on the list's
+  folder, or before the list was opened on the open project's. The list
+  then shows the project saved.
+- **FIND** (issue 94; `shell/project_find.h`, `.cpp`): Shift + B2 on the list.
+  The store reads the names and dates of every project on the drive in view
+  (`ProjectStore::find_all`: five folders deep, 4000 at most, no file opened);
+  the pads type, names that start with the text come first, then words that
+  do, then the rest, the newest first in each. Push opens its folder with its
+  sheet open.
 - **Loading**: a project loaded, imported or new (and a change of sample
   rate) fades the sound out over 10 ms and parks the audio thread, silent,
   while the MIDI thread builds the whole project, so however many effects

@@ -372,6 +372,7 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
         ui_.project_rows = uint16_t(project_rows(v.entries.size()));
         project_listed(context_); // the open project's row, the first time the list opens
     }
+    context_.find_tick();
     // Slots a Load Kit or Load Bank named past what the queue holds, as it drains.
     while (library_ && !context_.slots_waiting.empty()) {
         unsigned slot = context_.slots_waiting.front();

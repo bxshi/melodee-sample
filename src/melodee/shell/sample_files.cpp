@@ -331,7 +331,7 @@ void Context::files_landed() {
             else load_bank_set(std::move(set), name);
         }
     }
-    stems_landed(); // a sample's four stems together (shell/stems_jobs.cpp)
+    stems_landed(); // a sample's stems together (shell/stems_jobs.cpp)
     flatten_landed(); // a flattened pad's file (shell/flatten_jobs.cpp)
     for (auto& p : pending_files) {
         if (p.slot < 0 || p.land >= 3) continue; // 3 and up: stems and Flatten, landed above

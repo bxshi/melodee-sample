@@ -10,12 +10,14 @@
 // Push keeps it. Opens for Save and Rename on Project, Shift +
 // Push on a Song marker, Save sound, Save Sample and Save Bank (Shift +
 // Sample Select).
+#include "melodee/shell/project_store.h"
 #include "melodee/engine/engine_info.h"
 #include "melodee/pages/common.h"
 #include "melodee/pages/page.h"
 #include "melodee/ui/app_look.h"
 #include "melodee/ui/pad_grid.h"
 #include <iterator>
+#include <cstring>
 
 namespace melodee {
 using namespace ui;
@@ -24,9 +26,10 @@ void draw_name_sheet(Paint& p, const Snapshot& s) {
     if (app_look().name_sheet && app_look().name_sheet(p, s)) return; // an app's own (ui/app_look.h)
     const auto& e = s.ui.name;
     bool sound = e.target == NameTarget::Sound || e.target == NameTarget::Sample || e.target == NameTarget::Bank || e.target == NameTarget::Kit;
+    const bool find = e.target == NameTarget::ProjectFind; // what is found beside the pads
     auto accent = sound ? colour_of(s) : colour::text;
     p.fill(0, 0, zone::width, zone::knobs_y, colour::bg);
-    SoftKeys keys {{"CANCEL", e.caps_only ? "" : "Aa", "SAVE"}, -1, accent, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}};
+    SoftKeys keys {{"CANCEL", e.caps_only ? "" : "Aa", find ? "OPEN" : "SAVE"}, -1, accent, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}};
     keys.bright = 4; // a Push does it too
     if (!e.caps_only && own_marks()) { keys.toggles = 2; keys.lit = e.lower ? 2 : 0; } // Aa: its LED lit while the pads write small letters
     soft_keys(p, keys);
@@ -54,12 +57,17 @@ void draw_name_sheet(Paint& p, const Snapshot& s) {
     }
     case NameTarget::Scene: what = "SCENE " + juce::String(s.project.scene % pattern_count + 1); break; // roadmap P5
     case NameTarget::Track: what = "TRACK " + juce::String(s.ui.track % track_count + 1); break;
+    case NameTarget::ProjectFolder: what = "NEW FOLDER"; break;
+    case NameTarget::ProjectFind: what = "FIND PROJECT"; break;
     case NameTarget::Kit: what = "SAVE KIT"; break;
     case NameTarget::None: break;
     }
     Header h = header_of(s);
     h.left.clear(); h.right.clear();
     h.left.push_back(pill(what, accent));
+    if (find) h.right.push_back(label(s.ui.find.reading ? juce::String("READING") : juce::String(int(s.ui.find.count)) + " FOUND"));
+    else if (e.picks_folder() && !e.new_folder() && s.save_folders.picked(e).find('/') != std::string::npos) // K3's card has the folder's own name alone
+        h.right.push_back(label(juce::String::fromUTF8(s.save_folders.picked(e).c_str()).replace("/", juce::String::fromUTF8(" \xe2\x80\xba "))));
     header(p, h);
 
     // The field with the cursor, and how much of its room the name takes as a thin gauge under it.
@@ -76,7 +84,8 @@ void draw_name_sheet(Paint& p, const Snapshot& s) {
 
     // The pads as they sit: both letters, the one a tap gives now bright; the pad just hit lit.
     constexpr float gx = 4, gy = 3, top = zone::picture_y + 42;
-    float cw = (zone::width - 2 * zone::pad - 3 * gx) / 4, ch = (zone::knobs_y - 1 - top - 3 * gy) / 4;
+    const float grid_w = find ? 148.0f : zone::width - 2.0f * zone::pad;
+    float cw = (grid_w - 3 * gx) / 4, ch = (zone::knobs_y - 1 - top - 3 * gy) / 4;
     bool fresh = e.last_pad >= 0 && s.now - e.last_at < NameEntry::retap_ms;
     const PadGrid grid {zone::pad, top, cw, ch, gx, gy};
     for (unsigned n = 0; n < 16; ++n) {
@@ -89,8 +98,9 @@ void draw_name_sheet(Paint& p, const Snapshot& s) {
             unsigned choices = e.pad_choices(n), next = lit && choices > 1 ? (e.taps + 1u) % choices : 0;
             auto letter = [&](unsigned k) { return juce::String::charToString(juce::juce_wchar(e.pad_char(n, k))); };
             if (choices < 2) { p.text(letter(0), x, y, cw, ch, plain(ink, type::list, Weight::SemiBold), juce::Justification::centred); continue; }
+            const float half = std::min(18.0f, cw / 2);
             for (unsigned k = 0; k < 2; ++k)
-                p.text(letter(k), x + cw / 2 - 18 + k * 18, y, 18, ch, plain(k == next ? ink : faint, type::list, k == next ? Weight::SemiBold : Weight::Medium),
+                p.text(letter(k), x + cw / 2 - half + k * half, y, half, ch, plain(k == next ? ink : faint, type::list, k == next ? Weight::SemiBold : Weight::Medium),
                        juce::Justification::centred);
         } else if (n == 13) {
             icon(p, Icon::SpaceBar, x + cw / 2 - 9, mid - 9, 18, lit ? ink : colour::sec, 1.5f);
@@ -99,6 +109,25 @@ void draw_name_sheet(Paint& p, const Snapshot& s) {
         } else {
             icon(p, Icon::ArrowLeft, x + cw / 2 - 7, mid - 7, 14, lit ? ink : colour::sec, 1.6f);
         }
+    }
+    if (!find) return;
+    // What is found, beside the pads: the project in hand raised; under them the folder it is in.
+    const auto& f = s.ui.find;
+    const float lx = zone::pad + grid_w + 8, lw = zone::width - zone::pad - lx, rh = (zone::knobs_y - 1 - top) / float(UiState::ProjectFind::shown);
+    if (s.find_rows.empty() && !f.reading) icon(p, Icon::Ban, lx + lw / 2 - 12, top + 2 * rh, 24, colour::dim, 1.4f);
+    if (f.cursor >= f.first && size_t(f.cursor - f.first) < s.find_rows.size()) {
+        const auto& in = s.find_rows[f.cursor - f.first].folder;
+        const auto way = in.empty() ? juce::String("Projects")
+                       : on_internal(in) ? "Internal" + juce::String::fromUTF8(in.substr(std::strlen(internal_folder)).c_str()).replace("/", juce::String::fromUTF8(" \xe2\x80\xba "))
+                       : juce::String::fromUTF8(in.c_str()).replace("/", juce::String::fromUTF8(" \xe2\x80\xba "));
+        fact(p, zone::pad, zone::knobs_y + 6, zone::width - 2 * zone::pad, "FOLDER", way, {}, colour::sec);
+    }
+    for (unsigned n = 0; n < s.find_rows.size(); ++n) {
+        const bool on = f.first + n == f.cursor;
+        const float y = top + n * rh;
+        if (on) { p.fill(lx, y, lw, rh - 1, colour::raised, 3); p.fill(lx, y, 2.5f, rh - 1, colour::text, 1); }
+        const auto name = juce::String::fromUTF8(s.find_rows[n].name.c_str());
+        p.text(name, lx + 8, y, lw - 12, rh - 1, p.fit(name, plain(on ? colour::text : colour::sec, type::list, on ? Weight::Medium : Weight::Regular), lw - 12, type::floor));
     }
 }
 

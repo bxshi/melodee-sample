@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <utility>
+#include <vector>
 
 // The Name sheet's text and how the controls change it, as plain data and
 // functions (the shell routes the controls here; the page draws it).
@@ -14,7 +16,17 @@
 // Only characters a card takes in a file name are offered.
 namespace melodee {
 
-enum class NameTarget : uint8_t { None, ProjectSave, ProjectSaveAs, ProjectRename, Marker, Sound, Sample, Mixdown, Bank, Scene, Track, Kit };
+enum class NameTarget : uint8_t { None, ProjectSave, ProjectSaveAs, ProjectRename, Marker, Sound, Sample, Mixdown, Bank, Scene, Track, Kit,
+                                  ProjectFolder,  // issue 168: the new folder SAVE AS makes, named after the project
+                                  ProjectFind };  // issue 94: FIND in the project list (shell/project_find.h)
+
+// A typed name as a folder's: no spaces at its ends, no dot at either (hidden, or the folder above). "" when nothing is left.
+inline std::string folder_name(std::string text) {
+    auto end = [](char c) { return c == ' ' || c == '.'; };
+    while (!text.empty() && end(text.back())) text.pop_back();
+    while (!text.empty() && end(text.front())) text.erase(text.begin());
+    return text;
+}
 
 struct NameEntry {
     static constexpr unsigned capacity = 32;
@@ -42,6 +54,14 @@ struct NameEntry {
     // stock_projects, saving a project: the sheet has a place (K3), the internal drive's projects or the card's, as the
     // stock app's Save sheet has (set after start()).
     bool place = false, internal = false;
+
+    // Issue 168: where SAVE AS puts the project (K3): a place in SaveFolders, the one past its last a new folder. Only
+    // numbers here: the interface's state is copied as bytes (Shell::usage_mark).
+    uint16_t folders = 0; // how many there are; 0: the sheet saves nothing that has a folder
+    uint16_t folder = 0;
+    bool picks_folder() const { return folders > 0; }
+    unsigned folder_count() const { return unsigned(folders) + 1; }
+    bool new_folder() const { return picks_folder() && folder >= folders; }
 
     bool open() const { return target != NameTarget::None; }
 
@@ -154,6 +174,20 @@ struct NameEntry {
         if (cursor) --cursor;
         last_pad = -1;
     }
+};
+
+// Issue 168: the folders SAVE AS offers on K3: the projects' folder itself (""), then each folder in it.
+struct SaveFolders {
+    std::vector<std::string> names;
+    void offer(NameEntry& e, std::vector<std::string> all, const std::string& now) {
+        names = std::move(all);
+        names.insert(names.begin(), std::string());
+        if (names.size() > 9999) names.resize(9999);
+        e.folders = uint16_t(names.size());
+        const auto at = std::find(names.begin(), names.end(), now);
+        e.folder = at == names.end() ? uint16_t(0) : uint16_t(at - names.begin());
+    }
+    std::string picked(const NameEntry& e) const { return e.folder < names.size() ? names[e.folder] : std::string(); }
 };
 
 } // namespace melodee

@@ -43,6 +43,8 @@ struct Snapshot {
     std::shared_ptr<const TakePeaks> audio_peaks; // freeze plan F3: the takes' overviews (Context::audio_peaks)
     std::shared_ptr<const JamList> jams;         // jam capture: the jams kept (Context::jam_view), for JAMS
     UiState ui;
+    std::vector<FindRow> find_rows; // FIND's rows in view (Context::find_rows), while it is open
+    SaveFolders save_folders;       // SAVE AS: the folders on K3, while its sheet is open
     Project project;
     Pattern pattern;                         // the selected track's pattern playing
     std::array<bool, track_count> has_notes {}; // the playing pattern of each track holds notes

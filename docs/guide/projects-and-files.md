@@ -10,7 +10,8 @@ Press **SHIFT** + **Pad 16**.
 
 - **B1** (**SAVE**): save the project to its file now. A project with no
   file yet reads **SAVE AS**. **SHIFT** + **B1** (**SAVE AS**) saves it
-  under a new name; the old file stays as it was.
+  under a new name; the old file stays as it was. **K3** (**FOLDER**)
+  sets the folder it goes into (see [Choose the folder](#choose-the-folder)).
 - **B2** (**OPEN**): the list of projects.
 - **B3** (**NEW**): start a new project (asks first). The question says
   whether the open project is saved first or its changes are lost.
@@ -19,6 +20,18 @@ Press **SHIFT** + **Pad 16**.
   track 1, so the pads play at once. **B1** cancels.
 
 Or turn the encoder to pick one and push it.
+
+### Choose the folder
+
+When you name a project to save it, **K3** (**FOLDER**) sets where it goes:
+**Projects** (the top of `Melodee/Projects`), any folder in it, or
+**New folder**. It starts on the folder the project list shows. Before you
+open the list, it starts on the open project's own folder.
+
+![SAVE AS with the folder on K3](../images/screens/saveas.png)
+
+With **New folder**, **B3** (**SAVE**) asks for the folder's name next, and
+saves the project in it. **B1** (**CANCEL**) there saves nothing.
 
 ### Saving
 
@@ -77,6 +90,8 @@ In the list:
 - The list opens on the open project the first time and after you load a
   project, else where you left it. A project not yet saved on the card opens it at the card's top. Each
   drive keeps its own folder and row.
+- **SHIFT** + **B2** (**FIND**) finds a project by name (see
+  [Find a project](#find-a-project)).
 - Push the encoder or press **B3** on a project to open its sheet. Its jobs
   are cards. The open project has Save, Save as new, Rename, Duplicate,
   Move to folder, New folder here, Open at start (a light after the word
@@ -96,6 +111,25 @@ In the list:
 
 While a project loads, a Loading sheet shows its progress. The audio fades
 out and back in.
+
+### Find a project
+
+1. In the list, press **SHIFT** + **B2** (**FIND**).
+2. Type a part of the name on the pads, as on the Name sheet. The projects
+   with that text in their name show beside the pads, and the list gets
+   shorter as you type. Names that start with the text come first. With
+   nothing typed, the newest project is first.
+3. Turn the encoder to pick one. **FOLDER** shows where it is. **−** and
+   **+** move five at a time.
+4. Push the encoder or press **B3** (**OPEN**). The project's sheet opens
+   with Load first: push again to load it.
+
+![FIND with DR typed](../images/screens/projectfind.png)
+
+On the card, FIND looks in `Melodee/Projects` and in the stock app's
+`MPC-Sample/Projects`, in their folders too. On the internal drive it looks
+there. **ERASE** deletes a letter, **SHIFT** + **ERASE** all of them, and
+**B1** (**CANCEL**) goes back to the list.
 
 ## Naming
 

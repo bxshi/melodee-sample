@@ -102,7 +102,7 @@ UndoScope binding_scope(const Project& project, const UiState& ui, const Binding
     // The view, cursors, lists, sheets and what the next note or take will be: nothing of the project.
     case Kind::None: case Kind::Jump: case Kind::Audition: case Kind::SongZoom: case Kind::TrimZoom: case Kind::ChopZoom:
     case Kind::RollZoom: case Kind::BrowseStart: case Kind::BrowseEnd: case Kind::BrowseZoom: case Kind::FileJump: case Kind::PluginJump:
-    case Kind::ProjectJump: case Kind::ProjectSort: case Kind::NameSuggest: case Kind::NameChar: case Kind::NamePlace:
+    case Kind::ProjectJump: case Kind::ProjectSort: case Kind::StemsMake: case Kind::NameSuggest: case Kind::NameChar: case Kind::NamePlace: case Kind::NameFolder:
     case Kind::SoundList: case Kind::NewEngine: case Kind::NewSound: case Kind::NewSource: case Kind::NewPort: case Kind::NewChannel:
     case Kind::TrackPick: case Kind::LoopPick: case Kind::LayerPick: case Kind::ZonePick: case Kind::ModPick: case Kind::MacroPick:
     case Kind::EntryLength: case Kind::EntryVelocity: case Kind::EntryChance: case Kind::VaryAmount: case Kind::TcShift: case Kind::TcSwing:

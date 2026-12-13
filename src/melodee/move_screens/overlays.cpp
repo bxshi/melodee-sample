@@ -325,6 +325,8 @@ void name_sheet(Screen& s, const Snapshot& snap) {
     case NameTarget::Mixdown: what = "Export as"; break;
     case NameTarget::Scene: what = "Scene " + number(int(snap.project.scene % pattern_count) + 1); break;
     case NameTarget::Track: what = "Track " + number(snap.ui.track % track_count + 1); break;
+    case NameTarget::ProjectFolder: what = "New folder"; break;
+    case NameTarget::ProjectFind: what = "Find project"; break;
     case NameTarget::Kit: what = "Save kit"; break;
     case NameTarget::None: break;
     }

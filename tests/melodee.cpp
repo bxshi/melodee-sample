@@ -124,6 +124,7 @@
 #include "melodee/shell/spectrum_view.h"
 #include "melodee/shell/name_entry.h"
 #include "melodee/shell/name_suggest.h"
+#include "melodee/shell/project_find.h"
 #include "melodee/model/sound_file.h"
 #include "melodee/shell/sound_list.h"
 #include "melodee/shell/key_pick.h"
@@ -1285,6 +1286,32 @@ void names() {
     k.start(NameTarget::Marker, "VERSE", 11, true);
     unsigned count = name_suggestions(k, names);
     CHECK(count == 1 + Song::marker_name_count && std::string(names[0]) == "VERSE" && std::string(names[1]) == "INTRO");
+    // Issue 168: where a project is saved, K3 on its Name sheet: the top, every folder, then a new one.
+    {
+        NameEntry p;
+        SaveFolders to;
+        p.start(NameTarget::ProjectSaveAs, "Song", 31, false);
+        CHECK(!p.picks_folder());
+        to.offer(p, {"Live", "Live/Set 1", "Songs"}, "Live/Set 1");
+        CHECK(p.picks_folder() && p.folder_count() == 5 && p.folder == 2 && to.picked(p) == "Live/Set 1" && !p.new_folder());
+        p.folder = 0; CHECK(to.picked(p).empty() && !p.new_folder());
+        p.folder = 4; CHECK(p.new_folder());
+        to.offer(p, {}, "Gone"); // no folders yet, or the one asked for gone: the top
+        CHECK(p.folder_count() == 2 && p.folder == 0);
+        p.start(NameTarget::Marker, "A", 11, true); CHECK(!p.picks_folder());
+        CHECK(folder_name("  Live ") == "Live" && folder_name("..") == "" && folder_name(".hidden") == "hidden" && folder_name("A.") == "A");
+    }
+    // Issue 94: FIND in the project list. Names that start with the text, then a word that does, then anywhere; the
+    // newest first in each; capitals do not matter; no text: every project.
+    {
+        const std::vector<ProjectFound> all {
+            {"/p/a.mldp", "", "Night Drive", 50}, {"/p/b.mldp", "Live", "drive home", 40}, {"/p/c.mldp", "Live/Set 1", "Overdrive", 60},
+            {"/p/d.mldp", "", "DRIVER 2", 45}, {"/p/e.mldp", "Songs", "Rain", 90}};
+        CHECK((find_projects(all, "drive") == std::vector<uint32_t> {3, 1, 0, 2}));
+        CHECK((find_projects(all, "") == std::vector<uint32_t> {4, 2, 0, 3, 1}));
+        CHECK((find_projects(all, " rain ") == std::vector<uint32_t> {4}));
+        CHECK(find_projects(all, "zebra").empty() && find_projects({}, "a").empty());
+    }
     // A sound of one's own: its file keeps the engine, the name, the values and the routes.
     auto track = std::make_unique<Track>();
     load_sound(*track, EngineKind::Midi, 0);
@@ -2331,15 +2358,20 @@ void button_remap() {
         m.settings.full_features = true;
         std::snprintf(kit->samples.edit(0).path, sizeof(SampleRef::path), "/card/Samples/PIANO.sfz");
         CHECK(!offered() && !button_has_shift_job(*kit, m, SurfaceButton::TopRight, true)); // an instrument: nothing to separate
-        // A job's room (shell/stems_room.h): four empty pads after the pad. How many samples the project holds is
-        // no part of it: 61, three short of the 64 a project once held, leave room.
+        // A job's room (shell/stems_room.h): an empty pad after the pad for each file. How many samples the project
+        // holds is no part of it: 61, three short of the 64 a project once held, leave room.
         auto room = stems_room(*kit, 0, 0);
-        CHECK(room.pads == 4 && room.enough());
+        CHECK(room.pads == 4 && room.enough(4) && room.enough(1));
         for (unsigned n = 1; n < 61; ++n) std::snprintf(kit->samples.edit(n).path, sizeof(SampleRef::path), "/card/Samples/S%u.wav", n);
-        CHECK(stems_room(*kit, 0, 0).enough());
+        CHECK(stems_room(*kit, 0, 0).enough(4));
         for (unsigned n = 1; n < sampler_pads - 3; ++n) track.pads[n].sample = 0;
         room = stems_room(*kit, 0, 0);
-        CHECK(room.pads == 3 && !room.enough()); // three empty pads left on the track
+        CHECK(room.pads == 3 && !room.enough(4) && room.enough(2)); // three empty pads left on the track
+        for (unsigned n = 1; n < sampler_pads - 1; ++n) track.pads[n].sample = 0;
+        room = stems_room(*kit, 0, 0);
+        CHECK(room.pads == 1 && !room.enough(2) && room.enough(1)); // one: for one file alone
+        for (unsigned n = 1; n < sampler_pads; ++n) track.pads[n].sample = 0;
+        CHECK(!stems_room(*kit, 0, 0).enough(1)); // none
         for (unsigned n = 1; n < sampler_pads; ++n) track.pads[n] = PadSound {};
         CHECK(stem_count == 4 && std::string(stem_name(0)) == "DRUMS" && std::string(stem_name(1)) == "BASS" && std::string(stem_name(2)) == "MUSIC" && std::string(stem_name(3)) == "VOCALS");
     }

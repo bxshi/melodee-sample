@@ -11,6 +11,7 @@
 #include "melodee/shell/pad_job.h"
 #include "melodee/shell/roll.h"
 #include "melodee/pages/common.h"
+#include "melodee/shell/stems.h"
 #include "melodee/shell/stock_seq.h"
 #include "melodee/shell/sequences.h"
 #include "melodee/shell/song_range.h"
@@ -833,6 +834,12 @@ void describe_card(const Snapshot& s, const Binding& b, ui::KnobCard& c) {
         c.label = "JUMP"; c.value = juce::String(b.value + 1); c.unit = "/ " + juce::String(b.max + 1);
         break;
     case Kind::ProjectSort: c.label = "SORT"; c.value = b.value ? "Name" : "Newest"; break;
+    case Kind::StemsMake: {
+        static const char* const makes[] {"4 stems", "Vocals + instr.", "Vocals", "Instrumental", "Drums + rest"};
+        static_assert(std::size(makes) == size_t(StemsMake::Count));
+        c.label = "MAKE"; c.value = makes[std::clamp(b.value, 0, int(StemsMake::Count) - 1)];
+        break;
+    }
     case Kind::PadFine: c.label = "FINE"; c.value = juce::String(b.value); c.unit = "ct"; c.bipolar = true; break;
     // An app's Sample mode at the stock app's steps (app_profile stock_steps; core model/sampler.h StockValue): its
     // own pages word them; here the value as a number, Volume and the kit's in dB (40 log10 v + 6).
@@ -872,6 +879,14 @@ void describe_card(const Snapshot& s, const Binding& b, ui::KnobCard& c) {
     case Kind::NameChar: {
         char ch = NameEntry::charset[unsigned(b.value) % NameEntry::charset_size()];
         c.label = "CHARACTER"; c.value = ch == ' ' ? juce::String("Space") : juce::String::charToString(juce::juce_wchar(ch));
+        break;
+    }
+    case Kind::NameFolder: { // the folder's own name; the header has the way to it
+        const auto& folders = s.save_folders.names;
+        c.label = "FOLDER";
+        if (size_t(b.value) >= folders.size()) { c.value = "New folder"; break; }
+        const auto& f = folders[size_t(b.value)];
+        c.value = f.empty() ? juce::String("Projects") : juce::String::fromUTF8(f.substr(f.find_last_of('/') + 1).c_str());
         break;
     }
     case Kind::NamePlace: c.label = "PLACE"; c.value = b.value ? "External" : "Internal"; break; // the stock app's words

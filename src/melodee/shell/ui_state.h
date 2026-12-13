@@ -534,6 +534,15 @@ struct UiState {
     uint8_t rendering = 0;               // 0 none, 1 Resample, 2 the song's mixdown, 3 the song onto a pad (roadmap P3)
     bool render_resume = false;          // Resample stopped what was playing: Play it again afterwards
     bool song_export = false;            // Song, B1: Cancel, Audio mixdown, New pattern
+    // FIND in the project list (issue 94; shell/project_find.h), over it as the Name sheet (NameTarget::ProjectFind):
+    // how many projects hold the text, the one in hand and the first in
+    // view (Context::find_rows has the rows).
+    struct ProjectFind {
+        static constexpr unsigned shown = 5;
+        bool reading = false; // the card's folders are being read
+        uint16_t count = 0, cursor = 0, first = 0;
+    };
+    ProjectFind find;
     bool project_list = false;    // Project: the list behind OPEN (else SAVE, OPEN and NEW as tiles)
     bool project_top = false;     // stock_projects, an app's own Load list: the internal drive's top (Demos, Kits, User)
     // The mixer (docs/MIXER_PLAN.md): the block the card shows and K1-K3 turn (0 SENDS, 1 EQ, 2 COMP), and the EQ's

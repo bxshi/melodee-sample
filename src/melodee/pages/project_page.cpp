@@ -192,7 +192,9 @@ void draw(Paint& p, const Snapshot& s) {
         SoftKeys keys {{"BACK", inside ? "CARD" : "INTERNAL", "OPEN"}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}};
         keys.bright = 4;
         keys.glyphs[1] = Icon::ArrowRight; // the other drive
-        frame(p, s, keys, h);
+        SoftKeys shift {{"BACK", "FIND", "OPEN"}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}}; // issue 94
+        shift.bright = 4;
+        frame(p, s, key_rows(s, std::move(keys), std::move(shift)), h);
     }
 
     unsigned first = cursor < 3 ? 0 : std::min(cursor - 3, count > visible ? count - visible : 0);
@@ -388,6 +390,7 @@ void soft(Context& c, int key) {
         return;
     }
     if (key == 2) { open_row(c); return; }
+    if (key == 1 && c.ui.shift) { c.ui.shift_used = true; c.open_find(); return; } // FIND (shell/project_find.cpp)
     if (key == 1) { // the other drive: the card, or the internal one (as Samples' B2), where it was left
         bool inside = on_internal(c.project_folder);
         c.project_places[inside ? 1 : 0] = {c.project_folder, c.ui.project_cursor, true};
@@ -434,8 +437,10 @@ void project_listed(Context& c) {
     for (size_t n = 0; n < v.entries.size(); ++n)
         if (v.entries[n].path == c.project_row_path || (v.entries[n].kind == ProjectEntry::Kind::Folder && v.entries[n].name == c.project_row_path)) {
             c.ui.project_cursor = uint16_t(first_entry + n);
+            if (c.project_sheet_due && c.ui.project_list && !c.ui.move_open) { c.ui.sheet_open = true; c.ui.sheet_row = 0; } // found by FIND: its jobs at once
             break;
         }
+    c.project_sheet_due = false;
     c.project_row_path.clear();
 }
 

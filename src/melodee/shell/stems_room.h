@@ -4,13 +4,13 @@
 #include "melodee/model/project.h"
 #include "melodee/shell/stems.h"
 
-// What a STEMS job (shell/stems_jobs.cpp) needs of the project, and what there is: a job lands four new samples on
-// four empty pads of the track. Pure, for the shell, the sheet and the tests.
+// What a STEMS job (shell/stems_jobs.cpp) needs of the project, and what there is: a job lands each file it makes
+// (one, two or four: StemsParts::count) on an empty pad of the track. Pure, for the shell, the sheet and the tests.
 namespace melodee {
 
 struct StemsRoom {
-    unsigned pads = 0;    // empty pads of the track after the pad, going round: as many as a job needs at most
-    bool enough() const { return pads >= stem_count; }
+    unsigned pads = 0;    // empty pads of the track after the pad, going round: four at most, as many as a job ever needs
+    bool enough(unsigned files) const { return pads >= files; }
 };
 
 inline StemsRoom stems_room(const Project& project, unsigned track, unsigned pad) {

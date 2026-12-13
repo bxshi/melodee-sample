@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // Stems for the sample library (shell/stems.h), on the service thread: a
-// slot's sample copied to a job of the separator, the four files it writes
+// slot's sample copied to a job of the separator, the files it writes
 // named and placed in the card's Samples/Stems, and what came of it handed
 // to the MIDI thread, which loads the files as it loads any other.
 #include "melodee/shell/sample_library.h"
@@ -82,6 +82,7 @@ void SampleLibrary::stems_service(const Platform& platform) {
     job.model = model && *model ? std::string(model) : (fs::path(job.engine).parent_path() / "spleeter-4stems.f16").string();
     if (!fs::is_regular_file(job.model, error)) { refuse("no model on the card"); return; }
     job.best = request.best;
+    job.parts = stems_parts(request.make);
     const uint64_t needed = stems_memory(frames, job.best) + stems_headroom;
     uint64_t free = platform.memory().available_kb * 1024; // 0: a host, which does not say
     // Short of it: what the pager keeps of files it has read is given back first (engine/stream_pager.h).
@@ -90,16 +91,16 @@ void SampleLibrary::stems_service(const Platform& platform) {
         refuse(job.best && free >= stems_memory(frames, false) + stems_headroom ? "not enough memory, BEST off fits" : "not enough memory");
         return;
     }
-    // The four files share one free name: "LOOP DRUMS", "LOOP BASS", "LOOP MUSIC", "LOOP VOCALS", else "LOOP 2 DRUMS" ...
+    // A job's files share one free name: "LOOP DRUMS", "LOOP BASS", "LOOP MUSIC", "LOOP VOCALS", else "LOOP 2 DRUMS" ...
     const std::string folder = root + "/Stems", base = file_name(request.name);
     fs::create_directories(folder, error);
     bool found = false;
     for (unsigned n = 1; n < 1000 && !found; ++n) {
         const std::string name = base + (n > 1 ? " " + std::to_string(n) : std::string());
         found = true;
-        for (unsigned stem = 0; stem < stem_count; ++stem) {
-            job.paths[stem] = folder + "/" + name + " " + stem_name(stem) + ".wav";
-            found = found && !fs::exists(job.paths[stem], error);
+        for (unsigned part = 0; part < job.parts.count; ++part) {
+            job.paths[part] = folder + "/" + name + " " + stems_part_suffix(job.parts.sums[part]) + ".wav";
+            found = found && !fs::exists(job.paths[part], error);
         }
     }
     if (!found) { refuse("no free name"); return; }

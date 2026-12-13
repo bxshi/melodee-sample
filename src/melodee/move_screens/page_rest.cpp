@@ -398,13 +398,17 @@ void draw_stems(Screen& s, const Snapshot& snap) {
     rail(s, "STEM", pad_label(sheet.pad), number(int(sheet.track % track_count) + 1));
     if (knob_view(s, snap, "STEM")) return;
     title(s, "Stems", number(int(sheet.frames / 44100)) + "s");
-    for (unsigned n = 0; n < stem_count; ++n) s.label(body_x + 1 + int(n % 2) * 50, 12 + int(n / 2) * 10, 48, stem_name(n));
+    const auto parts = sheet.running && snap.stems.busy ? snap.stems.parts : stems_parts(StemsMake(snap.ui.settings.stems_make));
+    for (unsigned n = 0; n < parts.count; ++n) { // four two to a row; one or two a row each, INSTRUMENTAL being long
+        const bool paired = parts.count > 2;
+        s.label(body_x + 1 + (paired ? int(n % 2) * 50 : 0), 12 + int(paired ? n / 2 : n) * 10, paired ? 48 : body_w - 2, stems_part_name(parts.sums[n]));
+    }
     if (snap.stems.busy || sheet.running) {
         gauge(s, body_x + 1, 36, body_w - 2, 6, snap.stems.fraction);
         detail(s, "Splitting", number(int(snap.stems.seconds_left)) + "s");
         return;
     }
-    detail(s, "Onto four pads", "PUSH");
+    detail(s, parts.count == 1 ? "Onto one pad" : parts.count == 2 ? "Onto two pads" : "Onto four pads", "PUSH");
 }
 
 // System: the version, the machine's load, the card's room and the plug-ins.

@@ -443,6 +443,34 @@ std::string ProjectStore::kit_path(const std::string& name) const {
     return {};
 }
 
+std::string ProjectStore::path_in(const std::string& folder, const std::string& name) const {
+    std::string dir;
+    { std::lock_guard<std::mutex> guard(lock); dir = known.root; }
+    if (dir.empty() || name.empty()) return {};
+    if (!folder.empty()) dir += "/" + folder;
+    std::error_code error;
+    for (unsigned n = 1; n < 1000; ++n) {
+        const auto path = dir + "/" + name + (n == 1 ? std::string() : " " + std::to_string(n)) + extension;
+        if (!fs::exists(path, error)) return path;
+    }
+    return {};
+}
+
+void ProjectStore::find(bool internal) {
+    auto* request = new Request {Request::Kind::Find, {}, {}};
+    request->serial = internal;
+    push(request);
+}
+
+bool ProjectStore::take_found(std::vector<ProjectFound>& out) {
+    std::lock_guard<std::mutex> guard(lock);
+    if (!found_ready) return false;
+    out = std::move(found);
+    found.clear();
+    found_ready = false;
+    return true;
+}
+
 std::string ProjectStore::named_path(const std::string& name) const {
     std::string dir;
     { std::lock_guard<std::mutex> guard(lock); dir = known.root.empty() ? std::string() : write_dir(known.root, known.folder); }
@@ -1110,6 +1138,9 @@ void ProjectStore::run(Request& r) {
         for (const char* tail : project_folders) // a samples folder only when Melodee made it (shell/project_samples.h)
             if (std::strcmp(tail, " Samples") || samples_folder_made(folder_of(r.path, tail).string())) fs::remove_all(folder_of(r.path, tail), error);
         break;
+    case Request::Kind::Find:
+        find_all(r.serial != 0);
+        return; // the folder in view is as it was
     case Request::Kind::NewFolder: {
         auto dir = write_dir(root, folder);
         fs::create_directories(dir, error);
@@ -1262,6 +1293,37 @@ void ProjectStore::write_settings(std::error_code& error) {
     if (std::string(was.begin(), was.end()) != text) write_whole(path, text.data(), text.size(), true);
     std::lock_guard<std::mutex> guard(lock);
     known.settings = settings;
+}
+
+// FIND's list: names and dates alone, no file is opened. Folders the list hides are left out, and those deeper than
+// Move to folder goes.
+void ProjectStore::find_all(bool internal) {
+    constexpr size_t most = 4000;
+    std::vector<ProjectFound> out;
+    std::function<void(const fs::path&, const std::string&, unsigned)> walk = [&](const fs::path& at, const std::string& key, unsigned depth) {
+        std::error_code error;
+        for (const auto& item : fs::directory_iterator(at, error)) {
+            if (out.size() >= most) return;
+            if (dot_name(item.path())) continue;
+            const std::string path = item.path().string(), name = item.path().filename().string();
+            if (item.is_directory(error)) {
+                if (depth >= 5 || is_hidden_folder(item.path(), extension) || melodee_own_folder(item.path(), app_profile().card_folder)) continue;
+                walk(item.path(), key.empty() ? name : key + "/" + name, depth + 1);
+            } else if (item.path().extension() == extension || is_mpc_project(path)) {
+                out.push_back({path, key, item.path().stem().string(), int64_t(fs::last_write_time(item.path(), error).time_since_epoch().count())});
+            }
+        }
+    };
+    if (internal) {
+        walk(internal_projects(), internal_folder, 1);
+        for (const auto& extra : internal_extras) walk(extra.path, std::string(internal_folder) + "/" + extra.name, 1);
+    } else if (!root.empty()) {
+        walk(root, "", 1);
+        walk(stock_projects(root), stock_folder, 1);
+    }
+    std::lock_guard<std::mutex> guard(lock);
+    found = std::move(out);
+    found_ready = true;
 }
 
 // The folder in view: its folders first, then its projects, newest first.

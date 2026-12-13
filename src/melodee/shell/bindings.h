@@ -15,7 +15,7 @@
 namespace melodee {
 
 struct Binding {
-    enum class Kind : uint8_t {
+    enum class Kind : uint16_t {
         None, Param, Level, Pan, Send, Root, Scale, Layout, Engine, Jump, Audition, StepLength, StepVelocity, StepChance,
         // StepLength / StepVelocity / StepChance with id 1: step entry's note a pad wrote last (UiState::entry_note), its
         // own values; what pads write next keeps the Entry values (issue 125).
@@ -40,6 +40,8 @@ struct Binding {
         ChordType, ChordVoicing, ChordInvert, // Chord
         PadFine, PadPlayMode, PadGroup, PadReverse, PadAttack, PadDecay, PadRelease, PadSustain, // sampler pages
         PunchDepth, PunchSnap, PunchTail,          // Punch
+        StemsMake,                                 // the STEMS sheet: what the job makes (issue 144)
+        NameFolder,                                // ... and the folder SAVE AS saves into (issue 168)
         NameSuggest, NameChar,                     // the Name sheet
         Transpose,                                 // Keys, Shift + K3: the pads by semitones
         EventVelocity, EventLength,                // Step Edit: the selected event (length in steps of Q)

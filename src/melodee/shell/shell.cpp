@@ -367,6 +367,7 @@ void Shell::console_turn(unsigned n, bool shift, int steps, bool fine, uint32_t 
 }
 
 void Shell::usage_mark(UsageMark& mark) const {
+    static_assert(std::is_trivially_copyable_v<UiState>, "copied and compared as bytes here: no string or vector in UiState");
     std::memcpy(static_cast<void*>(&mark.ui), &ui_, sizeof(UiState)); // every byte, so an unchanged state compares equal
     mark.pushes = context_.edits.pushes; mark.sent = context_.sent; mark.dirty = context_.dirty;
 }
@@ -468,6 +469,10 @@ void Shell::press(Button b, bool pressed) {
             case Button::Play: case Button::Stop: break;
             default: return;
             }
+        }
+        if (ui.name.target == NameTarget::ProjectFind && (b == Button::Minus || b == Button::Plus)) { // FIND: what is found, a page at a time
+            context_.find_move(b == Button::Plus ? int(UiState::ProjectFind::shown) : -int(UiState::ProjectFind::shown));
+            return;
         }
         switch (b) {
         case Button::TopLeft: context_.cancel_name(); return;
@@ -854,6 +859,7 @@ void Shell::wheel(int delta) {
     if (ui_.exit_open) { if (!ui_.exit_off) ui_.exit_pick = key_pick_turn(ui_.exit_pick, delta); return; } // STAY, POWER OFF, MPC APP
     if (ui_.ask == UiState::Ask::Flatten) { ui_.ask_target = std::clamp<int32_t>(ui_.ask_target + delta, 0, flatten_tail_max); return; } // the tail
     if (ui_.ask != UiState::Ask::None) { ui_.ask_pick = key_pick_turn(ui_.ask_pick, delta, 0b101); return; } // CANCEL or the verb
+    if (ui_.name.target == NameTarget::ProjectFind) { context_.find_move(delta); return; } // FIND: what is found
     if (ui_.name.open()) { // Shift: the character under the cursor; else the cursor
         if (stock_record() && (ui_.name.target == NameTarget::Sample || ui_.name.place)) { ui_.name.stock_turn(delta); return; } // the stock app's Save Sample and Save sheet
         if (ui_.shift) { ui_.shift_used = true; ui_.name.step_char(delta); } else ui_.name.move(delta);
@@ -1116,6 +1122,8 @@ void Shell::snapshot(Snapshot& out, uint32_t now) {
     fader_check(context_);
     edit_loop_check(context_); // an editor's loop ends with the editor (shell/note_jobs.h)
     out.ui = ui_;
+    if (ui_.name.target == NameTarget::ProjectFind) out.find_rows = context_.find_rows;
+    if (ui_.name.picks_folder()) out.save_folders = context_.save_folders;
     // The kits and pattern sketches are most of what a frame copied (nine tenths of 0.8 MB) and change only with
     // a control, a MIDI message or something told to the audio thread: Context::heavy_serial moves with each of
     // those, and `sent` with every command to the audio thread. While neither has moved the frame is a light one,
