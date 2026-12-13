@@ -1,11 +1,12 @@
 # MIDI FX: design
 
-2026-12-13. Draft for Kerem's approval. Nothing is built.
+2026-12-13. Approved by Kerem the same day. Nothing is built.
 
 Decided by Kerem: MIDI FX change clip notes and live pads, the chain has a
 plug-in slot, it works on a whole audio block (approach A), and it never
 changes a clip: remove the effect and everything it did is gone. A plug-in in the
-slot can play notes of its own. Everything else here is a proposal.
+slot can play notes of its own, on its own track only. Plug-ins follow the
+standard way of their format; Melodee adds no call of its own.
 
 ## Why
 
@@ -33,7 +34,8 @@ plug-in slot lets other developers add more.
 - Controllers, pitch bend or program changes made by a plug-in. Its notes and
   key pressure are played; the rest is ignored.
 - Loading Ableton devices or presets.
-- A plug-in playing other tracks than its own.
+- A plug-in playing other tracks than its own. Adding it to a track's MIDI FX is
+  how it plays that track. No MIDI channels are involved.
 - Notes a plug-in sends through a MIDI port it opens itself (see
   [Notes of its own](#notes-of-its-own)).
 - ARP and CHORD as chain effects. They stay where they are, before the chain.
@@ -306,19 +308,21 @@ after it.
   while a note by hand is held, so it does not play over its own print.
 - On a MIDI track its notes go out to the external instrument.
 
-The first plug-in to work this way is **Rotomatic**
-(github.com/m-brudi/rotomatic-mpc), a CLAP plug-in made for Melodee. It has its
-own sound and a **MIDI only** output. In a slot on a synth track, set to **MIDI
-only**, it plays that synth. It may describe itself as an instrument, so it is
-picked under **ALL PLUG-INS**. Pushing the encoder on its slot opens its full
-page, where the wheel, **−** / **+**, pads and pad lights are the plug-in's, as on
-**PANEL**.
+**What a plug-in does to fit (the standard CLAP way):**
 
-Its author's fork of Melodee does it another way: a plug-in's notes go to every
-track whose **Track channel** matches, as if a MIDI port had sent them. One
-plug-in can then play several tracks. The notes come about a block later, the
-user sets channels, and two plug-ins can feed each other. It is left out of this
-version and can be added beside the slot later, with the author's credit.
+- It has a descriptor with the `note-effect` feature, and a note output port.
+- It sends `CLAP_EVENT_NOTE_ON` and `CLAP_EVENT_NOTE_OFF` in `out_events`, each at
+  its frame, and an off for every on.
+- It passes on the notes it does not use.
+- It needs no audio ports.
+- A plug-in that also has a sound puts two descriptors in its bundle: an
+  instrument and a note effect. The picker then shows each where it belongs, and
+  no output switch is needed.
+
+**Rotomatic** (github.com/m-brudi/rotomatic-mpc), a CLAP plug-in made for
+Melodee, is the first to adapt to this. Pushing the encoder on its slot opens its
+full page, where the wheel, **−** / **+**, pads and pad lights are the plug-in's,
+as on **PANEL**.
 
 MPC sequencer plug-ins made for the stock app often do not send notes to the
 host, because the stock app ignores them. They open a MIDI port of their own
@@ -389,7 +393,7 @@ On the MPC:
 - Sixteen tracks with four effects each: dropouts and load.
 - STRUM and ECHO from pads, by ear, against a clip.
 - A hand-played MIDI track, timed with and without a chain.
-- Rotomatic's release in a slot: on a plug-in, a keygroup and a MIDI track, with
+- Rotomatic's adapted build in a slot: on a plug-in, a keygroup and a MIDI track, with
   its Sync on and off, the transport running and stopped.
 
 ## Risks
