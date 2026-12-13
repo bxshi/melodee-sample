@@ -167,7 +167,8 @@ Releases come from more places, and all must reach the list. Engine releases:
 change and the song's end. MIDI releases are kept apart, in `midi_offs`, and
 sent by `midi_offs_due()`, `midi_note_off()` and `midi_all_off()`; a tie makes
 them later with `midi_hold()`. The two can differ by part of a block. In the
-list a note has one off, on its exact frame.
+list a note has one off, on its exact frame. MIDI out keeps today's overlap at
+a slide: the old note ends a sixteenth after the new one starts.
 
 On a track with an active chain, those places add to the track's **note list**
 instead, once for the two ways. An active chain has at least one effect that
@@ -255,7 +256,8 @@ Without one they are let go with the rest (`plugin/plugin_sleep.h`).
   (`play_ahead()`), with times before or after the current block. Its chain
   works on MIDI time: each block it takes the notes due in
   `[now − X, now − X + frames)`, where X is the smaller of DELAY's advance and
-  the output latency, and keeps later ones. A clip note then goes out at the
+  the output latency less one block, and keeps later ones. The block kept back
+  gives the MIDI thread each clip note in time. A clip note then goes out at the
   same time as today. A note by hand is put at the same place in this window as
   it has in its block, so it does not wait X.
 - Hand-played notes now go out through `hand_midi()` before their block. On a
