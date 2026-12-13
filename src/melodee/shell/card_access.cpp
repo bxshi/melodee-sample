@@ -34,9 +34,13 @@ CardPress card_press(UiState& ui, SurfaceButton button) {
 CardChange card_follow(UiState& ui, const CardView& now) {
     CardChange change;
     change.left = !card_away(ui.card) && card_away(now);
-    change.back = now.returns != ui.card.returns && !card_away(now);
+    const bool home_again = now.returns != ui.card.returns && !card_away(now);
+    const bool was_lent = ui.card.was_lent || now.state == lent;
+    change.back = home_again && was_lent;
+    change.refused = home_again && !was_lent;
     if (!card_away(now) && ui.ask == UiState::Ask::TakeCardBack) ui.ask = UiState::Ask::None;
     ui.card = now;
+    ui.card.was_lent = was_lent && card_away(now);
     return change;
 }
 

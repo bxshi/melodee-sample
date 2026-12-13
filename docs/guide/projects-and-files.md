@@ -206,6 +206,11 @@ taking it out.
 4. Eject the drive on the computer.
 5. Press **B1** (**EJECT**). Melodee reads the card again.
 
+Melodee closes its own files on the card first, so audio tracks and frozen
+tracks are silent until the card is back. If something else still has a
+file open after 5 seconds, the page says **IN USE**. Press **B1** and try
+again.
+
 ![SD card access](../images/screens/cardaccess.png)
 
 ## File sharing

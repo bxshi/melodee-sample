@@ -66,6 +66,7 @@ struct CardView {
     bool connected = false, ejected = false, locked = false;
     CardNote note = CardNote::None;
     uint64_t returns = 0;
+    bool was_lent = false; // the computer has had it since it left (card_follow())
 };
 
 // Song's Export, what B2 makes (UiState::export_kind), in the wheel's order.

@@ -7,11 +7,14 @@
 // asks first (the LOAD KIT sheet): which of its filled banks go into which of the track's banks, or all of it;
 // so does a bank file of several banks.
 #include "melodee/shell/app_profile.h"
+#include "melodee/engine/engine_host.h"
 #include "melodee/shell/ask.h"
+#include "melodee/shell/audio_tracks.h"
 #include "melodee/shell/card_access.h"
 #include "melodee/shell/context.h"
 #include "melodee/shell/lesson.h"
 #include "melodee/shell/new_track.h"
+#include "melodee/shell/print_engine.h"
 #include "melodee/shell/project_kits.h"
 #include "melodee/shell/project_store.h"
 #include "melodee/shell/sample_library.h"
@@ -197,8 +200,50 @@ void Context::load_bank(const BankFile& bank, const std::string& name, unsigned 
 void Context::card_access() {
     if (!card || card_away(ui.card)) return;
     ui.sheet_open = false; ui.move_open = false;
-    card->request.store(uint8_t(CardRequest::Lend));
+    if (card_hold != CardHold::None) { open(PageId::CardAccess); return; } // asked already
+    if (audio_take_track >= 0 || (audio_tracks && audio_tracks->writing()) || (printer && printer->busy())) {
+        notice(ui::Icon::Ban, "Still writing"); // a take or a print on its way to the card
+        return;
+    }
+    card_hold = CardHold::PuttingDown;
+    card_hold_since = now;
+    card_unsent_takes = card_unsent_prints = 0;
+    for (unsigned t = 0; t < track_count; ++t) {
+        ++audio_serial[t]; // a pack still being made is dropped as it comes
+        if (!audio_sent[t].empty()) card_unsent_takes |= 1u << t;
+        if (frozen(t)) { card_unsent_prints |= 1u << t; refreeze(t); } // made again from print_tick(), once the card is back
+    }
     open(PageId::CardAccess);
+    card_tick();
+}
+
+void Context::card_tick() {
+    if (card_hold == CardHold::None || !card) return;
+    if (card_hold == CardHold::Asked) {
+        if (card->answers.load() != card_answers) card_take_up();
+        return;
+    }
+    if (ui.page != PageId::CardAccess) { card_take_up(); return; } // B1 before it was asked for: called off
+    auto put_down = [&](uint32_t& tracks, Command::Type type) {
+        for (unsigned t = 0; t < track_count; ++t) {
+            Command c {type, uint8_t(t)}; // none: what it plays fades out and comes back to be freed
+            if (type == Command::Type::AudioRegions) c.audio = nullptr;
+            else c.freeze = nullptr;
+            if (((tracks >> t) & 1) && host.send(c)) tracks &= ~(1u << t);
+        }
+    };
+    put_down(card_unsent_takes, Command::Type::AudioRegions);
+    put_down(card_unsent_prints, Command::Type::Freeze);
+    const bool holding = card_unsent_takes || card_unsent_prints || (audio_tracks && audio_tracks->holding()) || (printer && printer->holding());
+    if (holding && now - card_hold_since < 3000) return; // past that the unmount itself says whether the card is in use
+    card_answers = card->answers.load();
+    card_hold = CardHold::Asked;
+    card->request.store(uint8_t(CardRequest::Lend));
+}
+
+void Context::card_take_up() {
+    card_hold = CardHold::None;
+    audio_stale = 0xffff; // sync_audio() and print_tick() make them, as for a project just opened
 }
 
 } // namespace melodee

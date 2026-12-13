@@ -5880,6 +5880,16 @@ void card_access() {
     change = card_follow(ui, back);
     CHECK(change.back && !change.left && ui.ask == UiState::Ask::None && !card_away(ui.card));
     CHECK(!card_follow(ui, back).back); // once
+    // A card that would not unmount goes out and home without the computer ever having it: not "ejected".
+    CardView going = back; going.state = 1;
+    CHECK(card_follow(ui, going).left);
+    going.state = 3; going.note = CardNote::InUse; card_follow(ui, going);
+    going.state = 0; going.returns = 2;
+    change = card_follow(ui, going);
+    CHECK(change.refused && !change.back && std::string(card_title(ui.card)) == "The card is in use");
+    going.state = 2; card_follow(ui, going); going.state = 3; card_follow(ui, going); going.state = 0; going.returns = 3;
+    change = card_follow(ui, going);
+    CHECK(change.back && !change.refused); // and lent the next time, back as ever
 
     // The lights: only the transport (and B1, unlit) has a job while the card is away; no Shift jobs.
     Project project;

@@ -222,6 +222,11 @@ bool PrintEngine::take_ready(FreezeReady& out) {
     return true;
 }
 
+bool PrintEngine::holding() const {
+    std::lock_guard<std::mutex> held(lock);
+    return running.load() || waiting || packs > 0;
+}
+
 void PrintEngine::discard(FreezePack* pack) {
     if (!pack) return;
     std::lock_guard<std::mutex> held(lock);
@@ -238,6 +243,8 @@ void PrintEngine::empty_trash() {
     if (going.empty()) return;
     if (pager) pager->flush(); // the pager has seen every close the audio thread sent: no pin of theirs is taken after
     for (auto* pack : going) delete pack; // their files' mappings go with them
+    std::lock_guard<std::mutex> held(lock);
+    packs -= int(going.size());
 }
 
 bool PrintEngine::start(PrintJob job) {
@@ -460,6 +467,7 @@ void PrintEngine::run() {
             std::lock_guard<std::mutex> held(lock);
             lines.push_back("freeze track=" + std::to_string(job->track + 1) + (f.pack ? " ready" : " error=" + f.error));
             while (lines.size() > kept_lines) lines.pop_front();
+            packs += f.pack != nullptr;
             ready.push_back(std::move(f));
         }
         std::lock_guard<std::mutex> held(lock);

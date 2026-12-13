@@ -74,6 +74,9 @@ public:
     // AudioTakeDone comes as a recorded one's, with `loop` set. False while a take is being written.
     bool write(const AudioTakeJob& job, int pattern, int loop, std::vector<float> left, std::vector<float> right, unsigned rate);
     bool take_recorded(AudioTakeDone& out);
+    // Whether a take's file may be open here: a pack alive anywhere, one being made, or the folder being tidied. False
+    // once every pack built was given back and freed: the card can then be unmounted (Context::card_tick()).
+    bool holding() const;
     bool writing() const { return busy.load(std::memory_order_relaxed); }
     // The take number after every take in `folder` (files left by takes undone count too, so none is written twice).
     static unsigned next_take(const std::string& folder, unsigned at_least);
@@ -97,6 +100,8 @@ private:
     std::deque<std::pair<std::string, std::vector<unsigned>>> prunes;
     std::deque<AudioPackMade> made;
     std::vector<AudioPack*> trash;
+    int packs = 0;        // under `lock`: made and not freed yet
+    bool working = false; // under `lock`: the thread is on what it took from the queues above
     // The take being written (this thread's once `taking` is set).
     bool taking = false, take_wanted = false;
     AudioTakeJob take_job;

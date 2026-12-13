@@ -700,6 +700,14 @@ public:
     CardLink* card = nullptr;          // SD card access (shell/card_access.h): set by the shell
     UpdateLink* updates = nullptr;     // updates from the card (shell/update.h), set by the shell
     void card_access();                // Project's SD card access row: lend the card, open its page
+    // The audio tracks' takes and the frozen tracks' prints play from files on the card, which keep it from being
+    // unmounted: put down before the card is asked for, and made again once it is back (or would not go).
+    enum class CardHold : uint8_t { None, PuttingDown, Asked };
+    CardHold card_hold = CardHold::None;
+    uint32_t card_unsent_takes = 0, card_unsent_prints = 0; // tracks the audio thread is still to be told of
+    uint32_t card_hold_since = 0, card_answers = 0;
+    void card_tick();
+    void card_take_up(); // the takes and prints made again
     std::string project_path;         // the file this project came from or went to; empty when new
     std::string project_folder;       // the Project page's folder, relative to the root
     // The browsers keep their place: each drive's folder and row (Samples by Drive; Project 0 the card, 1 internal),

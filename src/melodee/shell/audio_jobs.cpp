@@ -40,6 +40,7 @@ const char* take_failed(const std::string& error) { return error.find("keep up")
 
 void Context::sync_audio() {
     if (!printer) return; // the host tests and the monkey: no card, no takes
+    if (card_hold != CardHold::None) return; // the card is going or away
     if (!audio_tracks) {
         audio_tracks = std::make_shared<AudioTracks>(host);
         audio_tracks->set_pager(&host.streams());

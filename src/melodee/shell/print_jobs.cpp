@@ -166,7 +166,7 @@ void Context::print_tick() {
     deep_now.store(deep_bits, std::memory_order_relaxed);
     thawing_now.store(thawing, std::memory_order_relaxed);
     thaw_took_now.store(thaw_took, std::memory_order_relaxed);
-    if (freeze_waiting && !printer->busy() && !project_path.empty()) {
+    if (freeze_waiting && card_hold == CardHold::None && !printer->busy() && !project_path.empty()) {
         unsigned t = 0;
         while (!((freeze_waiting >> t) & 1)) ++t;
         const auto& f = prints.freeze[t];

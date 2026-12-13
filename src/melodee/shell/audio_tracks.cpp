@@ -73,6 +73,11 @@ bool AudioTracks::take_made(AudioPackMade& out) {
     return true;
 }
 
+bool AudioTracks::holding() const {
+    std::lock_guard<std::mutex> held(lock);
+    return packs > 0 || working || !jobs.empty() || !prunes.empty();
+}
+
 void AudioTracks::discard(AudioPack* pack) {
     if (!pack) return;
     std::lock_guard<std::mutex> held(lock);
@@ -186,6 +191,7 @@ void AudioTracks::run() {
             if (!jobs.empty()) { job = std::move(jobs.front()); jobs.pop_front(); have = true; }
             going.swap(trash);
             pruning.swap(prunes);
+            working = have || !going.empty() || !pruning.empty();
         }
         for (const auto& [folder, kept] : pruning) prune(folder, kept);
         if (!going.empty()) {
@@ -195,6 +201,9 @@ void AudioTracks::run() {
         drain();
         write_loop();
         if (have) { make(job); drain(); }
+        std::lock_guard<std::mutex> held(lock);
+        packs -= int(going.size());
+        working = false;
     }
 }
 
@@ -248,6 +257,7 @@ void AudioTracks::make(const AudioPackJob& job) {
     }
     out.pack = pack.release();
     std::lock_guard<std::mutex> held(lock);
+    ++packs;
     made.push_back(std::move(out));
 }
 

@@ -209,6 +209,7 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
         auto change = card_follow(ui_, view);
         if (change.left && ui_.page != PageId::CardAccess) { ui_.shift = false; ui_.ask = UiState::Ask::None; context_.open(PageId::CardAccess); }
         if (change.back && ui_.page == PageId::CardAccess) { context_.open(PageId::Project); context_.notice(ui::Icon::Eject, "Card ejected"); }
+        if (change.refused && ui_.page == PageId::CardAccess) context_.notice(ui::Icon::Ban, ui_.card.note == CardNote::InUse ? "Card in use" : "Not mounted"); // the page stays and says why
     }
     update_tick();
     autosave_tick(now);
@@ -324,6 +325,7 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
     context_.jam_tick();      // jam capture: the bar playing outside Song (shell/jam_jobs.cpp)
     context_.free_tick();     // Free length: a take on a Free pattern grows it (shell/free_length.h)
     context_.plugins_tick(now); // the rack follows the project; the plug-in in view's cards
+    context_.card_tick();       // takes and prints put down for SD card access
     context_.print_tick();      // prints made (freeze plan F2a) into the project's records
     context_.export_tick();     // an MPC 3 or Live Set export's plug-in tracks printed, then the export
     context_.stems_tick();      // a sample's stems written: onto their pads (shell/stems_jobs.cpp)

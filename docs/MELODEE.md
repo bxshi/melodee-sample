@@ -2565,6 +2565,10 @@ while following.
   track's sound) and main volume answer, and Melodee reads and writes
   nothing on the card. USB audio and stems, USB MIDI and the network keep
   working. It will not start while a take or render writes to the card.
+  The audio tracks' takes and frozen tracks' prints are put down first (their
+  files closed, `Context::card_tick()`) and made again once the card is back.
+  A card that will not unmount is tried for five seconds, then comes back: the page stays and says
+  **The card is in use**; only a card the computer had says "Card ejected".
   The base does the lending (`drivers/card_share.h`, HARDWARE.md "SD card
   access"); the page is `pages/card_access_page.cpp`, the controls
   `shell/card_access.*`.

@@ -159,6 +159,8 @@ public:
     bool start(PrintJob job);
     void cancel(); // the job under way stops after the block it is on
     bool busy() const { return running.load(std::memory_order_acquire); }
+    // Whether a print may be mapped from the card: a job running, or a freeze's pack not freed yet (card_tick()).
+    bool holding() const;
     // MIDI thread: each pattern's result, in order.
     bool take(PrintResult& out);
     // MIDI thread: an auto sampler job's program, made or not.
@@ -202,6 +204,7 @@ private:
     StreamPager* pager = nullptr;
     std::deque<FreezeReady> ready;   // under lock
     std::vector<FreezePack*> trash;  // under lock
+    int packs = 0;                   // under lock: made and not freed yet
     mutable std::mutex lock;
     std::condition_variable wake;
     std::unique_ptr<PrintJob> waiting; // under lock

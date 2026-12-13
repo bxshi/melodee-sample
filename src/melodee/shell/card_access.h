@@ -26,6 +26,9 @@ struct CardLink {
     std::atomic<bool> connected {false}, ejected {false}, locked {false};
     std::atomic<uint8_t> note {0};    // CardNote, service thread
     std::atomic<uint64_t> returns {0};
+    // Service thread: moves once a Lend asked for is over, refused at once or the card back: what Melodee put down for
+    // it (Context::card_tick()) is taken up again.
+    std::atomic<uint32_t> answers {0};
 };
 
 // True while the card is not Melodee's: lending, lent or coming back.
@@ -40,8 +43,9 @@ struct CardPress { bool taken = true, leave = false; CardRequest request = CardR
 CardPress card_press(UiState& ui, SurfaceButton button);
 
 // What changed when the service thread's view (`now`) replaced ui.card:
-// the card left (open the page), or came back (leave it, rescan done).
-struct CardChange { bool left = false, back = false; };
+// the card left (open the page), came back (leave it, rescan done), or never
+// went: it would not unmount or be offered (the page stays and says why).
+struct CardChange { bool left = false, back = false, refused = false; };
 CardChange card_follow(UiState& ui, const CardView& now);
 
 // The page's lines: what is happening and what to do.

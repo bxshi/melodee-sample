@@ -889,7 +889,8 @@ void MelodeeApp::card_access(Hardware& hardware) {
     using melodee::CardRequest;
     auto& link = shell.card();
     auto& card = hardware.card;
-    switch (CardRequest(link.request.exchange(0))) {
+    const auto asked = CardRequest(link.request.exchange(0));
+    switch (asked) {
     case CardRequest::Lend:
         card_note = CardNote::None;
         card_warm.stop(); // nothing of Melodee's reads the card's device while it is lent
@@ -904,6 +905,7 @@ void MelodeeApp::card_access(Hardware& hardware) {
     default: break;
     }
     const auto& now = card.status();
+    const bool over = now.state == CardShareState::Home && (asked == CardRequest::Lend || now.returns != card_returns); // refused, or back
     if (now.state == CardShareState::Home && library.instruments_away()) library.restore_instruments(); // back, or never lent
     if (now.returns != card_returns) { // back: its projects and samples read again
         card_returns = now.returns;
@@ -926,6 +928,7 @@ void MelodeeApp::card_access(Hardware& hardware) {
     link.locked.store(now.locked);
     link.note.store(uint8_t(note));
     link.returns.store(now.returns);
+    if (over) link.answers.fetch_add(1); // after the rest: the shell makes its takes and prints again
 }
 
 std::string MelodeeApp::status() const {
