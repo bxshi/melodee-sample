@@ -415,6 +415,8 @@ guitar on the rear inputs.
    takes do not have them.
 5. Press **B1** (**RECORD**) to go back and record.
 
+![The input's effects, opened from Record](../images/screens/fxinputrecord.png)
+
 On the input's effects, **B2** (**MONITOR**) steps Off, Auto and On, as on
 Record. With Auto you hear the input on Record and on this page.
 
