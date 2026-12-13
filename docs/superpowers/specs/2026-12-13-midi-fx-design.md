@@ -64,8 +64,8 @@ The light on the page's key is lit while an effect in the chain is on.
 └──────────────────────────────────────────┘
 ```
 
-The sketch shows content, not the look. A rendered mock is picked before the
-page is built.
+The sketch shows content, not the look. Rendered mocks of the effects' own
+screens are picked before the page is built.
 
 | Control | Action |
 | --- | --- |
@@ -73,14 +73,31 @@ page is built.
 | **−** / **+** | The effect before or after, and the **+** |
 | Encoder turn | A plug-in's rows |
 | Encoder push on **+** | The picker: **Built-in**, **Plug-ins** |
-| Encoder push on an effect | Its sheet |
+| Encoder push on an effect | Its full page. **SHIFT** + push: its sheet |
 | **MUTE** tap | Effect off or on |
 | **ERASE** tap | Remove. **SHIFT** + **ERASE** copies it. |
 
 These are the keys of Stage's **FX** page. The sheet has **CHANGE**,
 **BYPASS**, **MOVE** and **REMOVE**; a plug-in's also has
-**PRESETS** and **TRANSPORT**. A plug-in that draws its own screen draws under
-the slots, as an audio plug-in effect does.
+**PRESETS** and **TRANSPORT**.
+
+### Every effect draws its own screen
+
+Decided by Kerem, 2026-12-13: custom screens matter more than one shared layout,
+and all MIDI FX have one, made with the Sample Plugin SDK's screen interface
+(`sample_screen.h`).
+
+- Melodee draws the keys, the header and the row of slots. Everything under the
+  slots, knob cards included, is the effect's own strip (320 x 144).
+- Pushing the encoder on an effect's slot opens its full page under **B1**-**B3**
+  (320 x 218), where the wheel, **−** / **+** and the knobs are the effect's.
+  **SHIFT** + push opens the sheet.
+- The four built-in effects draw through the same interface as a plug-in. They
+  get no drawing call a plug-in does not have.
+- A plug-in without a screen gets Melodee's plain page: its name and knob cards.
+- The interface tells a plug-in nothing about notes. It does not need to: a
+  plug-in has its notes from its own processing. The built-in effects get theirs
+  from the chain.
 
 Each edit is one undo step. The chain is saved with the project and goes with
 the track when it is copied or moved.
