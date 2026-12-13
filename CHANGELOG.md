@@ -2,6 +2,14 @@
 
 Changes in Melodee for the Akai MPC Sample. Install and update steps, and the notes of earlier versions, are on the [releases page](https://github.com/keremimo/melodee-sample/releases).
 
+## Unreleased
+
+### Changed
+
+- **The input's effects open from Record.** Press **B2** (**FX**) on Record. Before, they were only on the mixer's Input channel. Its light is lit while the input has effects.
+- **MONITOR and REC WET are on the input's effects.** **B2** is **MONITOR**, **B3** (**REC WET**) records takes with the effects, and **B1** goes back to Record or to the mixer, where you came from. Monitor's Auto is now heard on this page too.
+- **Record's KNOB FX is now on SHIFT + B2.** It was on **B2**.
+
 ## 0.15.3 (2026-12-13)
 
 ### Changed

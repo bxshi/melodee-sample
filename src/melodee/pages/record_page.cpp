@@ -13,7 +13,8 @@
 // until the take ends (Context::record_keys(); the shell routes them before
 // this page).
 // Record is Input Config too (R8-A): Shift + Sample, as printed, opens it,
-// B2 is KNOB FX (Knob FX on the input), and the picture is the back
+// B2 is FX (the input's effect chain, the mixer's Input channel's; lit while it
+// holds any), Shift + B2 KNOB FX (Knob FX on the input), and the picture is the back
 // panel's sockets (pages/input_config_page.cpp) while K1 SOURCE turns, before
 // a take and on a track that takes none; the take frame otherwise. On a track
 // that is not a kit the pads play it, as Input Config's did. The stock app's
@@ -123,13 +124,19 @@ void draw(Paint& p, const Snapshot& s) {
     else if (s.speaker_quieted) h.left.push_back(pill(Icon::SpeakerOff, "", colour::amber));
     h.right.push_back(tag_of(s, s.ui.track));
     bool kit = s.track().engine == EngineKind::Sampler;
-    const bool merged = !stock_record(); // B2 KNOB FX here, or (the stock app's) INPUT opening Input Config
-    SoftKeys keys {{"MONITOR", merged ? "KNOB FX" : "INPUT", kit ? "PRINT" : ""}, -1, c}; // B3 PRINT (freeze plan F2c): the kit's PRINT sheet
+    const bool merged = !stock_record(); // B2 FX here, or (the stock app's) INPUT opening Input Config
+    SoftKeys keys {{"MONITOR", merged ? "FX" : "INPUT", kit ? "PRINT" : ""}, -1, c}; // B3 PRINT (freeze plan F2c): the kit's PRINT sheet
     if (kit) keys.glyphs[2] = Icon::Snow;
     keys.toggles = merged ? 1 | 2 : 1;
-    keys.lit = uint8_t((in.monitor != Monitor::Off ? 1 : 0) | (merged && rec_fx_heard(in, s.project.knob_fx) ? 2 : 0));
+    keys.lit = uint8_t((in.monitor != Monitor::Off ? 1 : 0) | (merged && s.project.input_fx.count() ? 2 : 0));
     keys.leds[0] = in.monitor == Monitor::Auto ? colour::amber : colour::play;
     if (!merged) keys.glyphs[1] = source_icon(in.source);
+    else { // Shift + B2 KNOB FX: Knob FX on the input; B1 and B3 as they are
+        SoftKeys shift = keys;
+        shift.labels[1] = "KNOB FX";
+        shift.lit = uint8_t((keys.lit & ~2) | (rec_fx_heard(in, s.project.knob_fx) ? 2 : 0));
+        keys = key_rows(s, std::move(keys), std::move(shift));
+    }
     frame(p, s, keys, h);
     const bool sockets = sockets_shown(s, state, taking);
     if (sockets) input_sockets(p, s, c, zone::picture_y + 6, zone::picture_y + 86); // Input Config's picture, the legend below
@@ -167,7 +174,8 @@ void pad(Context& c, unsigned pad, uint8_t velocity, bool down) {
 void soft(Context& c, int key) {
     if (key == 0) c.cycle_monitor();
     if (key == 1 && stock_record()) c.open(PageId::InputConfig);
-    else if (key == 1) c.toggle_rec_fx(); // R8-A: Input Config's B2
+    else if (key == 1 && c.ui.shift) c.toggle_rec_fx(); // R8-A: Input Config's B2
+    else if (key == 1) c.open_input_chain(true);
     if (key == 2 && c.track().engine == EngineKind::Sampler && !c.host_recording()) c.open_print_sheet(); // freeze plan F2c
 }
 void push(Context& c) { if (c.track().engine == EngineKind::Sampler && !c.frozen_edit(c.ui.track)) c.record_press(); }

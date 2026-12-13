@@ -10871,6 +10871,34 @@ void track_move() {
             page.fx_sub = 2;
             CHECK(fx_sub_strip(page) == strip_sub(2));
         }
+        { // Record and the input's effects opened from it are the input's pages: Monitor's Auto is heard on both.
+            UiState at; at.page = PageId::Record;
+            CHECK(input_in_view(at));
+            at.page = PageId::Rack;
+            CHECK(!input_in_view(at)); // a track's chain
+            at.fx_sub = 2;
+            CHECK(!input_in_view(at)); // a submix's
+            at.fx_sub = UiState::fx_sub_input;
+            CHECK(input_in_view(at));
+            at.page = PageId::Plugins; // its picker's plug-ins
+            CHECK(input_in_view(at));
+            at.page = PageId::Mixer;
+            CHECK(!input_in_view(at));
+            // B3 REC WET there is the mixer's, one undo step of it; every other key edits the chain, as on a submix's.
+            at.page = PageId::Rack;
+            CHECK(press_scope(*project, at, SurfaceButton::TopRight, false).kind == UndoScope::Kind::Mix);
+            CHECK(press_scope(*project, at, SurfaceButton::WheelPush, false).kind == UndoScope::Kind::Chain);
+            at.shift = true; // OPTIONS
+            CHECK(press_scope(*project, at, SurfaceButton::TopRight, false).kind == UndoScope::Kind::Chain);
+            at.shift = false; at.picker_open = true; // ADD
+            CHECK(press_scope(*project, at, SurfaceButton::TopRight, false).kind == UndoScope::Kind::Chain);
+            at.picker_open = false;
+            UiState rec; rec.page = PageId::Record; // Shift + B2 KNOB FX, on any track; B1 and B3 have none
+            CHECK(button_has_shift_job(*project, rec, SurfaceButton::TopMiddle, false));
+            CHECK(!button_has_shift_job(*project, rec, SurfaceButton::TopLeft, false) && !button_has_shift_job(*project, rec, SurfaceButton::TopRight, false));
+            at.fx_sub = 2;
+            CHECK(press_scope(*project, at, SurfaceButton::TopRight, false).kind == UndoScope::Kind::Chain);
+        }
         { // Record's KNOB FX is lit only while Knob FX itself is on and not bypassed.
             InputConfig rec; rec.fx = true;
             KnobFx k;

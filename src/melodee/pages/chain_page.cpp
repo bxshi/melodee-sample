@@ -132,12 +132,17 @@ void draw(Paint& p, const Snapshot& s) {
         keys.accent = c;
         chain_of("LOOPER", "L" + juce::String(l + 1));
         h.right.push_back(chip("L" + juce::String(l + 1), c));
-    } else if (track && s.ui.fx_sub == UiState::fx_sub_input) { // the mixer's input's chain: B1 back to the mixer
+    } else if (track && s.ui.fx_sub == UiState::fx_sub_input) { // the input's chain: B1 back to Record or the mixer, B2 MONITOR, B3 REC WET
         c = channel_shade(strip_input, 0);
         keys.accent = c;
-        chain_of("MIXER", "IN");
+        const auto monitor = s.ui.settings.input.monitor;
+        keys = SoftKeys {{s.ui.fx_from_record ? "RECORD" : "MIXER", "MONITOR", "REC WET"}, -1, c};
+        keys.glyphs[0] = Icon::ArrowRight;
+        keys.toggles = 2 | 4;
+        keys.lit = uint8_t((monitor != Monitor::Off ? 2 : 0) | (s.project.input_wet ? 4 : 0)); // REC WET: takes have the effects
+        keys.leds[1] = monitor == Monitor::Auto ? colour::amber : colour::play; // as Record's
+        if (s.ui.fx_panel) { keys.labels[0] = "BACK"; keys.glyphs[0] = Icon::None; keys.icons[0] = KeyIcon::Back; } // a plug-in's full page: to the chain
         h.left.push_back(pill("INPUT FX", c));
-        h.right.push_back(label(s.project.input_wet ? "REC WET" : "REC DRY", colour::mid)); // whether takes have it (INPUT's K3)
     } else if (track && s.ui.fx_sub >= 0) { // a mixer submix's chain (Shift + Knob FX on the mixer): B1 back to the mixer
         unsigned sub = unsigned(s.ui.fx_sub) % sub_count;
         c = sub_colour(sub);
@@ -176,6 +181,7 @@ void draw(Paint& p, const Snapshot& s) {
         shift->labels[2] = "OPTIONS";
         shift->glyphs[2] = shift->after[2] = Icon::None;
         shift->dots[2] = shift->dot_at[2] = 0;
+        shift->toggles &= 3; shift->lit &= 3; // OPTIONS is no toggle
         if (shift->active == 2) shift->active = -1;
     }
     if (shift && !s.ui.picker_open && !(s.ui.sheet_open && cursor < count)) keys = key_rows(s, std::move(keys), std::move(*shift));
@@ -362,12 +368,20 @@ void soft(Context& c, int key) {
         }
         return;
     }
+    if (ui.page == PageId::Rack && ui.fx_sub == UiState::fx_sub_input) { // the input's: B2 and B3 work over a plug-in's full page too
+        if (key == 1) c.cycle_monitor();
+        else if (key == 2) c.apply({Binding::Kind::InputWet, 0, 0, 1, c.project.input_wet}, !c.project.input_wet);
+        else if (ui.fx_panel) ui.fx_panel = false;
+        else if (ui.fx_from_record) c.open(PageId::Record);
+        else { pick_other(ui, strip_input); c.open(PageId::Mixer); }
+        return;
+    }
     if (ui.fx_panel) { // its full page: the lit key back to the chain, the others where they go
         ui.fx_panel = false;
         if (key == 2) return;
     }
     if (ui.page == PageId::Rack && ui.fx_loop >= 0) { if (key == 0) c.open(PageId::Looper); return; } // a loop track's chain
-    if (ui.page == PageId::Rack && ui.fx_sub >= 0) { // a submix's or the input's: B1 the mixer, on it
+    if (ui.page == PageId::Rack && ui.fx_sub >= 0) { // a submix's: B1 the mixer, on it
         if (key == 0) { pick_other(ui, fx_sub_strip(ui)); c.open(PageId::Mixer); }
         return;
     }

@@ -27,6 +27,7 @@
 #include "melodee/shell/bindings.h"
 #include "melodee/shell/button_jobs.h"
 #include "melodee/shell/fader_job.h"
+#include "melodee/shell/mixer_channels.h"
 #include "melodee/shell/looper_jobs.h"
 #include "melodee/shell/mute_mode.h"
 #include "melodee/shell/note_repeat.h"
@@ -641,11 +642,11 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
                                       : ui.page == PageId::Chop ? bank == slice_bank(chop_view)
                                       : (track.engine == EngineKind::Sampler && bank == track.bank % sampler_banks) || (drum_pads(track) && bank == drum_bank(track))
                                         || (prog_pads(track) && bank == prog_bank(track)));
-    { // The meters beside the screen, as on the MPC: the input source while Record or Input Config is in view or a
+    { // The meters beside the screen, as on the MPC: the input source while Record, Input Config or its effects are in view or a
       // take waits or runs (what is about to be sampled), else main out; read every 50 ms (meter_lights.h).
         using S = TakeRecorder::State;
         auto take = host.recorder().state();
-        bool input = ui.page == PageId::Record || ui.page == PageId::InputConfig || take == S::Armed || take == S::Cued
+        bool input = input_in_view(ui) || ui.page == PageId::InputConfig || take == S::Armed || take == S::Cued
                   || take == S::Recording;
         const auto& lit = meter_reads.at(now, input, [&](unsigned side) { return input ? host.in_level(side) : host.out_level(side); });
         uint32_t bits = uint32_t(input) << 16;

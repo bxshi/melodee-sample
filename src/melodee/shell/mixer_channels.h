@@ -95,6 +95,12 @@ constexpr int channel_chain(unsigned strip) {
 inline unsigned fx_sub_strip(const UiState& ui) {
     return ui.fx_sub == UiState::fx_sub_input ? strip_input : strip_sub(ui.fx_sub < 0 ? 0 : unsigned(ui.fx_sub));
 }
+// The input is what the page is about: Record, or its effects (and their picker's pages, which keep fx_sub). Monitor's
+// Auto is heard there, and the meters beside the screen show the input.
+inline bool input_in_view(const UiState& ui) {
+    if (ui.page == PageId::Record) return true;
+    return ui.fx_sub == UiState::fx_sub_input && (ui.page == PageId::Rack || ui.page == PageId::Plugins || ui.page == PageId::PluginPresets);
+}
 // B1 on a channel: a track or submix has two pages (SENDS, FX), the input too (INPUT, FX); a bus or the master only FX.
 constexpr bool channel_two_pages(ChannelKind k) { return channel_sends(k) || k == ChannelKind::Input; }
 

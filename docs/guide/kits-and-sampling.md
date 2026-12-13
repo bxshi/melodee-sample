@@ -757,8 +757,8 @@ Takes are saved in `Melodee/Samples/Recorded`. With a card, a take can run up to
 hours; without one, 60 seconds. With the length Free, a take also ends by
 itself after a quiet stretch.
 
-On Record, **B1** (**MONITOR**) sets monitoring, **B2** (**KNOB FX**)
-runs Knob FX on the input, and **B3** (**PRINT**) opens the PRINT sheet to
+On Record, **B1** (**MONITOR**) sets monitoring, **B2** (**FX**)
+opens the input's effects, and **B3** (**PRINT**) opens the PRINT sheet to
 [freeze the track](tracks.md#freeze-a-track).
 
 Record is also the input page. **SHIFT** + **SAMPLE** (Input Config, as
@@ -781,11 +781,13 @@ that had a sound gives it the default settings; the message says
   to Off; choosing another source sets it back to what it was. With
   headphones or line out plugged in, Monitor stays as it is. While the
   mic is monitored the speaker goes quiet.
-- **B2** (**KNOB FX**): run Knob FX on the input. It turns Knob FX on if it
-  is off. The LED is lit while Knob FX is heard on the input. You hear it while
-  the input is monitored, and it is recorded. For a chain of effects and
-  plug-ins on the input, see
-  [Play a guitar through effects](mixer-and-effects.md#play-a-guitar-through-effects).
+- **B2** (**FX**): open the input's effects, up to six effects and plug-ins.
+  The LED is lit while there are any. There, **B1** (**RECORD**) comes back,
+  **B2** is **MONITOR** and **B3** (**REC WET**) records takes with the effects.
+  See [Play a guitar through effects](mixer-and-effects.md#play-a-guitar-through-effects).
+- **SHIFT** + **B2** (**KNOB FX**): run Knob FX on the input. It turns Knob FX
+  on if it is off. With **SHIFT** held, the LED is lit while Knob FX is heard on
+  the input. You hear it while the input is monitored, and it is recorded.
 
 The mic and the rear inputs cannot be used at the same time. While a MIDI
 track uses the rear inputs, or a Looper loop waits for, records or overdubs a

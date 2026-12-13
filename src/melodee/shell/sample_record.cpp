@@ -8,7 +8,7 @@
 //   Rear L / R, Resample, USB, USB L / R), K2 rec length (Free, Seq,
 //   1-16 bars, then 24 to 128), K3 threshold (-96 dB: at once) and B1 monitor
 //   (Off, Auto: while Record is in view, On); Shift + K3 is Melodee's gain.
-//   Input Config adds B2 Rec Input FX (Record's KNOB FX). They are kept with Melodee's
+//   Input Config adds B2 Rec Input FX (Record's Shift + B2 KNOB FX). They are kept with Melodee's
 //   settings, a second after the last change.
 // - Record: a pad records onto itself (after the threshold, or with Seq
 //   while playing where the pattern comes round); during the take the other
@@ -32,6 +32,7 @@
 #include "melodee/shell/midi_track_jobs.h"
 #include "melodee/shell/context.h"
 #include "melodee/shell/input_choices.h"
+#include "melodee/shell/mixer_channels.h"
 #include "melodee/shell/input_route.h"
 #include "melodee/shell/looper_jobs.h"
 #include "melodee/shell/project_store.h"
@@ -276,8 +277,8 @@ bool Context::input_free(InputSource source) {
 
 void Context::record_tick(uint32_t at) {
     InputConfig in = ui.settings.input;
-    bool page = ui.page == PageId::Record;
-    // Monitor: Auto hears the source only while Record is in view.
+    bool page = input_in_view(ui);
+    // Monitor: Auto hears the source only while Record or the input's effects are in view.
     bool monitoring = in.monitoring(page);
     // Freeze plan F3: an audio track selected (or one recording, or one whose Monitor is On) takes its own source, heard
     // as its Monitor says (shell/audio_monitor.h). While it records, its old take is not heard.

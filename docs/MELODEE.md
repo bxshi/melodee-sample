@@ -2154,7 +2154,8 @@ the file holds, to the bit.
   still records) or **Pre FX** (the engine alone). B1 monitor Off / Auto / On (its LED amber on Auto, green on On;
   the speaker goes quiet while the mic is monitored; a monitored track
   leaves the mix and is heard through the input instead, so once), B2 Rec
-  Input FX (KNOB FX on Record, its LED lit while Knob FX is heard there; it turns Knob FX on). The picture is the
+  Input FX (Shift + B2 KNOB FX on Record, its LED lit while Knob FX is heard there; it turns Knob FX on; Record's
+  B2 is FX, the input's effect chain, B1 RECORD back from it). The picture is the
   back panel: the sources as the sockets they are (mic, rear jacks, USB-C,
   then Melodee's own: Resample and a track), the one chosen glowing, which
   sides it takes over its lead running into the stereo meter, the threshold

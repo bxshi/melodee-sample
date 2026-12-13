@@ -1445,6 +1445,15 @@ const Preview previews[] {
     }},
     {"mixerinputfx", [](Shell&, Snapshot& s) { input_chain_scene(s); s.ui.mixer_b1 = 1; }}, // B1 again on the input: its chain
     {"fxinput", [](Shell&, Snapshot& s) { input_chain_scene(s); s.ui.page = PageId::Rack; s.ui.fx_sub = UiState::fx_sub_input; }}, // Shift + Knob FX there
+    {"fxinputrecord", [](Shell&, Snapshot& s) { // Record's B2 FX: B1 back to it
+         input_chain_scene(s); s.ui.page = PageId::Rack; s.ui.fx_sub = UiState::fx_sub_input; s.ui.fx_from_record = true;
+         s.ui.settings.input.monitor = Monitor::On; s.monitoring = true;
+     }},
+    {"fxinputshift", [](Shell&, Snapshot& s) { input_chain_scene(s); s.ui.page = PageId::Rack; s.ui.fx_sub = UiState::fx_sub_input; s.ui.shift = true; }},
+    {"recordfx", [](Shell&, Snapshot& s) { // Record with effects on the input: B2 FX lit
+         input_chain_scene(s); s.ui.page = PageId::Record; s.ui.track = 3; s.ui.settings.input.source = InputSource::Rear; s.ui.settings.input.monitor = Monitor::On;
+     }},
+    {"recordshift", [](Shell&, Snapshot& s) { s.ui.page = PageId::Record; s.ui.track = 3; s.ui.shift = true; }},
     {"mixerfxbus", [](Shell&, Snapshot& s) { mixer_other_scene(s, bus_chain(0), 0); }}, // a bus: B1 is FX alone
     {"mixerrow", [](Shell&, Snapshot& s) { mixer_scene(s, 0); s.ui.mixer_row = 1; }},   // + on SENDS: its second row
     {"mixerstrips2", [](Shell&, Snapshot& s) { mixer_other_scene(s, strip_sub(1), 0); s.ui.mixer_card = false; }}, // the second row's strips
@@ -2538,7 +2547,7 @@ const Preview previews[] {
          s.monitoring = true; s.speaker_quieted = true;
          s.ui.turning = 0; s.ui.turned_at = s.now;
      }},
-    {"inputusb", [](Shell&, Snapshot& s) { // USB-C L, waiting for the computer; KNOB FX on
+    {"inputusb", [](Shell&, Snapshot& s) { // USB-C L, waiting for the computer; Knob FX on the input (Shift + B2)
          s.project.knob_fx.on = true; load_knob(s.project.knob_fx, 0);
          s.ui.page = PageId::Record; s.ui.track = 3; s.take.level = 0.0f;
          auto& in = s.ui.settings.input;

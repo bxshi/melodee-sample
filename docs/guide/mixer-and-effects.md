@@ -293,9 +293,12 @@ page shows the submix under the pad's name, in the submix's colour.
 Each track, submix and bus, the input and the master has an effect chain. In the
 mixer press **B1** again for the selected channel's chain in the card (see
 [FX](#fx)), or **SHIFT** + **KNOB FX** for its full FX page. **SHIFT** +
-**KNOB FX** opens the selected track's chain from any other page.
+**KNOB FX** opens the selected track's chain from any other page. For the input's
+chain, press **B2** (**FX**) on Record.
 
 On the FX page, **B1** (**MIXER**) goes back to the mixer on that channel.
+The input's chain has its own keys (see
+[A chain on the input](#a-chain-on-the-input)).
 **B3** (**FX**) goes to the next chain: the track's, a bus's (the one last
 in view), the master's and, on a kit, the last pad's own chain (four slots). The header
 names the chain in view, and so does the long dot under **FX**. A kit
@@ -404,13 +407,19 @@ guitar on the rear inputs.
 1. Press **SHIFT** + **SAMPLE** to open Record. Turn **K1** (**SOURCE**) to
    the rear input the guitar is on.
 2. Press **B1** (**MONITOR**) until it is On.
-3. Press **PAD FX** and **KNOB FX** together to open the mixer. Press
-   **PAD BANK**, then pad 15 for the Input channel.
-4. Press **B1** until **FX** shows. Push the encoder on the **+** and choose
-   an effect or a [plug-in](plug-ins.md#plug-in-effects). Add up to six.
-5. To record the guitar with the effects, press **B1** for **INPUT** and turn
-   **K3** (**RECORD**) to **WET**. With **DRY**, you hear the effects but
+3. Press **B2** (**FX**) to open the input's effects. Push the encoder on the
+   **+** and choose an effect or a [plug-in](plug-ins.md#plug-in-effects). Add
+   up to six.
+4. To record the guitar with the effects, press **B3** (**REC WET**). Its light
+   is on while takes have the effects. With it off, you hear the effects but
    takes do not have them.
+5. Press **B1** (**RECORD**) to go back and record.
+
+On the input's effects, **B2** (**MONITOR**) steps Off, Auto and On, as on
+Record. With Auto you hear the input on Record and on this page.
+
+The same effects are on the mixer's Input channel: **B1** until **FX** shows.
+**REC WET** is **K3** (**RECORD**) on its **INPUT** page.
 
 A plug-in with latency delays the guitar you hear by that time, and a **WET**
 take is as late. The tracks are not delayed for it. With **WET** the effects
@@ -425,8 +434,8 @@ The chain does not run with **Resample** as the source, or on USB-C while
 
 ### One effect: Knob FX
 
-On Record, press **B2** (**KNOB FX**). Its light shows that Knob FX is heard on
-the input. If Knob FX is off, this turns it on with the effect it had last.
+On Record, press **SHIFT** + **B2** (**KNOB FX**). With **SHIFT** held, its light
+shows that Knob FX is heard on the input. If Knob FX is off, this turns it on with the effect it had last.
 **K1**–**K3** then change the effect, on Record too: press **KNOB FX** to get
 Record's knobs back, which also takes the effect off the input.
 

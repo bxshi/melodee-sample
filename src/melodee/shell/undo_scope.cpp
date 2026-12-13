@@ -176,7 +176,10 @@ UndoScope press_scope(const Project& project, const UiState& ui, SurfaceButton b
         if (mixer_fx_lit(ui) && channel_chain(mixer_strip(ui)) >= 0) return of(S::Chain, ui, unsigned(channel_chain(mixer_strip(ui))));
         if (mixer_master_comp(ui)) return of(S::Master, ui);
         return of(S::Mix, ui);
-    case PageId::Rack: case PageId::Bus: case PageId::Master: case PageId::PadFx: return of(S::Chain, ui, page_chain(project, ui));
+    case PageId::Rack: // the input's B3 REC WET is the mixer's, not its chain's
+        if (button == B::TopRight && !pad && !ui.shift && !ui.picker_open && !ui.sheet_open && ui.fx_sub == UiState::fx_sub_input) return of(S::Mix, ui);
+        return of(S::Chain, ui, page_chain(project, ui));
+    case PageId::Bus: case PageId::Master: case PageId::PadFx: return of(S::Chain, ui, page_chain(project, ui));
     case PageId::KnobFx: case PageId::Compressor: case PageId::FlexBeat: case PageId::Punch: return of(S::Master, ui);
     case PageId::Chop: // a pad picks and plays a slice (no step; a take is one, Context::open_take, Erase + pad in it too);
         return pad && (!ui.erase || ui.chop_take_at) ? UndoScope {} : of(S::Chop, ui); // else Erase + pad is a step

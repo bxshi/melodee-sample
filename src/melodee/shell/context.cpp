@@ -1829,6 +1829,14 @@ void Context::set_channel_solo(unsigned n, bool on) {
     }
 }
 
+void Context::open_input_chain(bool from_record) {
+    open(PageId::Rack);
+    ui.fx_sub = UiState::fx_sub_input;
+    ui.fx_from_record = from_record;
+    // Back goes to Record as B1 does, also where a track's chain was open under Record (open() went back to that one).
+    if (from_record && back_target(ui) != PageId::Record && ui.back_depth < UiState::back_capacity) ui.back_stack[ui.back_depth++] = PageId::Record;
+}
+
 void Context::open_mixer_chain(bool picker) {
     const unsigned n = mixer_strip(ui);
     switch (channel_kind(n)) {
@@ -1837,7 +1845,7 @@ void Context::open_mixer_chain(bool picker) {
     case ChannelKind::Master: open(PageId::Master); break;
     case ChannelKind::Input:
         if (stock_record()) { open(PageId::InputConfig); return; } // the stock app's: no chain
-        open(PageId::Rack); ui.fx_sub = UiState::fx_sub_input; break;
+        open_input_chain(false); break;
     default: open(PageId::Rack); break;
     }
     if (picker) door_picker(unsigned(channel_chain(n)), UiState::PickerDoor::Mixer);
