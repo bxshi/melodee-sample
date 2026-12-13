@@ -312,7 +312,7 @@ void exit_sheet(Screen& s, const Snapshot& snap) {
 void name_sheet(Screen& s, const Snapshot& snap) {
     const auto& e = snap.ui.name;
     s.clear();
-    rail(s, "NAME", e.lower ? "ab" : "AB", number(int(e.length)) + "/" + number(int(e.limit)));
+    rail(s, "NAME", e.caps_only || e.letter_case == LetterCase::Capitals ? "AB" : e.letter_case == LetterCase::Small ? "ab" : "Ab", number(int(e.length)) + "/" + number(int(e.limit)));
     std::string what;
     switch (e.target) {
     case NameTarget::ProjectSave: what = "Save project as"; break;
@@ -354,7 +354,7 @@ void name_sheet(Screen& s, const Snapshot& snap) {
         std::string key;
         if (at < int(NameEntry::strip_chars)) {
             char c = NameEntry::charset[at + 1];
-            if (!e.lower && !e.digits && c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+            if (e.letter_case != LetterCase::Small && !e.digits && c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
             key = std::string(1, c);
         } else {
             key = at == int(NameEntry::strip_chars) ? "SPC" : at == int(NameEntry::strip_chars) + 1 ? "DEL" : "OK";

@@ -871,6 +871,11 @@ void describe_card(const Snapshot& s, const Binding& b, ui::KnobCard& c) {
     case Kind::PadSustain: c.label = "SUSTAIN"; c.value = juce::String(b.value); c.unit = "%"; break;
     case Kind::Tempo: c.label = "TEMPO"; c.value = juce::String(int(s.tempo) / 10); c.unit = "BPM"; break;
     case Kind::NameSuggest: {
+        if (s.ui.name.choices) { // the open word's readings, then longer words
+            const size_t at = size_t(std::max(b.value, 0));
+            c.label = "WORD"; c.value = at < s.name_choices.size() ? juce::String(s.name_choices[at]) : juce::String("None");
+            break;
+        }
         std::array<const char*, max_suggestions> names {};
         unsigned count = name_suggestions(s.ui.name, names);
         c.label = "SUGGEST"; c.value = count ? juce::String(names[std::min<unsigned>(unsigned(b.value), count - 1)]) : juce::String("None");

@@ -1226,6 +1226,7 @@ void Context::apply(const Binding& b, int value) {
         break;
     case Kind::Tempo: set_tempo(value * 10); break;
     case Kind::NameSuggest: {
+        if (ui.name.choices) { if (value != ui.name.reading) typer.choose(ui.name, unsigned(value)); break; } // the open word's readings
         std::array<const char*, max_suggestions> names {};
         unsigned count = name_suggestions(ui.name, names);
         if (unsigned(value) < count) { ui.name.suggestion = uint8_t(value); ui.name.set(names[value]); }
@@ -1487,6 +1488,8 @@ unsigned Context::user_sound_count(EngineKind engine) const {
 
 void Context::open_name(NameTarget target, const std::string& initial, unsigned limit, bool capitals) {
     ui.name.start(target, initial.c_str(), limit, capitals);
+    typer.choices.clear();
+    name_words();
     ui.sheet_open = false;
 }
 
@@ -1639,6 +1642,7 @@ void Context::finish_name() {
     NameTarget target = e.target;
     e.target = NameTarget::None;
     if (text.empty()) return; // an empty name changes nothing
+    if (text != e.first_suggestion) keep_name_words(text);
     switch (target) {
     case NameTarget::ProjectSave: case NameTarget::ProjectSaveAs:
         if (store && e.place) { // stock_projects: where the stock app's Save puts it, the place kept for the next

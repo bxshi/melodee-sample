@@ -476,11 +476,11 @@ void Shell::press(Button b, bool pressed) {
         }
         switch (b) {
         case Button::TopLeft: context_.cancel_name(); return;
-        case Button::TopMiddle: if (!ui.name.caps_only) ui.name.lower = !ui.name.lower; return;
+        case Button::TopMiddle: context_.typer.next_case(ui.name); return;
         case Button::TopRight: case Button::WheelPush: context_.finish_name(); return;
-        case Button::Erase: if (ui.shift) { ui.shift_used = true; ui.name.clear(); } else ui.name.erase(); return;
-        case Button::Minus: ui.name.move(-1); return;
-        case Button::Plus: ui.name.move(1); return;
+        case Button::Erase: if (ui.shift) { ui.shift_used = true; ui.name.clear(); } else context_.typer.erase(ui.name); return;
+        case Button::Minus: context_.typer.move(ui.name, -1); return;
+        case Button::Plus: context_.typer.move(ui.name, 1); return;
         case Button::Play: case Button::Stop: break;
         default: return;
         }
@@ -862,7 +862,7 @@ void Shell::wheel(int delta) {
     if (ui_.name.target == NameTarget::ProjectFind) { context_.find_move(delta); return; } // FIND: what is found
     if (ui_.name.open()) { // Shift: the character under the cursor; else the cursor
         if (stock_record() && (ui_.name.target == NameTarget::Sample || ui_.name.place)) { ui_.name.stock_turn(delta); return; } // the stock app's Save Sample and Save sheet
-        if (ui_.shift) { ui_.shift_used = true; ui_.name.step_char(delta); } else ui_.name.move(delta);
+        if (ui_.shift) { ui_.shift_used = true; ui_.name.step_char(delta); } else context_.typer.move(ui_.name, delta);
         return;
     }
     if (ui_.menu) { menu_wheel(context_, delta); return; } // the MENU: the wheel walks its cards or tiles
@@ -946,6 +946,7 @@ void Shell::hit(unsigned pad, uint8_t velocity, bool down) {
     if (down && ui_.erase) ui_.erase_used = true; // Erase + pad: its release deletes nothing
     if (!down) { // a release goes where its press went
         pad_let_go[pad % 16] = context_.now + 1; // its light fades from here
+        if (ui_.name.open()) context_.typer.release(ui_.name, pad);
         if (ui_.name.open() || ui_.colour_sheet) return;
         if (loop_held_pad(context_, pad, false)) return;
         if (seq_pad(context_, pad, false)) return;
@@ -961,7 +962,10 @@ void Shell::hit(unsigned pad, uint8_t velocity, bool down) {
     case PadContext::Sheet: return; // a sheet or a question over the page
     case PadContext::ColourPick: track_colour_pad(context_, pad); return; // TRACK COLOUR: the pad's colour
     case PadContext::Tracks: track_pad(context_, pad); end_copy_away(); return; // Pad Bank + pad: that track (or a track copy's)
-    case PadContext::Name: ui_.name.pad(pad, context_.now); return; // the pads type
+    case PadContext::Name: // the pads type; in FIND pads 1 and 3 walk what is found
+        if (ui_.name.target == NameTarget::ProjectFind && (pad == NameEntry::before_pad || pad == NameEntry::next_pad)) context_.find_move(pad == NameEntry::next_pad ? 1 : -1);
+        else context_.typer.press(ui_.name, pad, context_.now);
+        return;
     case PadContext::LoopHeld: loop_held_pad(context_, pad, true); return; // Loop held: the loop grid on any page
     case PadContext::PatternCopy: pattern_copy_pad(context_, pad); return; // Shift + Erase with Seq held: from, then to
     case PadContext::SeqLayer: seq_pad(context_, pad, true); return; // Seq held: the selected track's patterns (shell/seq_layer.cpp)
@@ -1124,6 +1128,11 @@ void Shell::snapshot(Snapshot& out, uint32_t now) {
     out.ui = ui_;
     if (ui_.name.target == NameTarget::ProjectFind) out.find_rows = context_.find_rows;
     if (ui_.name.picks_folder()) out.save_folders = context_.save_folders;
+    if (ui_.name.choices) {
+        out.name_choices = context_.typer.choices;
+        const unsigned from = ui_.name.open_from();
+        for (auto& word : out.name_choices) for (size_t n = 0; n < word.size(); ++n) word[n] = n ? ui_.name.cased_after(word[n], word[n - 1]) : ui_.name.cased(word[n], from);
+    }
     // The kits and pattern sketches are most of what a frame copied (nine tenths of 0.8 MB) and change only with
     // a control, a MIDI message or something told to the audio thread: Context::heavy_serial moves with each of
     // those, and `sent` with every command to the audio thread. While neither has moved the frame is a light one,

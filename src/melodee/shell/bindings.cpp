@@ -1211,7 +1211,9 @@ std::array<Binding, 3> base_bindings(const Project& project, const UiState& ui, 
     if (ui.name.open()) { // the Name sheet over the page: ready names, the character at the cursor
         std::array<const char*, max_suggestions> names {};
         unsigned count = name_suggestions(ui.name, names);
-        return {Binding {Kind::NameSuggest, 0, 0, int(std::max(count, 2u)) - 1, std::min<int>(ui.name.suggestion, int(count) - 1)},
+        // K1: while a word is open its readings and the longer words (shell/t9.h), else the ready names.
+        return {ui.name.choices ? Binding {Kind::NameSuggest, 1, 0, std::max<int>(ui.name.choices, 2) - 1, ui.name.reading}
+                                : Binding {Kind::NameSuggest, 0, 0, int(std::max(count, 2u)) - 1, std::min<int>(ui.name.suggestion, int(count) - 1)},
                 Binding {Kind::NameChar, 0, 0, int(NameEntry::charset_size()) - 1, int(ui.name.char_at())},
                 ui.name.place ? Binding {Kind::NamePlace, 0, 0, 1, ui.name.internal ? 0 : 1}                    // K3: the stock app's Save sheet's place,
                 : ui.name.picks_folder() ? Binding {Kind::NameFolder, 0, 0, int(ui.name.folder_count()) - 1, int(ui.name.folder)} : Binding {}}; // or the folder

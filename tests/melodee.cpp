@@ -125,6 +125,7 @@
 #include "melodee/shell/name_entry.h"
 #include "melodee/shell/name_suggest.h"
 #include "melodee/shell/project_find.h"
+#include "melodee/shell/t9.h"
 #include "melodee/model/sound_file.h"
 #include "melodee/shell/sound_list.h"
 #include "melodee/shell/key_pick.h"
@@ -1248,22 +1249,102 @@ void settings() {
     ui.sounds_cursor = 1; CHECK(sound_at_cursor(*track, ui) == -1); // RECENT's row
     ui.sounds_cursor = 2; CHECK(sound_at_cursor(*track, ui) == 0);  // the first sound
 }
-void names() {
-    // Pads type like phone keys: a tap the first letter, again within 0.6 s the other.
+// The Name sheet's keypad (shell/t9.h): one tap a letter, read as words; where none fits, letters guessed.
+void typing() {
+    NameTyper typer;
     NameEntry e;
-    e.start(NameTarget::ProjectSave, "", 31, false);
-    e.pad(0, 1000);            // A
-    e.pad(0, 1300);            // B (again in time)
-    e.pad(0, 2500);            // A (too late: a new letter)
-    CHECK(std::string(e.text) == "BA");
-    e.lower = true;
-    e.pad(1, 3000); e.pad(1, 3100); // d
-    CHECK(std::string(e.text) == "BAd");
-    e.pad(13, 3500);           // space
-    e.pad(14, 3600);           // digits
-    e.pad(1, 3700);            // 2
-    CHECK(std::string(e.text) == "BAd 2" && e.cursor == 5);
-    e.pad(15, 3800);           // delete
+    uint32_t now = 1000;
+    auto begin = [&](const char* text = "", unsigned limit = 31, bool capitals = false) { e.start(NameTarget::ProjectSave, text, limit, capitals); typer.choices.clear(); };
+    auto tap = [&](unsigned pad) { typer.press(e, pad, now); typer.release(e, pad); now += 20; }; // no wait between taps
+    auto type = [&](std::string_view word) { for (char c : word) tap(NameEntry::pad_of(c)); };
+    auto is = [&](const char* text) { return std::string(e.text, e.length) == text && e.length == std::strlen(text); };
+    begin(); type("DRUM"); CHECK(is("Drum") && e.word && e.reading == 0);
+    tap(1); type("SNARE"); CHECK(is("Drum Snare"));                    // 0: the word taken, a space
+    begin("", 11, true); type("CHORUS"); CHECK(is("CHORUS"));          // a marker: capitals
+    // Every key: where it is, and each of its characters a reading away, its digit the last. The set is all there.
+    static constexpr struct { unsigned pad; const char* types; } keypad[] {
+        {12, "-_.&'()1"}, {13, "ABC2"}, {14, "DEF3"}, {8, "GHI4"}, {9, "JKL5"}, {10, "MNO6"}, {4, "PQRS7"}, {5, "TUV8"}, {6, "WXYZ9"}, {1, " 0"}};
+    std::string reached;
+    for (const auto& key : keypad) {
+        for (auto letters : {LetterCase::Capitals, LetterCase::Small}) {
+            begin(); e.letter_case = letters; tap(key.pad);
+            CHECK(e.length == 1 && e.readings == std::strlen(key.types));
+            std::string seen;
+            for (unsigned k = 0; k < e.readings; ++k) { seen += NameEntry::upper(e.text[0]); reached += e.text[0]; tap(NameEntry::next_pad); }
+            CHECK(seen.back() == key.types[std::strlen(key.types) - 1]);
+            for (const char* c = key.types; *c; ++c) CHECK(seen.find(*c) != std::string::npos);
+            CHECK(NameEntry::upper(e.text[0]) == seen[0]); // round to the first
+            tap(NameEntry::before_pad); CHECK(e.text[0] == key.types[std::strlen(key.types) - 1]);
+        }
+        begin(); typer.press(e, key.pad, now); typer.tick(e, now + 499); CHECK(e.length == 1 && e.held >= 0);
+        typer.tick(e, now + 500); CHECK(e.length == 1 && e.text[0] == NameEntry::pad_digit(key.pad) && e.held < 0); // held: its digit
+        now += 1000;
+        begin(); tap(NameEntry::digits_pad); tap(key.pad); tap(key.pad); // 123: the digits alone
+        CHECK(is(std::string(2, NameEntry::pad_digit(key.pad)).c_str()));
+    }
+    for (const char* c = NameEntry::charset; *c; ++c) CHECK(reached.find(*c) != std::string::npos);
+    begin("Kick"); tap(3); tap(7); CHECK(is("Kick")); // no job there
+    // Any name can be typed, in no list: at each letter the right one is a few readings away, and what was picked stays.
+    for (const char* name : {"WUBBY", "SKANKY", "YAGMUR", "QXZJ", "AAA", "BOOMBAP", "FEED"}) {
+        begin(); e.letter_case = LetterCase::Capitals;
+        for (const char* c = name; *c; ++c) {
+            tap(NameEntry::pad_of(*c));
+            const std::string want(name, size_t(c - name) + 1);
+            unsigned n = 0;
+            while (!is(want.c_str()) && n++ < e.readings) tap(NameEntry::next_pad);
+            CHECK(is(want.c_str()));
+        }
+    }
+    // Kept: the first from then on, after the same taps.
+    begin(); type("DRUM"); const std::string drum = e.text;
+    typer.book.learn("ESTN"); begin(); type("DRUM"); CHECK(is("Estn"));
+    typer.book.learn("My Drum 2"); begin(); type("DRUM"); CHECK(is(drum.c_str()));
+    CHECK(typer.book.find(WordBook::keys_of("ESTN"), {}, false, 9).size() >= 2);
+    // K1: longer words that start like it, then the next letter goes on from there.
+    begin(); type("STR");
+    const auto strings = std::find(typer.choices.begin(), typer.choices.end(), "STRINGS");
+    CHECK(strings != typer.choices.end() && strings - typer.choices.begin() >= e.readings);
+    typer.choose(e, unsigned(strings - typer.choices.begin())); CHECK(is("Strings") && e.word);
+    typer.choose(e, 0); CHECK(e.length == 3); // and back
+    typer.choose(e, unsigned(strings - typer.choices.begin())); CHECK(is("Strings"));
+    tap(1); type("PAD"); CHECK(is("Strings Pad"));
+    begin("", 5); type("STR"); for (const auto& w : typer.choices) CHECK(w.size() <= 5); // no room for them
+    for (unsigned n = 0; n < 9; ++n) type("A");
+    CHECK(e.length == 5);
+    // Delete opens the word again; held, it goes on, then word by word.
+    begin(); type("DRUM"); tap(1); tap(NameEntry::delete_pad); CHECK(is("Drum") && e.readings > 1 && e.word);
+    tap(NameEntry::delete_pad); CHECK(is("Dru") && e.readings > 1);
+    type("M"); CHECK(is("Drum"));
+    begin("One two three four five"); typer.press(e, NameEntry::delete_pad, now); CHECK(is("One two three four fiv"));
+    typer.tick(e, now + 400); CHECK(is("One two three four fiv"));
+    typer.tick(e, now + 500); CHECK(is("One two three four fi"));
+    typer.tick(e, now + 1500); CHECK(is("One two three four "));
+    typer.tick(e, now + 1820); CHECK(is("One two three "));
+    typer.release(e, NameEntry::delete_pad); typer.tick(e, now + 3000); CHECK(is("One two three "));
+    now += 4000;
+    // Held after other letters of a word: the letter goes, the digit stands, and the next word starts after it.
+    begin(); type("KICK"); tap(1); typer.press(e, 13, now); typer.tick(e, now + 600); now += 700; CHECK(is("Kick 2"));
+    type("ON"); CHECK(is("Kick 2on"));
+    // B2: capitals at each word's start, all, none; the open word with it.
+    begin(); type("DRUM"); typer.next_case(e); CHECK(is("DRUM")); typer.next_case(e); CHECK(is("drum"));
+    typer.next_case(e); CHECK(is("Drum")); tap(1); type("KIT"); CHECK(is("Drum Kit"));
+    // A cursor put into a word: letters there are guessed, the rest stays.
+    begin("Kck"); e.move(-2); type("I"); CHECK(e.length == 4 && !e.word && e.text[0] == 'K' && e.text[2] == 'c');
+    // A character changed another way closes the word.
+    begin(); type("DRUM"); e.set_char(1); CHECK(!e.readings && !e.choices); tap(NameEntry::next_pad); CHECK(is("DruA"));
+    // The words kept: the last last, once each, the oldest gone when there is no room.
+    CHECK(kept_words("", "Dusty Drum 2", 99) == "DUSTY DRUM" && kept_words("DUSTY DRUM KICK", "dusty a", 99) == "DRUM KICK DUSTY");
+    CHECK(kept_words("AAAA BBBB", "CCCC", 9) == "BBBB CCCC" && kept_words("", "12 a", 9).empty());
+    Settings set, back;
+    std::string("DUSTY DRUM").copy(set.name_words.data(), set.name_words.size() - 1);
+    back.read(set.text()); CHECK(std::string(back.name_words.data()) == "DUSTY DRUM");
+}
+
+void names() {
+    // The Name sheet's text and cursor.
+    NameEntry e;
+    e.start(NameTarget::ProjectSave, "BAd 2", 31, false);
+    e.erase();
     CHECK(std::string(e.text) == "BAd " && e.length == 4);
     e.move(-2);
     e.erase();                 // the A
@@ -1276,16 +1357,16 @@ void names() {
     NameEntry m;
     m.start(NameTarget::Marker, "verse/two:", 11, true);
     CHECK(std::string(m.text) == "VERSETWO");
-    for (unsigned k = 0; k < 10; ++k) m.pad(4, 10000 + k * 1000);
-    CHECK(m.length == 11);
-    m.lower = true; m.clear(); m.pad(0, 50000);
-    CHECK(std::string(m.text) == "A"); // markers stay capitals
+    typing();
     // K1's ready names: the marker list after the marker's own.
     std::array<const char*, max_suggestions> names {};
     NameEntry k;
     k.start(NameTarget::Marker, "VERSE", 11, true);
     unsigned count = name_suggestions(k, names);
-    CHECK(count == 1 + Song::marker_name_count && std::string(names[0]) == "VERSE" && std::string(names[1]) == "INTRO");
+    CHECK(count == 2 + Song::marker_name_count && std::string(names[0]) == "VERSE" && std::string(names[1]) == "VERSE 2" && std::string(names[2]) == "INTRO");
+    auto counted = [&](const char* name, unsigned limit) { k.start(NameTarget::ProjectSave, name, limit, false); return std::string(k.next_number); };
+    CHECK(counted("Kick 2", 31) == "Kick 3" && counted("TAKE 09", 31) == "TAKE 10" && counted("Loop9", 31) == "Loop10" && counted("Kick", 31) == "Kick 2");
+    CHECK(counted("808", 31).empty() && counted("", 31).empty() && counted("Kick 9", 6).empty()); // no name, or no room
     // Issue 168: where a project is saved, K3 on its Name sheet: the top, every folder, then a new one.
     {
         NameEntry p;
@@ -1311,6 +1392,22 @@ void names() {
         CHECK((find_projects(all, "") == std::vector<uint32_t> {4, 2, 0, 3, 1}));
         CHECK((find_projects(all, " rain ") == std::vector<uint32_t> {4}));
         CHECK(find_projects(all, "zebra").empty() && find_projects({}, "a").empty());
+        // By keys, one tap a letter: any of a key's characters fits; one or two keys find the starts of words alone.
+        auto keyed = [](std::string_view word) { std::string by; for (char c : word) by += char(NameEntry::pad_of(c) + 1); return FindQuery(std::string(word.size(), '?'), by); };
+        CHECK((find_projects(all, keyed("DR")) == std::vector<uint32_t> {3, 1, 0}));   // 3 7: not Overdrive
+        CHECK((find_projects(all, keyed("DRI")) == std::vector<uint32_t> {3, 1, 0, 2})); // three: anywhere
+        CHECK((find_projects(all, keyed("ER")) == std::vector<uint32_t> {3, 1, 0}));   // the same keys
+        CHECK((find_projects(all, keyed("R 2")) == std::vector<uint32_t> {3}));         // the space and the digit too
+        NameTyper typer; // on the sheet: its letters are the best match's
+        NameEntry f;
+        f.start(NameTarget::ProjectFind, "", 31, true);
+        for (unsigned pad : {14u, 4u}) { typer.press(f, pad, 1000); typer.release(f, pad); }
+        const auto mark = asked_mark(f);
+        CHECK((find_projects(all, asked(f)) == std::vector<uint32_t> {3, 1, 0}) && !f.readings);
+        show_letters(f, "Night Drive"); CHECK(std::string(f.text) == "DR" && asked_mark(f) == mark);
+        show_letters(f, "Erase"); CHECK(std::string(f.text) == "ER" && asked_mark(f) == mark);
+        show_letters(f, "Rain"); CHECK(std::string(f.text) == "ER");
+        CHECK(find_in("Night Drive", keyed("DRI")).at == 6 && find_in("Night Drive", FindQuery("  drive ")).rank == 1 && FindQuery("  drive ").lead == 2);
     }
     // A sound of one's own: its file keeps the engine, the name, the values and the routes.
     auto track = std::make_unique<Track>();
@@ -10342,9 +10439,11 @@ void pad_lights() {
     ui.copy_track = 3; light(plays); // picked on another kit (issue 48): every pad here is a place it can go
     CHECK(is(4, Hue::Red, 1) && is(0, Hue::Red, 1) && is(12, Hue::Track, 1));
     ui.copying = UiState::Copying::Off; ui.copy_from = -1; ui.copy_track = 0;
-    // The Name sheet: keys white, delete red, the one just typed bright for the retap window.
+    // The Name sheet: keys white, delete red, the one just typed bright for the retap window; a pad with no key dark.
     ui.name.start(NameTarget::ProjectSave, "", 12, false); ui.name.last_pad = 6; ui.name.last_at = 900; light({}, 1000);
-    CHECK(is(0, Hue::White, 2) && is(15, Hue::Red, 2) && is(6, Hue::White, 4));
+    CHECK(is(1, Hue::White, 2) && is(11, Hue::White, 2) && is(15, Hue::Red, 2) && is(6, Hue::White, 4));
+    CHECK(is(0, Hue::White, 2) && is(2, Hue::White, 2) && !looks[3].lit() && !looks[7].lit());
+    ui.name.digits = true; light({}, 1000); CHECK(is(11, Hue::White, 4));
     ui.name = NameEntry {};
     // A question: what it is about flashes red, the rest dark; Exit: every pad dark.
     ui.ask = UiState::Ask::ClearPattern; ui.ask_target = 2; ui.seq_held = true; light({}, 1000);

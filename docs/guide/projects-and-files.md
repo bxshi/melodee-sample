@@ -116,11 +116,13 @@ out and back in.
 ### Find a project
 
 1. In the list, press **SHIFT** + **B2** (**FIND**).
-2. Type a part of the name on the pads, as on the Name sheet. The projects
-   with that text in their name show beside the pads, and the list gets
-   shorter as you type. Names that start with the text come first. With
-   nothing typed, the newest project is first.
-3. Turn the encoder to pick one. **FOLDER** shows where it is. **−** and
+2. Tap one key for each letter of a part of the name, as on the Name sheet:
+   **3** **7** finds Drive home and Night Drive. The letters found are
+   underlined in the list, and the list gets shorter as you type. One or two
+   keys find the start of a word, three or more find any part of a name.
+   Names that start with the letters come first. With nothing typed, the
+   newest project is first.
+3. Turn the encoder, or press pad 1 or 3, to pick one. **FOLDER** shows where it is. **−** and
    **+** move five at a time.
 4. Push the encoder or press **B3** (**OPEN**). The project's sheet opens
    with Load first: push again to load it.
@@ -139,13 +141,34 @@ marker, scene or track.
 
 ![The Name sheet](../images/screens/nameproject.png)
 
-- The pads type like phone keys. Each pad shows the letter it types next.
-  Pad 14 types a space, pad 15 switches to digits, pad 16 deletes.
-- Turn the encoder to move the cursor. **K1** chooses a suggested name.
+- The pads are a phone's keypad: **1** **2** **3** on pads 13–15, **4** **5**
+  **6** on pads 9–11, **7** **8** **9** on pads 5–7 and **0** on pad 2. Tap
+  each key once for each letter: **3** **7** **8** **6** types Drum. You do
+  not wait between taps.
+- The word you type is underlined. `1/4` at the right of the name means that
+  the same keys make four words. Pad 3 (**›**) shows the next one, pad 1
+  (**‹**) the one before.
+- If no word fits, only the last letter is underlined. Pad 3 changes that
+  letter to the next one on its key, with the digit last. Any name can be
+  typed this way.
+- **0** types a space and ends the word. **1** has the signs `-` `_` `.` `&`
+  `'` `(` `)`: tap it, then pad 3 for the next sign.
+- Hold a key for its digit. Pad 12 (**123**) switches to digits, one for each
+  tap. Press it again (**ABC**) for letters.
+- Pad 16 deletes a letter. Hold it to delete more, then whole words. Delete
+  back to a word to change it with pads 1 and 3.
+- While a word is underlined, **K1** (**WORD**) chooses from the same words,
+  then from longer words that start with it. At other times **K1**
+  (**SUGGEST**) chooses a ready name, such as the same name with the next
+  number.
+- Melodee keeps the words of the names you save and shows them first the next
+  time. It also finds the words in the names of your project, tracks, scenes,
+  markers and sounds.
+- Turn the encoder to move the cursor.
 - **K2**, or **SHIFT** + encoder, changes the character under the cursor.
 - **ERASE** deletes. **SHIFT** + **ERASE** clears the name.
-- **B2** (**Aa**) switches between capitals and lower case. Its light is lit
-  for lower case.
+- **B2** changes the capitals: **Abc** (a capital at the start of each word),
+  **ABC** or **abc**. The underlined word changes with it.
 - **B3** (**SAVE**) or encoder push saves. **B1** cancels.
 
 ## MPC Sample projects

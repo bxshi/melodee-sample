@@ -18,9 +18,10 @@ void show_found(Context& c) {
     f.first = uint16_t(std::clamp<int>(f.first, int(f.cursor) - shown + 1, f.cursor));
     f.first = uint16_t(std::clamp<int>(f.first, 0, std::max(int(f.count) - shown, 0)));
     c.find_rows.clear();
+    const FindQuery want = asked(c.ui.name);
     for (unsigned n = f.first; n < f.count && n < unsigned(f.first) + shown; ++n) {
         const auto& p = c.find_all[c.find_hits[n]];
-        c.find_rows.push_back({p.name, p.folder});
+        c.find_rows.push_back({p.name, p.folder, unsigned(find_in(p.name, want).at), unsigned(want.text.size())});
     }
 }
 } // namespace
@@ -39,12 +40,14 @@ void Context::open_find() {
 
 void Context::find_tick() {
     if (ui.name.target != NameTarget::ProjectFind || !store) return;
-    const std::string text(ui.name.text, ui.name.length);
+    const std::string text = asked_mark(ui.name);
     const bool read = store->take_found(find_all);
     if (read) ui.find.reading = false;
     if (!read && text == find_text) return;
     find_text = text;
-    find_hits = find_projects(find_all, text);
+    const FindQuery want = asked(ui.name);
+    find_hits = find_projects(find_all, want);
+    if (!find_hits.empty()) show_letters(ui.name, find_all[find_hits[0]].name);
     ui.find.cursor = ui.find.first = 0; // the best match in hand
     show_found(*this);
 }

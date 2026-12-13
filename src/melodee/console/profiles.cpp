@@ -176,7 +176,7 @@ bool Console::name_key(GamepadKey k, bool down, uint32_t now) {
         const char key = name_keys[state.key_at % (name_cols * name_rows)];
         shell.console(now, [&](Context& c) {
             auto& name = c.ui.name;
-            const char ch = name.lower && !name.caps_only ? NameEntry::lower_of(key) : key;
+            const char ch = name.cased(key, name.cursor);
             if (!name.insert(ch)) c.notice(ui::Icon::Ban, name.length >= name.limit ? "Name full" : "Not naming");
             name.last_pad = -1;
         });

@@ -262,7 +262,7 @@ grammar (`shell/pad_light.h`):
 | Shift + Erase on a kit | The pads that can be copied Dim; then the source white, where it lands Faint (red where it replaces) |
 | Erase held on a synth's keys | The keys with notes in the clip Dim red, flaring as they play |
 | Key or step copy | The keys (or Step Edit's steps in STEPS mode) with notes Dim; then the source white, where it lands Faint (red where it replaces) |
-| Name sheet | Keys white Dim, delete red, the key just typed bright for the retap window |
+| Name sheet | Keys white Dim, delete red, 123 full while on, the key just typed bright for 0.6 s; pads 4 and 8 dark |
 | A question, Exit | The pad the question is about flashing red, the rest dark; Exit all dark |
 
 The Pad lights setting (Colour, White, Off) comes last. `status` reports each
@@ -2673,12 +2673,23 @@ while following.
   on it, and the times it could not stream a sample in time), PLUG-INS (how
   many, what they cost); green, amber from 60 %, red from 85 %. B3 ABOUT
   again: engines, effects, limits, versions, licence.
-- **Name sheet** (Save, Rename, markers, sounds, samples): pads type like
-  phone keys, each pad showing both its letters with the one a tap gives
-  now bright (pad 14 space, 15 digits and `- _ .`, 16 delete, as glyphs); a
+- **Name sheet** (Save, Rename, markers, sounds, samples): the pads are
+  a phone's keypad (1 2 3 on pads 13-15, down to 0 on pad 2; 1 the signs
+  ``-_.&'()``, 0 the space, pad 12 digits alone, 16 delete), one tap a letter,
+  no timeout (`shell/t9.*`). The taps are read as words: the names in use and
+  the words kept (`Settings::name_words`, `name_words=`, 511 bytes, the last
+  one last) first, then `tools/t9_words.txt`; where none fits each letter is
+  guessed from the two before it (LetterWise; both tables in
+  `shell/t9_data.h`, made by `tools/gen_t9.py`). Pads 3 and 1 walk the
+  readings, next and before (in FIND, the projects found); a key held 0.5 s
+  is its digit, Delete held repeats, then takes whole words; pads 4 and 8
+  have no job. The open word, or the guessed letter, is underlined with its
+  place at the right. FIND matches by key (`find_in`), not by word. Its
+  narrow keys show the letters alone; a
   thin gauge under the name shows how much of its room it takes; the wheel
-  moves the cursor, Shift + wheel or K2 the character, K1 a ready name,
-  Erase deletes (Shift + Erase clears); B1 cancels, B2 Aa (its LED lit for small letters), B3 SAVE or Push
+  moves the cursor, Shift + wheel or K2 the character, K1 the open word's readings
+  and longer words (WORD), else a ready name (SUGGEST),
+  Erase deletes (Shift + Erase clears); B1 cancels, B2 Abc / ABC / abc, B3 SAVE or Push
   keeps.
 - **Exit** (Power, short): a tile under each key. B3 MPC APP saves the
   project first, then returns to the stock app; B2 POWER OFF saves it, then

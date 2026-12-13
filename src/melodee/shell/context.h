@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #pragma once
 #include "melodee/shell/project_find.h"
+#include "melodee/shell/t9.h"
 #include "melodee/shell/motion_sweep.h"
 #include "melodee/shell/project_samples.h"
 #include "melodee/engine/command.h"
@@ -178,6 +179,10 @@ public:
     void save_bank_pick(unsigned bank);
     void save_bank_name(bool whole);
     void save_kit();                                        // a browser's options: the Name sheet for Save Kit (the whole kit as a project in Kits)
+    NameTyper typer;                                        // what the sheet's keys type (shell/t9.h)
+    std::string name_words_read;                            // Settings::name_words as the typer has them
+    void name_words();                                      // its words: the names in use and the ones kept in Settings (shell/name_words.cpp)
+    void keep_name_words(const std::string& name);          // a name typed and kept: its words first from now on
     std::string name_path;                                  // Rename: the file being renamed
     std::string name_project_text;                          // SAVE AS into a new folder: the project's name, while the folder's is typed
     SaveFolders save_folders;                               // what its K3 picks from (ui.name.folder)

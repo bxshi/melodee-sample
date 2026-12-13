@@ -2695,8 +2695,25 @@ const Preview previews[] {
          s.ui.page = PageId::Project; s.ui.project_list = true; s.ui.project_cursor = 3;
          preview_projects(s);
          s.ui.name.start(NameTarget::ProjectFind, "DR", NameEntry::capacity - 1, true);
-         s.find_rows = {{"Drive home", "Live"}, {"DRIVER 2", ""}, {"Night Drive", ""}, {"Late night drum study", "Songs/2026"}, {"Hydra", "Beats"}};
+         s.find_rows = {{"Drive home", "Live", 0, 2}, {"DRIVER 2", "", 0, 2}, {"Dry drums", "Beats", 0, 2}, {"Night Drive", "", 6, 2}, {"Late night drum study", "Songs/2026", 11, 2}};
          s.ui.find.count = 7; s.ui.find.cursor = 3;
+     }},
+    {"projectfindtyping", [](Shell&, Snapshot& s) { // the 7 just tapped on FIND's narrow keys
+         s.ui.page = PageId::Project; s.ui.project_list = true; s.ui.project_cursor = 3;
+         preview_projects(s);
+         s.ui.name.start(NameTarget::ProjectFind, "DR", NameEntry::capacity - 1, true);
+         s.ui.name.last_pad = 4; s.ui.name.last_at = s.now;
+         s.find_rows = {{"Drive home", "Live", 0, 2}, {"DRIVER 2", "", 0, 2}, {"Dry drums", "Beats", 0, 2}, {"Night Drive", "", 6, 2}, {"Late night drum study", "Songs/2026", 11, 2}};
+         s.ui.find.count = 7; s.ui.find.cursor = 3;
+     }},
+    {"nameword", [](Shell&, Snapshot& s) { // a word read from its taps, the next ones on K1 and pads 1 and 3
+         s.ui.page = PageId::Project; s.playing = true;
+         preview_projects(s);
+         s.ui.name.start(NameTarget::ProjectSave, "Dusty ", sizeof(s.project.name) - 1, false);
+         NameTyper typer;
+         for (unsigned pad : {14u, 4u, 5u, 10u}) typer.press(s.ui.name, pad, s.now); // 3 7 8 6: Drum
+         s.name_choices = typer.choices;
+         for (auto& w : s.name_choices) for (size_t n = 1; n < w.size(); ++n) w[n] = NameEntry::lower_of(w[n]);
      }},
     {"projectfindnone", [](Shell&, Snapshot& s) {
          s.ui.page = PageId::Project; s.ui.project_list = true; s.ui.project_cursor = 3;
@@ -3362,13 +3379,15 @@ const Preview previews[] {
     {"name", [](Shell&, Snapshot& s) {
          s.ui.page = PageId::Song; s.ui.song_cursor = 16; s.playing = true;
          s.ui.name.start(NameTarget::Marker, "CHORUS", 11, true);
-         s.ui.name.pad(1, s.now); // C: the letter just typed, its pad lit
+         NameTyper typer;
+         typer.press(s.ui.name, 1, s.now); typer.press(s.ui.name, 13, s.now); // a letter guessed, its pad lit
+         s.name_choices = typer.choices;
          s.ui.turning = 0; s.ui.turned_at = s.now;
      }},
     {"namesound", [](Shell&, Snapshot& s) {
          s.ui.page = PageId::Sounds; s.ui.track = 2; s.playing = true;
          s.ui.name.start(NameTarget::Sound, "PLUCK", name_length - 1, true);
-         s.ui.name.digits = true; s.ui.name.insert(' '); s.ui.name.pad(1, s.now - 2000);
+         s.ui.name.digits = true; s.ui.name.insert(' '); s.ui.name.insert('2');
      }},
     {"savesample", [](Shell&, Snapshot& s) { // Shift + Sample Select on a kit: saved at once, named after the pad's sample (D10-A)
          on_stage(s, 3, 0, 0); s.sample = break_sample();
@@ -6927,7 +6946,7 @@ int console_check() {
         key(GamepadKey::B);
         check(open && !con.view().help && ui.page == PageId::StepEdit, "L3: the map, B closes it");
     }
-    { // The Name sheet's keyboard: right right A types C, down A types M, B deletes it, Select aa, X saves
+    { // The Name sheet's keyboard: right right A types C, down A types M, B deletes it, Select ABC, X saves
         shell.console(now, [](Context& c) { c.open(PageId::Stage); c.open_name(NameTarget::Sound, "", 16, false); });
         draw_frame();
         key(GamepadKey::Right); key(GamepadKey::Right); key(GamepadKey::A);
@@ -6936,16 +6955,33 @@ int console_check() {
         key(GamepadKey::B);
         const std::string deleted = ui.name.text;
         key(GamepadKey::Select);
-        const bool lower = ui.name.lower;
+        const bool capitals = ui.name.letter_case == LetterCase::Capitals;
         key(GamepadKey::A);
         const std::string small = ui.name.text;
         key(GamepadKey::X);
-        check(typed == "CM" && deleted == "C" && lower && small == "Cm" && !ui.name.open(), "Name: keys type, B deletes, Select aa, X saves");
+        check(typed == "Cm" && deleted == "C" && capitals && small == "CM" && !ui.name.open(), "Name: keys type, B deletes, Select ABC, X saves");
         shell.console(now, [](Context& c) { c.open_name(NameTarget::Sound, "KICK", 16, false); });
         con.gamepad(gamepad_key(GamepadKey::B, true), now);
         for (int n = 0; n < 20; ++n) settle();
         con.gamepad(gamepad_key(GamepadKey::B, false), now); settle();
         check(!ui.name.open(), "Name: B held cancels");
+    }
+    { // The same sheet on an MPC's pads (shell/t9.h): a word a tap a letter, and the light thread's holds
+        SurfaceLights lights;
+        auto lit = [&] { shell.lights(lights, now); };
+        auto pad = [&](unsigned n, bool down) { SurfaceEvent e; e.pad = int(n); e.midi.status = uint8_t(down ? 0x90 : 0x80); e.midi.key = uint8_t(n); e.midi.value = down ? 100 : 0; shell.surface(e, now); now += 20; lit(); };
+        auto type = [&](std::initializer_list<unsigned> pads) { for (unsigned n : pads) { pad(n, true); pad(n, false); } };
+        shell.console(now, [](Context& c) { c.open(PageId::Stage); c.open_name(NameTarget::Sound, "", 16, false); });
+        type({14, 4, 5, 10, 1}); // 3 7 8 6 0
+        check(std::string(ui.name.text) == "Drum ", "Name: 3 7 8 6 0 on the pads types Drum");
+        pad(13, true); now += NameTyper::hold_ms; lit();
+        const bool held = std::string(ui.name.text) == "Drum 2";
+        pad(13, false);
+        check(held && std::string(ui.name.text) == "Drum 2", "Name: a key held types its digit");
+        shell.console(now, [](Context& c) { c.finish_name(); });
+        const std::string kept = ui.settings.name_words.data(); // after the words of the name saved above
+        std::printf("MELODEE_CONSOLE name_words=%s\n", kept.c_str());
+        check(kept.size() >= 4 && !kept.compare(kept.size() - 4, 4, "DRUM"), "Name: the words of a kept name go in the settings, last");
     }
     { // The fader in R3's cycle, turned by the right stick: the mixer's channel level
         shell.console(now, [](Context& c) { c.ui.menu = menu_closed; c.open(PageId::Mixer); c.ui.mixer_bank = 0; c.select_track(1); });

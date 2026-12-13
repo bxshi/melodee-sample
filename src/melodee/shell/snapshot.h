@@ -44,6 +44,7 @@ struct Snapshot {
     std::shared_ptr<const JamList> jams;         // jam capture: the jams kept (Context::jam_view), for JAMS
     UiState ui;
     std::vector<FindRow> find_rows; // FIND's rows in view (Context::find_rows), while it is open
+    std::vector<std::string> name_choices; // the Name sheet: the open word's readings (NameTyper::choices), in its letters' case
     SaveFolders save_folders;       // SAVE AS: the folders on K3, while its sheet is open
     Project project;
     Pattern pattern;                         // the selected track's pattern playing

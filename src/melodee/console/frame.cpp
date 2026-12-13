@@ -480,13 +480,13 @@ void name_keyboard(Paint& p, const Snapshot& s, const View& v) {
     constexpr float top = 84, bottom = 188, x0 = 6, w = zone::width - 12;
     p.fill(0, top, zone::width, bottom - top, colour::bg);
     const float kw = w / float(name_cols), kh = (bottom - top - 4) / float(name_rows);
-    const bool small = s.ui.name.lower && !s.ui.name.caps_only;
+    const auto& e = s.ui.name;
     for (unsigned k = 0; k < name_cols * name_rows; ++k) {
         const float x = x0 + float(k % name_cols) * kw, y = top + 2 + float(k / name_cols) * kh;
         const bool lit = k == v.key_at % (name_cols * name_rows);
         p.fill(x + 1, y + 1, kw - 2, kh - 2, lit ? accent : colour::surf, 3);
         char ch = name_keys[k];
-        if (small) ch = NameEntry::lower_of(ch);
+        ch = e.cased(ch, e.cursor);
         const juce::String label = ch == ' ' ? juce::String("SPC") : juce::String::charToString(juce::juce_wchar(ch));
         p.text(label, x, y, kw, kh, plain(lit ? colour::bg : colour::text, ch == ' ' ? type::small : type::list, Weight::Medium), juce::Justification::centred);
     }

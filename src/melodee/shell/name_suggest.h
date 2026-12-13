@@ -6,13 +6,15 @@
 #include <array>
 
 // K1 on the Name sheet: ready names for what is being named, the one made
-// for it first (a free project name, the sound's own name, the marker's).
+// for it first (a free project name, the sound's own name, the marker's),
+// then that with its number one up.
 namespace melodee {
 
-constexpr unsigned max_suggestions = 10;
+constexpr unsigned max_suggestions = 12;
 inline unsigned name_suggestions(const NameEntry& e, std::array<const char*, max_suggestions>& out) {
     unsigned n = 0;
     if (e.first_suggestion[0]) out[n++] = e.first_suggestion;
+    if (e.next_number[0]) out[n++] = e.next_number;
     static const char* const projects[] {"Sketch", "Demo", "Beat", "Jam", "Live set", "Idea"};
     static const char* const sounds[] {"BASS", "LEAD", "PAD", "KEYS", "PLUCK", "BRASS", "FX"};
     static const char* const banks[] {"DRUMS", "BREAK", "PERC", "CHOPS", "VOX", "FX"};
