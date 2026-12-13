@@ -1,0 +1,381 @@
+# MIDI FX: design
+
+2026-12-13. Draft for Kerem's approval. Nothing is built.
+
+Decided by Kerem: MIDI FX change clip notes and live pads, the chain has a
+plug-in slot, and it works on a whole audio block (approach A). Everything
+else here is a proposal.
+
+## Why
+
+Melodee can change notes with **ARP**, **CHORD** and **NOTE REPEAT** while
+pads are held, and with a clip's own edits. Nothing changes how a track's
+notes are played as they play, whatever plays them. MIDI FX do that, and their
+plug-in slot lets other developers add more.
+
+## Goals
+
+- A chain of up to four MIDI FX on a track, between its notes and its sound.
+- The same result for a clip and for the same notes played by hand.
+- Four built-in effects: **STRUM**, **ECHO**, **SCALE**, **RANDOM**.
+- Plug-ins in the same slots, in any order with the built-in effects.
+- Clips keep the notes as played, so an effect can be changed or removed later.
+
+## Not in this version
+
+- Kits. Their keys are pads, not pitches.
+- MIDI FX parameters in Motion.
+- Controllers, pitch bend or program changes made by a plug-in. Its notes and
+  key pressure are played; the rest is ignored.
+- Loading Ableton devices or presets.
+- ARP and CHORD as chain effects. They stay where they are, before the chain.
+
+## It fails if
+
+- a note hangs, in any order of editing, stopping, muting and launching;
+- a track with no MIDI FX sounds different, or plays later, than today;
+- a clip is recorded with the effect in it and then goes through it again.
+
+## What the user gets
+
+### Where it is
+
+A **MIDI FX** page on Stage's **B2**, last after **ARP** and **CHORD**, on
+plug-in, keygroup and MIDI tracks (a keygroup's **B2** starts with **PLAY**).
+The light on the page's key is lit while an effect in the chain is on.
+
+```
+┌──────────────────────────────────────────┐
+│ MIDI FX                        Track 3   │
+│ [ STRUM ]  [ ECHO ]  [ SCALE ]  [ + ]    │
+│   the selected effect's picture          │
+│ TIME 18 ms    DIR Up         TILT -20    │
+│ SOUND         MIDI FX        FX          │
+└──────────────────────────────────────────┘
+```
+
+The sketch shows content, not the look. A rendered mock is picked before the
+page is built.
+
+| Control | Action |
+| --- | --- |
+| **K1**-**K3** | The selected effect's values. **SHIFT** for its second row. |
+| **−** / **+** | The effect before or after, and the **+** |
+| Encoder turn | A plug-in's rows |
+| Encoder push on **+** | The picker: **Built-in**, **Plug-ins** |
+| Encoder push on an effect | Its sheet |
+| **MUTE** tap | Effect off or on |
+| **ERASE** tap | Remove. **SHIFT** + **ERASE** copies it. |
+
+These are the keys of Stage's **FX** page. The sheet has **CHANGE**,
+**BYPASS**, **MOVE**, **REMOVE** and **TO NOTES**; a plug-in's also has
+**PRESETS** and **TRANSPORT**. A plug-in that draws its own screen draws under
+the slots, as an audio plug-in effect does.
+
+Each edit is one undo step. The chain is saved with the project and goes with
+the track when it is copied or moved.
+
+### The effects
+
+| Effect | K1 | K2 | K3 | SHIFT |
+| --- | --- | --- | --- | --- |
+| **STRUM** | **TIME** 0-120 ms between notes (18) | **DIR** Up, Down, Alternate (Up) | **TILT** -100 to 100 % velocity from first to last (0) | |
+| **ECHO** | **TIME** 1/32 to 1/1, with triplets and dotted (1/8) | **REPEATS** 1-8 (3) | **DECAY** 0-100 % velocity lost each repeat (30) | **K1 PITCH** -12 to 12 semitones each repeat (0). **K2 GATE** 10-100 % of TIME (80) |
+| **SCALE** | **FIT** Nearest, Up, Down, Drop (Nearest) | **KEY** Project, C to B (Project) | **SCALE** Project, or one from the list (Project) | **K1 TRANSPOSE** -24 to 24, before the fit (0) |
+| **RANDOM** | **VELOCITY** 0-100 (20) | **CHANCE** 0-100 % that a note plays (100) | **OCTAVE** 0-100 % that a note moves (0) | **K1 RANGE** 1-3 octaves, up or down (1) |
+
+Defaults are in brackets.
+
+- **STRUM.** Notes on one frame are one chord, put in order by pitch. A note
+  up to 30 ms after the chord's first joins it, after the notes already there.
+  The first note is never delayed. Each note ends as late as it started, so
+  its length is kept.
+- **ECHO.** Repeats start TIME after the note, whether or not it is still held.
+  A repeat lasts as long as the note did, at most GATE. A repeat with velocity
+  under 1 or a key outside 0-127 is not played. **PITCH** before **SCALE**
+  gives repeats in the key.
+- **SCALE.** Nearest goes down on a tie. Drop leaves out notes off the scale.
+  With the Chromatic scale nothing moves. It does nothing on the Drums layout.
+- **RANDOM.** Each note of a chord is drawn apart. For clip notes the draw
+  depends on the track, effect slot, note position, key and pass, so the same
+  song plays the same way each time from the top. Notes by hand are drawn
+  freely.
+
+### Recording, TO NOTES and export
+
+- **SEQ RECORD** writes the notes before the chain. ARP and NOTE REPEAT are
+  before it too and are written as today.
+- **TO NOTES** replaces the notes of **all the track's clips** with what the
+  chain plays on each clip's first pass, then turns the chain's effects off so
+  they are not applied twice. It is one undo step. The chain belongs to the
+  track, so converting one clip would leave the others without their effects.
+  **Open: Kerem to confirm** (see [Open](#open)).
+- It works for plug-ins too. Notes past a clip's end go round to the start. If
+  a result does not fit in its clip, nothing changes and a notice says so.
+- **TO NOTES** settles the clip's feel (swing, strength, humanize, groove),
+  trig conditions and chance as that pass played them, and clears them, as
+  `apply_feel()` does for the feel. Results are written in ticks, so the
+  project's swing still applies once. Track speed stays, and the notes are
+  converted back through it, to the nearest tick. With a direction other than
+  Forward there is no exact way back, so **TO NOTES** does nothing and a notice
+  says why.
+- Live Set, MPC and MIDI file exports have the clip's notes before the chain.
+  The guide says to use **TO NOTES** first.
+- The auto sampler leaves the chain out: it needs the key it asks for.
+
+## Approaches
+
+1. **A. Whole block (picked).** Collect a track's notes for the audio block,
+   run them through the slots, then play the result. Plug-ins and built-in
+   effects work alike, in any order, and add no delay to the sound. It
+   changes more of the engine.
+2. **B. Note by note.** Each note goes through as it happens. Simpler, but
+   each plug-in's notes come a block late, and the slot would need this part
+   done again.
+3. **Write the result into the clip.** Live pads would not hear it. Kept as
+   **TO NOTES**.
+
+## How it works
+
+### The path
+
+```
+pads ── CHORD ── ARP / NOTE REPEAT ─┐
+MIDI in ────────────────────────────┼─ note list ─ slot 1 ─ … ─ slot 4 ─┬─ engine calls
+clip (feel, trigs, ratchets) ───────┘                                   └─ MIDI out
+```
+
+Today a note leaves `EngineHost` in two ways: `engine_note_on()` and
+`midi_note()`. Both are called from `apply()`, `play_event()`, `run_hits()`,
+`repeat_step()` and `arp_note()`.
+
+Releases come from more places, and all must reach the list. Engine releases:
+`run_offs()`, a `NoteOff` command, `engine_slide()`, `stop_track()`, a pattern
+change and the song's end. MIDI releases are kept apart, in `midi_offs`, and
+sent by `midi_offs_due()`, `midi_note_off()` and `midi_all_off()`; a tie makes
+them later with `midi_hold()`. The two can differ by part of a block. In the
+list a note has one off, on its exact frame.
+
+On a track with an active chain, those places add to the track's **note list**
+instead, once for the two ways. An active chain has at least one effect that
+is not bypassed, on a plug-in, keygroup or MIDI track. Every other track keeps
+today's path with no change.
+
+`render()` runs the chains once the sequencing pass is over (after the `while`
+loop, before `midi_offs_due()` and the track jobs), on the audio thread. The
+result goes into the track's engine calls at each note's frame, merged by
+frame with the calls already there, and out as MIDI. The track jobs then play
+them as now.
+
+Two details of today's code matter:
+
+- `keep_call()` plays a call at the block's first frame at once, and commands
+  at the start of a block arrive before `deferring` is set. A note for an
+  active chain is always kept, whatever the frame.
+- With `set_one_dispatch(false)` the engines render inside the pass, so the
+  chain would come too late. That mode plays without MIDI FX.
+
+### A note in the list
+
+Fixed size, no allocation:
+
+- time in frames, and on, off, slide or key pressure;
+- an id. An off names the id of its on, not only its key;
+- key, velocity, accent gain, a keygroup step's own sound (`StepSound`);
+- whether it sounds here, goes out as MIDI, was played by hand, and where in
+  the clip it came from (for RANDOM).
+
+At one frame offs go before ons. Controllers, bend, wheel and parameters do
+not enter the list. They reach the engine at their frame, before the notes.
+
+### No hanging notes
+
+- A slot that starts a note owes its off. It keeps which notes each source
+  note started.
+- After the last slot, a table per track holds which id sounds on each key. A
+  second on for a sounding key ends the first. An off whose id no longer
+  sounds is ignored. So an echo on a held key restarts it, and the sound ends
+  with the last repeat.
+- A change of effect, order, bypass or plug-in ends what the chain has
+  sounding and drops what is waiting.
+- Stop, All Notes Off, a track's engine change and a project load do the same.
+  A pattern launch and a loop do not: repeats ring on.
+- Waiting notes: 256 a track. When full, a new repeat or strummed note is left
+  out together with its off.
+- A muted track starts nothing at the chain's end, by the same checks as
+  today (`mutes_notes()`, `heard()`).
+
+Delays in note values become frames at the tempo when the note is played.
+With the transport stopped, the project's tempo counts.
+
+### Slides and ties
+
+A slide or tie stays one event through the built-in effects. **SCALE** moves
+both keys. **RANDOM** changes its velocity only. **STRUM** lets it through.
+**ECHO** lets it through and repeats it as a plain note. Into a plug-in it is
+two overlapping notes, which a mono synth plays legato. The glide and
+`StepSound` do not survive a plug-in slot; accent goes in as velocity.
+
+### Freeze
+
+The chain is part of the sound, so a print has it, and changing the chain
+makes the print out of date. On a frozen track the chain still runs for MIDI
+out, and for notes played by hand. Its sequenced notes do not reach the engine
+(`sound` is false, as in `play_event()` now).
+
+A plug-in cannot say which input note an output note came from. So on a frozen
+track that sends its clip as MIDI, notes by hand pass over plug-in slots, and
+only clip notes go through them. On one that does not, only notes by hand run
+through the chain, plug-ins included.
+
+On a deep-frozen track pads play nothing, as today. Its clip still goes out as
+MIDI, so its MIDI FX plug-ins stay loaded while the track has a MIDI output.
+Without one they are let go with the rest (`plugin/plugin_sleep.h`).
+
+### MIDI out
+
+- Pad MIDI Out and MIDI tracks send the chain's result. A note from MIDI in
+  that is not sent on today is not sent on after the chain either. After a
+  plug-in slot: nothing goes out while such a note is held or was the last one
+  in. This can leave out a clip's note, but it cannot make a MIDI loop.
+- A MIDI track with a negative **DELAY** reads its clip ahead
+  (`play_ahead()`), with times before or after the current block. Its chain
+  works on MIDI time: each block it takes the notes due in
+  `[now − X, now − X + frames)`, where X is the smaller of DELAY's advance and
+  the output latency, and keeps later ones. A clip note then goes out at the
+  same time as today. A note by hand is put at the same place in this window as
+  it has in its block, so it does not wait X.
+- Hand-played notes now go out through `hand_midi()` before their block. On a
+  track with an active chain they go out when their block is rendered: up to
+  about a block later (128 frames, 2.9 ms at 44.1 kHz). They are still sent at
+  once, not held for the output latency. The sound is not delayed.
+
+### Project and model
+
+- `Track::note_fx`: four slots of kind, bypass and six values. A plug-in slot
+  keeps its entry of `Project::plugins` in the first value, as
+  `EffectSlot` does. MIDI FX share the 32 plug-in entries.
+- File section `MIFX`, with a version, written only for a chain that is not
+  empty. Older builds skip it and play without MIDI FX.
+- Code that looks for a track's plug-ins in `Track::fx` must look here too:
+  `plugin_used_by()`, `model/print.cpp`, `shell/plugin_jobs.cpp`,
+  `shell/print_jobs.cpp` and `plugin/plugin_sleep.h`. A missed place loses a
+  plug-in's state or plays a stale print.
+- A track that becomes a kit keeps its chain unused.
+
+Built-in effects live in `core/src/melodee/engine/note_fx.h` and `.cpp`,
+without `EngineHost`, so tests run them with plain lists.
+
+## The plug-in slot
+
+### What a plug-in gets
+
+`PluginRunner` gets one new call for a MIDI FX block: notes in with their
+frames, notes out with their frames, and the block's length. Its default
+passes notes through. The existing `midi()` puts everything at frame 0, so it
+is not enough.
+
+- Notes and key pressure come only from the plug-in's output. If it sends
+  nothing, nothing plays. That is correct for a filter or a chord gate.
+- CC, bend and pressure of the whole channel go to the plug-in too, and to the
+  instrument directly.
+- Its audio input is silence and its audio output is ignored. A plug-in with
+  no audio outputs must load.
+- It runs at the device's rate, with no rate converter.
+- Tempo, position and **TRANSPORT** work as for plug-in effects.
+- An output note counts as played by hand, or not, as the last note in did.
+- It must not sleep while notes are held, the transport plays or it has sent
+  a note in the last two seconds.
+- Its output is limited to 512 events a block. Offs are kept first. Frames
+  outside the block are moved to its nearest end.
+- Latency it reports counts with the track's instrument in
+  `plan_compensation()`. On a MIDI track it is not corrected.
+- A missing or loading plug-in lets notes through, and the slot shows its
+  name and state.
+
+### Formats
+
+| Step | Format | Work |
+| --- | --- | --- |
+| 2 | CLAP | `ClapInstance::pushOut()` keeps note and MIDI events, not only parameter values |
+| 2 | VST2, 64-bit | `hostCallback()` takes `processEvents`. The host already says it can receive MIDI. |
+| 3 | VST3, LV2 | JUCE should return notes in the MIDI buffer after `processBlock()`. Not tested. |
+| Later | VST2, 32-bit | Notes must cross the bridge process. The picker shows these as not available. |
+
+### The picker
+
+**Plug-ins** lists those that say they are MIDI FX: CLAP's `note-effect`, and
+for VST2 one that answers yes to `sendVstMidiEvent` and is not a synth. Not all
+say so. The last row, **ALL PLUG-INS**, lists every plug-in. One picked there
+is remembered on the card as a MIDI FX and is listed from then on.
+
+### For developers
+
+The Sample Plugin SDK gets a small MIDI FX example, CLAP and VST2 from one
+source, and a page on what the host gives and expects.
+
+## Build order
+
+Each step works alone and can be released.
+
+1. **The chain, the four effects, the page**, the file, freeze and TO NOTES.
+2. **The plug-in slot**: CLAP and 64-bit VST2, the picker and the SDK example.
+3. **VST3 and LV2**, after a test with one real plug-in of each.
+
+`core/` is committed first, then its gitlink here. Purist and Melodee Move use
+the same core: both must build, and neither shows the page in this version.
+
+## Tests
+
+Host tests, no Docker:
+
+- Each effect with plain lists: order, velocity, length, limits, key range.
+- An empty or fully bypassed chain: output equal to today's, sample for sample,
+  and the same MIDI events.
+- The same chord from a clip and from pads gives the same notes and spacing.
+- Every on has one off: random edits, stops, mutes, launches, engine changes
+  and a full waiting list, with a fixed seed.
+- Notes at frame 0, 127 and across the block's end; blocks shorter than 128.
+- A MIDI track at DELAY -50, 0 and 50 ms: clip times equal to today's with a
+  chain that changes nothing, and notes by hand at most a block later.
+- Frozen and deep-frozen tracks, with and without a MIDI output, with a plug-in
+  slot. A note from MIDI in through a plug-in slot does not go back out.
+- A print equals the live track. A changed chain makes it out of date.
+- TO NOTES with the effects off plays what the chain played, on the first pass,
+  with feel, project swing and each track speed. It refuses other directions.
+- Save and load; a file without `MIFX`; a project from this build without its
+  section.
+- The CLAP and VST2 test plug-ins get a note-sending mode: frames kept, no
+  audio outputs, too many events, notes never ended.
+
+On the MPC:
+
+- Sixteen tracks with four effects each: dropouts and load.
+- STRUM and ECHO from pads, by ear, against a clip.
+- A hand-played MIDI track, timed with and without a chain.
+
+## Risks
+
+- **MIDI out timing.** The read-ahead window is the part most likely to be
+  wrong. It is built and tested before the page.
+- **CPU.** MIDI FX plug-ins run one after another on the audio thread, before
+  the track jobs. A heavy one takes time from everything. The track's load
+  shows it. Running chains in the track jobs is possible later, once MIDI out
+  can be sent from there.
+- **Plug-in supply.** Few MIDI FX exist for ARM Linux, so the built-in effects
+  and the SDK example carry the first releases.
+
+## Left to the builder
+
+- Names of types and functions, and sizes of fixed lists not given here.
+- Pictures for the four effects, within the picked mock.
+- Whether **CHORD**'s notes reach the engine on one frame. If not, they must be
+  made to, or STRUM Down gets the order wrong.
+- How plug-ins marked by hand are kept in the plug-in index on the card.
+
+## Open
+
+**What TO NOTES does to the track's other clips.** Proposed: it converts them
+all, as above. The other way is one clip only, with a notice. The other clips
+and the pads then play without the effects until they are turned on again, and
+the converted clip would then have them twice.
