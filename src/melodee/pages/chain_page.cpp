@@ -57,7 +57,7 @@ void picker(Paint& p, const Snapshot& s, juce::Colour c) {
         FamilyList list {};
         unsigned count = family_effects(Family(f), list);
         bool on = f == s.ui.picker_family, focus = on && !s.ui.picker_items;
-        juce::String n = Family(f) == Family::Plugins ? (s.plugins.root.empty() || s.plugins.note_fx ? juce::String() : juce::String(int(s.plugins.files.size()))) : juce::String(count);
+        juce::String n = Family(f) == Family::Plugins ? (s.plugins.root.empty() || s.plugins.note_fx || s.plugins.looking ? juce::String() : juce::String(int(s.plugins.files.size()))) : juce::String(count);
         picker_family(p, f, family_icon(Family(f)), family_name(Family(f)), n, on, focus, c);
     }
     if (in_hand == Family::Plugins) { // the card's Plugins folder, one Push away

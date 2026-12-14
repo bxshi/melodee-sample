@@ -62,7 +62,8 @@ std::vector<Command> note_fx_commands(unsigned t, const NoteFxChain& was, const 
         const auto& s = next.slots[k];
         if ((s.used() && !s.bypass) != on) continue;
         put(k, note_fx_kind, int(s.kind) | (s.bypass ? note_fx_off : 0)); // with its initial values
-        const NoteFxSlot fresh = new_note_fx(s.kind);
+        NoteFxSlot fresh = new_note_fx(s.kind);
+        if (s.kind == NoteFxKind::Plugin) out.back().position = uint32_t(fresh.params[0] = s.params[0]); // and its entry
         for (unsigned q = 0; q < s.params.size(); ++q) if (s.params[q] != fresh.params[q]) put(k, q, s.params[q]);
     }
     return out;

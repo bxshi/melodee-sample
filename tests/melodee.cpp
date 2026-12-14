@@ -14162,7 +14162,10 @@ void note_fx_jobs() {
         for (const auto& c : list) {
             CHECK(c.type == Command::Type::NoteFx && c.track == 2 && c.index < note_fx_slots);
             auto& s = heard.slots[c.index];
-            if (c.pattern == note_fx_kind) { s = new_note_fx(K(c.value & 0xff)); s.bypass = c.value & note_fx_off; }
+            if (c.pattern == note_fx_kind) {
+                s = new_note_fx(K(c.value & 0xff)); s.bypass = c.value & note_fx_off;
+                if (s.kind == K::Plugin) s.params[0] = int16_t(c.position);
+            }
             else if (c.pattern == note_fx_bypass) s.bypass = c.value != 0;
             else s.params[c.pattern] = c.value;
         }
@@ -14228,6 +14231,17 @@ void note_fx_jobs() {
         list = go(next);
         CHECK(list.size() == 1 && list[0].pattern == note_fx_bypass && list[0].index == 1 && list[0].value == 1);
         CHECK(note_fx_commands(2, chain, chain).empty());
+        next = chain; // a plug-in comes with its entry, in the one command; another one in its place is a value
+        next.slots[2] = new_note_fx(K::Plugin);
+        next.slots[2].params[0] = 5;
+        list = go(next);
+        CHECK(std::count_if(list.begin(), list.end(), [](const Command& c) { return c.index == 2; }) == 1);
+        CHECK(std::any_of(list.begin(), list.end(), [](const Command& c) { return c.index == 2 && c.pattern == note_fx_kind && c.position == 5; }));
+        next.slots[2].params[0] = 6;
+        list = go(next);
+        CHECK(list.size() == 1 && list[0].pattern == 0 && list[0].index == 2 && list[0].value == 6);
+        next.slots[2] = {};
+        go(next);
     }
 
     { // a frozen track whose print holds SCALE in the project's key or scale: what a new one asks about, the first such
