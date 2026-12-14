@@ -9,8 +9,13 @@
 // audio thread; every other dispatcher call is made under one lock, so a
 // plug-in's own screen (plugin/screen_source.h) is never drawn while the rack
 // or the MIDI thread is in it.
+//
+// processBlock() leaves in its MidiBuffer the notes and key pressure the plug-in sent in that block, at their frames, in
+// place of what went in (plugin/note_output.h). It allocates nothing where the caller made room for NoteOutput::room
+// messages.
 #pragma once
 
+#include "melodee/plugin/note_output.h"
 #include "melodee/plugin/screen_source.h"
 #include "melodee/plugin/vst2_abi.h"
 
@@ -42,7 +47,7 @@ public:
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     double getTailLengthSeconds() const override;
     bool acceptsMidi() const override { return midiIn; }
-    bool producesMidi() const override { return false; }
+    bool producesMidi() const override { return midiOut; } // it says so; what one that does not sends counts too
     juce::AudioProcessorEditor* createEditor() override { return nullptr; }
     bool hasEditor() const override { return false; }
     int getNumPrograms() override { return std::max (1, effect->numPrograms); }
@@ -90,14 +95,16 @@ private:
     vst2::Effect* effect;
     juce::File file;
     juce::String name, vendor;
-    bool midiIn = false, active = false, fxbState = false;
+    bool midiIn = false, midiOut = false, active = false, fxbState = false;
     double rate;
     int block;
     vst2::TimeInfo timeInfo {};
     std::vector<float> inputs, outputs;
     std::vector<float*> inputPointers, outputPointers;
     std::vector<vst2::MidiEvent> midiEvents;
-    vst2::Events<512> events {};
+    vst2::Events<1536> events {}; // what the rack can send a MIDI FX slot's in one block
+    NoteOutput sent;             // what it sent in this block (audio thread)
+    int sentFrames = 0;
     std::array<std::atomic<bool>, 64> unanswered {};
     mutable std::recursive_mutex mainLock; // every dispatcher call but the audio thread's
     const sample_screen* screen = nullptr;

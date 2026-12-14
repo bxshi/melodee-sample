@@ -210,6 +210,7 @@ private:
         double rate = 0;
         int32_t id = 0;
         std::string row {}; // Browse: the row to find again (browse())
+        bool note_fx = false; // Load: for a MIDI FX slot (plugin_plays_notes())
     };
     void run();                                     // the rack's thread
     void load(const Job& job);

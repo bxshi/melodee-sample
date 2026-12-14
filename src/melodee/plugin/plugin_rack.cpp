@@ -459,12 +459,15 @@ public:
 // device's through a PluginRateBridge.
 class PluginHandle final : public PluginRunner {
 public:
-    PluginHandle(std::unique_ptr<juce::AudioPluginInstance> plugin, bool is_instrument, double rate, double plugin_rate)
-        : instance(std::move(plugin)), instrument(is_instrument), sample_rate(rate), plugin_rate(plugin_rate > 0 ? plugin_rate : rate) {
+    // `for_notes`: for a MIDI FX slot, so at the device's rate.
+    PluginHandle(std::unique_ptr<juce::AudioPluginInstance> plugin, bool is_instrument, double rate, double plugin_rate, bool for_notes)
+        : instance(std::move(plugin)), instrument(is_instrument), note_fx(for_notes), sample_rate(rate), plugin_rate(plugin_rate > 0 ? plugin_rate : rate) {
         channels = std::max({2, instance->getTotalNumInputChannels(), instance->getTotalNumOutputChannels()});
         memory.assign(size_t(channels) * EngineHost::block, 0.0f);
         bridge.reset(unsigned(std::lround(plugin_rate)), unsigned(std::lround(rate)), is_instrument);
-        midi_in.ensureSize(8192);
+        // Room for all render_notes() hands over, so nothing allocates, nor what it sends (NoteOutput::room): a message
+        // takes 9 bytes in it.
+        midi_in.ensureSize(16384);
         auto* bypass = instance->getBypassParameter(); // the slot's own Bypass does that job
         for (auto& p : instance->getParameters()) if (!hidden(*p) && p != bypass) shown.push_back(p->getParameterIndex());
         instance->setPlayHead(&clock);
@@ -472,6 +475,8 @@ public:
         clap = dynamic_cast<ClapInstance*>(instance.get());
         screen_source = waker = dynamic_cast<ScreenSource*>(instance.get());
         has_screen = screen_source && screen_source->hasScreen();
+        // Design: MIDI FX, Formats. VST3 and LV2 are not tested and a 32-bit VST2's notes stay in its bridge.
+        sends_notes = note_fx && (clap || dynamic_cast<Vst2Instance*>(instance.get()));
     }
     // A companion screen in place of a screen of its own (rack's thread, before it is offered).
     void use_companion(std::unique_ptr<CompanionScreen> screen) {
@@ -496,7 +501,9 @@ public:
         }
     }
     // Roadmap P4: what the plug-in reports (at its own rate, so scaled to the device's) and the rate bridge's.
+    // In a MIDI FX slot that the notes go past (render_notes() gives -1) it holds nothing back.
     unsigned latency() const override {
+        if (note_fx && !sends_notes) return 0;
         int own = std::max(instance->getLatencySamples(), 0);
         return unsigned(std::lround(own * (sample_rate / plugin_rate))) + bridge.latency();
     }
@@ -510,7 +517,8 @@ public:
         for (unsigned b = 0; b < blocks; ++b) {
             l.fill(0.0f);
             r.fill(0.0f);
-            render(l.data(), r.data(), EngineHost::block);
+            if (note_fx) render_notes(nullptr, 0, nullptr, 0, EngineHost::block);
+            else render(l.data(), r.data(), EngineHost::block);
         }
         warming = false;
         load.store(0.0f, std::memory_order_relaxed); // what it costs to play counts from here
@@ -537,17 +545,39 @@ public:
             load.store(load.load(std::memory_order_relaxed) * 0.95f, std::memory_order_relaxed);
             return;
         }
-        // Sample load 1 block in 16 instead of taking two clock reads per plug-in on every block.
-        const bool sample_load = (++load_tick & 15) == 0;
-        std::chrono::steady_clock::time_point t0;
-        if (sample_load) t0 = std::chrono::steady_clock::now();
-        if (bridge.converting()) bridge.render(left, right, frames, [&](float* l, float* r, unsigned n) { run(l, r, n, false); });
-        else run(left, right, frames, instrument);
-        if (sample_load) {
-            double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-            float share = float(took / (frames / sample_rate));
-            load.store(load.load(std::memory_order_relaxed) * 0.8f + share * 0.2f, std::memory_order_relaxed);
+        count_load(frames, [&] {
+            if (bridge.converting()) bridge.render(left, right, frames, [&](float* l, float* r, unsigned n) { run(l, r, n, false); });
+            else run(left, right, frames, instrument);
+        });
+    }
+    // In a MIDI FX slot, in place of render(): silence in, its audio out left alone, and it runs every block, as it may
+    // play a note of its own with nothing to show for it yet (no IdleGate). What midi() and silence() queued goes first.
+    int render_notes(const RunnerNote* in, unsigned count, RunnerNote* out, unsigned room, unsigned frames) override {
+        if (!sends_notes) { // the notes go past it
+            if (note_fx) pending_count = 0;
+            return -1;
         }
+        frames = std::min(frames, EngineHost::block);
+        if (!frames) return 0;
+        follow_clock(frames);
+        asleep.store(false, std::memory_order_relaxed);
+        unsigned made = 0;
+        count_load(frames, [&] {
+            std::array<float*, 64> pointers {};
+            for (int c = 0; c < channels && c < 64; ++c) pointers[size_t(c)] = memory.data() + size_t(c) * EngineHost::block;
+            juce::AudioBuffer<float> buffer(pointers.data(), std::min(channels, 64), int(frames));
+            buffer.clear();
+            gather_midi();
+            for (unsigned n = 0; n < count; ++n) {
+                const uint8_t bytes[3] {in[n].status, in[n].data1, in[n].data2};
+                midi_in.addEvent(bytes, 3, std::min<int>(in[n].at, int(frames) - 1)); // a channel's pressure: its 2 bytes
+            }
+            stamp_clock(frames);
+            instance->processBlock(buffer, midi_in);
+            for (const auto sent : midi_in) // in time order (ClapInstance, Vst2Instance)
+                if (made < room && sent.numBytes == 3) out[made++] = {uint16_t(sent.samplePosition), sent.data[0], sent.data[1], sent.data[2]};
+        });
+        return int(made);
     }
     // One processBlock of `frames`: an effect's input in left/right; the output added there (`add`) or in their place.
     void run(float* left, float* right, unsigned frames, bool add) {
@@ -562,14 +592,7 @@ public:
         }
         const bool watching = watched.load(std::memory_order_relaxed) && !warming;
         if (watching && !instrument) measure(left, right, frames, true);
-        midi_in.clear();
-        for (unsigned n = 0; n < pending_count; ++n) {
-            const auto& m = pending[n];
-            uint8_t bytes[3] {m.status, m.data1, m.data2};
-            int size = (m.status & 0xf0) == 0xc0 || (m.status & 0xf0) == 0xd0 ? 2 : 3;
-            midi_in.addEvent(bytes, size, 0);
-        }
-        pending_count = 0;
+        gather_midi();
         stamp_clock(frames);
         instance->processBlock(buffer, midi_in);
         if (outs <= 0) {
@@ -610,6 +633,8 @@ public:
     std::atomic<bool> poked {false};     // a companion's edit: its next block runs although it sleeps
     uint32_t generation = 0;             // its entry's when it was loaded
     const bool instrument;
+    const bool note_fx;                  // opened for a MIDI FX slot
+    bool sends_notes = false;            // and this host takes the notes its format sends
     const double sample_rate;
     const double plugin_rate;            // what the plug-in itself runs at (an Open MPC one: 44.1 kHz)
     std::vector<int> shown;              // parameter indices any page may show: not hidden, not the bypass
@@ -660,6 +685,29 @@ public:
     std::vector<std::string> preset_files; // an MPC plug-in's .xpl presets, program xpl_first on (under the rack's lock)
 
 private:
+    // Into midi_in: what midi() and silence() sent since the last block, at its first frame.
+    void gather_midi() {
+        midi_in.clear();
+        for (unsigned n = 0; n < pending_count; ++n) {
+            const auto& m = pending[n];
+            uint8_t bytes[3] {m.status, m.data1, m.data2};
+            int size = (m.status & 0xf0) == 0xc0 || (m.status & 0xf0) == 0xd0 ? 2 : 3;
+            midi_in.addEvent(bytes, size, 0);
+        }
+        pending_count = 0;
+    }
+    // Runs a block of `frames` and counts its time into `load`: 1 block in 16, instead of taking two clock reads per
+    // plug-in on every block.
+    template <class Block> void count_load(unsigned frames, Block&& block) {
+        const bool sample_load = (++load_tick & 15) == 0;
+        std::chrono::steady_clock::time_point t0;
+        if (sample_load) t0 = std::chrono::steady_clock::now();
+        block();
+        if (!sample_load) return;
+        double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        float share = float(took / (frames / sample_rate));
+        load.store(load.load(std::memory_order_relaxed) * 0.8f + share * 0.2f, std::memory_order_relaxed);
+    }
     // The engine host's clock at its block's start (engine/effects.h, EffectClock), counted on by the device frames
     // this plug-in has played of the block already: an instrument is played in parts, between the block's steps.
     void follow_clock(unsigned frames) {
@@ -776,7 +824,8 @@ void PluginRack::sync(const Project& project, uint32_t asleep, uint32_t senders)
             int32_t id = want.empty() ? 0 : project.plugins[e].id;
             // Freeze plan F2d: used only by deep-frozen tracks, it sleeps (plugin/plugin_sleep.h).
             bool only_asleep = !want.empty() && asleep && !plugin_used_awake(project, e, asleep, senders);
-            auto step = plan_plugin(entry, want, id, only_asleep, rate, entry.live != nullptr);
+            const bool note_fx = !want.empty() && plugin_plays_notes(project, e);
+            auto step = plan_plugin(entry, want, id, only_asleep, rate, entry.live != nullptr, note_fx);
             if (step == PluginStep::Keep) continue;
             moved = true;
             entry.error.clear();
@@ -790,7 +839,7 @@ void PluginRack::sync(const Project& project, uint32_t asleep, uint32_t senders)
                 entry.state.assign(static_cast<const uint8_t*>(block.getData()), static_cast<const uint8_t*>(block.getData()) + block.getSize());
                 [[fallthrough]];
             }
-            case PluginStep::Load: wanted.push_back({Job::Kind::Load, e, entry.generation, want, rate, id}); break;
+            case PluginStep::Load: wanted.push_back({Job::Kind::Load, e, entry.generation, want, rate, id, {}, note_fx}); break;
             }
         }
     }
@@ -1596,7 +1645,8 @@ void PluginRack::load(const Job& job) {
     std::unique_ptr<juce::AudioPluginInstance> instance;
     juce::String why;
     double device_rate = job.rate > 0 ? job.rate : 44100.0;
-    double rate = file.fixed_rate ? double(file.fixed_rate) : device_rate; // what the plug-in itself runs at
+    // What the plug-in itself runs at: in a MIDI FX slot the device's, as its notes' frames are the block's.
+    double rate = file.fixed_rate && !job.note_fx ? double(file.fixed_rate) : device_rate;
     int block = int(EngineHost::block);
     bool nam = false;      // Neural Amp Modeler: its folders made (plugin/nam.h); its pages are the library's (page_library.h)
     if (device_made) {
@@ -1642,7 +1692,7 @@ void PluginRack::load(const Job& job) {
     instance->fillInPluginDescription(description);
     bool is_instrument = described_instrument(description) || (instance->getTotalNumInputChannels() == 0 && instance->getTotalNumOutputChannels() > 0);
 
-    auto handle = std::make_unique<PluginHandle>(std::move(instance), is_instrument, device_rate, rate);
+    auto handle = std::make_unique<PluginHandle>(std::move(instance), is_instrument, device_rate, rate, job.note_fx);
     handle->stage = stage.string();
     handle->format = file.format;
     handle->programs = named_programs(*handle->instance);

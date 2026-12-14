@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
-// Two small CLAP plug-ins in one library, for tests/clap_host.cpp: Test Sine
+// Three small CLAP plug-ins in one library, for tests/clap_host.cpp: Test Sine
 // (an instrument: a sine per note, Level and Wave parameters, CC 1 sets Level
-// and says so as an output event) and Test Gain (an effect). Each counts the
-// calls it got on the wrong thread, by the host's thread-check, and
-// fixture_counts() reports them.
+// and says so as an output event), Test Gain (an effect) and Test Notes (a MIDI
+// effect with no audio ports, below at notesEvent()). Each counts the calls it
+// got on the wrong thread, by the host's thread-check, and fixture_counts()
+// reports them.
 //
 // Presets, as Surge XT keeps its own: files in folders beside the library
 // (TestPresets, and TestUser once there), found through preset discovery and
@@ -14,7 +15,7 @@
 // gives each its line number as its load key. fixture_preset_reads() counts
 // the files read.
 //
-// Both draw their own screen (sdk/melodee-screen/melodee_screen.h): a bar as
+// Sine and Gain draw their own screen (sdk/melodee-screen/melodee_screen.h): a bar as
 // wide as Sine's Level, or half Gain's Gain, in the track's colour over a dark
 // page or strip.
 #include <clap/clap.h>
@@ -30,6 +31,7 @@
 #include <map>
 #include <string>
 #include <sys/stat.h>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -40,8 +42,9 @@ struct Plugin {
     clap_plugin plugin {};
     const clap_host* host = nullptr;
     const clap_host_thread_check* threads = nullptr;
-    bool instrument = false;
-    double rate = 44100, level = 0.5, wave = 0, gain = 1;
+    bool instrument = false, notes = false; // neither: Test Gain
+    double rate = 44100, level = 0.5, wave = 0, gain = 1, played = 0;
+    unsigned blocks = 0;          // Test Notes: blocks run
     std::map<int, double> phases; // key: phase of its sine
     std::atomic<uint32_t> tailFrames {0};
     int outLevel = -1;            // a Level to report as an output event, 0..127, -1 none
@@ -55,13 +58,16 @@ Plugin& of(const clap_plugin* p) { return *static_cast<Plugin*>(p->plugin_data);
 
 const char* sineFeatures[] {CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, nullptr};
 const char* gainFeatures[] {CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
+const char* notesFeatures[] {CLAP_PLUGIN_FEATURE_NOTE_EFFECT, nullptr};
 const clap_plugin_descriptor sineDescriptor {CLAP_VERSION_INIT, "org.melodee.test.sine", "Test Sine", "Melodee", "", "", "", "1",
                                             "", sineFeatures};
 const clap_plugin_descriptor gainDescriptor {CLAP_VERSION_INIT, "org.melodee.test.gain", "Test Gain", "Melodee", "", "", "", "1",
                                             "", gainFeatures};
+const clap_plugin_descriptor notesDescriptor {CLAP_VERSION_INIT, "org.melodee.test.notes", "Test Notes", "Melodee", "", "", "", "1",
+                                             "", notesFeatures};
 
 // Parameters: Sine's Level (id 7, module "Voice/Amp") and Wave (id 9, stepped 0-2, no module); Gain's Gain (id 3,
-// 0-2, module "Out"). Sine has one remote-controls page, Main: Wave, Level, the rest of its eight unused; its
+// 0-2, module "Out"); Notes' Played (id 11, 0-100). Sine has one remote-controls page, Main: Wave, Level, the rest of its eight unused; its
 // on_main_thread says its pages changed.
 uint32_t paramCount(const clap_plugin* p) { of(p).main(); return of(p).instrument ? 2 : 1; }
 bool paramInfo(const clap_plugin* p, uint32_t i, clap_param_info* info) {
@@ -69,12 +75,13 @@ bool paramInfo(const clap_plugin* p, uint32_t i, clap_param_info* info) {
     *info = {};
     if (of(p).instrument && i == 0) { info->id = 7; std::strcpy(info->name, "Level"); std::strcpy(info->module, "Voice/Amp/"); info->max_value = 1; info->default_value = 0.5; }
     else if (of(p).instrument && i == 1) { info->id = 9; std::snprintf(info->name, sizeof(info->name), "%s", of(p).waveName.c_str()); info->max_value = 2; info->flags = CLAP_PARAM_IS_STEPPED; }
+    else if (of(p).notes && i == 0) { info->id = 11; std::strcpy(info->name, "Played"); info->max_value = 100; }
     else if (!of(p).instrument && i == 0) { info->id = 3; std::strcpy(info->name, "Gain"); std::strcpy(info->module, "Out"); info->max_value = 2; info->default_value = 1; }
     else return false;
     info->flags |= CLAP_PARAM_IS_AUTOMATABLE;
     return true;
 }
-double* field(Plugin& s, clap_id id) { return id == 7 ? &s.level : id == 9 ? &s.wave : id == 3 ? &s.gain : nullptr; }
+double* field(Plugin& s, clap_id id) { return id == 7 ? &s.level : id == 9 ? &s.wave : id == 3 ? &s.gain : id == 11 ? &s.played : nullptr; }
 bool paramValue(const clap_plugin* p, clap_id id, double* v) {
     of(p).main();
     auto* f = field(of(p), id);
@@ -120,7 +127,7 @@ bool audioInfo(const clap_plugin* p, uint32_t i, bool input, clap_audio_port_inf
 }
 const clap_plugin_audio_ports audioPorts {audioCount, audioInfo};
 
-uint32_t noteCount(const clap_plugin* p, bool input) { return input && of(p).instrument ? 1 : 0; }
+uint32_t noteCount(const clap_plugin* p, bool input) { return of(p).notes || (input && of(p).instrument) ? 1 : 0; }
 bool noteInfo(const clap_plugin*, uint32_t, bool, clap_note_port_info* info) {
     *info = {};
     info->supported_dialects = CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI;
@@ -129,7 +136,7 @@ bool noteInfo(const clap_plugin*, uint32_t, bool, clap_note_port_info* info) {
 }
 const clap_plugin_note_ports notePorts {noteCount, noteInfo};
 
-uint32_t latency(const clap_plugin* p) { return of(p).instrument ? 0 : 32; }
+uint32_t latency(const clap_plugin* p) { return of(p).instrument || of(p).notes ? 0 : 32; }
 const clap_plugin_latency latencyExt {latency};
 
 struct PresetLine { std::string name; double value = 0; std::string forWhom; };
@@ -242,9 +249,59 @@ void event(Plugin& s, const clap_event_header* e) {
     }
 }
 
+// Test Notes: every note back 7 semitones up at its own frame. By its MIDI channel: 1 as CLAP notes, 2 as MIDI, 3 its
+// end as a choke, 4 its end by its note id alone (key -1), 5 from a thread of its own. CC 20: 600 starts and then the end
+// of the first. CC 21: a start far past the block. And a note of its own, key 100 at frame 100 of every tenth block,
+// ended in the next, its count told as Played.
+bool sendNote(const clap_output_events* out, uint16_t type, uint32_t at, int16_t key, double velocity, int32_t id = -1) {
+    clap_event_note n {};
+    n.header = {sizeof(n), at, CLAP_CORE_EVENT_SPACE_ID, type, 0};
+    n.note_id = id; n.port_index = 0; n.channel = 0; n.key = key; n.velocity = velocity;
+    return out->try_push(out, &n.header);
+}
+void notesEvent(Plugin&, const clap_event_header* e, const clap_output_events* out) {
+    if (e->space_id != CLAP_CORE_EVENT_SPACE_ID) return;
+    if (e->type == CLAP_EVENT_NOTE_ON || e->type == CLAP_EVENT_NOTE_OFF || e->type == CLAP_EVENT_NOTE_CHOKE) {
+        auto& n = *reinterpret_cast<const clap_event_note*>(e);
+        const int16_t key = int16_t(n.key + 7);
+        const bool on = e->type == CLAP_EVENT_NOTE_ON;
+        if (n.channel == 1) {
+            clap_event_midi m {};
+            m.header = {sizeof(m), e->time, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, 0};
+            m.data[0] = uint8_t((on ? 0x90 : 0x80) | n.channel); m.data[1] = uint8_t(key); m.data[2] = uint8_t(std::lround(n.velocity * 127));
+            out->try_push(out, &m.header);
+        } else if (n.channel == 2 && !on) sendNote(out, CLAP_EVENT_NOTE_CHOKE, e->time, key, 0);
+        else if (n.channel == 3) sendNote(out, e->type, e->time, on ? key : int16_t(-1), n.velocity, n.key);
+        else if (n.channel == 4) std::thread([&] { sendNote(out, e->type, e->time, key, n.velocity); }).join();
+        else sendNote(out, e->type, e->time, key, n.velocity);
+    } else if (e->type == CLAP_EVENT_MIDI) {
+        auto& m = *reinterpret_cast<const clap_event_midi*>(e);
+        if ((m.data[0] & 0xf0) == 0xa0) out->try_push(out, e); // a key's pressure, and a controller, as they came
+        if ((m.data[0] & 0xf0) == 0xb0) out->try_push(out, e);
+        if ((m.data[0] & 0xf0) == 0xb0 && m.data[1] == 20) {
+            for (int n = 0; n < 600; ++n) sendNote(out, CLAP_EVENT_NOTE_ON, 0, int16_t(n % 100), 1);
+            sendNote(out, CLAP_EVENT_NOTE_OFF, 3, 0, 0);
+        }
+        if ((m.data[0] & 0xf0) == 0xb0 && m.data[1] == 21) sendNote(out, CLAP_EVENT_NOTE_ON, 5000, 50, 1);
+    }
+}
+clap_process_status processNotes(Plugin& s, const clap_process* proc) {
+    if (proc->audio_inputs_count || proc->audio_outputs_count) return CLAP_PROCESS_ERROR;
+    if (s.blocks % 10 == 0 && s.blocks) sendNote(proc->out_events, CLAP_EVENT_NOTE_OFF, 0, 100, 0);
+    for (uint32_t i = 0, n = proc->in_events->size(proc->in_events); i < n; ++i) notesEvent(s, proc->in_events->get(proc->in_events, i), proc->out_events);
+    if (++s.blocks % 10) return CLAP_PROCESS_CONTINUE;
+    sendNote(proc->out_events, CLAP_EVENT_NOTE_ON, 100, 100, 0.5);
+    clap_event_param_value v {};
+    v.header = {sizeof(v), 100, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0};
+    v.param_id = 11; v.note_id = -1; v.port_index = -1; v.channel = -1; v.key = -1; v.value = ++s.played;
+    proc->out_events->try_push(proc->out_events, &v.header);
+    return CLAP_PROCESS_CONTINUE;
+}
+
 clap_process_status process(const clap_plugin* p, const clap_process* proc) {
     auto& s = of(p);
     s.audio();
+    if (s.notes) return processNotes(s, proc);
     for (uint32_t i = 0, n = proc->in_events->size(proc->in_events); i < n; ++i) event(s, proc->in_events->get(proc->in_events, i));
     if (!s.instrument) {
         // The Loud preset gains a two-second tail, applied on the audio thread.
@@ -336,6 +393,7 @@ void screenControls(const void* p, uint32_t ids[3]) {
 const melodee_screen_t screen {screenDraw, screenInput, screenControls};
 
 const void* extension(const clap_plugin* p, const char* id) {
+    if (of(p).notes && (!std::strcmp(id, MELODEE_SCREEN_CLAP) || !std::strcmp(id, CLAP_EXT_AUDIO_PORTS))) return nullptr;
     if (!std::strcmp(id, MELODEE_SCREEN_CLAP)) return &screen;
     if (!std::strcmp(id, CLAP_EXT_PARAMS)) return &params;
     if (!std::strcmp(id, CLAP_EXT_STATE)) return &state;
@@ -350,13 +408,14 @@ const void* extension(const clap_plugin* p, const char* id) {
 }
 
 const clap_plugin* create(const clap_plugin_factory*, const clap_host* host, const char* id) {
-    bool instrument = !std::strcmp(id, sineDescriptor.id);
-    if (!instrument && std::strcmp(id, gainDescriptor.id)) return nullptr;
+    bool instrument = !std::strcmp(id, sineDescriptor.id), notes = !std::strcmp(id, notesDescriptor.id);
+    if (!instrument && !notes && std::strcmp(id, gainDescriptor.id)) return nullptr;
     auto* s = new Plugin;
     s->host = host;
     s->instrument = instrument;
+    s->notes = notes;
     auto& p = s->plugin;
-    p.desc = instrument ? &sineDescriptor : &gainDescriptor;
+    p.desc = instrument ? &sineDescriptor : notes ? &notesDescriptor : &gainDescriptor;
     p.plugin_data = s;
     p.init = [](const clap_plugin* p) {
         auto& s = of(p);
@@ -385,9 +444,9 @@ const clap_plugin* create(const clap_plugin_factory*, const clap_host* host, con
     return &p;
 }
 
-uint32_t count(const clap_plugin_factory*) { return 2; }
+uint32_t count(const clap_plugin_factory*) { return 3; }
 const clap_plugin_descriptor* descriptor(const clap_plugin_factory*, uint32_t i) {
-    return i == 0 ? &sineDescriptor : i == 1 ? &gainDescriptor : nullptr;
+    return i == 0 ? &sineDescriptor : i == 1 ? &gainDescriptor : i == 2 ? &notesDescriptor : nullptr;
 }
 const clap_plugin_factory factory {count, descriptor, create};
 } // namespace

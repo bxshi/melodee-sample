@@ -64,6 +64,7 @@
 #include "melodee/engine/print_render.h"
 #include "melodee/model/print.h"
 #include "melodee/engine/plugin_engine.h"
+#include "melodee/plugin/note_output.h"
 #include "melodee/plugin/plugin_sleep.h"
 #include "melodee/plugin/plugin_users.h"
 #include "melodee/plugin/plugin_watch.h"
@@ -14272,6 +14273,117 @@ void note_fx_jobs() {
     }
 }
 
+// Plug-ins in MIDI FX slots, as far as no plug-in is needed: what one sent in a block (plugin/note_output.h), what the
+// rack opens one for (plugin/plugin_sleep.h), and a project whose plug-in is not on the card.
+void note_fx_plugins() {
+    auto same = [](const RunnerNote& a, const RunnerNote& b) { return a.at == b.at && a.status == b.status && a.data1 == b.data1 && a.data2 == b.data2; };
+    { // as sent, in the order sent
+        NoteOutput out;
+        CHECK(out.size() == 0 && out.begin() == out.end());
+        CHECK(out.midi(5, 128, 0x93, 60, 100) && out.midi(3, 128, 0x83, 61, 64) && out.midi(127, 128, 0x9f, 62, 0) && out.midi(0, 128, 0xa1, 60, 33));
+        CHECK(out.size() == 4);
+        CHECK(same(out.begin()[0], {5, 0x90, 60, 100}) && same(out.begin()[1], {3, 0x80, 61, 64}));
+        CHECK(same(out.begin()[2], {127, 0x80, 62, 0}) && same(out.begin()[3], {0, 0xa0, 60, 33})); // a start without velocity is an end
+        for (int status : {0x00, 0x7f, 0xb0, 0xc0, 0xd0, 0xe0, 0xf0, 0xf8}) CHECK(!out.midi(0, 128, uint8_t(status), 60, 100)); // not a note's
+        CHECK(!out.midi(0, 128, 0x90, 200, 100) && !out.midi(0, 0, 0x90, 60, 100) && out.size() == 4);
+        out.clear();
+        CHECK(out.midi(-1, 100, 0x90, 60, 200) && out.midi(100, 100, 0x80, 60, 0) && out.midi(int64_t(1) << 40, 100, 0x80, 61, 0));
+        CHECK(out.size() == 3 && same(out.begin()[0], {0, 0x90, 60, 127}) && same(out.begin()[1], {99, 0x80, 60, 0}) && out.begin()[2].at == 99);
+    }
+    { // full: an off takes the last on's place, then the last pressure's
+        NoteOutput out;
+        for (unsigned n = 0; n < NoteOutput::room; ++n) CHECK(out.push({0, uint8_t(n == 100 || n == 400 ? 0xa0 : n % 2 ? 0x80 : 0x90), uint8_t(n % 128), 1}));
+        CHECK(out.size() == NoteOutput::room && !out.push({1, 0x90, 1, 1}) && !out.push({1, 0xa0, 1, 1}));
+        CHECK(out.push({1, 0x80, 1, 0}) && same(out.begin()[510], {1, 0x80, 1, 0}) && same(out.begin()[508], {0, 0x90, 508 % 128, 1}));
+        CHECK(out.push({2, 0x80, 2, 0}) && same(out.begin()[508], {2, 0x80, 2, 0}));
+        for (unsigned n = 0; n < 252; ++n) CHECK(out.push({3, 0x80, 3, 0}));
+        CHECK(same(out.begin()[0], {3, 0x80, 3, 0}) && out.begin()[400].status == 0xa0); // the ons are gone
+        CHECK(out.push({4, 0x80, 4, 0}) && same(out.begin()[400], {4, 0x80, 4, 0}) && out.begin()[100].status == 0xa0);
+        CHECK(out.push({5, 0x80, 5, 0}) && same(out.begin()[100], {5, 0x80, 5, 0}));
+        CHECK(!out.push({6, 0x80, 6, 0}) && out.size() == NoteOutput::room); // all offs
+        for (const auto& note : out) CHECK(note.status == 0x80);
+        out.clear();
+        CHECK(out.size() == 0 && out.push({0, 0x90, 1, 1}) && out.size() == 1);
+    }
+
+    auto project = std::make_unique<Project>();
+    auto bank = std::make_unique<PatternBank>();
+    std::snprintf(project->plugins[3].path, sizeof(project->plugins[3].path), "%s", "Melodee/Plugins/Not here.clap");
+    std::snprintf(project->plugins[3].name, sizeof(project->plugins[3].name), "%s", "Not here");
+    project->plugins[3].id = 77;
+    auto& track = project->tracks[2];
+    load_sound(track, EngineKind::Midi, 0);
+    track.note_fx.slots[0] = new_note_fx(NoteFxKind::Scale);
+    track.note_fx.slots[1] = new_note_fx(NoteFxKind::Plugin);
+    track.note_fx.slots[1].params[0] = 3;
+    put(bank->at[2][0], 0, 60, 100);
+
+    { // what an entry is opened for: notes only in a MIDI FX slot; its plug-in opened again, as it is, when that changes
+        CHECK(plugin_plays_notes(*project, 3) && !plugin_plays_notes(*project, 0) && !plugin_plays_notes(*project, 4));
+        auto p = std::make_unique<Project>(*project);
+        p->buses[0].fx.slots[0] = {plugin_effect_kind, false, {3, 0, 0, 0, 0, 0}};
+        CHECK(!plugin_plays_notes(*p, 3)); // shared: an effect's
+        *p = *project;
+        load_sound(p->tracks[5], EngineKind::Plugin, 0);
+        p->tracks[5].plugin = 3;
+        CHECK(!plugin_plays_notes(*p, 3)); // and an instrument's
+        PluginPlan plan;
+        CHECK(plan_plugin(plan, "Arp.clap", 0, false, 48000, false, true) == PluginStep::Load && plan.note_fx);
+        CHECK(plan_plugin(plan, "Arp.clap", 0, false, 48000, false, false) == PluginStep::Keep); // once it is open
+        plan.status = PluginStatus::Ready;
+        CHECK(plan_plugin(plan, "Arp.clap", 0, false, 48000, true, true) == PluginStep::Keep);
+        CHECK(plan_plugin(plan, "Arp.clap", 0, false, 48000, true, false) == PluginStep::Rerate && !plan.note_fx);
+        plan.status = PluginStatus::Ready;
+        CHECK(plan_plugin(plan, "Arp.clap", 0, false, 48000, true, false) == PluginStep::Keep);
+    }
+
+    // Not on the card: the slot, the entry and its state come back as they were, and the file is the same one again.
+    PluginStates states;
+    for (unsigned n = 0; n < 5000; ++n) states[3].push_back(uint8_t(n * 7 + n / 256));
+    const auto bytes = save_project(*project, *bank, &states);
+    auto back = std::make_unique<Project>();
+    auto back_bank = std::make_unique<PatternBank>();
+    PluginStates read;
+    CHECK(load_project(bytes, *back, *back_bank, nullptr, &read).empty());
+    CHECK(same_note_fx(back->tracks[2].note_fx, track.note_fx) && std::string(back->plugins[3].path) == project->plugins[3].path && back->plugins[3].id == 77);
+    CHECK(read == states && plugin_used_by(*back, 3));
+    // The rack's bookkeeping with it: what it opens with stays when it will not open (PluginRack::states() gives it).
+    PluginPlan plan;
+    plan.state = read[3]; plan.reload = true;
+    CHECK(plan_plugin(plan, back->plugins[3].path, back->plugins[3].id, false, 48000, false, true) == PluginStep::Load);
+    plan.status = PluginStatus::Failed;
+    for (unsigned n = 0; n < 3; ++n) CHECK(plan_plugin(plan, back->plugins[3].path, back->plugins[3].id, false, 48000, false, true) == PluginStep::Keep);
+    read[3] = plan.state;
+    CHECK(save_project(*back, *back_bank, &read) == bytes);
+
+    // And the track plays its clip and its pads as if the slot were empty.
+    auto played = [&](const Project& p) {
+        auto host = std::make_unique<EngineHost>();
+        host->load(p, *back_bank);
+        std::vector<int32_t> out(EngineHost::block * 2);
+        std::vector<std::array<int, 3>> sent;
+        auto run = [&](unsigned blocks) {
+            for (unsigned n = 0; n < blocks; ++n) {
+                host->render(out.data(), EngineHost::block, 1.0f);
+                MidiOutEvent m;
+                while (host->take_midi(m))
+                    if (m.kind == MidiOutEvent::Kind::NoteOn || m.kind == MidiOutEvent::Kind::NoteOff) sent.push_back({int(n), m.kind == MidiOutEvent::Kind::NoteOn, m.a});
+            }
+        };
+        host->send({Command::Type::NoteOn, 2, 0, 64, 100});
+        run(4);
+        host->send({Command::Type::NoteOff, 2, 0, 64, 0});
+        run(4);
+        host->send({Command::Type::Play});
+        run(200);
+        return sent;
+    };
+    auto without = std::make_unique<Project>(*back);
+    without->tracks[2].note_fx.slots[1] = {};
+    const auto notes = played(*back);
+    CHECK(notes.size() >= 4 && notes == played(*without));
+}
+
 // Freeze plan F2d: a deep freeze in the file and in the plug-in rack's bookkeeping (plugin/plugin_sleep.h). FRZN
 // keeps Deep; the plug-in states go and come back byte for byte. A project opened with a deep-frozen track never
 // loads that track's plug-ins (its own and its chain's), keeps their state as the file had it, and loads them with
@@ -17094,6 +17206,7 @@ int main() {
     jam_list();
     banks_f1();
     deep_freeze_f2d();
+    note_fx_plugins();
     note_fx_jobs();
     note_fx_page();
     plugin_file_watch();

@@ -7,6 +7,7 @@
 
 #include <cstring>
 #include <dlfcn.h>
+#include <utility>
 
 namespace melodee {
 using namespace juce;
@@ -18,6 +19,8 @@ namespace
 thread_local Vst2Instance* opening = nullptr;
 thread_local double openingRate = 0.0;
 thread_local int openingBlock = 0;
+// The plug-in whose processBlock() this thread is in: what another thread sends is not taken.
+thread_local const Vst2Instance* playing = nullptr;
 
 // NODELETE: a plug-in with a static C++ runtime (zig's libc++) leaves exit handlers that crash Melodee once unmapped.
 void* openLibrary (const File& file)
@@ -147,6 +150,7 @@ Vst2Instance::Vst2Instance (void* libraryToOwn, vst2::Effect* effectToOwn, const
     vendor = dispatchString (vst2::op::getVendorString);
     midiIn = (effect->flags & vst2::flag::isSynth) != 0
           || dispatch (vst2::op::canDo, 0, 0, (void*) "receiveVstMidiEvent") > 0;
+    midiOut = dispatch (vst2::op::canDo, 0, 0, (void*) "sendVstMidiEvent") > 0;
 
     for (int i = 0; i < effect->numParams; ++i)
         addHostedParameter (std::make_unique<Parameter> (*this, i));
@@ -259,6 +263,16 @@ intptr_t Vst2Instance::hostCallback (vst2::Effect* effect, int32_t opcode, int32
             self->redraw.store (true, std::memory_order_release);
             if ((value & SAMPLE_SCREEN_RUN) != 0) self->runAsked.store (true, std::memory_order_release);
             return 1;
+        case vst2::host::processEvents: // notes it sends, while it is given its events or while it plays
+        {
+            if (self == nullptr || playing != self || ptr == nullptr) return 0;
+            const auto& list = *static_cast<const vst2::Events<1>*> (ptr);
+            vst2::MidiEvent* const* sentEvents = list.events;
+            for (int32_t i = 0; i < list.count; ++i)
+                if (const auto* e = sentEvents[i]; e != nullptr && e->type == vst2::midiEventType)
+                    self->sent.midi (e->deltaFrames, (unsigned) self->sentFrames, (uint8_t) e->data[0], (uint8_t) e->data[1], (uint8_t) e->data[2]);
+            return 1;
+        }
         case vst2::host::automate:
         case vst2::host::idle:
         case vst2::host::ioChanged:
@@ -335,6 +349,9 @@ void Vst2Instance::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
 {
     const int frames = std::min (buffer.getNumSamples(), block);
     runAsked.store (false, std::memory_order_relaxed); // this block is the one it asked for
+    sent.clear();
+    sentFrames = frames;
+    const auto* outer = std::exchange (playing, this);
 
     int count = 0;
     for (const auto metadata : midi)
@@ -365,6 +382,13 @@ void Vst2Instance::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
             std::memset (inputPointers[(size_t) c], 0, sizeof (float) * (size_t) frames);
     }
     effect->processReplacing (effect, inputPointers.data(), outputPointers.data(), frames);
+    playing = outer;
+    midi.clear();
+    for (const auto& note : sent)
+    {
+        const uint8 bytes[3] { note.status, note.data1, note.data2 };
+        midi.addEvent (bytes, 3, note.at); // in time order, those of one frame as they were sent
+    }
     for (int c = 0; c < buffer.getNumChannels(); ++c)
     {
         if (c < effect->numOutputs)

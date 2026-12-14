@@ -8,6 +8,11 @@
 //
 // With FIXTURE_NO_SCREEN set it says it has no screen (effCanDo), yet answers the vendor call with junk, as plug-ins
 // that answer every vendor call do: the host must not take that as a screen.
+//
+// With FIXTURE_NOTES set it is Test Notes instead, a MIDI effect with no audio: every note back 7 semitones up at its
+// own frame, sent while it is given the notes (processEvents) on channel 1, from processReplacing on channel 2, from a
+// thread of its own on channel 3. CC 20 sends 600 starts and then the end of the first; CC 21 a start before the block
+// and one far past it. And a note of its own, key 100 at frame 100 of every tenth block, ended in the next.
 #include "melodee/plugin/vst2_abi.h"
 #include <melodee_screen.h>
 
@@ -16,6 +21,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
+#include <thread>
+#include <vector>
 
 namespace {
 struct Tone {
@@ -23,6 +31,8 @@ struct Tone {
     vst2::HostCallback host = nullptr;
     float level = 0.5f, wave = 0.0f;
     int drawnBar = -1;
+    unsigned blocks = 0;                // Test Notes: blocks run,
+    std::vector<vst2::MidiEvent> later; // and what processReplacing sends
 };
 Tone& of(vst2::Effect* e) { return *static_cast<Tone*>(e->object); }
 Tone& of(const void* e) { return of(static_cast<vst2::Effect*>(const_cast<void*>(e))); }
@@ -56,17 +66,60 @@ void screenControls(const void*, uint32_t ids[3]) {
 }
 const melodee_screen_t screen {screenDraw, screenInput, screenControls};
 
+vst2::MidiEvent message(int32_t at, int status, int data1, int data2) {
+    vst2::MidiEvent e {};
+    e.type = vst2::midiEventType;
+    e.byteSize = sizeof(e);
+    e.deltaFrames = at;
+    e.data[0] = char(status); e.data[1] = char(data1); e.data[2] = char(data2);
+    return e;
+}
+// At most 7 events, after one that is not MIDI (a system exclusive's type).
+void send(Tone& t, std::initializer_list<vst2::MidiEvent> list) {
+    auto other = message(0, 0x90, 1, 1);
+    other.type = 6;
+    vst2::Events<8> events {};
+    events.events[events.count++] = &other;
+    for (auto& e : list) events.events[events.count++] = const_cast<vst2::MidiEvent*>(&e);
+    t.host(&t.effect, vst2::host::processEvents, 0, 0, &events, 0.0f);
+}
+void takeNotes(Tone& t, const vst2::Events<1>& list) {
+    auto* const* events = list.events;
+    for (int32_t n = 0; n < list.count; ++n) {
+        auto e = *events[n];
+        const int kind = e.data[0] & 0xf0, channel = e.data[0] & 0x0f;
+        if (kind == 0xb0 && e.data[1] == 20) {
+            for (int k = 0; k < 600; ++k) send(t, {message(0, 0x90, k % 100, 127)});
+            send(t, {message(3, 0x90, 0, 0)}); // an end as a start without velocity
+        }
+        if (kind == 0xb0 && e.data[1] == 21) send(t, {message(5000, 0x90, 50, 127), message(-5, 0x90, 51, 127)});
+        if (kind == 0x80 || kind == 0x90) e.data[1] = char(e.data[1] + 7);
+        if (channel == 1) t.later.push_back(e);
+        else if (channel == 2) std::thread([&] { send(t, {e}); }).join();
+        else send(t, {e});
+    }
+}
+void playNotes(vst2::Effect* e, float**, float**, int32_t) {
+    auto& t = of(e);
+    if (t.blocks && t.blocks % 10 == 0) send(t, {message(0, 0x80, 100, 0)});
+    if (++t.blocks % 10 == 0) send(t, {message(100, 0x90, 100, 64)});
+    for (const auto& m : t.later) send(t, {m});
+    t.later.clear();
+}
+
 void copy(void* ptr, const char* text) { std::snprintf(static_cast<char*>(ptr), 64, "%s", text); }
 
 intptr_t dispatcher(vst2::Effect* e, int32_t opcode, int32_t index, intptr_t, void* ptr, float) {
     auto& t = of(e);
-    const bool shown = std::getenv("FIXTURE_NO_SCREEN") == nullptr;
+    const bool notes = e->numOutputs == 0;
+    const bool shown = std::getenv("FIXTURE_NO_SCREEN") == nullptr && !notes;
+    const auto asked = [ptr](const char* what) { return ptr && !std::strcmp(static_cast<const char*>(ptr), what); };
     switch (opcode) {
     case vst2::op::open:
         hostScreen = int(t.host(e, vst2::host::canDo, 0, 0, (void*) MELODEE_SCREEN_VST2_CANDO, 0.0f));
         return 0;
     case vst2::op::close: delete &t; return 0;
-    case vst2::op::getEffectName: copy(ptr, "Test Tone"); return 1;
+    case vst2::op::getEffectName: copy(ptr, notes ? "Test Notes" : "Test Tone"); return 1;
     case vst2::op::getVendorString: copy(ptr, "Melodee"); return 1;
     case vst2::op::getParamName: copy(ptr, index == 0 ? "Level" : "Wave"); return 0;
     case vst2::op::getParamDisplay: {
@@ -77,8 +130,10 @@ intptr_t dispatcher(vst2::Effect* e, int32_t opcode, int32_t index, intptr_t, vo
         return 0;
     }
     case vst2::op::canDo:
-        if (ptr && !std::strcmp(static_cast<const char*>(ptr), MELODEE_SCREEN_VST2_CANDO)) return shown ? 1 : 0;
+        if (asked(MELODEE_SCREEN_VST2_CANDO)) return shown ? 1 : 0;
+        if (asked("sendVstMidiEvent") || asked("receiveVstMidiEvent")) return notes ? 1 : -1;
         return 0;
+    case vst2::op::processEvents: if (notes) takeNotes(t, *static_cast<const vst2::Events<1>*>(ptr)); return 1;
     case vst2::op::vendorSpecific:
         if (index != MELODEE_SCREEN_VST2) return 0;
         return shown ? reinterpret_cast<intptr_t>(&screen) : 1; // junk where it has none
@@ -110,6 +165,11 @@ __attribute__((visibility("default"))) vst2::Effect* VSTPluginMain(vst2::HostCal
     e.uniqueId = ('T' << 24) | ('s' << 16) | ('T' << 8) | 'n';
     e.version = 1;
     e.processReplacing = processReplacing;
+    if (std::getenv("FIXTURE_NOTES")) {
+        e.numParams = e.numOutputs = 0;
+        e.flags = vst2::flag::canReplace;
+        e.processReplacing = playNotes;
+    }
     return &e;
 }
 // What the host answered to canDo("melodeeScreen") when the last one opened: 1 yes.

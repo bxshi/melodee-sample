@@ -48,6 +48,20 @@ inline bool plugin_used_awake(const Project& project, unsigned entry, uint32_t a
     return false;
 }
 
+// `entry` plays notes in a MIDI FX slot, and in no other place (one shared as no entry was free: plugin/plugin_users.h):
+// the rack opens it for that, at the device's rate and never asleep while its slot is on.
+inline bool plugin_plays_notes(const Project& project, unsigned entry) {
+    bool out = false;
+    for (const auto& track : project.tracks) {
+        if (track.engine == EngineKind::Plugin && track.plugin == entry) return false;
+        for (const auto& s : track.note_fx.slots) out |= s.kind == NoteFxKind::Plugin && unsigned(s.params[0]) == entry;
+    }
+    for (unsigned n = 0; out && n < mix_chain_count; ++n)
+        for (const auto& s : project.chain(n).slots)
+            if (s.kind == plugin_effect_kind && unsigned(s.params[0]) == entry) return false;
+    return out;
+}
+
 // The entries track `t` uses, a bit an entry: its plug-in, its chain's and its MIDI FX's. Its thaw waits for them.
 inline uint32_t track_plugins(const Project& project, unsigned t) {
     static_assert(max_plugins <= 32, "a bit an entry");
@@ -66,6 +80,7 @@ struct PluginPlan {
     int32_t id = 0;                   // which plug-in of its bundle (0: the first)
     uint32_t generation = 0;          // bumped at each change, so a slow load that lost the race is dropped
     double rate = 0;                  // what it was opened at
+    bool note_fx = false;             // and whether for a MIDI FX slot (plugin_plays_notes())
     PluginStatus status = PluginStatus::None;
     std::vector<uint8_t> state;       // to load with
     bool reload = false;              // a new project: open it again (with `state`) even where the path is the same
@@ -74,12 +89,13 @@ struct PluginPlan {
 
 // Keep: nothing to do. Changed: its bookkeeping moved, nothing to load or let go. Load, Unload: as they say.
 // Sleep: the plug-in loaded let go, its state taken first (the rack's job). Rerate: Load, after the caller took the
-// loaded plug-in's state into `state` (a new device rate keeps it).
+// loaded plug-in's state into `state` (a new device rate keeps it, and so does a place in or out of MIDI FX).
 enum class PluginStep : uint8_t { Keep, Changed, Load, Unload, Sleep, Rerate };
 
 // `want`, `id`: what the project names for the entry ("" nothing uses it); `only_asleep`: every use is a
-// deep-frozen track's; `loaded`: a plug-in is in place now.
-inline PluginStep plan_plugin(PluginPlan& e, const std::string& want, int32_t id, bool only_asleep, double rate, bool loaded) {
+// deep-frozen track's; `loaded`: a plug-in is in place now; `note_fx`: it is for a MIDI FX slot.
+inline PluginStep plan_plugin(PluginPlan& e, const std::string& want, int32_t id, bool only_asleep, double rate, bool loaded,
+                              bool note_fx = false) {
     const bool same = want == e.path && id == e.id;
     if (!want.empty() && only_asleep) {
         if (e.asleep && same) return PluginStep::Keep;
@@ -96,7 +112,7 @@ inline PluginStep plan_plugin(PluginPlan& e, const std::string& want, int32_t id
     }
     const bool woke = e.asleep && !want.empty();
     e.asleep = false;
-    const bool rerate = !want.empty() && same && e.rate != 0 && e.rate != rate && e.status == PluginStatus::Ready;
+    const bool rerate = !want.empty() && same && e.rate != 0 && (e.rate != rate || e.note_fx != note_fx) && e.status == PluginStatus::Ready;
     const bool again = (e.reload || woke) && !want.empty();
     e.reload = false;
     if (same && !rerate && !again) return PluginStep::Keep;
@@ -106,6 +122,7 @@ inline PluginStep plan_plugin(PluginPlan& e, const std::string& want, int32_t id
     e.path = want;
     e.id = id;
     e.rate = rate;
+    e.note_fx = note_fx;
     ++e.generation;
     if (want.empty()) {
         e.status = PluginStatus::None;
