@@ -21,6 +21,7 @@
 #include "melodee/pages/page.h"
 #include "melodee/move_screens/common.h"
 #include "melodee/move_screens/move_screens.h"
+#include "melodee/note_fx_screens/screens.h"
 #include "melodee/ui/paint.h"
 #include <spawn.h>
 #include <sys/wait.h>
@@ -72,6 +73,7 @@ void stop_stock_web_server() {
 MelodeeApp::MelodeeApp()
     : shell(host), library(host), plugins(host), printer(&library), frame(std::make_unique<melodee::Snapshot>()) {
     melodee::crash_log::install(); // before the threads start, so a crash on any of them leaves a report on the card
+    melodee::load_note_fx_font(); // before the rack's screen thread or the display's draws
     shell.set_library(&library);
     shell.set_plugins(&plugins);
     shell.set_printer(&printer);

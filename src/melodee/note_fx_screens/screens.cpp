@@ -143,9 +143,8 @@ float Sheet::text(const std::string& words, float left, float y, Type type, floa
 }
 
 void Sheet::note(unsigned pitch_class, bool flats, float at, float y, float size, juce::Colour c, float most) {
-    static const char letters[] = "CCDDEFFGGAAB", flat_letters[] = "CDDEEFGGAABB";
     const bool natural = !std::strchr(note_letter(pitch_class), '#');
-    const std::string letter(1, (flats ? flat_letters : letters)[pitch_class % 12]);
+    const std::string letter(1, note_letter(flats && !natural ? pitch_class + 1 : pitch_class)[0]); // a flat is the next note's
     Type type {size, true, c};
     if (natural) { text(letter, at, y, type, most); return; }
     const float wide = 15 * size / 13.5f; // the letter, and its sign 3 to the right of the middle
@@ -209,7 +208,7 @@ void Sheet::control(unsigned knob, unsigned param, bool choice, bool turns, juce
 
 // One of SHIFT's values in a page's row: the key's arrow, the name and the value.
 void Sheet::second(unsigned knob, unsigned param, bool choice) {
-    const float at = x(pots_x[knob]), y = h - 62, left = at - 41;
+    const float at = x(pots_x[knob]), y = h - 65, left = at - 41;
     juce::Path arrow;
     arrow.startNewSubPath(left, y + 1);
     constexpr float corners[][2] {{4.5f, -4}, {9, 1}, {6.6f, 1}, {6.6f, 5}, {2.4f, 5}, {2.4f, 1}};
@@ -228,7 +227,7 @@ void Sheet::second(unsigned knob, unsigned param, bool choice) {
     const float name_width = width_of(name, plain);
     text(name, at - 27, y + 5, plain);
     text(words, at - 27 + name_width, y + 5, strong, room - name_width);
-    if (frame.shift) scale(knob, param, y + 9, choice, true, look.ink);
+    if (frame.shift) scale(knob, param, y + 10, choice, true, look.ink);
 }
 
 void Sheet::controls(unsigned choices) {
@@ -258,6 +257,7 @@ Drawn drawn_of(const NoteFxScreenState& state, const sample_screen_frame_t& fram
     const bool scale = state.slot.kind == NoteFxKind::Scale;
     out[n++] = scale && !state.slot.params[1] ? state.root : 0;
     out[n++] = scale && !state.slot.params[2] ? state.scale : 0;
+    out[n++] = scale && state.drums;
     const auto& params = note_fx_info(state.slot.kind).params;
     for (unsigned k = 0; k < 3; ++k) out[n++] = params[k + (frame.shift ? 3 : 0)].label && !frame.pots_live[k] && frame.pots[k] >= 0 ? frame.pots[k] + 1 : 0;
     out[n++] = frame.shift && has_second(state.slot.kind);
@@ -316,6 +316,8 @@ template <NoteFxKind kind> struct Screen {
 
 } // namespace
 } // namespace note_fx_screens
+
+void load_note_fx_font() { note_fx_screens::typeface(false); }
 
 const sample_screen_t* note_fx_screen(NoteFxKind kind) {
     using namespace note_fx_screens;

@@ -13,10 +13,17 @@
 
 namespace melodee {
 
-struct NoteFxScreenState { NoteFxSlot slot; uint8_t root = 0, scale = 0; }; // root, scale: the project's, for SCALE on Project
+struct NoteFxScreenState {
+    NoteFxSlot slot;
+    uint8_t root = 0, scale = 0; // the project's, for SCALE on Project
+    bool drums = false;          // the track's pads are on the Drums layout: SCALE does nothing there
+};
 // Null for None and Plugin. `plugin` of its calls is a const NoteFxScreenState*; the controls are note_fx_info()'s
 // parameters: 0-2, and 3-5 while the last frame drawn had SHIFT.
 const sample_screen_t* note_fx_screen(NoteFxKind kind);
+// Loads their typeface, else loaded at the first draw. Called before any thread starts: on Linux JUCE makes every
+// typeface from one FreeType library, without a lock.
+void load_note_fx_font();
 
 namespace note_fx_screens {
 
@@ -68,6 +75,9 @@ void draw_strum(Sheet& s);
 void draw_echo(Sheet& s);
 void draw_scale(Sheet& s);
 void draw_random(Sheet& s);
+
+// Whether a key and scale (Scale::mask) is spelled with flats.
+bool with_flats(unsigned root, unsigned mask);
 
 // Whether SHIFT changes what the knobs turn.
 bool has_second(NoteFxKind kind);

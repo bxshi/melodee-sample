@@ -34,19 +34,24 @@ void draw_random(Sheet& s) {
         const float dash[] {2, 5};
         s.g.setColour(s.look.soft);
         s.g.drawDashedLine({0, line_of(n), s.w, line_of(n)}, dash, 2, 1.5f);
-        const bool clear = line_of(n) - 6 < y_of(thrown[0]) - size_of(thrown[0]) * 0.58f; // of the first die and its arrow
-        if (s.page && clear && (base - high) / float(range) > 14) s.text("+" + std::to_string(12 * n), s.x(8), line_of(n) - 6, {12.5f, true, s.look.ink, Sheet::At::Left});
+        if (!s.page || (base - high) / float(range) <= 14) continue;
+        const float first = y_of(thrown[0]), line = line_of(n);
+        const std::string label = "+" + std::to_string(12 * n);
+        const Sheet::Type type {12.5f, true, s.look.ink, Sheet::At::Left};
+        if (line - 6 < first - size_of(thrown[0]) * 0.58f) s.text(label, s.x(8), line - 6, type);
+        else if (line > first + 1) s.text(label, s.x(2), line + 13, {11.5f, true, s.look.ink, Sheet::At::Left}); // the first die is above: under its line, beside the die's arrow
     }
     float x = s.x(28);
     for (const auto& die : thrown) {
         const bool plays = chance > die.drop;
         const float y = y_of(die), size = size_of(die), half = size / 2;
-        if (const float tip = y + half + 3; base - tip >= 8) {
+        const float room = base - y - half, tip = y + half + std::min(3.0f, room / 3), point = std::min(6.0f, base - tip);
+        if (room > 6) {
             s.line(x, base, x, tip, s.look.ink, 1.5f);
             juce::Path head;
-            head.startNewSubPath(x - 4, tip + 6);
+            head.startNewSubPath(x - point * 2 / 3, tip + point);
             head.lineTo(x, tip);
-            head.lineTo(x + 4, tip + 6);
+            head.lineTo(x + point * 2 / 3, tip + point);
             s.stroke(head, s.look.ink, 1.5f);
         }
         const auto turn = juce::AffineTransform::rotation(juce::degreesToRadians(die.turn)).translated(x, y);

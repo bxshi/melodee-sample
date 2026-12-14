@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // SCALE: a glockenspiel of thirteen bars, the keys C to C. A bar is the note its key plays: in colour on the scale,
 // hollow off it, with an arrow to the bar FIT takes it to or a cross where Drop leaves it out. TRANSPOSE moves the notes
-// along under the keys; higher notes are shorter bars.
+// along under the keys; higher notes are shorter bars. On the Drums layout the effect does nothing: each key is its note.
 #include "melodee/model/scales.h"
 #include "melodee/note_fx_screens/screens.h"
 #include <algorithm>
@@ -15,7 +15,10 @@ namespace {
 constexpr int bars = 13;
 constexpr uint32_t colours[12] {0xc8352b, 0xd4502b, 0xe0702a, 0xe6a62a, 0xa3a038, 0x5e9a46, 0x45936a, 0x2b8c8c, 0x2f62a6, 0x4e55a2, 0x6c479b, 0x9a3f66};
 
-// The scale's names with flats when they name fewer of its notes by one letter; a key the app calls a sharp keeps sharps.
+} // namespace
+
+// Flats when they name fewer of the scale's notes by one letter. As many either way: a minor third takes flats, but not
+// where the fifth is a sharp (B's, F#). A key the app calls a sharp keeps sharps.
 bool with_flats(unsigned root, unsigned mask) {
     if (std::strchr(note_letter(root), '#')) return false;
     unsigned sharp = 0, flat = 0, sharps = 0, flats = 0;
@@ -26,19 +29,19 @@ bool with_flats(unsigned root, unsigned mask) {
         flat |= 1u << (note_letter(std::strchr(note_letter(pitch), '#') ? pitch + 1 : pitch)[0] - 'A');
     }
     for (unsigned n = 0; n < 7; ++n) { sharps += sharp >> n & 1; flats += flat >> n & 1; }
-    return flats > sharps;
+    if (flats != sharps) return flats > sharps;
+    return (mask >> 3 & 1) && !(mask >> 4 & 1) && !std::strchr(note_letter(root + 7), '#');
 }
 
-} // namespace
-
 void draw_scale(Sheet& s) {
-    const int fit = s.value(0), by = s.value(3);
+    const bool drums = s.state.drums;
+    const int fit = s.value(0), by = drums ? 0 : s.value(3);
     const unsigned root = s.value(1) ? unsigned(s.value(1) - 1) : s.state.root % 12u;
     const unsigned mask = scales()[(s.value(2) ? unsigned(s.value(2) - 1) : s.state.scale) % scales().size()].mask;
-    const bool flats = with_flats(root, mask);
+    const bool flats = !drums && with_flats(root, mask);
     const float top = s.page ? 58 : 18, bottom = s.h - (s.page ? 82 : 54), full = bottom - top - 2, middle = (top + bottom) / 2;
     const float slope = 0.032f * (1 + float(by) / 48), wide = s.x(20);
-    auto on = [&](int bar) { return (mask >> ((bar + by - int(root)) % 12 + 12) % 12 & 1) != 0; };
+    auto on = [&](int bar) { return drums || (mask >> ((bar + by - int(root)) % 12 + 12) % 12 & 1) != 0; };
     auto left = [&](int bar) { return s.x(10 + float(bar) * 23.2f); };
     auto over = [&](int bar) { return top - 2 + float(bar) * slope / 2 * full; }; // just over a bar
     if (s.page) s.title();

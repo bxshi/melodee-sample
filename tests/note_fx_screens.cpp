@@ -6,7 +6,7 @@
 #include "melodee/ui/paint.h"
 #include <cstdio>
 #include <cstdlib>
-#include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -235,6 +235,60 @@ void pictures_follow() {
     CHECK(d.count(dice, 0, 90) > 2000);
 }
 
+// The Drums layout: SCALE leaves every note as it is, so the bars are the keys, whatever its values.
+void scale_on_drums() {
+    for (uint32_t h : {144u, 218u}) {
+        Drawn keys(320, h), d(320, h);
+        auto state = state_of(NoteFxKind::Scale);
+        state.slot.params = {0, 1, int16_t(chromatic_scale + 1), 0, 0, 0}; // what moves nothing looks so too
+        keys.draw(state);
+        const uint32_t rows = h == 144 ? h - 54 : h - 82;
+        d.draw(state_of(NoteFxKind::Scale));
+        d.frame.redraw_all = 0;
+        auto drums = state_of(NoteFxKind::Scale);
+        drums.drums = true;
+        CHECK(d.draw(drums) && !d.draw(drums));
+        for (int fit = 0; fit < 4; ++fit) for (int by : {-24, 0, 7}) for (int scale : {0, 2, 11}) {
+            drums.slot.params = {int16_t(fit), 3, int16_t(scale), int16_t(by), 0, 0};
+            d.draw(drums);
+            for (uint32_t y = h == 144 ? 0 : 30; y < rows; ++y) for (uint32_t x = 0; x < 320; ++x) CHECK(d.at(x, y) == keys.at(x, y));
+        }
+    }
+    auto strum = state_of(NoteFxKind::Strum); // no other effect's picture has it
+    Drawn d(320, 144);
+    d.draw(strum);
+    d.frame.redraw_all = 0;
+    strum.drums = true;
+    CHECK(!d.draw(strum));
+}
+
+void names() {
+    auto flats = [](unsigned root, const char* name) {
+        for (const auto& scale : scales()) if (std::string(scale.name) == name) return note_fx_screens::with_flats(root, scale.mask);
+        CHECK(false);
+        return false;
+    };
+    CHECK(flats(0, "Minor") && flats(0, "Minor pent") && flats(7, "Minor pent") && flats(9, "Blues") && flats(5, "Major"));
+    CHECK(!flats(0, "Major") && !flats(7, "Major") && !flats(4, "Minor") && !flats(11, "Minor pent") && !flats(3, "Minor") && !flats(0, "Chromatic"));
+}
+
+// SHIFT's marks keep clear of the labels under them at a pixel a unit.
+void marks_are_clear() {
+    for (auto kind : {NoteFxKind::Echo, NoteFxKind::Scale, NoteFxKind::Random}) {
+        Drawn d(320, 218);
+        d.frame.shift = 1;
+        for (auto& pot : d.frame.pots) pot = 64;
+        auto state = state_of(kind);
+        if (kind == NoteFxKind::Random) state.slot.params[3] = 2;
+        d.draw(state);
+        const uint32_t ground = d.at(0, 217), top = 218 - 48;
+        for (uint32_t y = top; y < top + 2; ++y) CHECK(d.count(ground, y, y + 1) == 320);
+        bool marked = false;
+        for (uint32_t x = 50; x < 64; ++x) marked = marked || d.at(x, top - 1) != ground;
+        CHECK(marked);
+    }
+}
+
 // Bypassed: the ground, one dim ink and the pixels between them at edges.
 void bypassed_is_dim() {
     for (auto kind : kinds) for (auto [w, h] : sizes) {
@@ -261,10 +315,14 @@ void bypassed_is_dim() {
 } // namespace
 
 int main() {
+    load_note_fx_font();
     sizes_and_guards();
     draws_only_changes();
     controls();
     pictures_follow();
+    scale_on_drums();
+    names();
+    marks_are_clear();
     bypassed_is_dim();
     values_fit();
     std::puts("note fx screens ok");
