@@ -78,6 +78,8 @@ settings** in Settings, **SYSTEM**.
   (pads, keys, MIDI in, the fader, knobs) goes out at once. Clips, the
   arpeggiator and the clocks go out as their sound is heard, so outside
   gear plays in time with Melodee's own tracks.
+  - A track with [MIDI FX](instrument-and-midi-tracks.md#midi-fx) sends the
+    result of its chain. Notes you play on it go out up to 3 ms later.
 
 ## Using a MIDI controller
 

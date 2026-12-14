@@ -7,7 +7,7 @@ Previous: [Plug-ins](plug-ins.md) · [Contents](../GUIDE.md) · Next: [Audio tra
 | Key | Pages |
 | --- | --- |
 | **B1** | **PANEL** (a plug-in that draws its own screen), **PRESETS** (or **PLUG-IN**), **EDIT** |
-| **B2** | **ARP**, **CHORD** |
+| **B2** | **ARP**, **CHORD**, [**MIDI FX**](#midi-fx) |
 | **B3** | **FX** |
 
 Hold **SHIFT** on a **B1** page for the plug-in's own keys:
@@ -63,6 +63,74 @@ Sus2, Sus4, Power, Dia 9), **K2** voicing (Close, Open, Drop 2, Spread),
 
 ![CHORD](../images/screens/stagechord.png)
 
+### MIDI FX
+
+**MIDI FX** is the last page on **B2** of a plug-in, keygroup or MIDI track.
+It holds a chain of up to four effects that change the track's notes before
+they reach its sound or its MIDI out. Notes pass through the effects from
+left to right, after **CHORD**, **ARP** and **NOTE REPEAT**. Clips, pads and
+MIDI in all play through the chain. Kits have no MIDI FX.
+
+The light on the page's key is lit while an effect in the chain is on.
+
+1. Press **B2** until **MIDI FX** shows.
+2. Push the encoder on the **+**.
+3. Turn the encoder to an effect and press **B3** (**ADD**) or push the
+   encoder. **B1** (**BACK**) closes the list.
+4. Set the effect with **K1**–**K3**.
+
+| Control | Action |
+| --- | --- |
+| **K1**–**K3** | The effect's values. **SHIFT**: its second row. |
+| **ERASE** + knob | The value back to its default |
+| **−** / **+** | The effect before or after, and the **+** |
+| Encoder push | The effect's full page. Push again or press **B2** to close it. |
+| **SHIFT** + encoder push | The effect's sheet: **CHANGE**, **BYPASS**, **MOVE LEFT**, **MOVE RIGHT**, **REMOVE** |
+| **MUTE** tap | Effect off or on |
+| **ERASE** tap | Remove the effect |
+| **SHIFT** + **ERASE** | Copy the effect, placed after itself |
+
+| Effect | K1 | K2 | K3 | With **SHIFT** |
+| --- | --- | --- | --- | --- |
+| **STRUM** | **TIME**: 0–120 ms between notes | **DIR**: Up, Down or Alternate | **TILT**: velocity change from the first note to the last, −100 to 100 % | None |
+| **ECHO** | **TIME**: 1/32 to 1/1, with triplets and dotted | **REPEATS**: 1–8 | **DECAY**: velocity lost at each repeat, 0–100 % | **K1** **PITCH**: −12 to +12 semitones at each repeat. **K2** **GATE**: longest repeat, 10–100 % of **TIME** |
+| **SCALE** | **FIT**: Nearest, Up, Down or Drop | **KEY**: Project or C to B | **SCALE**: Project or a scale | **K1** **TRANSPOSE**: −24 to +24 semitones, before the fit |
+| **RANDOM** | **VELOCITY**: largest change up or down, 0–100 % | **CHANCE**: how often a note plays, 0–100 % | **OCTAVE**: how often a note moves by octaves, 0–100 % | **K1** **RANGE**: the most it moves, 1–3 octaves up or down |
+
+**STRUM** plays the notes of a chord one after another, in order of pitch.
+The first note is not delayed. A note up to 30 ms after the first joins the
+chord. **DIR** at **Alternate** changes direction with each chord. A single
+note counts as a chord, so it turns the direction too.
+
+![STRUM](../images/screens/stagemidifxstrum.png)
+
+**ECHO** repeats each note at the tempo. Each repeat is as long as the note,
+up to **GATE**. The picture is its full page.
+
+![ECHO's full page](../images/screens/stagemidifxechopage.png)
+
+**SCALE** moves notes that are not in the scale to one that is. **Nearest**
+moves down when two are as near. **Drop** leaves the note out. **Project** is
+the key and scale set on [Keys](#keys). On the Drums layout **SCALE** does
+nothing.
+
+![SCALE](../images/screens/stagemidifxscale.png)
+
+**RANDOM** changes each note of a chord separately.
+
+![RANDOM](../images/screens/stagemidifxrandom.png)
+
+- MIDI FX never change a clip. With the effects off or removed, the track
+  plays the clip's notes as they are.
+- **SEQ RECORD** writes what you played, without MIDI FX.
+- Live Set, MPC and MIDI file exports have the notes without MIDI FX.
+- A frozen track has the sound with MIDI FX. Changing the chain asks
+  **Unfreeze track N?** first (see [Freeze a track](tracks.md#freeze-a-track)).
+- On a MIDI track with MIDI FX, a note you play by hand goes out up to 3 ms
+  later.
+
+### FX
+
 **FX**: the track's effect chain. **K1**–**K3** set the effect in view; hold
 **SHIFT** for its second row. **−** / **+** move to the effect before or after it and to the **+**. Push the
 encoder on an effect to edit it on the track's chain page (every row, and a
@@ -87,7 +155,7 @@ fader sets the preview level. Melodee keeps both when you restart.
 | Key | Pages |
 | --- | --- |
 | **B1** | **TRIM** (**ZONES** on an instrument), **TUNE**, **AMP ENV**, **FILTER**, **FILT ENV** |
-| **B2** | **PLAY**, **ARP**, **CHORD** |
+| **B2** | **PLAY**, **ARP**, **CHORD**, [**MIDI FX**](#midi-fx) |
 | **B3** | **FX** |
 
 ![ZONES on a keygroup track](../images/screens/keygroupzones.png)
@@ -360,7 +428,7 @@ Turn to **Out jack**, **USB-C** or **All USB** and push again.
 | Key | Pages |
 | --- | --- |
 | **B1** | **DEVICE**, **PROGRAM**, **CC** |
-| **B2** | **ARP**, **CHORD** |
+| **B2** | **ARP**, **CHORD**, [**MIDI FX**](#midi-fx) |
 | **B3** | **EDIT**: opens the Edit pages. |
 
 **DEVICE**: **K1** port (the MIDI Out jack, USB-C, all USB devices, or a
