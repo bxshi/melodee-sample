@@ -1226,7 +1226,8 @@ hold to steer, Shift + Seq to zoom in**.
   and mute, each bus a track sends into, after its chain at its return,
   and each submix a track plays into (its name, else `Submix N`), after
   its chain, strip, level, pan and mute; and each kit pad the song's clips
-  hit (with the pads they link to; not a frozen kit's) as
+  hit, with a plug-in on in the kit's MIDI FX also pads A01 to F12, which it
+  may play by itself (with the pads either links to; not a frozen kit's) as
   `NN <kit> pads/A01 <sample>.wav`, taken from the pad's lane after its own
   chain and pan, at the kit's level, pan and mute (StemRing pad rows,
   engine/bounce.h), put late by the kit's chain and compensation, a silent
@@ -1269,7 +1270,10 @@ kit, Sample Record opens Record as before; B3 PRINT there opens the same
 sheet. The pads are the track's clips of the bank in view
 (Minus / Plus: the bank): lit ones are printed (a snowflake in the
 corner, the one playing ringed), a tap leaves one out or takes it back,
-B2 ALL lights every clip with notes (again: none). K1 TAP: Post FX
+B2 ALL lights every clip with notes (again: none). With a plug-in on in
+the track's MIDI FX, which may play by itself, a clip without notes is
+printed too where the track plays it: the one it is on, its chain's, a
+scene's or the song's (`shell/chain_notes.h`). K1 TAP: Post FX
 (engine and chain) or Pre FX (the engine alone; the chain runs live on
 the print). K2 TAIL: Loop (two passes printed, the second kept, so a tail
 wraps into the start), Ring (one pass, then its tail until it falls
@@ -1311,7 +1315,8 @@ whatever is lit, at Post FX) and then unloads the track's plug-in and the
 plug-ins on its chain, which saves their RAM as well as the CPU. They are
 let go once the print plays and the engine has been quiet for a second
 (8 s at most). The pads play nothing and stay dark, MIDI keyboard notes
-and the arp too; a clip without a print is silent. The glyph is the
+and the arp too; a clip without a print is silent. One without notes that the
+track comes to play later, under a MIDI FX plug-in, is printed then. The glyph is the
 snowflake on a filled ice tile, on Stage, the MENU's header, the Seq sheet and
 the PRINT sheet; Stage shows DEEP FREEZE and PADS OFF. Seq held + Sample
 Record does not pick clips on a deep-frozen track. A plug-in a bus or

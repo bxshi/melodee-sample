@@ -4,6 +4,7 @@
 // the engine host's sequencer and mixer, and synth tracks as plug-ins.
 #include "drivers/direct_monitor.h"
 #include "melodee/shell/ask.h"
+#include "melodee/shell/chain_notes.h"
 #include "melodee/shell/stock_seq.h"
 #include "melodee/shell/pad_tuner.h"
 #include "melodee/shell/pattern_name.h"
@@ -14335,7 +14336,7 @@ void note_fx_jobs() {
         CHECK(note_fx_name(project, chain.slots[0]) == "ECHO");
     }
 
-    { // a track made a kit (Context::load_sound()): no chain, the audio thread told; a kit's goes on
+    { // load_sound() and note_fx_commands(): a track made a kit has no chain, the audio thread told; a kit's goes on
         Track made = project.tracks[2];
         CHECK(made.note_fx.count() && same_note_fx(heard, made.note_fx));
         load_sound(made, EngineKind::Sampler, 0);
@@ -14657,6 +14658,151 @@ void note_fx_plugins() {
 // loads that track's plug-ins (its own and its chain's), keeps their state as the file had it, and loads them with
 // it when the track thaws; one let go while loaded loads again with the state it had then. A plug-in a bus also uses
 // stays.
+// A plug-in on that plays notes of its own (shell/chain_notes.h): the clips a freeze prints and the pads of a song's stems.
+void chain_notes() {
+    auto p = std::make_unique<Project>();
+    auto bank = std::make_unique<PatternBank>();
+    constexpr unsigned t = 4;
+    auto& track = p->tracks[t];
+    auto clips = [&] {
+        const ClipSet set = clips_to_print(*p, *bank, t);
+        std::vector<unsigned> out;
+        for (unsigned n = 0; n < pattern_count; ++n) if (has_clip(set, n)) out.push_back(n);
+        return out;
+    };
+    using List = std::vector<unsigned>;
+    put(bank->at[t][70], 0, 60, 100);
+    track.pattern = 3;                                     // the one it is on
+    track.chain[0] = 70; track.chain[1] = 9; track.chain[2] = 11; track.chain_count = 2;
+    track.in_scene[0] = 21; track.in_scene[1] = scene_off; // a scene's
+    p->tracks[t + 1].in_scene[5] = 90;                     // another track's
+    Clip clip;
+    clip.track = t; clip.pattern = 100;
+    CHECK(p->song.place(clip));
+    clip.bar = 1; clip.pattern = 101; clip.muted = true;   // not heard
+    CHECK(p->song.place(clip));
+    clip.track = t + 1; clip.pattern = 102; clip.muted = false;
+    CHECK(p->song.place(clip));
+    for (auto engine : {EngineKind::Sampler, EngineKind::Plugin, EngineKind::Keygroup}) {
+        track.note_fx = NoteFxChain {};
+        load_sound(track, engine, 0);
+        CHECK(clips() == List {70});
+        track.note_fx.slots[0] = new_note_fx(NoteFxKind::Echo);
+        CHECK(clips() == List {70}); // plays what is played into it
+        track.note_fx.slots[1] = new_note_fx(NoteFxKind::Plugin);
+        CHECK((clips() == List {3, 9, 20, 70, 100}));
+        track.note_fx.slots[1].bypass = true;
+        CHECK(clips() == List {70});
+        track.note_fx.slots[1].bypass = false;
+    }
+
+    // A deep freeze plays nothing live: what it has no print of and plays now is printed too. One printed stays.
+    TrackFreeze f;
+    f.state = FreezeState::Deep;
+    for (unsigned n : {3u, 9u, 20u, 70u, 100u}) f.set(n, true);
+    CHECK(clips_to_add(*p, *bank, t, f) == ClipSet {});
+    track.pattern = 8;
+    CHECK((clips_to_add(*p, *bank, t, f) == ClipSet {uint64_t(1) << 8, 0}));
+    p->song.clips[1].muted = false; // the one of bar 1
+    CHECK((clips_to_add(*p, *bank, t, f) == ClipSet {uint64_t(1) << 8, uint64_t(1) << (101 - 64)}));
+    put(bank->at[t][8], 0, 60, 100);  // notes put into a clip are the edit's to ask about
+    CHECK((clips_to_add(*p, *bank, t, f) == ClipSet {0, uint64_t(1) << (101 - 64)}));
+    f.state = FreezeState::Frozen;    // plays it live
+    CHECK(clips_to_add(*p, *bank, t, f) == ClipSet {});
+    f.state = FreezeState::Deep;
+    track.note_fx.slots[1].bypass = true;
+    CHECK(clips_to_add(*p, *bank, t, f) == ClipSet {});
+
+    // Heard: a kit's clip without notes, under a plug-in that plays A01, its track asleep in a deep freeze.
+    struct Plays final : PluginRunner {
+        unsigned calls = 0;
+        void midi(uint8_t, uint8_t, uint8_t) override {}
+        void silence() override {}
+        void render(float*, float*, unsigned) override {}
+        int render_notes(const RunnerNote*, unsigned, RunnerNote* out, unsigned, unsigned) override {
+            const unsigned at = calls++ % 64; // on for 32 of its calls in 64
+            if (at % 32) return 0;
+            out[0] = {0, uint8_t(at ? 0x80 : 0x90), uint8_t(sampler_first_note), 100};
+            return 1;
+        }
+    };
+    const SampleData tone = tone_sample();
+    for (bool own : {true, false}) {
+        auto frozen = std::make_unique<Project>();
+        auto empty = std::make_unique<PatternBank>();
+        auto& drums = frozen->tracks[0];
+        load_sound(drums, EngineKind::Sampler, 0);
+        std::snprintf(frozen->samples.edit(0).path, sizeof(SampleRef::path), "/media/card/Samples/Tone.wav");
+        frozen->samples.edit(0).frames = 44100;
+        drums.pads[0].sample = 0;
+        if (own) drums.note_fx.slots[0] = new_note_fx(NoteFxKind::Plugin);
+        const ClipSet set = clips_to_print(*frozen, *empty, 0);
+        CHECK((set == ClipSet {uint64_t(own), 0})); // without the plug-in there is nothing to freeze
+        Plays live, printing;
+        auto host = std::make_unique<EngineHost>();
+        host->load(*frozen, *empty);
+        CHECK(host->offer_sample(0, &tone) && host->offer_plugin(0, &live));
+        auto* pack = new FreezePack;
+        pack->deep = true;
+        if (has_clip(set, 0)) {
+            auto one = std::make_unique<Project>(*frozen);
+            auto bank1 = std::make_unique<PatternBank>(*empty);
+            print_project(*one, *bank1, 0, 0);
+            auto printer = std::make_unique<EngineHost>(EngineHost::Lean {2});
+            printer->load(*one, *bank1);
+            CHECK(printer->offer_sample(0, &tone) && printer->offer_plugin(0, &printing));
+            const auto made = render_print(*printer, 0, played_pattern(bank1->at[0][0], speed_normal).length, PrintTap::PostFx, PrintTail::Loop);
+            CHECK(made.error.empty());
+            std::vector<float> frames;
+            for (size_t n = 0; n < made.left.size(); ++n) { frames.push_back(made.left[n]); frames.push_back(made.right[n]); }
+            auto whole = std::make_unique<PrintClip>();
+            whole->hold_whole(std::move(frames), 44100, uint32_t(made.pass), PrintTail::Loop);
+            pack->owned.push_back(std::move(whole));
+            pack->clips[0] = pack->owned.back().get();
+        }
+        Command freeze {Command::Type::Freeze, 0};
+        freeze.freeze = pack;
+        CHECK(host->send(freeze) && host->send({Command::Type::Play}));
+        std::vector<int32_t> out(2 * EngineHost::block);
+        double peak = 0;
+        for (unsigned n = 0; n < 44100 / EngineHost::block; ++n) {
+            host->render(out.data(), EngineHost::block, 1);
+            for (auto v : out) peak = std::max(peak, std::fabs(double(v)) / 2147483648.0);
+        }
+        CHECK((peak > 0.05) == own && (own || peak < 1e-5));
+    }
+
+    // The song's pads: its clips', those an own plug-in can play (A01 to F12), and the pads either links to.
+    auto song = std::make_unique<Project>();
+    auto& kit = song->tracks[t];
+    load_sound(kit, EngineKind::Sampler, 0);
+    for (unsigned n : {2u, 5u, 7u, 30u, 91u, 92u, 94u, 95u, 100u, 101u}) kit.pads[n].sample = 0;
+    auto notes = std::make_unique<PatternBank>();
+    put(notes->at[t][0], 0, uint8_t(sampler_first_note + 2), 100);
+    put(notes->at[t][0], 1, uint8_t(sampler_first_note + 3), 100); // no sample on it
+    put(notes->at[t][1], 0, uint8_t(sampler_first_note + 7), 100);
+    kit.pads[2].link = 6;  // A06
+    kit.pads[91].link = 15; // F15, past MIDI's keys
+    Clip at;
+    at.track = t;
+    CHECK(song->song.place(at));
+    at.bar = 1; at.pattern = 1; at.muted = true;
+    CHECK(song->song.place(at));
+    auto pads = [&] {
+        const auto set = song_pads(*song, *notes, t);
+        List out;
+        for (unsigned n = 0; n < sampler_pads; ++n) if (set[n]) out.push_back(n);
+        return out;
+    };
+    CHECK((pads() == List {2, 5}));
+    kit.note_fx.slots[0] = new_note_fx(NoteFxKind::Random);
+    CHECK((pads() == List {2, 5}));
+    kit.note_fx.slots[2] = new_note_fx(NoteFxKind::Plugin);
+    CHECK((pads() == List {2, 5, 7, 30, 91, 94}));
+    kit.note_fx.slots[2].bypass = true;
+    CHECK((pads() == List {2, 5}));
+}
+
 void deep_freeze_f2d() {
     auto project = std::make_unique<Project>();
     auto bank = std::make_unique<PatternBank>();
@@ -17492,6 +17638,7 @@ int main() {
     jam_list();
     banks_f1();
     deep_freeze_f2d();
+    chain_notes();
     note_fx_plugins();
     note_fx_jobs();
     note_fx_page();

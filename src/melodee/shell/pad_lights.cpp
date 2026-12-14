@@ -7,6 +7,7 @@
 // for a wait, a flare for a sound, a pulse for the count.
 #include "melodee/shell/pad_lights.h"
 #include "melodee/shell/bindings.h"
+#include "melodee/shell/chain_notes.h"
 #include "melodee/shell/empty_pad.h"
 #include "melodee/shell/features.h"
 #include "melodee/engine/engine_host.h"
@@ -479,19 +480,19 @@ Look seq_look(const PadScene& s, unsigned pad) {
     if (ui.erase) return !notes ? Look {} : on ? red(mid) : red(dim);   // clears (one undo)
     if (ui.shift) return scenes_look(s, pad);                           // Shift: the pads are sequences
     if (ui.seq_print) // freeze plan F2c, Seq held + Sample Record: frozen ones white, the rest as they are
-        return !notes ? Look {} : ui.seq_frozen_at(n) ? white(on ? full : mid) : track(at, on ? full : dim);
+        return !clip_prints(s.project, at, n, notes) ? Look {} : ui.seq_frozen_at(n) ? white(on ? full : mid) : track(at, on ? full : dim);
     if (ui.pattern_held == int(n)) return white(full); // tap another: a copy there (Seq held: a chain)
-    if (s.freeze && (*s.freeze)[at].frozen() && (*s.freeze)[at].plays(n) && notes) return white(on ? full : dim); // a frozen pattern
+    if (s.freeze && (*s.freeze)[at].frozen() && (*s.freeze)[at].plays(n) && clip_prints(s.project, at, n, notes)) return white(on ? full : dim); // a frozen pattern
     if (on) return track(at, full);
     if (rolling && t.pattern == n) return blink(s.now, blink_ms) ? track(at, full) : track(at, faint); // waits for the bar
     return notes ? track(at, dim) : Look {};
 }
-// Freeze plan F2c, the PRINT sheet: the patterns lit get printed (the track's colour), the rest with notes faint; while
+// Freeze plan F2c, the PRINT sheet: the patterns lit get printed (the track's colour), the rest that can be faint; while
 // printing, those done white, the one printing blinking white.
 Look print_look(const PadScene& s, unsigned pad) {
     const auto& sheet = s.ui.print_sheet;
     unsigned t = sheet.track % track_count, n = s.ui.pad_pattern(pad);
-    if (s.patterns.at[t][n].empty()) return {};
+    if (!clip_prints(s.project, t, n, !s.patterns.at[t][n].empty())) return {};
     bool lit = sheet.picked(n);
     if (!sheet.printing) return lit ? track(t, full) : track(t, faint);
     if (!lit) return {};

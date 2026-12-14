@@ -16,6 +16,7 @@
 // thaws), as does B3 with no pattern lit (it reads UNFREEZE then).
 #include "melodee/pages/common.h"
 #include "melodee/pages/pages.h"
+#include "melodee/shell/chain_notes.h"
 #include "melodee/shell/pattern_name.h"
 #include "melodee/ui/pad_grid.h"
 #include "melodee/ui/widgets.h"
@@ -49,11 +50,12 @@ void draw(Paint& p, const Snapshot& s) {
     const bool frozen = s.freeze[t].frozen();
     const auto& job = s.print;
     const bool ours = job.busy && job.track == t && job.freeze; // the print engine works on this sheet's track
-    // Freeze plan F2d: with Shift held (DEEP FREEZE on B3) every pattern with notes is lit, as a deep freeze takes them all.
+    // Freeze plan F2d: with Shift held (DEEP FREEZE on B3) every pattern that prints is lit, as a deep freeze takes them all.
     const bool all_lit = s.ui.shift && !printing;
     auto lit_at = [&](unsigned n) { return all_lit || sheet.picked(n); };
-    unsigned picked = 0, notes = 0;
-    for (unsigned n = 0; n < pattern_count; ++n) { notes += s.sketches[t][n].notes; picked += s.sketches[t][n].notes && lit_at(n); }
+    auto prints = [&](unsigned n) { return clip_prints(s.project, t, n, s.sketches[t][n].notes); }; // it has notes, or a MIDI FX plug-in plays in it
+    unsigned picked = 0, printable = 0;
+    for (unsigned n = 0; n < pattern_count; ++n) { printable += prints(n); picked += prints(n) && lit_at(n); }
 
     Header h = header_of(s);
     if (printing) h.left.push_back(pill(Icon::Snow, ours ? "PRINTING " + juce::String(job.through + (job.pattern >= 0)) + "/" + juce::String(job.count)
@@ -68,7 +70,7 @@ void draw(Paint& p, const Snapshot& s) {
         if (frozen && !picked) { keys.labels[2] = "UNFREEZE"; keys.glyphs[2] = Icon::None; keys.tints[2] = colour::text; } // nothing lit: live again
         SoftKeys shift {{frozen ? "UNFREEZE" : "", "", "DEEP FREEZE"}, -1, c}; // freeze plan F2d: the whole track, its plug-ins let go after; B1 live again
         shift.glyphs[2] = Icon::DeepSnow;
-        shift.tints[2] = midi || !notes || deep ? colour::dim : colour::ice;
+        shift.tints[2] = midi || !printable || deep ? colour::dim : colour::ice;
         keys = key_rows(s, std::move(keys), std::move(shift));
     }
     frame(p, s, keys, h);
@@ -81,7 +83,7 @@ void draw(Paint& p, const Snapshot& s) {
         unsigned n = s.ui.pad_pattern(k);
         const PadCell at = pads.at(k);
         const float x = at.x, y = at.y;
-        bool has = s.sketches[t][n].notes, lit = has && lit_at(n);
+        bool has = prints(n), lit = has && lit_at(n);
         juce::Colour text = colour::dim;
         bool snow = false;
         if (printing && lit && ours && job.is_done(n)) { p.fill(x, y, cell, cell, c.withAlpha(0.8f), 5); text = colour::bg; snow = true; }
@@ -140,7 +142,7 @@ void draw(Paint& p, const Snapshot& s) {
             if (part > 0) p.fill(x + w * kept, by, std::max(2.0f, w * part), 6, colour::ice, 3);
         };
         double bytes = 0;
-        for (unsigned n = 0; n < pattern_count; ++n) if (s.sketches[t][n].notes && lit_at(n)) bytes += print_bytes(s, t, n, sheet.tail);
+        for (unsigned n = 0; n < pattern_count; ++n) if (prints(n) && lit_at(n)) bytes += print_bytes(s, t, n, sheet.tail);
         const double mb = bytes / (1024.0 * 1024.0);
         const auto& m = s.machine;
         const float total = m.card && m.card_total ? float(m.card_total) : 0;

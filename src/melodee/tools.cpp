@@ -6275,6 +6275,24 @@ unsigned midi_fx_jobs() {
         plugin_kinds().pop_back();
         c.prints.freeze[6].state = FreezeState::None;
 
+        // A track made a kit (Context::load_sound()) loses its MIDI FX, here and on the audio thread; a kit's go on.
+        std::vector<int32_t> out(EngineHost::block * 2);
+        auto played = [&] { for (int n = 0; n < 40; ++n) c.host.render(out.data(), EngineHost::block, 1.0f); }; // the commands sent, taken
+        played();
+        c.select_track(10);
+        c.load_sound(10, EngineKind::Midi, 0);
+        check(c.add_note_fx(K::Echo), "ECHO on a MIDI track");
+        played();
+        check(c.track().note_fx.count() == 1 && c.host.note_fx_on(10), "its notes go through it");
+        c.load_sound(10, EngineKind::Sampler, 0);
+        played();
+        check(!c.track().note_fx.count() && !c.host.note_fx_on(10), "made a kit: without it");
+        check(c.add_note_fx(K::Echo), "ECHO on the kit");
+        c.load_sound(10, EngineKind::Sampler, 0);
+        played();
+        check(c.track().note_fx.count() == 1 && c.host.note_fx_on(10), "a kit loaded again keeps it");
+        c.select_track(6);
+
         // The project's key to the audio thread: told when it changed, once.
         c.note_key_tick();
         check(c.note_key_sent && c.note_key_sent->index == c.project.root, "the key told");

@@ -5,6 +5,7 @@
 #include "melodee/engine/print_player.h"
 #include "melodee/plugin/plugin_rack.h"
 #include "melodee/plugin/plugin_sleep.h"
+#include "melodee/shell/chain_notes.h"
 #include "melodee/shell/print_engine.h"
 #include "melodee/shell/sample_library.h"
 #include <filesystem>
@@ -28,10 +29,9 @@ void Context::print(const PrintAsk& ask) {
     job.track = t;
     job.tap = ask.tap;
     job.tail = ask.tail;
-    for (unsigned p = 0; p < pattern_count; ++p) {
-        bool asked = (ask.patterns[p / 64] >> (p % 64)) & 1;
-        if (ask.all ? !patterns.at[t][p].empty() : asked) job.patterns.push_back(uint8_t(p));
-    }
+    const ClipSet printable = clips_to_print(project, patterns, t);
+    for (unsigned p = 0; p < pattern_count; ++p)
+        if (has_clip(ask.all ? printable : ask.patterns, p)) job.patterns.push_back(uint8_t(p));
     bool none = !ask.all;
     for (auto bits : ask.patterns) none &= bits == 0;
     if (none) job.patterns.push_back(project.tracks[t].pattern); // the one it plays
@@ -60,8 +60,9 @@ void Context::freeze(const PrintAsk& ask) {
     f.tail = ask.tail;
     bool none = !ask.all;
     for (auto bits : ask.patterns) none &= bits == 0;
+    const ClipSet printable = clips_to_print(project, patterns, t);
     for (unsigned p = 0; p < pattern_count; ++p) // a deep freeze: the whole track, as nothing of it plays live
-        if (!patterns.at[t][p].empty() && (none || ask.all || ask.deep || ((ask.patterns[p / 64] >> (p % 64)) & 1))) f.set(p, true);
+        if (has_clip(printable, p) && (none || ask.all || ask.deep || has_clip(ask.patterns, p))) f.set(p, true);
     bool any = false;
     for (auto bits : f.patterns) any |= bits != 0;
     if (!any) { printer->note("track " + std::to_string(t + 1) + " has no clip with notes to freeze"); return; }
@@ -167,6 +168,18 @@ void Context::print_tick() {
     deep_now.store(deep_bits, std::memory_order_relaxed);
     thawing_now.store(thawing, std::memory_order_relaxed);
     thaw_took_now.store(thaw_took, std::memory_order_relaxed);
+    // A clip without notes a deep-frozen track has come to play since (launched, put in the song, kept in a scene), under a
+    // plug-in that plays by itself: printed too, the prints it has playing on meanwhile.
+    for (unsigned t = 0; t < track_count; ++t) {
+        const uint32_t bit = 1u << t;
+        const bool asked = ui.print_sheet.printing && ui.print_sheet.track == t; // its sheet waits for the prints under way
+        if (!deep(t) || asked || ((freeze_waiting | thawing) & bit) || project_path.empty() || printer->busy()) continue;
+        const ClipSet more = clips_to_add(project, patterns, t, prints.freeze[t]);
+        if (more == ClipSet {}) continue;
+        for (size_t n = 0; n < more.size(); ++n) prints.freeze[t].patterns[n] |= more[n];
+        dirty = true;
+        refreeze(t);
+    }
     if (freeze_waiting && card_hold == CardHold::None && !printer->busy() && !project_path.empty()) {
         unsigned t = 0;
         while (!((freeze_waiting >> t) & 1)) ++t;
@@ -179,8 +192,9 @@ void Context::print_tick() {
         job.freeze = true;
         job.deep = f.state == FreezeState::Deep; // freeze plan F2d
         job.serial = freeze_serial[t];
+        const bool own_notes = plays_own_notes(project.tracks[t]); // one picked stays, also once nothing plays it
         for (unsigned p = 0; p < pattern_count; ++p)
-            if (f.plays(p) && !patterns.at[t][p].empty()) job.patterns.push_back(uint8_t(p));
+            if (f.plays(p) && (own_notes || !patterns.at[t][p].empty())) job.patterns.push_back(uint8_t(p));
         job.project = std::make_unique<Project>(project);
         if (ui.chop_sample < sample_slots && ui.slices.count) job.project->chops.edit(ui.chop_sample).slices = ui.slices; // slice hits as Chop has them (issue 24)
         job.bank = std::make_unique<PatternBank>(patterns);
@@ -190,7 +204,7 @@ void Context::print_tick() {
         bool empty = job.patterns.empty();
         if (empty || printer->start(std::move(job))) freeze_waiting &= ~(1u << t);
         if (empty) {
-            unfreeze(t); // its patterns have no notes left
+            unfreeze(t); // none of its patterns has anything to print
             if (ui.print_sheet.printing && ui.print_sheet.track == t) { ui.print_sheet.printing = false; if (ui.page == PageId::Print) back(); }
         }
     }

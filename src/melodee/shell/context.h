@@ -616,14 +616,14 @@ public:
     struct PrintAsk {
         uint8_t track = 0;
         std::array<uint64_t, (pattern_count + 63) / 64> patterns {};
-        bool all = false; // every pattern of the track with notes
+        bool all = false; // every pattern of the track that prints (shell/chain_notes.h)
         PrintTap tap = PrintTap::PostFx;
         PrintTail tail = PrintTail::Loop;
         enum Mode : uint8_t { Print, Freeze, Unfreeze, AutoSample } mode = Print; // freeze plan F2b: the same ask freezes the track
         AutoSampleSettings sampling; // AutoSample: `melodee-autosample`
         bool check = false;          // AutoSample: the check alone, its findings in `melodee-print status`
         bool probe_first = false;    // AutoSample: the check, then sampled as it heard (as the sheet does)
-        bool deep = false; // freeze plan F2d: a deep freeze (every pattern with notes, Post FX)
+        bool deep = false; // freeze plan F2d: a deep freeze (every pattern that prints, Post FX)
     };
     void print(const PrintAsk& ask);
     void print_tick();
@@ -663,7 +663,7 @@ public:
     void auto_sheet_set(Binding::Kind kind, int value);
     AutoSampleSettings auto_last {}; // the settings sampled with last, for the next sheet
     // Freeze plan F2b (shell/print_jobs.cpp): a track frozen plays its prints instead of its engine and chain (the
-    // patterns asked; none: every pattern with notes). What is missing or changed is printed first; the track plays
+    // patterns asked; none: every pattern that prints). What is missing or changed is printed first; the track plays
     // live until every print is ready, then switches on a bar line. Unfreezing is at once and keeps the prints.
     // Each freeze asked has a serial: the prints of one a later ask replaced are dropped. `freeze_waiting`: a bit a
     // track whose prints wait for the print engine. refreeze(): the track's prints checked and played again (after

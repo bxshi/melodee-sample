@@ -25,6 +25,7 @@
 #include "melodee/shell/stock_song.h"
 #include "melodee/engine/dsp.h"
 #include "melodee/engine/engine_host.h"
+#include "melodee/shell/chain_notes.h"
 #include "melodee/shell/context.h"
 #include "melodee/shell/sample_library.h"
 #include "melodee/shell/sample_memory.h"
@@ -226,9 +227,8 @@ unsigned Context::stems_a_pass() const {
     return std::max(8u, 48u * uint32_t(dsp::model_rate) / rate);
 }
 
-// The kit pads the song plays, each a pad stem: a kit track's pads its clips' patterns hit (a muted clip's none),
-// with the pads those link to (Pad Link), each holding a sound; a frozen kit's none (its print plays). Each written
-// as "NN <track> pads/A01 <sample>.wav" in the stems' folder, NN its track's stem's number.
+// The kit pads the song plays (song_pads(), shell/chain_notes.h), each a pad stem; a frozen kit's none (its print
+// plays). Each written as "NN <track> pads/A01 <sample>.wav" in the stems' folder, NN its track's stem's number.
 void Context::song_pad_stems() {
     stem_pads.clear();
     auto clean = [](std::string text) { // a name a file can have
@@ -239,27 +239,10 @@ void Context::song_pad_stems() {
     for (unsigned t = 0; t < track_count; ++t) {
         const auto& tr = project.tracks[t];
         if (tr.engine != EngineKind::Sampler || !tr.used() || frozen(t)) continue;
-        std::array<bool, sampler_pads> hit {};
-        for (unsigned n = 0; n < project.song.count; ++n) {
-            const auto& clip = project.song.clips[n];
-            if (clip.track != t || clip.muted) continue;
-            for (const auto& e : patterns.at[t][clip.pattern % pattern_count].events) {
-                const int pad = int(e.key) - int(sampler_first_note);
-                if (pad >= 0 && pad < int(sampler_pads)) hit[size_t(pad)] = true;
-            }
-        }
-        for (unsigned pad = 0; pad < sampler_pads; ++pad) { // a linked pad plays with it, and what that one links to
-            if (!hit[pad]) continue;
-            unsigned at = pad;
-            for (unsigned k = 0; k < 16 && tr.pads[at].link; ++k) {
-                at = at / 16 * 16 + (tr.pads[at].link - 1u) % 16;
-                if (hit[at]) break;
-                hit[at] = true;
-            }
-        }
+        const auto hit = song_pads(project, patterns, t);
         const std::string kit = clean(tr.name[0] ? tr.name : "Track " + std::to_string(t + 1));
         for (unsigned pad = 0; pad < sampler_pads; ++pad) {
-            if (!hit[pad] || !tr.pads[pad].used()) continue;
+            if (!hit[pad]) continue;
             PadStem stem;
             stem.track = uint8_t(t); stem.pad = uint8_t(pad);
             std::string sample = clean(std::filesystem::path(project.samples[tr.pads[pad].sample % sample_slots].path).stem().string());
