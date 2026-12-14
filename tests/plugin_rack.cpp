@@ -524,6 +524,7 @@ int main(int argc, char** argv) {
     }
 
     song_loop(std::filesystem::path(other).replace_filename("Synth.other").string());
+    Other::blocks = 0; // run there
 
     { // a format whose notes are not taken (-1): they go past it, and it is not run
         Slot s(other, 0, false);
