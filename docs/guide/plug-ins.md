@@ -241,7 +241,8 @@ changed ones.
 is not in the list. One you pick there is added to the list, with a pin.
 **ERASE** on a row with a pin takes the plug-in off the list. The file stays on
 the card. **ERASE** on a row without a pin deletes the plug-in from the card,
-and asks first.
+and asks first. A plug-in the project uses is not deleted, and neither is one of
+several in a bundle.
 
 CLAP and 64-bit VST2 plug-ins work as MIDI FX. VST3, LV2 and 32-bit VST2
 plug-ins do not yet. **ALL PLUG-INS** shows them dimmed.
@@ -268,7 +269,11 @@ pages there, and push closes the page.
 **B3** does on a plug-in track.
 
 - A plug-in can play notes of its own, also while Melodee is stopped.
-  **BYPASS**, **REMOVE** or muting the track silences them.
+  Stop ends the notes that sound; a plug-in that does not follow Stop can
+  start new ones after it. **BYPASS**, **REMOVE** or muting the track silences
+  them.
+- On a MIDI track with a − **DELAY**, a plug-in's own notes can go out less
+  early than the clip's.
 - A plug-in that sends no notes silences the track. An instrument or an audio
   effect picked from **ALL PLUG-INS** does this.
 - A plug-in that is not on the card, or does not open, lets the notes through

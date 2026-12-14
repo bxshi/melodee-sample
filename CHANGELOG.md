@@ -16,7 +16,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
   - Melodee 0.16.0 and earlier opens such a project without MIDI FX, and saving it there removes them.
 - **MIDI FX plug-ins.** A slot can also hold a CLAP or 64-bit VST2 plug-in that changes notes or plays its own. On **MIDI FX**, push the encoder on the **+** and pick **Plug-ins**. VST3, LV2 and 32-bit VST2 plug-ins do not work there yet.
   - The list has the plug-ins that say they are MIDI FX. **ALL PLUG-INS** opens the `Plugins` folder, and one you pick there is added to the list with a pin. **ERASE** takes it off the list again and keeps the file.
-  - A plug-in has its own screen under the slots, a full page on push, and **PRESETS** and **TRANSPORT** on its sheet.
+  - A plug-in that draws its own screen shows it under the slots. Any other shows its parameters. Push opens its full page, and its sheet has **PRESETS** and **TRANSPORT**.
   - A plug-in that sends no notes silences the track. One that is not on the card lets the notes through and keeps its settings.
   - Plug-in makers: [MIDI FX](https://github.com/keremimo/sample-plugin-sdk/blob/main/docs/midi-fx.md) in the Sample Plugin SDK has two examples.
 
