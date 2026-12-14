@@ -223,8 +223,8 @@ A plug-in can be one of a track's [MIDI FX](instrument-and-midi-tracks.md#midi-f
 It gets the track's notes and sends on the notes to play. It can change them,
 add to them or play notes of its own.
 
-1. On Stage of a plug-in, keygroup or MIDI track, press **B2** until **MIDI
-   FX** shows.
+1. On Stage of a kit or a plug-in, keygroup or MIDI track, press **B2** until
+   **MIDI FX** shows.
 2. Push the encoder on the **+**.
 3. Turn the encoder to **Plug-ins** and push. The MIDI FX list opens.
 4. Turn the encoder to a plug-in and push to load it. **B1** (**CANCEL**)
@@ -262,9 +262,9 @@ its parameters, three at a time. Turn the encoder for the next three.
 | **ERASE** tap | Remove the plug-in from the chain |
 
 On its full page the encoder, its push and **−** / **+** are the plug-in's. A
-page can also take **MUTE** and **ERASE** taps and light the pads. The pads
-still play the track. A plug-in with no screen of its own shows its parameter
-pages there, and push closes the page.
+page can also take **MUTE** and **ERASE** taps and light the pads (a kit's pads
+keep their own lights). The pads still play the track. A plug-in with no screen
+of its own shows its parameter pages there, and push closes the page.
 
 **TRANSPORT** sets whether the plug-in hears Play and Stop, as **SHIFT** +
 **B3** does on a plug-in track.
@@ -273,6 +273,8 @@ pages there, and push closes the page.
   Stop ends the notes that sound; a plug-in that does not follow Stop can
   start new ones after it. **BYPASS**, **REMOVE** or muting the track silences
   them.
+- On a kit a plug-in plays the pads (see
+  [MIDI FX on kits](instrument-and-midi-tracks.md#midi-fx-on-kits)).
 - On a MIDI track with a − **DELAY**, a plug-in's own notes can go out less
   early than the clip's.
 - A plug-in that sends no notes silences the track. An instrument or an audio
@@ -284,7 +286,8 @@ pages there, and push closes the page.
   AUDIO > **Sample rate** to 44.1 kHz.
 
 Plug-in makers: [MIDI FX](https://github.com/keremimo/sample-plugin-sdk/blob/main/docs/midi-fx.md)
-in the Sample Plugin SDK.
+in the Sample Plugin SDK has three examples: Octaver, Pulse and Drum Euclid,
+which plays a kit.
 
 ## A plug-in's own screen
 

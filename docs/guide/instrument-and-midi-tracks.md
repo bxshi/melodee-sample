@@ -69,7 +69,8 @@ Sus2, Sus4, Power, Dia 9), **K2** voicing (Close, Open, Drop 2, Spread),
 It holds a chain of up to four effects that change the track's notes before
 they reach its sound or its MIDI out. Notes pass through the effects from
 left to right, after **CHORD**, **ARP** and **NOTE REPEAT**. Clips, pads and
-MIDI in all play through the chain. Kits have no MIDI FX.
+MIDI in all play through the chain. A kit has the page too, with some
+differences (see [MIDI FX on kits](#midi-fx-on-kits)).
 
 An effect is one of the four built-in ones below or a plug-in (see
 [MIDI FX plug-ins](plug-ins.md#midi-fx-plug-ins)).
@@ -137,7 +138,7 @@ picture shows which key plays which note.
 **MOVE** moves the result along the scale: +2 is a third up in a scale of
 seven notes. A new **SCALE** starts in **Steps** if the project's scale is
 Chromatic, otherwise in **Convert**. On the Drums layout **SCALE** does
-nothing.
+nothing, and alone it does not light the page's key.
 
 ![SCALE in Steps](../images/screens/stagemidifxscale.png)
 
@@ -155,8 +156,45 @@ nothing.
   track's prints in a Live Set or MPC export have the sound with MIDI FX.
 - A frozen track has the sound with MIDI FX. Changing the chain asks
   **Unfreeze track N?** first (see [Freeze a track](tracks.md#freeze-a-track)).
-- On a MIDI track with MIDI FX, a note you play by hand goes out up to 3 ms
-  later.
+- On a track with MIDI FX, a note you play by hand goes out by MIDI up to
+  3 ms later.
+
+### MIDI FX on kits
+
+A kit's **MIDI FX** page is the fifth on **B2**, after **CLOUD**. In Basic it
+comes right after **PLAY**. Its effects are the whole kit's, not one pad's.
+On this page **−** / **+** move between the effects and do not change the bank.
+
+![STRUM on a kit, with a plug-in after it](../images/screens/stagekitmidifx.png)
+
+- Pads A01 to F12 go through the effects. Pads F13 to H16 play past them,
+  unchanged.
+- **STRUM** plays pads hit together one after another, in the order of the
+  pads.
+- **ECHO** has no **PITCH**, **RANDOM** has no **OCTAVE** and no **RANGE**,
+  and **SCALE** is not in the list. On a kit another note is another pad.
+- A hit keeps its pitch, filter and slice, and the sound its step has. The
+  repeats of **ECHO** have them too.
+- A One Shot pad that loops stops at its next hit, so each repeat of **ECHO**
+  turns it off or on.
+- A plug-in plays pads A01 to F12 with notes 36 to 127: 36 is A01, 52 is B01.
+  Its own notes play the pads as they are set. A hit it sends on unchanged
+  keeps its pitch, filter and slice.
+- A plug-in's own notes are in the song's mixdown and stems. They are not in
+  MIDI file, Live Set and MPC exports.
+- A track that becomes a kit loses its MIDI FX, for example a keygroup track
+  you load an MPC kit on.
+
+![RANDOM on a kit](../images/screens/stagekitmidifxrandom.png)
+
+Limits while a kit's MIDI FX are on:
+
+- When two pads of one mute group play on the same step and one of them is past
+  F12, you hear the one up to F12.
+- With a plug-in in the chain, a Note On pad holds one pitch at a time. In
+  **16 LEVELS** a second pitch ends the first.
+- A plug-in that does not end a note leaves a Note On pad sounding. Press
+  **STOP**, mute the track or bypass the plug-in to end it.
 
 ### FX
 

@@ -245,6 +245,10 @@ is pad A01 of track 3, named after its sample.
   pads add up to the kit's WAV.
 - The kit's own WAV holds all its pads, as before. Use one or the other, not
   both.
+- With a plug-in on in the kit's
+  [MIDI FX](instrument-and-midi-tracks.md#midi-fx-on-kits), the pads that only
+  the plug-in plays get a WAV too. Melodee then looks at every pad from A01 to
+  F12 that has a sound, so the stems can take longer to write.
 - A pad that stays silent in the song gets no WAV. A frozen kit's pads are
   not split.
 - When there are more stems than one play of the song can write to the card,

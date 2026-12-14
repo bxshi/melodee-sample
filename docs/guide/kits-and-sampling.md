@@ -20,7 +20,7 @@ select it without playing it.
 | Key | Pages |
 | --- | --- |
 | **B1** | **TRIM**, **LAYERS**, **TUNE**, **AMP ENV** |
-| **B2** | **PLAY**, **COLOUR**, **FOLLOW**, **CLOUD** |
+| **B2** | **PLAY**, **COLOUR**, **FOLLOW**, **CLOUD**, [**MIDI FX**](instrument-and-midi-tracks.md#midi-fx-on-kits) |
 | **B3** | **MIX**, **SENDS**, **FX**, **FILTER**, **FILT ENV** |
 
 Every track uses the keys the same way: **B1** for the sound's source, **B2**
@@ -30,9 +30,9 @@ Stage to go back to **TRIM**. Press **−** / **+** to change the bank.
 
 In Basic, a kit pad has the stock app's seven pages and its effects:
 **TRIM**, **TUNE** and **AMP ENV** on **B1**, **PLAY** on **B2**, and
-**MIX**, **FX**, **FILTER** and **FILT ENV** on **B3**. The other pages,
-and the kit filter on **FILTER**, are in Full (see
-[Basic and Full](settings.md#basic-and-full)).
+**MIX**, **FX**, **FILTER** and **FILT ENV** on **B3**. The kit's **MIDI FX**
+is on **B2** after **PLAY**. The other pages, and the kit filter on
+**FILTER**, are in Full (see [Basic and Full](settings.md#basic-and-full)).
 
 **TRIM**
 
@@ -161,6 +161,10 @@ Cloud settings. **K1** position,
 lit while the pad plays as a cloud.
 
 ![CLOUD](../images/screens/stagekitcloud.png)
+
+**MIDI FX**: up to four effects that change the kit's hits as they play, or
+add new ones. They are the whole kit's, not the last pad's (see
+[MIDI FX on kits](instrument-and-midi-tracks.md#midi-fx-on-kits)).
 
 **FILTER**: the pad's filter. **K1** cutoff, **K2** resonance, **K3** type
 (Off, Classic, LPF2, LPF4, HPF2, HPF4, BPF2, BPF4). Hold **SHIFT** for the

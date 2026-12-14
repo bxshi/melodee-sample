@@ -339,7 +339,7 @@ beat; the meters show the mix.
     (Push the next one; with none yet, Push opens the effect picker; Shift +
     Knob FX adds effects), all six slots drawn with their family glyphs.
   - **A kit**: Akai's pages on the last pad hit, B1 **TRIM →
-    LAYERS → TUNE → AMP ENV** (LAYERS the pad's samples; on a pad holding an instrument **ZONES → TUNE → AMP ENV**), B2 **PLAY → COLOUR → FOLLOW → CLOUD**, B3 **MIX → SENDS → FX → FILTER →
+    LAYERS → TUNE → AMP ENV** (LAYERS the pad's samples; on a pad holding an instrument **ZONES → TUNE → AMP ENV**), B2 **PLAY → COLOUR → FOLLOW → CLOUD → MIDI FX** (the whole kit's chain, on pads A01 to F12; no SCALE, no PITCH on ECHO, no OCTAVE and RANGE on RANDOM; a plug-in's notes 36 to 127 are those pads), B3 **MIX → SENDS → FX → FILTER →
     FILT ENV** (F4-B, 2026-12-09; SENDS the last pad's own four, K1 its send, no Shift row (the kit's own sends are the mixer's); the pads light by
     their send into the bus shown; FX the last pad's own chain, the PadFx page's (`stage_fx_chain()`), Push on + opening
     its picker there; the sampler pages keep their groups, without SENDS and FX): the pad's
@@ -1310,7 +1310,7 @@ are dim with a snowflake on every page. The Seq sheet marks frozen
 clips with a snowflake; with Seq held their pads light white.
 
 **Deep freeze.** Shift + B3 DEEP FREEZE on the PRINT sheet, or on a
-frozen track's Stage, freezes the whole track (every clip with notes,
+frozen track's Stage, freezes the whole track (every clip B2 ALL lights,
 whatever is lit, at Post FX) and then unloads the track's plug-in and the
 plug-ins on its chain, which saves their RAM as well as the CPU. They are
 let go once the print plays and the engine has been quiet for a second
