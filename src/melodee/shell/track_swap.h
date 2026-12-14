@@ -99,12 +99,13 @@ inline SwapChanges swap_tracks(Project& project, PatternBank& patterns, unsigned
     return out;
 }
 
-// What the screen keeps for each track (Edit's page and row, Stage's button and page, the Seq editor, a MIDI
-// track's last send) goes with it, and the track in hand stays the one it was.
+// What the screen keeps for each track (Edit's page and row, Stage's button and page, the Seq editor, its MIDI FX
+// cursor, a MIDI track's last send) goes with it, and the track in hand stays the one it was.
 inline void swap_track_views(UiState& ui, unsigned a, unsigned b) {
     a %= track_count; b %= track_count;
     if (a == b) return;
     for (auto* v : {&ui.edit_page, &ui.edit_row, &ui.stage_group, &ui.stage_sub, &ui.seq_editor}) std::swap((*v)[a], (*v)[b]);
+    std::swap(ui.note_fx_cursor[a], ui.note_fx_cursor[b]);
     std::swap(ui.track_out_at[a], ui.track_out_at[b]);
     ui.track = uint8_t(swapped(ui.track, a, b));
 }

@@ -6,6 +6,7 @@
 #include "melodee/shell/mod_jobs.h"
 #include "melodee/engine/pad_fx_info.h"
 #include "melodee/shell/app_profile.h"
+#include "melodee/shell/note_fx_jobs.h"
 #include "melodee/shell/undo_scope.h"
 #include "melodee/shell/context.h"
 #include "melodee/shell/zoom_view.h"
@@ -22,6 +23,7 @@ bool same(const SoundState& a, const SoundState& b) { return a == b; }
 bool same(const MasterState& a, const MasterState& b) { return a == b; }
 bool same(const ChopState& a, const ChopState& b) { return a == b; }
 bool same(const TempoState& a, const TempoState& b) { return a == b; }
+bool same(const NoteFxChain& a, const NoteFxChain& b) { return same_note_fx(a, b); }
 bool same(const Pattern& a, const Pattern& b) { return a == b; } // its events are on the heap
 bool same(const TrackMotion& a, const TrackMotion& b) { return a == b; } // and its motion
 } // namespace
@@ -48,6 +50,7 @@ std::unique_ptr<Edit> Context::scope_edit(const UndoScope& s, const std::string&
         e->pattern = int16_t(s.index);
         e->pattern_before = std::make_unique<Pattern>(patterns.at[s.track % track_count][s.index % pattern_count]);
         break;
+    case S::NoteFx: e->note_fx_before = std::make_unique<NoteFxChain>(project.tracks[s.track % track_count].note_fx); break;
     case S::None: break;
     }
     return e;
@@ -69,6 +72,7 @@ bool Context::finish_scope(Edit& e) {
     if (e.pattern >= 0) part(e.pattern_before, e.pattern_after, patterns.at[e.track % track_count][unsigned(e.pattern) % pattern_count]);
     if (e.chain >= 0) part(e.chain_before, e.chain_after, project.chain(unsigned(e.chain)));
     if (e.motion_before) part(e.motion_before, e.motion_after, track_motion(e.motion_before->track));
+    part(e.note_fx_before, e.note_fx_after, project.tracks[e.track % track_count].note_fx);
     part(e.mix_before, e.mix_after, mix_of(project));
     part(e.master_before, e.master_after, master_of(project));
     part(e.sound_before, e.sound_after, sound_of(project.tracks[e.track]));
@@ -209,6 +213,14 @@ void Context::restore_master(const MasterState& m) {
 void Context::restore_chain(unsigned n, const Chain& value) {
     project.chain(n) = value;
     sync_chain(n);
+}
+
+void Context::restore_note_fx(unsigned t, const NoteFxChain& value) {
+    auto& chain = project.tracks[t % track_count].note_fx;
+    const auto commands = note_fx_commands(t % track_count, chain, value);
+    chain = value;
+    for (const auto& c : commands) send(c);
+    keep_note_fx_cursors(ui, project);
 }
 
 void Context::restore_effects(const MixEffects& m) {

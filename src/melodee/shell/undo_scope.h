@@ -26,7 +26,7 @@ namespace melodee {
 class Context;
 
 struct UndoScope {
-    enum class Kind : uint8_t { None, Pad, Mix, Chain, Master, Sound, Song, Chop, Pattern, Tempo };
+    enum class Kind : uint8_t { None, Pad, Mix, Chain, Master, Sound, Song, Chop, Pattern, Tempo, NoteFx };
     Kind kind = Kind::None;
     uint8_t track = 0;
     uint16_t index = 0; // Pad: the kit pad (0..127); Chain: the chain's number; Pattern: the track's pattern
@@ -47,10 +47,10 @@ UndoScope press_scope(const Project& project, const UiState& ui, SurfaceButton b
 // The selected track's pattern playing now.
 UndoScope pattern_scope(const Project& project, const UiState& ui);
 // The edit's name, shown on undo: "A01", "Mix", "T3 FX", "Bus A FX", "Master FX", "Knob FX", "T2 sound", "Song", "Chop",
-// "T1 P3", "Tempo".
+// "T1 P3", "Tempo", "T3 MIDI FX".
 std::string scope_name(const Project& project, const UiState& ui, const UndoScope& scope);
 // Freeze plan F2c: whether a change in `scope` changes what a frozen track's prints are made of: its sound, a kit pad,
-// a frozen pattern, its chain (Post FX prints) or a kit pad's effects. The mix, the master and the song stay live.
+// a frozen pattern, its MIDI FX, its chain (Post FX prints) or a kit pad's effects. The mix, the master and the song stay live.
 bool print_covers(const std::array<TrackFreeze, track_count>& freeze, const UndoScope& scope);
 // What a card's value is part of for a freeze: binding_scope(), and what no undo keeps that a print holds too: the
 // project's swing, Time Correct's, the track's speed, Stage's sound, a plug-in's values, the arp and chords.

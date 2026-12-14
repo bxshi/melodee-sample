@@ -215,6 +215,7 @@ struct Edit {
     // (`track`), the master's effects, Chop's slices.
     int16_t chain = -1;
     std::unique_ptr<Chain> chain_before, chain_after;
+    std::unique_ptr<NoteFxChain> note_fx_before, note_fx_after; // a track's MIDI FX (`track`)
     std::unique_ptr<MixState> mix_before, mix_after;
     std::unique_ptr<MixEffects> effects_before, effects_after; // a kit loaded with its send effects (issue 109)
     std::unique_ptr<SoundState> sound_before, sound_after;
@@ -268,6 +269,7 @@ inline size_t edit_bytes(const Edit& e) {
        + (e.mix_after ? sizeof(MixState) : 0) + (e.sound_before ? sizeof(SoundState) : 0) + (e.sound_after ? sizeof(SoundState) : 0)
        + (e.master_before ? sizeof(MasterState) : 0) + (e.master_after ? sizeof(MasterState) : 0)
        + (e.chop_before ? sizeof(ChopState) : 0) + (e.chop_after ? sizeof(ChopState) : 0);
+    n += (e.note_fx_before ? sizeof(NoteFxChain) : 0) + (e.note_fx_after ? sizeof(NoteFxChain) : 0);
     n += (e.effects_before ? sizeof(MixEffects) : 0) + (e.effects_after ? sizeof(MixEffects) : 0);
     if (e.plugin) n += sizeof(PluginSwap) + e.plugin->state_before.size() + e.plugin->state_after.size();
     for (const auto& k : e.kept_plugins) n += sizeof(KeptPlugin) + k.state.size();

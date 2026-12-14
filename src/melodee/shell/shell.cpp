@@ -94,6 +94,7 @@ Shell::Shell(EngineHost& host)
 
 void Shell::load_engine() {
     host.load(*project_, *patterns_);
+    context_.note_key_sent.reset();
 }
 
 void Shell::start_settings(const std::string& text) {

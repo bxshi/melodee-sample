@@ -7,7 +7,7 @@
 // (plugin/plugin_rack.h does the loading on its own thread).
 //
 // A plug-in is an entry of Project::plugins: its path on the card. A PLUGIN
-// track names its entry; a Plugin effect names it in its first parameter. A
+// track names its entry; a Plugin effect, and a Plugin MIDI FX, names it in its first parameter. A
 // track or slot that already has one keeps its entry for the new plug-in; a
 // new one takes an entry nothing uses. The rack loads what is used and lets go
 // of the rest, so undo, a project switch or a removed effect need nothing more.
@@ -22,6 +22,8 @@
 #include "melodee/model/scales.h"
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/plugin_rack.h"
+#include "melodee/plugin/plugin_sleep.h"
+#include "melodee/plugin/plugin_users.h"
 #include "melodee/plugin/preset_rows.h"
 #include "melodee/shell/sample_library.h"
 #include "melodee/shell/program_in.h"
@@ -43,46 +45,20 @@
 namespace melodee {
 using Type = Command::Type;
 
-namespace {
-// An entry for a new plug-in: one never set first, else one nothing uses now.
-int free_entry(const Project& project) {
-    for (unsigned e = 0; e < max_plugins; ++e) if (!project.plugins[e].used()) return int(e);
-    for (unsigned e = 0; e < max_plugins; ++e) if (!plugin_used_by(project, e)) return int(e);
-    return -1;
-}
-
-} // namespace
-
 // One instance plays one place: a track copy (or a copied chain) leaves two users on an entry, and the second and
 // after each get an entry of their own with the same plug-in and its state as it is now.
 void Context::split_shared_plugins() {
-    std::array<bool, max_plugins> seen {};
-    auto claim = [&](unsigned entry) -> int { // -1: keep it; else the entry to move to
-        if (entry >= max_plugins) return -1;
-        if (!seen[entry]) { seen[entry] = true; return -1; }
-        int copy = free_entry(project);
-        if (copy < 0 || seen[size_t(copy)]) return -1; // none free: it stays shared (and is heard twice)
-        project.plugins[size_t(copy)] = project.plugins[entry];
-        seen[size_t(copy)] = true;
-        if (plugins) plugins->clone(entry, unsigned(copy));
-        return copy;
-    };
-    for (unsigned t = 0; t < track_count; ++t) {
-        auto& tr = project.tracks[t];
-        if (tr.engine != EngineKind::Plugin) continue;
-        int copy = claim(tr.plugin);
-        if (copy < 0) continue;
-        tr.plugin = uint8_t(copy);
-        send({Type::TrackPlugin, uint8_t(t), 0, 0, int16_t(copy)});
-    }
-    for (unsigned n = 0; n < mix_chain_count; ++n) // every chain but the kit pads' (no plug-ins there)
-        for (unsigned k = 0; k < project.chain(n).size; ++k) {
-            const auto& s = project.chain(n).slots[k];
-            if (s.kind != plugin_effect_kind) continue;
-            int copy = claim(unsigned(s.params[0]));
-            if (copy >= 0) set_effect_param(n, k, 0, copy);
+    split_plugin_users(project, [&](const PluginUse& use, unsigned from, unsigned to) {
+        if (plugins) plugins->clone(from, to);
+        switch (use.kind) {
+        case PluginUse::Kind::Instrument: send({Type::TrackPlugin, uint8_t(use.at), 0, 0, int16_t(to)}); break;
+        case PluginUse::Kind::Effect: send_fx(Type::FxParam, use.at, use.slot, 0, int16_t(to)); break;
+        case PluginUse::Kind::NoteFx: send({Type::NoteFx, uint8_t(use.at), 0, uint16_t(use.slot), int16_t(to)}); break;
         }
+    });
 }
+
+void Context::sync_plugins() { if (plugins) plugins->sync(project, plugins_asleep(), midi_senders(project, ui.settings.midi)); }
 
 void Context::open_plugin_picker(UiState::PluginTarget target, unsigned chain, unsigned slot) {
     if (!plugins) { notice(ui::Icon::PlugBroken, "No plug-ins"); return; }
@@ -124,7 +100,7 @@ void Context::choose_plugin(const PluginFile& file) {
         ask(*this, UiState::Ask::ReplacePlugin, int(ui.plugins_cursor));
         return;
     }
-    if (entry < 0) entry = free_entry(project);
+    if (entry < 0) entry = free_plugin_entry(project);
     if (entry < 0) { notice(ui::Icon::Plug, "Plug-ins full"); return; } // every plug-in entry in use
 
     close_gesture();
@@ -182,7 +158,7 @@ void Context::choose_plugin(const PluginFile& file) {
     }
     ui.plugin_row[size_t(entry)] = 0;
     dirty = true;
-    plugins->sync(project, plugins_asleep());
+    sync_plugins();
     if (replacing) undo_notice(ui::Icon::Plug, notice_name(file.name), UiState::NoticeUndo::Changed); // undo: the one before, as it was heard
     else notice(ui::Icon::Plug, notice_name(file.name));
     if (instrument && ui.plugin_back == PageId::Stage) { // its parameters, and its own screen once it says it draws one
@@ -203,7 +179,7 @@ void Context::swap_plugin(Edit& e, bool after) {
     dirty = true;
     if (!plugins) return;
     plugins->restore(entry, after ? swap.state_after : swap.state_before);
-    plugins->sync(project, plugins_asleep());
+    sync_plugins();
 }
 
 // Before each sync(): a plug-in the rack holds that nothing in the project uses any more is let go at that sync, and
@@ -247,7 +223,7 @@ void Context::restore_let_go(Edit& e, bool after) {
         plugins->restore(k.entry, k.state);
         restored = true;
     }
-    if (restored) plugins->sync(project, plugins_asleep());
+    if (restored) sync_plugins();
 }
 
 void Context::set_plugin_param(int32_t id, int value) {
@@ -307,7 +283,7 @@ void Context::toggle_plugin_transport(unsigned entry) {
     auto& ref = project.plugins[entry];
     ref.transport = !ref.transport;
     dirty = true;
-    if (plugins) plugins->sync(project, plugins_asleep()); // heard from the next block
+    sync_plugins(); // heard from the next block
 }
 
 void Context::open_plugin_presets(unsigned entry) {
@@ -554,7 +530,7 @@ void Context::plugins_tick(uint32_t at) {
     split_shared_plugins();
     if (stock_knob_fx()) stock_vst_tick(); // Purist's Knob FX on a card VST2 effect (phase 9)
     keep_let_go(); // before sync() lets go of what an edit no longer uses
-    plugins->sync(project, plugins_asleep());
+    sync_plugins();
     delete_tick(*this); // the picker listed again once a plug-in is deleted (shell/delete_jobs.h)
     // The web page installed or deleted a plug-in: an open picker lists again, its cursor on the plug-in it was on.
     if (plugins->card_changes() != plugin_card_seen) {

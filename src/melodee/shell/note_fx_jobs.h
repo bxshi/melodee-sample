@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+#pragma once
+#include "melodee/engine/command.h"
+#include "melodee/model/project.h"
+#include "melodee/shell/ui_state.h"
+#include <string>
+#include <vector>
+
+// What the MIDI FX jobs (Context::add_note_fx() and the rest) do to a track's chain, its cursor and the audio thread.
+// Plain data, no Context, so the host tests run it. The chain stays packed: no empty slot before one in use (the
+// project file keeps the slots up to the first empty one).
+namespace melodee {
+
+// Each false, and the chain as it was, where it cannot be done.
+bool insert_note_fx(NoteFxChain& chain, unsigned at, const NoteFxSlot& slot); // at most at its end; the rest one along
+bool take_note_fx(NoteFxChain& chain, unsigned slot);                         // out; the rest close up
+bool swap_note_fx(NoteFxChain& chain, unsigned slot, int way);                // with the one `way` from it
+
+// The cursor's last place: the + after the effects, or the last effect of a full chain, which has no +.
+unsigned note_fx_last(const NoteFxChain& chain);
+// Every track's cursor within its chain, after anything that may have made one shorter.
+void keep_note_fx_cursors(UiState& ui, const Project& project);
+
+// Track `t`'s chain from `was` to `next` for the audio thread. One effect's values or bypass alone: just those, so a
+// turn (and its undo) ends no note. Anything else: every slot again.
+std::vector<Command> note_fx_commands(unsigned t, const NoteFxChain& was, const NoteFxChain& next);
+// The project's key and scale, and the tracks on the Drums layout, for SCALE.
+Command note_key_command(const Project& project);
+
+bool same_note_fx(const NoteFxChain& a, const NoteFxChain& b);
+// An effect's name in a notice or an undo step, a plug-in's as one word (notice_name()).
+std::string note_fx_name(const Project& project, const NoteFxSlot& slot);
+
+} // namespace melodee

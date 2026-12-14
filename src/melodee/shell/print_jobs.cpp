@@ -4,6 +4,7 @@
 #include "melodee/engine/engine_host.h"
 #include "melodee/engine/print_player.h"
 #include "melodee/plugin/plugin_rack.h"
+#include "melodee/plugin/plugin_sleep.h"
 #include "melodee/shell/print_engine.h"
 #include "melodee/shell/sample_library.h"
 #include <filesystem>
@@ -203,7 +204,7 @@ void Context::print_tick() {
     }
 }
 
-// Freeze plan F2d: each thawing track goes live once every plug-in it uses (its own and its chain's) has been open
+// Freeze plan F2d: each thawing track goes live once every plug-in it uses (its own, its chain's, its MIDI FX's) has been open
 // for 1.5 s (the audio thread has taken it, and work a plug-in does in the background after loading its state, such
 // as TONE3000 preparing its models, is done before it plays: done while it played, it cost xruns on the MPC); one
 // that fails to open, or 30 s without, goes live anyway and says so.
@@ -220,9 +221,8 @@ void Context::thaw_tick() {
                 if (st == PluginStatus::Failed || st == PluginStatus::Crashed) failed = true;
                 else if (st != PluginStatus::Ready || plugins->asleep(entry)) ready = false;
             };
-            const auto& tr = project.tracks[t];
-            if (tr.engine == EngineKind::Plugin) check(tr.plugin);
-            for (const auto& slot : tr.fx.slots) if (slot.kind == plugin_effect_kind) check(unsigned(slot.params[0]));
+            const uint32_t entries = track_plugins(project, t);
+            for (unsigned e = 0; e < max_plugins; ++e) if ((entries >> e) & 1) check(e);
         }
         const std::string name = "Track " + std::to_string(t + 1);
         if (failed || now - thaw_since[t] > 30000) {

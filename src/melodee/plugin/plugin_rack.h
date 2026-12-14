@@ -79,8 +79,10 @@ public:
     // state). Cheap when nothing changed. Freeze plan F2d: `asleep`, a bit a
     // deep-frozen track: an entry used by those tracks alone is not loaded, or
     // is let go with its state kept as it was (saved with the project
-    // untouched), and loads with that state once its track wakes.
-    void sync(const Project& project, uint32_t asleep = 0);
+    // untouched), and loads with that state once its track wakes. `senders`:
+    // the tracks whose clip goes out as MIDI (midi_senders()), whose MIDI FX
+    // plug-ins stay awake.
+    void sync(const Project& project, uint32_t asleep = 0, uint32_t senders = 0);
     bool asleep(unsigned entry) const;
     // A project's file was read: the states it carried, each used the next
     // time its entry loads (sync() right after).

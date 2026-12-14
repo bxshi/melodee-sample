@@ -760,7 +760,7 @@ bool PluginRack::asleep(unsigned entry) const {
     return entry < max_plugins && entries[entry].asleep;
 }
 
-void PluginRack::sync(const Project& project, uint32_t asleep) {
+void PluginRack::sync(const Project& project, uint32_t asleep, uint32_t senders) {
     double rate = dsp::sample_rate();
     std::vector<Job> wanted;
     bool moved = false;
@@ -775,7 +775,7 @@ void PluginRack::sync(const Project& project, uint32_t asleep) {
             std::string want = project.plugins[e].used() && referenced(project, e) ? project.plugins[e].path : "";
             int32_t id = want.empty() ? 0 : project.plugins[e].id;
             // Freeze plan F2d: used only by deep-frozen tracks, it sleeps (plugin/plugin_sleep.h).
-            bool only_asleep = !want.empty() && asleep && !plugin_used_awake(project, e, asleep);
+            bool only_asleep = !want.empty() && asleep && !plugin_used_awake(project, e, asleep, senders);
             auto step = plan_plugin(entry, want, id, only_asleep, rate, entry.live != nullptr);
             if (step == PluginStep::Keep) continue;
             moved = true;

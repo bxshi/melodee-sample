@@ -253,6 +253,7 @@ void Context::autosample_landed(const AutoSampleResult& r) {
     if (!r.post_fx)
         for (const auto& fx : source.fx.slots)
             if (fx.used() && fx.kind != plugin_effect_kind && kept < made.fx.slots.size()) made.fx.slots[kept++] = fx;
+    made.note_fx = {}; // nor MIDI FX: the plug-in track's stay with it
     made.bend = source.bend; // the fader's pitch bend, as on the plug-in
     PadSound pad;
     pad.sample = uint16_t(slot);

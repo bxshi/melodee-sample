@@ -134,7 +134,7 @@ bool print_covers(const std::array<TrackFreeze, track_count>& freeze, const Undo
     using S = UndoScope::Kind;
     const unsigned t = s.track % track_count;
     switch (s.kind) {
-    case S::Sound: case S::Pad: return freeze[t].frozen();
+    case S::Sound: case S::Pad: case S::NoteFx: return freeze[t].frozen(); // its notes were printed through its MIDI FX
     case S::Pattern: return freeze[t].frozen() && freeze[t].plays(s.index);
     case S::Chain:
         if (s.index < track_count) return freeze[s.index].frozen() && freeze[s.index].tap == PrintTap::PostFx; // Pre FX prints hold no chain
@@ -222,6 +222,7 @@ std::string scope_name(const Project& project, const UiState& ui, const UndoScop
     case S::Song: return "Song";
     case S::Chop: return "Chop";
     case S::Tempo: return "Tempo";
+    case S::NoteFx: return "T" + std::to_string(s.track + 1) + " MIDI FX";
     case S::Pattern: return "T" + std::to_string(s.track + 1) + " " + pattern_name(s.index);
     default: (void)project; return {};
     }

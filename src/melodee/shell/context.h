@@ -33,6 +33,7 @@
 #include <bitset>
 #include <vector>
 #include <memory>
+#include <optional>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -364,6 +365,7 @@ public:
     void restore_sound(unsigned track, const SoundState& value);
     void restore_master(const MasterState& value);
     void restore_chain(unsigned chain, const Chain& value);
+    void restore_note_fx(unsigned track, const NoteFxChain& value);
     void restore_chop(const ChopState& value);
     // A notice over the header for a moment (shell/notice.h, N9-A): a glyph and one to three words, a name in
     // notice_name() counted as one. `stock`: the stock app's words, put up in their place under the stock profile
@@ -536,6 +538,7 @@ public:
     // page is left at once. False: no such page in view.
     bool plugin_screen_back();
     void plugin_screen_leave(); // out of the plug-in's own page: Stage's EDIT (the Device View's sound), or the chain
+    void sync_plugins();         // the rack told what the project uses now (PluginRack::sync)
     void split_shared_plugins(); // a copy's second user of an entry gets one of its own
     uint32_t plugin_panel_at = 0;
     unsigned plugin_view_seen = ~0u;
@@ -1034,6 +1037,16 @@ public:
     void toggle_bypass(unsigned chain, unsigned slot);
     void move_effect(unsigned chain, unsigned slot, int way);
     void copy_effect(unsigned chain, unsigned slot); // again in the slot after it (Shift + Erase)
+    // MIDI FX of the track in hand (shell/note_fx_jobs.h), each one undo step; the cursor is ui.note_fx_cursor.
+    bool add_note_fx(NoteFxKind kind);                          // at the cursor; false and "MIDI FX full" at four
+    void remove_note_fx(unsigned slot);                         // the rest close up
+    void copy_note_fx(unsigned slot);                           // after itself
+    void move_note_fx(unsigned slot, int way);
+    void toggle_note_fx(unsigned slot);                         // bypassed or not
+    void set_note_fx(unsigned slot, unsigned param, int value); // one undo step a gesture, as pots
+    void change_note_fx(const NoteFxChain& next, const std::string& what);
+    void note_key_tick();                  // the project's key and the Drums layouts to the audio thread, when they changed
+    std::optional<Command> note_key_sent;  // as it was last told; none: what a load brought it, told again
     void sync_chain(unsigned chain); // after moving or removing: the whole chain again
     void send_fx(Command::Type type, unsigned chain, unsigned slot, unsigned param, int16_t value);
     void clear_fx_motion(unsigned chain);

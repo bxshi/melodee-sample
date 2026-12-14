@@ -3,6 +3,7 @@
 #pragma once
 #include "melodee/model/project.h"
 #include "melodee/plugin/plugin_panel.h"
+#include "melodee/shell/midi_route.h"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -15,13 +16,29 @@
 // the project untouched, and the entry loads with it when its track thaws.
 namespace melodee {
 
-// `entry` used by a track not in `asleep` (a bit a track: its plug-in or a plug-in effect on its chain), or by a
-// bus's, the master's or a submix's chain.
-inline bool plugin_used_awake(const Project& project, unsigned entry, uint32_t asleep) {
+// The tracks whose clip goes out as MIDI, a bit a track: a MIDI track, and one with a channel under Pad MIDI Out
+// Always (Empty sends only notes with no sound, which a track with a sound never has: EngineHost::out_wanted()). A
+// deep-frozen one still sends it, through its MIDI FX, its prints playing beside.
+inline uint32_t midi_senders(const Project& project, const MidiConfig& config) {
+    uint32_t out = 0;
     for (unsigned t = 0; t < track_count; ++t) {
-        if ((asleep >> t) & 1) continue;
         const auto& track = project.tracks[t];
-        if (track.engine == EngineKind::Plugin && track.plugin == entry) return true;
+        if (track.engine == EngineKind::Midi || (config.pad_out == PadMidiOut::Always && out_channel_of(config, track))) out |= 1u << t;
+    }
+    return out;
+}
+
+// `entry` used by a track not in `asleep` (a bit a track: its plug-in, or a plug-in on its chain or in its MIDI FX), by
+// the MIDI FX of one in `asleep` that still sends MIDI (`senders`, midi_senders()), or by a bus's, the master's or a
+// submix's chain.
+inline bool plugin_used_awake(const Project& project, unsigned entry, uint32_t asleep, uint32_t senders = 0) {
+    for (unsigned t = 0; t < track_count; ++t) {
+        const auto& track = project.tracks[t];
+        const bool sleeps = (asleep >> t) & 1;
+        if (!sleeps && track.engine == EngineKind::Plugin && track.plugin == entry) return true;
+        if (sleeps && !((senders >> t) & 1)) continue;
+        for (const auto& s : track.note_fx.slots)
+            if (s.kind == NoteFxKind::Plugin && unsigned(s.params[0]) == entry) return true;
     }
     for (unsigned n = 0; n < mix_chain_count; ++n) { // the submixes' chains too
         if (n < track_count && ((asleep >> n) & 1)) continue;
@@ -29,6 +46,18 @@ inline bool plugin_used_awake(const Project& project, unsigned entry, uint32_t a
             if (s.kind == plugin_effect_kind && unsigned(s.params[0]) == entry) return true;
     }
     return false;
+}
+
+// The entries track `t` uses, a bit an entry: its plug-in, its chain's and its MIDI FX's. Its thaw waits for them.
+inline uint32_t track_plugins(const Project& project, unsigned t) {
+    static_assert(max_plugins <= 32, "a bit an entry");
+    const auto& track = project.tracks[t % track_count];
+    uint32_t out = 0;
+    auto add = [&](unsigned entry) { if (entry < max_plugins) out |= 1u << entry; };
+    if (track.engine == EngineKind::Plugin) add(track.plugin);
+    for (const auto& s : track.fx.slots) if (s.kind == plugin_effect_kind) add(unsigned(s.params[0]));
+    for (const auto& s : track.note_fx.slots) if (s.kind == NoteFxKind::Plugin) add(unsigned(s.params[0]));
+    return out;
 }
 
 // One entry's bookkeeping (the rack's Entry adds the plug-in, its error and its file).

@@ -16,6 +16,7 @@
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/plugin_kinds.h"
 #include "melodee/plugin/plugin_rack.h"
+#include "melodee/plugin/plugin_users.h"
 #include "melodee/plugin/screen_source.h"
 #include <juce_audio_processors_headless/juce_audio_processors_headless.h>
 #include "melodee/shell/zoom_view.h"
@@ -33,6 +34,7 @@
 #include "melodee/shell/roll.h"
 #include "melodee/shell/step_edit.h"
 #include "melodee/shell/track_colours.h"
+#include "melodee/shell/note_fx_jobs.h"
 #include "melodee/shell/track_copy.h"
 #include "melodee/shell/mixer_channels.h"
 #include "melodee/shell/history_list.h"
@@ -5986,6 +5988,128 @@ unsigned undo_jobs() {
     return failed;
 }
 
+// MIDI FX jobs through a real Context and rack (shell/note_fx_jobs.h holds the plain part, in tests/melodee.cpp): each
+// one step, undone and done again, no clip touched, a frozen track asked about, a copied track's plug-in its own.
+unsigned midi_fx_jobs() {
+    auto owned_host = std::make_unique<EngineHost>(); // large: on the heap, not the stack
+    auto owned_shell = std::make_unique<Shell>(*owned_host);
+    auto& shell = *owned_shell;
+    starter_project(shell.project(), shell.patterns());
+    uint32_t now = 1000;
+    unsigned failed = 0;
+    auto check = [&](bool ok, const std::string& what) {
+        if (!ok) { std::printf("MOVE_JOBS failed: MIDI FX, %s\n", what.c_str()); ++failed; }
+    };
+    shell.console(now, [&](Context& c) {
+        using K = NoteFxKind;
+        auto& ui = c.ui;
+        c.select_track(6);
+        auto& t = c.track();
+        check(!c.add_note_fx(K::Echo) && !t.note_fx.count(), "an empty track has none");
+        t.engine = EngineKind::Midi;
+        Event e; e.key = 60;
+        c.pattern().events.push_back(e);
+        const auto clips = c.patterns.at[6];
+        auto& cursor = ui.note_fx_cursor[6];
+        auto one = [&](const char* what, const char* step, auto&& job) { // one step: undone, done again
+            const auto before = t.note_fx;
+            const unsigned pushes = c.edits.pushes;
+            job();
+            c.close_gesture();
+            const auto after = t.note_fx;
+            check(!same_note_fx(before, after), std::string(what) + ": changed");
+            check(c.edits.pushes == pushes + 1 && c.edits.last()->what == step, std::string(what) + ": one step, " + step);
+            const uint8_t at = cursor;
+            c.undo();
+            check(same_note_fx(t.note_fx, before) && cursor <= note_fx_last(before), std::string(what) + ": undone");
+            c.redo();
+            check(same_note_fx(t.note_fx, after) && cursor <= note_fx_last(after), std::string(what) + ": done again");
+            cursor = at;
+            check(c.patterns.at[6] == clips, std::string(what) + ": no clip touched");
+        };
+        one("add", "Add ECHO", [&] { c.add_note_fx(K::Echo); });
+        one("add before", "Add STRUM", [&] { c.add_note_fx(K::Strum); });
+        check(t.note_fx.slots[0].kind == K::Strum && t.note_fx.slots[1].kind == K::Echo, "added at the cursor");
+        cursor = 2;
+        one("turn", "T7 MIDI FX", [&] { for (int v : {4, 5, 6}) { c.now += 20; c.set_note_fx(1, 1, v); } });
+        check(t.note_fx.slots[1].params[1] == 6, "turned");
+        one("turn past its end", "T7 MIDI FX", [&] { c.set_note_fx(1, 1, 900); });
+        check(t.note_fx.slots[1].params[1] == 8, "held at its end");
+        one("bypass", "ECHO off", [&] { c.toggle_note_fx(1); });
+        one("on again", "ECHO on", [&] { c.toggle_note_fx(1); });
+        one("copy", "Copy ECHO", [&] { c.copy_note_fx(1); });
+        check(t.note_fx.count() == 3 && t.note_fx.slots[2].params[1] == 8 && cursor == 2, "the copy after it, the cursor on it");
+        cursor = 0;
+        one("move", "Move STRUM", [&] { c.move_note_fx(0, 1); });
+        check(cursor == 1 && t.note_fx.slots[1].kind == K::Strum, "the cursor goes with it");
+        cursor = 3;
+        one("add a fourth", "Add SCALE", [&] { c.add_note_fx(K::Scale); });
+        const unsigned pushes = c.edits.pushes;
+        check(!c.add_note_fx(K::Echo) && t.note_fx.count() == 4 && c.edits.pushes == pushes, "full");
+        one("remove the last", "Remove SCALE", [&] { c.remove_note_fx(3); });
+        check(cursor == 2, "the cursor on the one before");
+        one("remove the first", "Remove ECHO", [&] { c.remove_note_fx(0); });
+        check(cursor == 1 && t.note_fx.count() == 2, "the rest close up, the cursor still on its effect");
+
+        c.prints.freeze[6].state = FreezeState::Frozen;
+        const auto kept = t.note_fx;
+        c.remove_note_fx(0);
+        check(ui.ask == UiState::Ask::Unfreeze && same_note_fx(t.note_fx, kept), "a frozen track: asked first");
+        ui.ask = UiState::Ask::None;
+        c.prints.freeze[6].state = FreezeState::None;
+
+        // A copied track's MIDI FX plug-in: an entry of its own, opened beside the first; a removed one let go, its undo back.
+        register_plugin_kind({"TEST", KnobPage::describe, KnobPage::open});
+        auto rack = std::make_unique<PluginRack>(c.host);
+        c.plugins = rack.get();
+        const unsigned entry = unsigned(free_plugin_entry(c.project)); // the starter project's plug-ins have the first ones
+        std::snprintf(c.project.plugins[entry].path, plugin_path_length, "/tmp");
+        std::snprintf(c.project.plugins[entry].name, sizeof(c.project.plugins[entry].name), "Two Words");
+        NoteFxSlot plugin = new_note_fx(K::Plugin);
+        plugin.params[0] = int16_t(entry);
+        check(insert_note_fx(t.note_fx, 2, plugin), "a plug-in in the chain");
+        auto tick = [&] { for (int n = 0; n < 3; ++n) { c.now += 20; c.plugins_tick(c.now); } };
+        tick();
+        check(rack->holds(entry), "the rack opens a chain's plug-in");
+        copy_track(c, 6, 8);
+        tick();
+        const unsigned own = unsigned(c.project.tracks[8].note_fx.slots[2].params[0]);
+        check(own != entry && own < max_plugins && rack->holds(own) && unsigned(t.note_fx.slots[2].params[0]) == entry, "a copied track's: its own entry");
+        one("remove a plug-in", ("Remove " + notice_name("Two Words")).c_str(), [&] { c.remove_note_fx(2); tick(); });
+        check(!plugin_used_by(c.project, entry), "removed");
+        c.undo();
+        tick();
+        check(rack->holds(entry) && plugin_used_by(c.project, entry), "undone: the rack has it again");
+        // Deep frozen as a MIDI track: its clip still goes out through it, so it stays open; as a PLUGIN track it sleeps.
+        c.prints.freeze[6].state = FreezeState::Deep;
+        tick();
+        check(!rack->asleep(entry), "a deep-frozen MIDI track's stays awake");
+        t.engine = EngineKind::Plugin; t.plugin = max_plugins - 1;
+        c.ui.settings.midi.pad_out = PadMidiOut::Never;
+        tick();
+        check(rack->asleep(entry), "a deep-frozen PLUGIN track's sleeps");
+        c.ui.settings.midi.pad_out = PadMidiOut::Always;
+        t.midi_channel = 2;
+        tick();
+        check(!rack->asleep(entry), "... but where it has Pad MIDI Out");
+        c.plugins = nullptr;
+        plugin_kinds().pop_back();
+        c.prints.freeze[6].state = FreezeState::None;
+
+        // The project's key to the audio thread: told when it changed, once.
+        c.note_key_tick();
+        check(c.note_key_sent && c.note_key_sent->index == c.project.root, "the key told");
+        c.project.root = uint8_t((c.project.root + 5) % 12);
+        c.note_key_tick();
+        check(c.note_key_sent && c.note_key_sent->index == c.project.root, "a new key told");
+        cursor = 2;
+        trade_tracks(c, 6, 9);
+        check(!c.note_key_sent, "a track loaded: told again at the next tick");
+        check(ui.note_fx_cursor[9] == 2 && ui.note_fx_cursor[6] == 0, "a track's cursor goes with it");
+    });
+    return failed;
+}
+
 // --melodee-move-jobs: the Move layer (melodee/move/) on a real shell: Ableton Move's controls, as the Move sends
 // them, do what docs/MOVE_CONTROLS.md says, and nothing reached here is a job the layer does not do yet.
 int move_jobs() {
@@ -6459,6 +6583,7 @@ int move_jobs() {
     check(layer.jobs_missing() == 0, "every job reached is done");
     if (layer.jobs_missing()) std::printf("MOVE_JOBS missing: %u, last %s\n", layer.jobs_missing(), layer.last_missing().c_str());
     failed += undo_jobs();
+    failed += midi_fx_jobs();
     failed += move_direct();
     failed += move_seq_jobs();
     failed += move_navigation();

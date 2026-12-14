@@ -4,6 +4,7 @@
 #include "melodee/engine/engine_host.h"
 #include "melodee/shell/context.h"
 #include "melodee/shell/mod_jobs.h"
+#include "melodee/shell/note_fx_jobs.h"
 #include "melodee/shell/track_swap.h"
 #include <cstring>
 
@@ -17,6 +18,7 @@ void send_track(Context& c, unsigned t) {
     Command load {Command::Type::TrackLoad, uint8_t(t)};
     load.track_pack = pack;
     if (!c.host.send(load)) delete pack;
+    c.note_key_sent.reset(); // the pack brings the track's pad layout as it is now: told again (note_key_tick())
     c.refreeze(t); // freeze plan F2b: the audio thread's new track plays live until its prints are checked again
     c.audio_stale |= 1u << (t % track_count); // freeze plan F3: and an audio track's takes are sent again
 }
@@ -31,6 +33,7 @@ void restore_track(Context& c, unsigned t, const TrackState& state) {
     t %= track_count;
     c.project.tracks[t] = state.track;
     c.patterns.at[t] = state.patterns;
+    keep_note_fx_cursors(c.ui, c.project); // its MIDI FX came with it
     c.free_retired();
     send_track(c, t);
     c.dirty = true;

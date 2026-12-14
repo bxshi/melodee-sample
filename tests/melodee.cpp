@@ -65,6 +65,7 @@
 #include "melodee/model/print.h"
 #include "melodee/engine/plugin_engine.h"
 #include "melodee/plugin/plugin_sleep.h"
+#include "melodee/plugin/plugin_users.h"
 #include "melodee/plugin/plugin_watch.h"
 #include "melodee/plugin/rate_bridge.h"
 #include "melodee/plugin/idle_gate.h"
@@ -167,6 +168,7 @@
 #include "melodee/shell/zone_shapes.h"
 #include "melodee/shell/screen_view.h"
 #include "melodee/shell/stage_map.h"
+#include "melodee/shell/note_fx_jobs.h"
 #include "melodee/shell/undo_scope.h"
 #include "melodee/shell/roll.h"
 #include "melodee/shell/wave_gain.h"
@@ -13788,6 +13790,220 @@ void plugin_file_watch() {
     CHECK(restart_allowed(0xFFFFF000u, 0xFFFFF000u + 3000u) && !restart_allowed(0xFFFFFF00u, 100u));
 }
 
+// MIDI FX jobs (shell/note_fx_jobs.h), as Context runs them: what each does to the chain, its undo step and what the
+// audio thread is told, and every place that looks for a track's plug-ins (plugin/plugin_users.h, plugin_sleep.h).
+void note_fx_jobs() {
+    using K = NoteFxKind;
+    auto owned = std::make_unique<Project>();
+    auto& project = *owned;
+    auto bank = std::make_unique<PatternBank>();
+    auto ui = std::make_unique<UiState>();
+    load_sound(project.tracks[2], EngineKind::Plugin, 0);
+    put(bank->at[2][0], 0, 60, 100);
+    put(bank->at[2][5], 4, 64, 90);
+    const auto clips = bank->at[2];
+    auto& chain = project.tracks[2].note_fx;
+
+    // What the audio thread makes of the commands (engine_host.cpp NoteFx): the chain as it has it.
+    NoteFxChain heard;
+    auto play = [&](const std::vector<Command>& list) {
+        for (const auto& c : list) {
+            CHECK(c.type == Command::Type::NoteFx && c.track == 2 && c.index < note_fx_slots);
+            auto& s = heard.slots[c.index];
+            if (c.pattern == note_fx_kind) s = new_note_fx(K(c.value));
+            else if (c.pattern == note_fx_bypass) s.bypass = c.value != 0;
+            else s.params[c.pattern] = c.value;
+        }
+    };
+    // As Context::keep_note_fx() and apply_edit(): the step kept, the chain changed, sent, every cursor within its chain.
+    History edits;
+    auto go = [&](const NoteFxChain& next) {
+        const auto list = note_fx_commands(2, chain, next);
+        chain = next;
+        play(list);
+        keep_note_fx_cursors(*ui, project);
+        CHECK(same_note_fx(heard, chain) && ui->note_fx_cursor[2] <= note_fx_last(chain));
+        for (unsigned k = chain.count(); k < note_fx_slots; ++k) CHECK(!chain.slots[k].used()); // packed
+        return list;
+    };
+    auto job = [&](auto&& change) {
+        NoteFxChain next = chain;
+        const bool done = change(next);
+        if (!done) { CHECK(same_note_fx(next, chain)); return false; }
+        Edit e;
+        e.track = 2;
+        e.note_fx_before = std::make_unique<NoteFxChain>(chain);
+        e.note_fx_after = std::make_unique<NoteFxChain>(next);
+        go(next);
+        edits.push(std::move(e));
+        CHECK(history_kind(*edits.last()) == HistoryKind::Effects);
+        const NoteFxChain before = *edits.last()->note_fx_before; // undone and done again, each the same chain
+        go(*edits.undo()->note_fx_before);
+        CHECK(same_note_fx(chain, before));
+        go(*edits.redo()->note_fx_after);
+        CHECK(same_note_fx(chain, next));
+        return true;
+    };
+    auto kinds = [&] { std::vector<K> out; for (unsigned k = 0; k < chain.count(); ++k) out.push_back(chain.slots[k].kind); return out; };
+    auto insert = [&](unsigned at, K kind) { return job([&](NoteFxChain& c) { return insert_note_fx(c, at, new_note_fx(kind)); }); };
+    CHECK(note_fx_last(chain) == 0);
+    CHECK(insert(0, K::Strum) && insert(1, K::Scale) && insert(1, K::Echo)); // at the cursor: the rest one along
+    CHECK(kinds() == std::vector<K>({K::Strum, K::Echo, K::Scale}) && note_fx_last(chain) == 3);
+    CHECK(chain.slots[1].params == new_note_fx(K::Echo).params && !chain.slots[1].bypass);
+    CHECK(insert(9, K::Random) && kinds().back() == K::Random && note_fx_last(chain) == 3); // full: no + to stand on
+    CHECK(!insert(0, K::Echo) && !insert(4, K::Echo) && chain.count() == 4);
+    CHECK(!job([](NoteFxChain& c) { return insert_note_fx(c, 0, NoteFxSlot {}); }));
+    CHECK(job([](NoteFxChain& c) { c.slots[1].params[3] = 7; c.slots[1].bypass = true; return true; }));
+    CHECK(job([](NoteFxChain& c) { return swap_note_fx(c, 1, -1); }) && kinds()[0] == K::Echo && chain.slots[0].params[3] == 7 && chain.slots[0].bypass);
+    CHECK(!job([](NoteFxChain& c) { return swap_note_fx(c, 0, -1); }) && !job([](NoteFxChain& c) { return swap_note_fx(c, 3, 1); }));
+    ui->note_fx_cursor[2] = 3;
+    CHECK(job([](NoteFxChain& c) { return take_note_fx(c, 1); }) && kinds() == std::vector<K>({K::Echo, K::Scale, K::Random}));
+    CHECK(ui->note_fx_cursor[2] == 3); // on the +
+    CHECK(!job([](NoteFxChain& c) { return take_note_fx(c, 3); }));
+    CHECK(!job([](NoteFxChain& c) { return swap_note_fx(c, 2, 1); })); // not into the empty slot
+    CHECK(job([](NoteFxChain& c) { return insert_note_fx(c, 1, c.slots[0]); }) && chain.slots[1].params[3] == 7 && chain.slots[1].bypass); // a copy
+    while (chain.count()) CHECK(job([](NoteFxChain& c) { return take_note_fx(c, 0); }));
+    CHECK(ui->note_fx_cursor[2] == 0);
+    CHECK(bank->at[2] == clips); // none of it touched a clip
+
+    { // a turn, and a bypass, send that alone: the chain does not start again and no note ends
+        CHECK(insert(0, K::Echo) && insert(1, K::Scale));
+        NoteFxChain next = chain;
+        next.slots[0].params[1] = 5;
+        auto list = go(next);
+        CHECK(list.size() == 1 && list[0].pattern == 1 && list[0].index == 0 && list[0].value == 5);
+        next.slots[1].bypass = true;
+        list = go(next);
+        CHECK(list.size() == 1 && list[0].pattern == note_fx_bypass && list[0].index == 1 && list[0].value == 1);
+        CHECK(note_fx_commands(2, chain, chain).empty());
+    }
+
+    { // the undo scope: its name three words at most, and a frozen track's print holds the chain, Pre FX too
+        const UndoScope scope {UndoScope::Kind::NoteFx, 2, 0};
+        CHECK(scope_name(project, *ui, scope) == "T3 MIDI FX" && notice_words(scope_name(project, *ui, scope)) <= 3);
+        std::array<TrackFreeze, track_count> freeze {};
+        CHECK(!print_covers(freeze, scope));
+        freeze[2].state = FreezeState::Frozen; freeze[2].tap = PrintTap::PreFx;
+        CHECK(print_covers(freeze, scope));
+        CHECK(note_fx_name(project, chain.slots[0]) == "ECHO");
+    }
+
+    { // a track's copy carries the chain (TrackState), a move its cursor too, and a cleared track has none
+        auto p = std::make_unique<Project>(project);
+        TrackState copy {p->tracks[2], bank->at[2]};
+        p->tracks[4] = copy.track;
+        CHECK(same_note_fx(p->tracks[4].note_fx, chain) && !TrackState {}.track.note_fx.count());
+        auto moved = std::make_unique<PatternBank>(*bank);
+        auto view = std::make_unique<UiState>();
+        view->note_fx_cursor[2] = 1;
+        swap_tracks(*p, *moved, 2, 6);
+        swap_track_views(*view, 2, 6);
+        CHECK(same_note_fx(p->tracks[6].note_fx, chain) && !p->tracks[2].note_fx.count());
+        CHECK(view->note_fx_cursor[6] == 1 && view->note_fx_cursor[2] == 0);
+        view->note_fx_cursor.fill(3);
+        keep_note_fx_cursors(*view, *p);
+        CHECK(view->note_fx_cursor[6] == 2 && view->note_fx_cursor[2] == 0); // two effects: the +; none: the first place
+    }
+
+    auto name = [](Project& p, unsigned e) { std::snprintf(p.plugins[e].path, plugin_path_length, "Plugins/%u", e); };
+    NoteFxSlot plugin = new_note_fx(K::Plugin);
+    { // one instance plays one place: the second user of an entry gets one of its own, and the rack clones its state
+        auto p = std::make_unique<Project>();
+        name(*p, 0); name(*p, 1);
+        load_sound(p->tracks[1], EngineKind::Plugin, 0);
+        p->tracks[1].plugin = 0;
+        plugin.params[0] = 1;
+        p->tracks[1].note_fx.slots[0] = new_note_fx(K::Echo);
+        p->tracks[1].note_fx.slots[1] = plugin;
+        p->tracks[3] = p->tracks[1]; // the track copied
+        struct Moved { PluginUse use; unsigned from, to; };
+        std::vector<Moved> seen;
+        auto split = [&] { seen.clear(); split_plugin_users(*p, [&](const PluginUse& use, unsigned from, unsigned to) { seen.push_back({use, from, to}); }); };
+        split();
+        CHECK(seen.size() == 2 && seen[0].use.kind == PluginUse::Kind::Instrument && seen[0].use.at == 3 && seen[0].from == 0);
+        CHECK(seen[1].use.kind == PluginUse::Kind::NoteFx && seen[1].use.at == 3 && seen[1].use.slot == 1 && seen[1].from == 1);
+        const unsigned own = unsigned(p->tracks[3].note_fx.slots[1].params[0]);
+        CHECK(own == seen[1].to && own != 1 && own != p->tracks[3].plugin && p->tracks[1].note_fx.slots[1].params[0] == 1);
+        CHECK(std::string(p->plugins[own].path) == "Plugins/1");
+        split();
+        CHECK(seen.empty());
+        p->tracks[1].note_fx.slots[2] = plugin; // the effect copied on its own track
+        p->buses[0].fx.slots[0] = {plugin_effect_kind, false, {1, 0, 0, 0, 0, 0}}; // and a bus's effect on it: that one keeps the entry
+        split();
+        CHECK(seen.size() == 2 && seen[0].use.slot == 1 && seen[1].use.slot == 2 && seen[0].to != seen[1].to && p->buses[0].fx.slots[0].params[0] == 1);
+        // none free: shared as it was
+        for (unsigned e = 0; e < max_plugins; ++e) name(*p, e);
+        for (unsigned n = 0, e = 0; n < track_count && e < max_plugins; ++n)
+            for (unsigned k = 0; k < note_fx_slots && e < max_plugins; ++k, ++e) { plugin.params[0] = int16_t(e); p->tracks[n].note_fx.slots[k] = plugin; }
+        CHECK(free_plugin_entry(*p) == -1);
+        p->tracks[track_count - 1].note_fx.slots[0] = plugin;
+        split();
+        for (const auto& m : seen) CHECK(m.use.kind != PluginUse::Kind::NoteFx);
+    }
+
+    { // freeze plan F2d: asleep with its deep-frozen track, but where the track's clip still goes out as MIDI
+        auto p = std::make_unique<Project>();
+        name(*p, 0); name(*p, 1);
+        auto& t = p->tracks[1];
+        load_sound(t, EngineKind::Plugin, 0);
+        t.plugin = 0;
+        plugin.params[0] = 1;
+        t.note_fx.slots[0] = new_note_fx(K::Scale);
+        t.note_fx.slots[1] = plugin;
+        const uint32_t deep = 1u << 1;
+        MidiConfig config;
+        config.pad_out = PadMidiOut::Never;
+        config.out_channel = 0;
+        CHECK(plugin_used_awake(*p, 1, 0) && !plugin_used_awake(*p, 1, deep, midi_senders(*p, config)));
+        config.pad_out = PadMidiOut::Always;
+        CHECK(!plugin_used_awake(*p, 1, deep, midi_senders(*p, config))); // no channel to go out on
+        t.midi_channel = 3;
+        CHECK(plugin_used_awake(*p, 1, deep, midi_senders(*p, config)) && !plugin_used_awake(*p, 0, deep, midi_senders(*p, config))); // its sound still sleeps
+        config.pad_out = PadMidiOut::Empty; // only notes with no sound of their own: none of a plug-in's
+        CHECK(!plugin_used_awake(*p, 1, deep, midi_senders(*p, config)));
+        config.pad_out = PadMidiOut::Never;
+        t.engine = EngineKind::Midi;
+        CHECK(plugin_used_awake(*p, 1, deep, midi_senders(*p, config)));
+        // its thaw waits for its sound, its effects' plug-ins and its MIDI FX's
+        t.engine = EngineKind::Plugin;
+        t.fx.slots[0] = {plugin_effect_kind, false, {4, 0, 0, 0, 0, 0}};
+        CHECK(track_plugins(*p, 1) == ((1u << 0) | (1u << 1) | (1u << 4)) && track_plugins(*p, 0) == 0);
+        t.engine = EngineKind::Midi;
+        CHECK(track_plugins(*p, 1) == ((1u << 1) | (1u << 4)));
+    }
+
+    { // SCALE on Project follows a live key change: the key, the scale and the Drums layout, as Context::note_key_tick() sends them
+        auto p = std::make_unique<Project>();
+        auto clips2 = std::make_unique<PatternBank>();
+        load_sound(p->tracks[0], EngineKind::Midi, 0);
+        p->tracks[0].note_fx.slots[0] = new_note_fx(K::Scale);
+        p->root = 0; p->scale = 0;
+        auto host = std::make_unique<EngineHost>();
+        host->load(*p, *clips2);
+        std::vector<int32_t> out(EngineHost::block * 2);
+        auto note = [&](int key) { // what goes out for it
+            int got = -1;
+            MidiOutEvent m;
+            while (host->take_midi(m)) {}
+            host->send({Command::Type::NoteOn, 0, 0, uint16_t(key), 100});
+            for (unsigned n = 0; n < 4; ++n) host->render(out.data(), EngineHost::block, 1.0f);
+            host->send({Command::Type::NoteOff, 0, 0, uint16_t(key), 0});
+            for (unsigned n = 0; n < 4; ++n) host->render(out.data(), EngineHost::block, 1.0f);
+            while (host->take_midi(m)) if (m.kind == MidiOutEvent::Kind::NoteOn && got < 0) got = m.a;
+            return got;
+        };
+        CHECK(note(60) == 60);
+        p->root = 2; // D major: C is not in it
+        CHECK(host->send(note_key_command(*p)) && note(60) == 59);
+        p->root = 0;
+        CHECK(host->send(note_key_command(*p)) && note(60) == 60 && note(61) == 60);
+        load_sound(p->tracks[0], EngineKind::Plugin, 0);
+        CHECK(note_key_command(*p).position == 0);
+        use_drum_pads(p->tracks[0]);
+        CHECK(note_key_command(*p).position == 1 && note_key_command(*p).index == 0 && note_key_command(*p).value == 0);
+    }
+}
+
 // Freeze plan F2d: a deep freeze in the file and in the plug-in rack's bookkeeping (plugin/plugin_sleep.h). FRZN
 // keeps Deep; the plug-in states go and come back byte for byte. A project opened with a deep-frozen track never
 // loads that track's plug-ins (its own and its chain's), keeps their state as the file had it, and loads them with
@@ -16610,6 +16826,7 @@ int main() {
     jam_list();
     banks_f1();
     deep_freeze_f2d();
+    note_fx_jobs();
     plugin_file_watch();
     midi_tracks_p4();
     mix_motion_p4();
