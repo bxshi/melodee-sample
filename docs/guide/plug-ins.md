@@ -255,6 +255,7 @@ its parameters, three at a time. Turn the encoder for the next three.
 | Control | Action |
 | --- | --- |
 | **K1**–**K3** | The three parameters on the screen |
+| **SHIFT** + **K1**–**K3** | The plug-in's second values, when its screen has some; else the same three |
 | Encoder push | The plug-in's full page. Press **B2** to close it. |
 | **SHIFT** + encoder push | The sheet: **CHANGE**, **PRESETS** (when the plug-in has some), **BYPASS**, **TRANSPORT**, **MOVE LEFT**, **MOVE RIGHT**, **REMOVE** |
 | **MUTE** tap | Plug-in off or on |

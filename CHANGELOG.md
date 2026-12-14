@@ -6,6 +6,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 
 ### Fixed
 
+- **SHIFT** + **K1**–**K3** now turn a MIDI FX plug-in's second values, on its strip and its full page. Before, they turned nothing there. A plug-in with no second values keeps its knobs, as on an instrument track.
 - **A project's samples folder no longer fills up with earlier trims.** Each save also copied the files that only **UNDO** could bring back, so every trim of a sample stayed in `<name> Samples`. Now a save copies only what the project plays (issue 185).
 - **MPC projects keep each sequence's time signature with a global tempo too.** Before, every clip took the first sequence's. When the sequences differ, **BPM per clip** is now on, with every clip at the global tempo (issue 159).
 

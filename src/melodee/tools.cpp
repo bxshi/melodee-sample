@@ -6621,6 +6621,7 @@ unsigned note_fx_presses() {
 struct NotePage final : KnobPage {
     static inline std::atomic<int> wheel {0}, step {0}, pushes {0};
     static inline std::atomic<bool> turned_page {false}, one_name {false}; // the other three on the knobs; every value named alike
+    static inline std::atomic<bool> shift_row {false}, shifted {false}; // the other three while SHIFT is held, as the frame says
     static inline std::atomic<bool> hold {false}, held {false}; // its opening waits, and the rack with it
     struct Value final : HostedParameter {
         explicit Value(int n) : number(n), now(0.1f * float(n)) {}
@@ -6646,6 +6647,7 @@ struct NotePage final : KnobPage {
     }
     int getNumPrograms() override { return 2; }
     const juce::String getProgramName(int n) override { return n ? "Two" : "One"; }
+    bool screenDraw(const sample_screen_frame& frame, bool& changed) override { shifted = shift_row && frame.shift; changed = true; return true; }
     bool screenInput(const sample_screen_input& in, bool& used) override {
         used = true;
         if (in.kind == SAMPLE_SCREEN_WHEEL) wheel += in.value;
@@ -6653,7 +6655,7 @@ struct NotePage final : KnobPage {
         if (in.kind == SAMPLE_SCREEN_PUSH) ++pushes;
         return true;
     }
-    bool screenControls(std::array<int, 3>& indices) override { indices = turned_page ? std::array<int, 3> {0, 1, 2} : std::array<int, 3> {3, 4, 5}; return true; }
+    bool screenControls(std::array<int, 3>& indices) override { indices = turned_page || shifted ? std::array<int, 3> {0, 1, 2} : std::array<int, 3> {3, 4, 5}; return true; }
     uint32_t screenKeys() const override { return 0; }
     bool screenEvent(const ScreenInput& in, bool& used) override { return ScreenSource::screenEvent(in, used); } // as a plug-in's of sample_screen.h
     bool screenPads(std::array<uint32_t, 16>& out) const override { out = {}; out[2] = 0x00FF00; return true; }
@@ -6796,8 +6798,23 @@ unsigned note_fx_plugins() {
     check(place().entry == int(entry) && place().area == 1, "its strip under the slots");
     auto value = [&](unsigned k) { return with([&](Context& c) { c.plugin_panel_at = 0; c.plugins_tick(c.now += 60); return int(c.ui.plugin_panel.params[k].value); }); };
     pot(0, 127); check(value(0) == plugin_param_max, "K1 turns the first its screen names");
-    key(B::Shift, true); pot(0, 10); key(B::Shift, false); check(value(0) == plugin_param_max, "Shift + K1 turns nothing");
-    key(B::SixteenLevels, true); pot(0, 30); key(B::SixteenLevels, false); check(value(0) == plugin_param_max, "16 Levels held: K1 its own");
+    auto on_k1 = [&](int param) { return wait([param](Context& c) { return c.ui.plugin_panel.screen && c.ui.plugin_panel.screen_params[0] == param; }); };
+    key(B::Shift, true); pot(0, 10); key(B::Shift, false); const int plain = value(0);
+    check(plain > 0 && plain < plugin_param_max / 4, "Shift + K1, its screen without a Shift row: the same value, as on PANEL");
+    for (const bool full : {false, true}) { // a Shift row of its own (Rotomatic's): on the strip and on the full page
+        const std::string where = full ? "its full page: " : "its strip: ";
+        if (full) { press(B::WheelPush); check(wait([](Context& c) { return note_fx_full(c.project, c.ui) && c.ui.plugin_panel.screen; }), where + "open"); }
+        NotePage::shift_row = true;
+        key(B::Shift, true); check(on_k1(0), where + "Shift puts its second values on the knobs");
+        pot(0, 127); pot(0, 0); pot(0, full ? 100 : 64); // over its value, wherever it is: picked up
+        const int second = value(0);
+        check(second > plugin_param_max / 3 && second < plugin_param_max, where + "Shift + K1 turns the second value");
+        key(B::Shift, false); check(on_k1(3) && value(0) == plain, where + "Shift let go: the first value as it was");
+        key(B::Shift, true); check(on_k1(0) && value(0) == second, where + "the second value kept");
+        key(B::Shift, false); NotePage::shift_row = false; on_k1(3);
+        if (full) press(B::TopMiddle);
+    }
+    key(B::SixteenLevels, true); pot(0, 30); key(B::SixteenLevels, false); check(value(0) == plain, "16 Levels held: K1 its own");
     wheel(1); check(with([&](Context& c) { return c.ui.plugin_row[entry]; }) == 1 && !NotePage::wheel, "the wheel: its rows");
     // Push: its full page. The wheel, Push, Minus / Plus and the pad lights are its own; B2 comes back.
     auto handed = [&](std::atomic<int>& what, int wanted) { for (int n = 0; n < 400 && what != wanted; ++n) std::this_thread::sleep_for(std::chrono::milliseconds(5)); return what == wanted; };

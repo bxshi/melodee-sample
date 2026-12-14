@@ -14047,14 +14047,14 @@ void note_fx_picker() {
     chain.slots[0] = new_note_fx(NoteFxKind::Plugin);
     chain.slots[0].params[0] = 5;
     CHECK(note_fx_entry(project, ui) == 5);
-    // Loading: no cards, and the pots are still the slot's. Open: its row of three; none under Shift or the sheet.
+    // Loading: no cards, and the pots are still the slot's. Open: its row of three, under Shift too; none under the sheet.
     panel.entry = 5; panel.status = PluginStatus::Loading; panel.programs = 3;
     CHECK(!cards(false)[0].bound() && note_fx_pots(project, ui, pattern));
     panel.status = PluginStatus::Ready; panel.rows = 4; panel.row = 1;
     panel.params[0].used = panel.params[1].used = true; panel.params[0].value = 300;
     const auto own = cards(false);
     CHECK(own[0].kind == K::PluginParam && own[0].id == plugin_binding(5, 3) && own[0].value == 300 && own[1].bound() && !own[2].bound());
-    CHECK(!cards(true)[0].bound() && !cards(true)[1].bound() && note_fx_pots(project, ui, pattern));
+    CHECK(cards(true)[0].id == own[0].id && cards(true)[1].id == own[1].id && !cards(true)[2].bound() && note_fx_pots(project, ui, pattern));
     ui.sheet_open = true; CHECK(!cards(false)[0].bound()); ui.sheet_open = false;
     { UiState levels = ui; levels.levels_held = true; CHECK(page_bindings(project, levels, pattern, false)[0].kind != K::PluginParam && !note_fx_pots(project, levels, pattern)); }
     // The sheet: PRESETS for one with presets, TRANSPORT for any plug-in.

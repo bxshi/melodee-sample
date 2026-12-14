@@ -1198,9 +1198,11 @@ std::array<Binding, 3> page_bindings(const Project& project, const UiState& ui, 
     cards = base_bindings(project, ui, pattern);
     if (!shift) return cards;
     auto second = shift_bindings(project, ui, pattern);
-    const bool note_fx = note_fx_pots(project, ui, pattern);
+    // A built-in MIDI FX with nothing on Shift: the pot turns nothing. A plug-in's keeps the cards its screen names,
+    // asked again with Shift held.
+    const bool note_fx = note_fx_pots(project, ui, pattern) && note_fx_entry(project, ui) < 0;
     for (unsigned n = 0; n < 3; ++n)
-        if (second[n].bound() || note_fx) cards[n] = second[n]; // a MIDI FX: none on Shift, and the pot turns nothing
+        if (second[n].bound() || note_fx) cards[n] = second[n];
     return cards;
 }
 
