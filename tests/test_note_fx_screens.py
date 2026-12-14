@@ -5,6 +5,7 @@ are: aarch64 Linux (./build.sh)."""
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -18,6 +19,7 @@ OBJECTS = [*OWN, "melodee/ui/paint.o", "melodee/ui/font_data.o", "melodee/model/
 
 @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "aarch64" and all((OBJ / o).is_file() for o in OBJECTS),
                      "needs make's aarch64 objects")
+@unittest.skipUnless(shutil.which("pkg-config"), "needs pkg-config")
 class NoteFxScreenTests(unittest.TestCase):
     def test_screens(self):
         with tempfile.TemporaryDirectory() as temp:

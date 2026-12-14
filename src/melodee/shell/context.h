@@ -1039,6 +1039,7 @@ public:
     void copy_effect(unsigned chain, unsigned slot); // again in the slot after it (Shift + Erase)
     // MIDI FX of the track in hand (shell/note_fx_edits.cpp), each one undo step; the cursor is ui.note_fx_cursor.
     bool add_note_fx(NoteFxKind kind);                          // at the cursor; false and "MIDI FX full" at four
+    bool replace_note_fx(unsigned slot, NoteFxKind kind);       // another effect in that slot (CHANGE), with its own first values
     void remove_note_fx(unsigned slot);                         // the rest close up
     void copy_note_fx(unsigned slot);                           // after itself
     void move_note_fx(unsigned slot, int way);

@@ -169,6 +169,7 @@
 #include "melodee/shell/screen_view.h"
 #include "melodee/shell/stage_map.h"
 #include "melodee/shell/note_fx_jobs.h"
+#include "melodee/shell/note_fx_view.h"
 #include "melodee/shell/undo_scope.h"
 #include "melodee/shell/roll.h"
 #include "melodee/shell/wave_gain.h"
@@ -13790,6 +13791,145 @@ void plugin_file_watch() {
     CHECK(restart_allowed(0xFFFFF000u, 0xFFFFF000u + 3000u) && !restart_allowed(0xFFFFFF00u, 100u));
 }
 
+// The MIDI FX page on Stage's B2 (shell/note_fx_view.h): where it is, what K1-K3 turn, how the cursor walks, what its
+// sheet and picker hold, and when its full page closes.
+void note_fx_page() {
+    using F = NoteFxKind;
+    using K = Binding::Kind;
+    auto owned = std::make_unique<Project>();
+    auto& project = *owned;
+    auto held = std::make_unique<UiState>();
+    auto& ui = *held;
+    const Pattern pattern;
+    ui.page = PageId::Stage;
+    load_sound(project.tracks[0], EngineKind::Plugin, 0);
+    load_sound(project.tracks[1], EngineKind::Midi, 0);
+    load_sound(project.tracks[2], EngineKind::Keygroup, 0);
+    load_sound(project.tracks[3], EngineKind::Sampler, 0);
+    load_sound(project.tracks[4], EngineKind::Audio, 0);
+    auto skip = [&] { return stage_skip(project, ui, project.tracks[ui.track]); };
+    auto key = [&] { return std::string(stage_page_now(ui, project.tracks[ui.track], skip()).key); };
+    auto b2 = [&] { stage_press(ui, project.tracks[ui.track], 1, skip()); return key(); };
+    for (uint8_t t : {uint8_t(0), uint8_t(1)}) { // B2: ARP, CHORD, MIDI FX, ARP
+        ui.track = t;
+        CHECK(b2() == "ARP" && b2() == "CHORD" && b2() == "MIDI FX" && b2() == "ARP");
+        CHECK(stage_shown(stage_groups(project.tracks[t].engine), 1, skip()) == 3);
+    }
+    ui.track = 2; // a keygroup: PLAY first
+    CHECK(b2() == "PLAY" && b2() == "ARP" && b2() == "CHORD" && b2() == "MIDI FX" && b2() == "PLAY");
+    for (EngineKind kind : {EngineKind::Sampler, EngineKind::Audio, EngineKind::None}) CHECK(!stage_find(kind, StageKind::NoteFx).found);
+    // An app without them (sample-purist's Purist, Melodee Move): passed over, and left on it the key's first page shows.
+    ui.track = 0;
+    CHECK(stage_go(ui, EngineKind::Plugin, StageKind::NoteFx) && key() == "MIDI FX" && note_fx_page_shown(project, ui));
+    app_profile().midi_fx = false;
+    CHECK(key() == "ARP" && b2() == "CHORD" && b2() == "ARP" && stage_shown(stage_groups(EngineKind::Plugin), 1, skip()) == 2);
+    stage_go(ui, EngineKind::Plugin, StageKind::NoteFx);
+    CHECK(!note_fx_page_shown(project, ui));
+    app_profile() = AppProfile {};
+    CHECK(AppProfile {}.midi_fx && key() == "MIDI FX");
+
+    // No effect yet: the + in hand, nothing on the pots, and nothing for MUTE, ERASE and COPY.
+    auto& chain = project.tracks[0].note_fx;
+    auto cards = [&](bool shift) { return page_bindings(project, ui, pattern, shift); };
+    auto none = [](const std::array<Binding, 3>& c) { return !c[0].bound() && !c[1].bound() && !c[2].bound(); };
+    CHECK(note_fx_hand(project, ui) == -1 && none(cards(false)) && none(cards(true)));
+    CHECK(copy_here(project, ui, false, true) == CopyHere::None);
+    note_fx_step(project, ui, 1); note_fx_step(project, ui, -1);
+    CHECK(ui.note_fx_cursor[0] == 0);
+
+    // K1-K3 the effect in hand's first three values, Shift its next; one it does not have turns nothing.
+    for (F kind : {F::Strum, F::Echo, F::Scale, F::Random}) {
+        chain.slots[0] = new_note_fx(kind);
+        const auto& info = note_fx_info(kind);
+        for (bool shift : {false, true})
+            for (unsigned k = 0; k < 3; ++k) {
+                const unsigned q = k + (shift ? 3 : 0);
+                const auto b = cards(shift)[k];
+                CHECK(b.bound() == bool(info.params[q].label));
+                if (!b.bound()) continue;
+                CHECK(b.kind == K::NoteFxValue && note_fx_binding_slot(b.id) == 0 && note_fx_binding_param(b.id) == q && note_fx_binding_kind(b.id) == kind);
+                CHECK(b.min == info.params[q].low && b.max == info.params[q].high && b.value == chain.slots[0].params[q]);
+                CHECK(erase_resets(b) && binding_scope(project, ui, b) == (UndoScope {UndoScope::Kind::NoteFx, 0, 0}));
+            }
+    }
+    const uint32_t random = cards(false)[0].key(0); // another effect in the slot, or the next slot: the pot meets it again
+    chain.slots[0] = new_note_fx(F::Strum);
+    CHECK(cards(false)[0].key(0) != random);
+
+    // Minus / Plus: the effects and the +, held at both ends; a full chain has no +.
+    chain.slots[1] = new_note_fx(F::Echo);
+    ui.note_fx_cursor[0] = 0;
+    auto step = [&](int way) { note_fx_step(project, ui, way); return int(ui.note_fx_cursor[0]); };
+    CHECK(step(-1) == 0 && step(1) == 1 && note_fx_hand(project, ui) == 1 && step(1) == 2 && note_fx_hand(project, ui) == -1 && step(1) == 2);
+    CHECK(step(-1) == 1 && cards(false)[0].value == chain.slots[1].params[0]);
+    CHECK(copy_here(project, ui, false, true) == CopyHere::Effect);
+    chain.slots[2] = new_note_fx(F::Scale); chain.slots[3] = new_note_fx(F::Random);
+    CHECK(step(1) == 2 && step(1) == 3 && step(1) == 3 && note_fx_hand(project, ui) == 3);
+
+    // A plug-in's slot has no values of Melodee's.
+    const auto kept = chain;
+    chain.slots[3] = new_note_fx(F::Plugin);
+    CHECK(note_fx_hand(project, ui) == 3 && none(cards(false)) && none(cards(true)));
+    chain = kept;
+
+    // The sheet: CHANGE, BYPASS, MOVE left and right, REMOVE. The picker: Built-in's four.
+    CHECK(note_fx_jobs_listed == 5 && NoteFxJob(0) == NoteFxJob::Change && NoteFxJob(4) == NoteFxJob::Remove);
+    CHECK(note_fx_built_in == 4 && note_fx_pick(0) == F::Strum && note_fx_pick(3) == F::Random);
+    // Push: the full page, the knobs still the effect's, Knob FX out of their way; the sheet and the picker cover it.
+    CHECK(!note_fx_full(project, ui));
+    ui.note_fx_panel = true;
+    CHECK(note_fx_full(project, ui) && cards(false)[0].kind == K::NoteFxValue);
+    project.knob_fx.on = true; project.knob_fx.kind = uint8_t(EffectKind::Echo);
+    CHECK(cards(false)[0].kind == K::NoteFxValue);
+    ui.note_fx_panel = false;
+    CHECK(cards(false)[0].kind == K::KnobParam); // the strip leaves them as they are
+    project.knob_fx.on = false;
+    ui.note_fx_panel = true; ui.sheet_open = true;
+    CHECK(!note_fx_full(project, ui) && note_fx_hand(project, ui) == 3 && none(cards(false)));
+    ui.sheet_open = false; ui.picker_open = true;
+    CHECK(!note_fx_full(project, ui) && note_fx_hand(project, ui) == -1 && none(cards(false)));
+
+    // What was over the page goes with it: another Stage page, the effect gone, the + gone.
+    auto open = [&](bool panel, bool sheet, bool picker, bool replaces = false) {
+        ui.note_fx_panel = panel; ui.sheet_open = sheet; ui.picker_open = picker; ui.picker_replaces = replaces;
+    };
+    auto shut = [&] { return !ui.note_fx_panel && !ui.sheet_open && !ui.picker_open; };
+    for (int what = 0; what < 4; ++what) {
+        open(what == 0, what == 1, what >= 2, what == 2);
+        if (what == 3) { chain.slots[3] = NoteFxSlot {}; }
+        keep_note_fx_view(project, ui);
+        CHECK(!shut()); // still there: as it was
+        stage_go(ui, EngineKind::Plugin, StageKind::Arp);
+        keep_note_fx_view(project, ui);
+        CHECK(shut());
+        stage_go(ui, EngineKind::Plugin, StageKind::NoteFx);
+        chain = kept;
+    }
+    open(true, false, false);
+    chain = NoteFxChain {};
+    keep_note_fx_view(project, ui);
+    CHECK(shut() && note_fx_hand(project, ui) == -1);
+    open(false, true, false); keep_note_fx_view(project, ui); CHECK(shut());
+    open(false, false, true, true); keep_note_fx_view(project, ui); CHECK(shut()); // CHANGE, its effect gone
+    chain = kept; ui.note_fx_cursor[0] = 3;
+    open(false, false, true); keep_note_fx_view(project, ui); CHECK(shut());       // ADD, no + any more
+    ui.page = PageId::Samples; ui.sheet_open = true; // another page's sheet is its own
+    keep_note_fx_view(project, ui);
+    CHECK(ui.sheet_open);
+    ui = UiState {};
+    ui.page = PageId::Stage; ui.sheet_open = true; // so is an app's without MIDI FX
+    app_profile().midi_fx = false;
+    keep_note_fx_view(project, ui);
+    app_profile() = AppProfile {};
+    CHECK(ui.sheet_open);
+    ui = UiState {};
+
+    // Its LED beside the bar, as ARP's and CHORD's.
+    ControlsRow row;
+    row.page = PageId::Stage; row.keys = {"PRESETS", "MIDI FX", "FX"}; row.active = 1; row.toggles = 2;
+    CHECK(controls_breaks(row).empty());
+}
+
 // MIDI FX jobs (shell/note_fx_jobs.h), as Context runs them: what each does to the chain, its undo step and what the
 // audio thread is told, and every place that looks for a track's plug-ins (plugin/plugin_users.h, plugin_sleep.h).
 void note_fx_jobs() {
@@ -16926,6 +17066,7 @@ int main() {
     banks_f1();
     deep_freeze_f2d();
     note_fx_jobs();
+    note_fx_page();
     plugin_file_watch();
     midi_tracks_p4();
     mix_motion_p4();

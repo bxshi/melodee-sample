@@ -12,6 +12,7 @@
 #include "melodee/shell/sample_mode.h"
 #include "melodee/engine/arp.h"
 #include "melodee/pages/common.h"
+#include "melodee/pages/note_fx_page.h"
 #include "melodee/shell/step_edit.h"
 #include "melodee/shell/mute_mode.h"
 #include "melodee/shell/note_repeat.h"
@@ -142,6 +143,7 @@ void draw_shift_layer(Paint& p, const Snapshot& s) {
     // dim.
     if (plugin_screen_shown(s) || plugin_screen_shown(s, 1) || (fx_chain_page(s.ui.page) && plugin_strip_shown(s, s.ui.plugin_panel.entry)))
         return; // a plug-in's own screen or strip, or a skin's strip down to the bottom: nothing over it
+    if (note_fx_screen_shown(s)) return; // a MIDI FX's: it shows what Shift turns
     auto cards = cards_of(s);
     bool any = false;
     for (auto& card : cards) { if (card.shift == 2) any = true; else card.state = KnobCard::State::Idle; }

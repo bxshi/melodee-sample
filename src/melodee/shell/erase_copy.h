@@ -6,6 +6,7 @@
 #include "melodee/shell/bindings.h"
 #include "melodee/shell/ui_state.h"
 #include "melodee/shell/mixer_channels.h"
+#include "melodee/shell/note_fx_view.h"
 
 // Erase and Copy (Shift + Erase) on whatever the page in view holds.
 //
@@ -62,6 +63,7 @@ inline CopyHere copy_here(const Project& project, const UiState& ui, bool kit_pa
     case PageId::Stage: // its FX: the effect in hand, as on its FX page ((b) step 6); the other pages as their pads say
         if (const int n = fx_door_chain(project, ui); n >= 0)
             return ui.fx_cursor[UiState::cursor_of(unsigned(n))] < project.chain(unsigned(n)).count() ? CopyHere::Effect : CopyHere::None;
+        if (note_fx_page_shown(project, ui)) return note_fx_hand(project, ui) >= 0 ? CopyHere::Effect : CopyHere::None; // and its MIDI FX
         break;
     default: break;
     }

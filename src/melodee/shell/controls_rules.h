@@ -33,7 +33,8 @@
 //   shift: a key with a Shift job shows the Shift arrow, one without it has none (the row drawn again with Shift held).
 //          A key may go blank with Shift held, and a job may keep the page's own word (TUNE). The arrows stay on the
 //          same keys while Shift is held.
-//   bar:   a key with an LED has no bar, on the row with Shift held too, Stage's FOLLOW, CLOUD, ARP and CHORD aside.
+//   bar:   a key with an LED has no bar, on the row with Shift held too, Stage's FOLLOW, CLOUD, ARP, CHORD and MIDI FX
+//          aside.
 //   wide:  a key's glyph, label, LED and arrow fit it, 2 px free at each side.
 //   word:  a level is LEVEL, not VOLUME (the stock profile prints VOLUME); what records is SOURCE, not INPUT.
 //
@@ -143,7 +144,7 @@ inline std::vector<std::string> controls_breaks(const ControlsRow& row) {
                 else if (arrow != bool((row.shift_arrows >> k) & 1)) out.push_back("shift: the arrow on " + key + " is not the same with Shift held");
             }
             const auto barred = [&](const std::string& label, int active, uint8_t toggles) {
-                return !row.overlay && active == int(k) && ((toggles >> k) & 1) && !(stage && is(label, {"FOLLOW", "CLOUD", "ARP", "CHORD"}));
+                return !row.overlay && active == int(k) && ((toggles >> k) & 1) && !(stage && is(label, {"FOLLOW", "CLOUD", "ARP", "CHORD", "MIDI FX"}));
             };
             if (barred(row.keys[k], row.active, row.toggles)) out.push_back("bar: LED and bar on " + key + " " + row.keys[k]);
             else if (row.shift_drawn && barred(row.shift_keys[k], row.shift_active, row.shift_toggles))

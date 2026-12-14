@@ -152,6 +152,9 @@ struct AppProfile {
     // another size are not shown.
     uint16_t plugin_page_rows = 218;
     uint16_t plugin_strip_rows = 144;
+    // Stage's MIDI FX page (shell/note_fx_view.h), after CHORD on B2. Off, for an app without it: passed over, and
+    // nothing of it drawn. A project's MIDI FX play all the same.
+    bool midi_fx = true;
 };
 
 

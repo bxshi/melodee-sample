@@ -22,6 +22,8 @@ void mute_button(Context& c, bool pressed);
 // Mute tapped on a door to a chain (the mixer's FX block, a chain page, Stage's FX): the effect in hand switched off or
 // on (its bypass). False elsewhere, on the plus, or on a plug-in's full page.
 bool mute_effect(Context& c);
+// The same on Stage's MIDI FX, its strip and its full page.
+bool mute_note_fx(Context& c);
 // Whether mute mode works on kit pads here: the pads play the selected
 // track's kit (`kit_pads`), and the page is not one about tracks (Stage, Mix).
 inline bool mute_on_kit(const UiState& ui, bool kit_pads) { return (kit_pads || stock_controls()) && ui.page != PageId::Mixer; }

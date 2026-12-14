@@ -7,6 +7,7 @@
 #include "melodee/shell/app_profile.h"
 #include "melodee/shell/packs.h"
 #include "melodee/shell/motion_points.h"
+#include "melodee/shell/note_fx_view.h"
 #include "melodee/shell/levels_keys.h"
 #include "melodee/shell/mod_jobs.h"
 #include "melodee/shell/midi_track_jobs.h"
@@ -422,6 +423,7 @@ void Context::open(PageId page) {
     if (!(chain_side(page) && chain_side(ui.page))) { ui.fx_loop = -1; ui.fx_sub = -1; ui.picker_door = UiState::PickerDoor::None; }
     ui.picker_open = false;
     ui.fx_panel = ui.fx_panel_device = false; // an effect's full page closes with the page
+    ui.note_fx_panel = false;                 // and a MIDI FX's
     ui.song_export = false;
     if (ui.jam_sheet) open_jams(false); // JAMS closes (what it plays stops)
     if (ui.page == PageId::Sounds && page != PageId::Sounds) audition(-1);
@@ -449,8 +451,8 @@ void Context::open(PageId page) {
 }
 
 void Context::back() {
-    if (ui.sheet_open || ui.map_open || ui.picker_open || ui.move_open || ui.fx_panel) { // a sheet, map, picker or an effect's page first
-        ui.sheet_open = ui.map_open = ui.picker_open = ui.move_open = ui.fx_panel = false;
+    if (ui.sheet_open || ui.map_open || ui.picker_open || ui.move_open || ui.fx_panel || ui.note_fx_panel) { // a sheet, map, picker or an effect's page first
+        ui.sheet_open = ui.map_open = ui.picker_open = ui.move_open = ui.fx_panel = ui.note_fx_panel = false;
         return;
     }
     open(back_target(ui)); // open() finds it on the stack and drops it and what came after
@@ -459,6 +461,7 @@ void Context::back() {
 void Context::select_track(unsigned t) {
     if (ui.page == PageId::Sounds) audition(-1);
     stage_tick(UINT32_MAX); // a sound still waiting to load lands on the track it was turned on
+    if (t % track_count != ui.track) close_note_fx(ui); // a MIDI FX's full page, sheet or picker is its track's
     ui.track = uint8_t(t % track_count);
     ui.held_step = -1;
     ui.held_trig = false;
@@ -784,6 +787,11 @@ void Context::apply(const Binding& b, int value) {
     using Kind = Binding::Kind;
     value = std::clamp(value, b.min, b.max);
     if (motion_point_take(*this, b, value)) return; // drawing on Motion: the point under the cursor (shell/motion_points.h)
+    if (b.kind == Kind::NoteFxValue) { // a MIDI FX: the job asks on a frozen track and keeps the turn's undo step itself
+        const unsigned slot = note_fx_binding_slot(b.id);
+        if (slot < note_fx_slots && track().note_fx.slots[slot].kind == note_fx_binding_kind(b.id)) set_note_fx(slot, note_fx_binding_param(b.id), value);
+        return;
+    }
     if (b.kind == Kind::MotionLane) { // Motion's card: the lane's own card turns (a kit pad's lane: that pad selected first)
         auto& t = track();
         const int lane = int(b.id);
@@ -1278,6 +1286,7 @@ void Context::apply(const Binding& b, int value) {
         settings_save_at = std::max<uint32_t>(now, 1) + 1000; // the fader moves in many steps: the file gets the last
         break;
     case Kind::MotionLane: break; // turned above, through the lane's own card
+    case Kind::NoteFxValue: break; // above too
     case Kind::ArpMode: t.arp_mode = uint8_t(value); send({Type::Arp, ui.track, 0, 1, int16_t(value)}); break;
     case Kind::ArpRate: t.arp_rate = uint8_t(value); send({Type::Arp, ui.track, 0, 2, int16_t(value)}); break;
     case Kind::ArpOctaves: t.arp_octaves = uint8_t(value); send({Type::Arp, ui.track, 0, 3, int16_t(value)}); break;

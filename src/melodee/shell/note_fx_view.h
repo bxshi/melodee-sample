@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+// Stage's MIDI FX page (B2, after CHORD): the selected track's chain (model/note_fx.h) in its four slots and the effect
+// in hand under them, drawn by the effect (note_fx_screens/screens.h).
+//   K1-K3      the effect's first three values, Shift + K1-K3 the next three
+//   Minus/Plus the effect before or after, the + after the last
+//   Push       the effect's full page (again, or B2, closes it); on the + the picker
+//   Shift+Push its sheet: CHANGE, BYPASS, MOVE LEFT, MOVE RIGHT, REMOVE
+//   MUTE       tapped: off or on; ERASE tapped: out; Shift + ERASE: again, after itself
+// What is in hand and what K1-K3 turn is here, pure, for the shell, the pages and the tests. The jobs are Context's
+// (shell/note_fx_edits.cpp), the page is pages/note_fx_page.cpp.
+#pragma once
+#include "melodee/model/note_fx.h"
+#include "melodee/shell/bindings.h"
+#include "melodee/shell/features.h"
+#include "melodee/shell/note_fx_jobs.h"
+#include "melodee/shell/stage_map.h"
+#include "melodee/shell/ui_state.h"
+#include <algorithm>
+#include <array>
+
+namespace melodee {
+
+// The sheet's cards, in order, and the picker's effects: the built-in ones.
+enum class NoteFxJob : uint8_t { Change, Bypass, Left, Right, Remove, Count };
+constexpr unsigned note_fx_jobs_listed = unsigned(NoteFxJob::Count);
+constexpr unsigned note_fx_built_in = 4;
+constexpr NoteFxKind note_fx_pick(unsigned row) { return NoteFxKind(unsigned(NoteFxKind::Strum) + row % note_fx_built_in); }
+
+inline bool note_fx_page_shown(const Project& project, const UiState& ui) {
+    const auto& t = project.tracks[ui.track % track_count];
+    return ui.page == PageId::Stage && t.used() && stage_page_now(ui, t, stage_skip(project, ui, t)).kind == StageKind::NoteFx;
+}
+// The slot under the cursor (the effects, then the +), and the effect in it: -1 on the +, with the picker open and on
+// any other page.
+inline unsigned note_fx_at(const Project& project, const UiState& ui) {
+    const unsigned t = ui.track % track_count;
+    return std::min<unsigned>(ui.note_fx_cursor[t], note_fx_last(project.tracks[t].note_fx));
+}
+inline int note_fx_hand(const Project& project, const UiState& ui) {
+    if (ui.picker_open || !note_fx_page_shown(project, ui)) return -1;
+    const unsigned at = note_fx_at(project, ui);
+    return project.tracks[ui.track % track_count].note_fx.slots[at].used() ? int(at) : -1;
+}
+// Whether its full page is in view.
+inline bool note_fx_full(const Project& project, const UiState& ui) {
+    return ui.note_fx_panel && !ui.sheet_open && note_fx_hand(project, ui) >= 0;
+}
+// Minus / Plus: the effect before or after, held at both ends.
+inline void note_fx_step(const Project& project, UiState& ui, int way) {
+    const unsigned t = ui.track % track_count;
+    ui.note_fx_cursor[t] = uint8_t(std::clamp(int(note_fx_at(project, ui)) + way, 0, int(note_fx_last(project.tracks[t].note_fx))));
+}
+
+// What is open over the page, closed. An app without MIDI FX may have a sheet of its own on Stage: left alone.
+inline void close_note_fx(UiState& ui) {
+    if (!app_profile().midi_fx) return;
+    ui.note_fx_panel = false;
+    if (ui.page == PageId::Stage) ui.sheet_open = ui.picker_open = false;
+}
+// Each tick: what is open goes once the page or what it was opened on (an effect; the + for ADD) is gone, whatever took
+// it: a B key, another track, an undo.
+inline void keep_note_fx_view(const Project& project, UiState& ui) {
+    if (ui.page != PageId::Stage) { ui.note_fx_panel = false; return; }
+    if (!ui.note_fx_panel && !ui.sheet_open && !ui.picker_open) return;
+    const bool effect = project.tracks[ui.track % track_count].note_fx.slots[note_fx_at(project, ui)].used();
+    if (!note_fx_page_shown(project, ui) || effect != (!ui.picker_open || ui.picker_replaces)) close_note_fx(ui);
+}
+
+// A card's id: the effect, its slot and its value's number. The effect is in it so that a pot meets the value again
+// once another effect is in the slot.
+constexpr int32_t note_fx_binding(NoteFxKind kind, unsigned slot, unsigned param) { return int32_t(unsigned(kind) << 8 | slot << 4 | param); }
+constexpr NoteFxKind note_fx_binding_kind(int32_t id) { return NoteFxKind(unsigned(id) >> 8 & 0xff); }
+constexpr unsigned note_fx_binding_slot(int32_t id) { return unsigned(id) >> 4 & 0xf; }
+constexpr unsigned note_fx_binding_param(int32_t id) { return unsigned(id) & 0xf; }
+
+// K1-K3, as the effect's screen names them (sample_screen.h controls()): none on the +, under the sheet or the picker,
+// and where the effect has no such value.
+inline std::array<Binding, 3> note_fx_cards(const Project& project, const UiState& ui, bool shift_row) {
+    std::array<Binding, 3> out;
+    const int slot = note_fx_hand(project, ui);
+    if (slot < 0 || ui.sheet_open) return out;
+    const auto& effect = project.tracks[ui.track % track_count].note_fx.slots[size_t(slot)];
+    for (unsigned k = 0; k < 3; ++k) {
+        const unsigned q = k + (shift_row ? 3 : 0);
+        const auto& info = note_fx_info(effect.kind).params[q];
+        if (info.label) out[k] = {Binding::Kind::NoteFxValue, note_fx_binding(effect.kind, unsigned(slot), q), info.low, info.high, effect.params[q]};
+    }
+    return out;
+}
+
+} // namespace melodee

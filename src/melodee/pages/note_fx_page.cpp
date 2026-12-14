@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+// Stage's MIDI FX page on B2, after CHORD: shell/note_fx_view.h says which key does what. Melodee draws the soft keys,
+// the header and the slots; the effect in hand draws all under them, or on its full page all under the keys, through
+// the interface a plug-in has (note_fx_screens/screens.h). The slots, the sheet and the picker are the audio effects'
+// own (pages/fx_drawing.cpp, pages/chain_page.cpp). A plug-in in a slot has its name and no screen here.
+#include "melodee/pages/note_fx_page.h"
+#include "melodee/engine/engine_host.h"
+#include "melodee/model/scales.h"
+#include "melodee/note_fx_screens/screens.h"
+#include "melodee/pages/pages.h"
+#include "melodee/plugin/plugin_screen.h"
+#include "melodee/shell/app_profile.h"
+#include "melodee/shell/context.h"
+#include "melodee/shell/note_fx_view.h"
+#include "melodee/ui/widgets.h"
+#include <algorithm>
+
+namespace melodee {
+namespace {
+using namespace ui;
+
+const NoteFxSlot& slot_at(const Snapshot& s) { return s.track().note_fx.slots[note_fx_at(s.project, s.ui)]; }
+
+// An effect's sign in its slot, round x, y: strings struck, taps that fade, steps up, notes strewn.
+void sign(Paint& p, NoteFxKind kind, float x, float y, juce::Colour ink) {
+    switch (kind) {
+    case NoteFxKind::Strum: for (int n = 0; n < 4; ++n) p.fill(x - 8 + 3 * n, y + 4.5f - 4 * n, 8, 2, ink, 1); break;
+    case NoteFxKind::Echo:
+        for (int n = 0; n < 4; ++n) { const float h = 14 - 3.6f * n; p.fill(x - 8 + 4.8f * n, y + 7 - h, 2, h, ink, 1); }
+        break;
+    case NoteFxKind::Scale: for (int n = 0; n < 4; ++n) p.fill(x - 8 + 4.2f * n, y + 6 - 4.2f * n, 4.2f, 2, ink, 1); break;
+    case NoteFxKind::Random:
+        for (const auto [dx, dy] : {juce::Point<float> {-7, 2}, juce::Point<float> {-2.5f, -6}, juce::Point<float> {2, 5}, juce::Point<float> {6, -2}})
+            p.circle(x + dx, y + dy, 2.1f, ink);
+        break;
+    default: icon(p, Icon::Plug, x - 9, y - 9, 18, ink, 1.5f); break;
+    }
+}
+
+juce::String built_in_name(NoteFxKind kind) { return name_case(note_fx_info(kind).name); } // as its own screen writes it: "Strum"
+juce::String effect_name(const Snapshot& s, const NoteFxSlot& slot) {
+    return slot.kind == NoteFxKind::Plugin ? plugin_name(s, unsigned(slot.params[0])) : built_in_name(slot.kind);
+}
+
+// The effect in hand as it draws itself, down to the screen's bottom; the pixels are kept, as it draws what changed.
+void effect_screen(Paint& p, const Snapshot& s, const sample_screen_t& screen, uint8_t area) {
+    static ScreenPicture picture; // the screen thread's
+    struct Place { unsigned track, slot; NoteFxKind kind; uint8_t area; unsigned rows; };
+    static Place last {~0u, 0, NoteFxKind::None, 0, 0};
+    const auto& slot = slot_at(s);
+    const unsigned rows = area ? app_profile().plugin_strip_rows : app_profile().plugin_page_rows;
+    const Place place {s.ui.track % track_count, note_fx_at(s.project, s.ui), slot.kind, area, rows};
+    const bool moved = place.track != last.track || place.slot != last.slot || place.kind != last.kind || place.area != last.area || place.rows != last.rows;
+    last = place;
+    picture.area = area;
+    picture.height = uint16_t(rows);
+    picture.pixels.resize(size_t(picture.width) * rows);
+    const NoteFxScreenState state {slot, s.project.root, s.project.scale, drum_pads(s.track())};
+    sample_screen_frame_t frame {};
+    frame.pixels = picture.pixels.data();
+    frame.width = frame.stride = picture.width;
+    frame.height = rows;
+    frame.area = area;
+    frame.redraw_all = moved;
+    frame.colour = colour_of(s).getARGB() & 0xffffffu;
+    frame.time_ms = s.now;
+    frame.playing = s.playing;
+    frame.shift = s.ui.shift;
+    for (unsigned k = 0; k < 3; ++k) { frame.pots[k] = s.ui.pots[k].position; frame.pots_live[k] = s.ui.pots[k].engaged; }
+    if (screen.draw(&state, &frame) || moved) ++picture.serial;
+    draw_screen_picture(p, picture, 0, float(zone::height) - float(rows));
+}
+
+// A plug-in's slot, with no screen of its own here: its name, and what it is.
+void plain_effect(Paint& p, const Snapshot& s, float y) {
+    const auto& slot = slot_at(s);
+    slot_title(p, effect_name(s, slot), "PLUG-IN", slot.bypass, y);
+    icon(p, Icon::Plug, zone::width / 2.0f - 14, y + 34, 28, colour::dim, 1.4f);
+}
+
+void sheet(Paint& p, const Snapshot& s) {
+    const unsigned at = note_fx_at(s.project, s.ui);
+    const auto& chain = s.track().note_fx;
+    CardSheet m;
+    m.chip = "SLOT " + juce::String(at + 1); m.chip_colour = m.accent = colour_of(s);
+    m.title = effect_name(s, chain.slots[at]);
+    for (unsigned r = 0; r < note_fx_jobs_listed; ++r)
+        switch (NoteFxJob(r)) {
+        case NoteFxJob::Change: m.items[r] = card_item(Icon::Swap, "CHANGE", ""); break;
+        case NoteFxJob::Bypass: m.items[r] = card_toggle(Icon::Power, "BYPASS", chain.slots[at].bypass); break;
+        case NoteFxJob::Left: m.items[r] = card_item(Icon::ArrowLeft, "MOVE LEFT", "", false, false, at == 0); break;
+        case NoteFxJob::Right: m.items[r] = card_item(Icon::ArrowRight, "MOVE RIGHT", "", false, false, at + 1 >= chain.count()); break;
+        case NoteFxJob::Remove: m.items[r] = card_item(Icon::Trash, "REMOVE", "", false, true); break;
+        case NoteFxJob::Count: break;
+        }
+    m.count = note_fx_jobs_listed; m.current = s.ui.sheet_row % note_fx_jobs_listed;
+    card_sheet(p, m);
+}
+
+// One family, the built-in effects: the cursor is on them at once.
+void picker(Paint& p, const Snapshot& s) {
+    const auto c = colour_of(s);
+    picker_panel(p);
+    picker_family(p, 0, Icon::Chip, "Built-in", juce::String(note_fx_built_in), true, false, c);
+    for (unsigned n = 0; n < note_fx_built_in; ++n)
+        picker_effect(p, n, built_in_name(note_fx_pick(n)), true, n == s.ui.picker_item % note_fx_built_in, c);
+}
+
+void open_picker(UiState& ui, bool replaces, NoteFxKind on) {
+    ui.sheet_open = ui.note_fx_panel = false;
+    ui.picker_open = ui.picker_items = true;
+    ui.picker_replaces = replaces;
+    ui.picker_item = 0;
+    for (unsigned n = 0; n < note_fx_built_in; ++n) if (note_fx_pick(n) == on) ui.picker_item = uint8_t(n);
+}
+
+// Push or B3 in the picker: added at the cursor, or in the place of the one there. It stays up where the job asked first.
+void pick(Context& c) {
+    auto& ui = c.ui;
+    const auto kind = note_fx_pick(ui.picker_item);
+    if (ui.picker_replaces ? c.replace_note_fx(note_fx_at(c.project, ui), kind) : c.add_note_fx(kind)) ui.picker_open = false;
+}
+
+void sheet_job(Context& c) {
+    auto& ui = c.ui;
+    const unsigned at = note_fx_at(c.project, ui);
+    switch (NoteFxJob(ui.sheet_row % note_fx_jobs_listed)) {
+    case NoteFxJob::Change: open_picker(ui, true, c.track().note_fx.slots[at].kind); return;
+    case NoteFxJob::Bypass: c.toggle_note_fx(at); return; // stays open to see it change
+    case NoteFxJob::Left: c.move_note_fx(at, -1); break;
+    case NoteFxJob::Right: c.move_note_fx(at, 1); break;
+    case NoteFxJob::Remove: c.remove_note_fx(at); break;
+    case NoteFxJob::Count: break;
+    }
+    ui.sheet_open = false;
+}
+
+// The wheel, Push and Minus / Plus on an effect's full page: whether the effect used it.
+bool screen_input(Context& c, uint32_t kind, int value) {
+    const auto& t = c.track();
+    const auto& slot = t.note_fx.slots[note_fx_at(c.project, c.ui)];
+    const auto* screen = note_fx_screen(slot.kind);
+    if (!screen || !screen->input) return false;
+    const NoteFxScreenState state {slot, c.project.root, c.project.scale, drum_pads(t)};
+    const sample_screen_input_t input {kind, value, c.ui.shift ? 1u : 0u};
+    return screen->input(&state, &input);
+}
+} // namespace
+
+bool draw_note_fx_over(Paint& p, const Snapshot& s, const SoftKeys& stage, const Header& header) {
+    if (!note_fx_page_shown(s.project, s.ui)) return false;
+    if (s.ui.picker_open) {
+        SoftKeys keys {{"BACK", "", s.ui.picker_replaces ? "CHANGE" : "ADD"}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}};
+        keys.bright = 4; // a Push does it too
+        Header h = header;
+        h.left.clear();
+        h.left.push_back(pill("SLOT " + juce::String(note_fx_at(s.project, s.ui) + 1), colour_of(s)));
+        frame(p, s, keys, h);
+        picker(p, s);
+        return true;
+    }
+    if (note_fx_hand(s.project, s.ui) < 0) return false;
+    if (s.ui.sheet_open) {
+        frame(p, s, SoftKeys {{"BACK", "", ""}, -1, colour_of(s), {KeyIcon::Back, KeyIcon::None, KeyIcon::None}}, header);
+        sheet(p, s);
+        return true;
+    }
+    if (!note_fx_full(s.project, s.ui)) return false;
+    if (const auto* screen = note_fx_screen(slot_at(s).kind)) {
+        frame_keys(p, s, stage);
+        effect_screen(p, s, *screen, SAMPLE_SCREEN_PAGE);
+    } else {
+        frame(p, s, stage, header);
+        plain_effect(p, s, zone::picture_y + 8);
+    }
+    return true;
+}
+
+void draw_note_fx(Paint& p, const Snapshot& s) {
+    const auto& chain = s.track().note_fx;
+    const unsigned at = note_fx_at(s.project, s.ui);
+    std::vector<SlotCell> used;
+    for (unsigned n = 0; n < chain.count(); ++n) {
+        const auto kind = chain.slots[n].kind;
+        used.push_back({kind == NoteFxKind::Plugin ? juce::String("Plug-in") : built_in_name(kind), chain.slots[n].bypass,
+                        [&p, kind](float x, float y, juce::Colour ink) { sign(p, kind, x, y, ink); }});
+    }
+    slot_row(p, used, note_fx_slots, at, colour_of(s), zone::picture_y + 6);
+    const float y = zone::picture_y + 54, bottom = zone::picture_y + zone::picture_h - 4;
+    if (!chain.slots[at].used()) slot_hint(p, y - 4, bottom);
+    else if (const auto* screen = note_fx_screen(chain.slots[at].kind)) effect_screen(p, s, *screen, SAMPLE_SCREEN_STRIP);
+    else plain_effect(p, s, y);
+}
+
+bool note_fx_screen_shown(const Snapshot& s) {
+    if (s.ui.sheet_open || note_fx_hand(s.project, s.ui) < 0 || !note_fx_screen(slot_at(s).kind)) return false;
+    return note_fx_full(s.project, s.ui) || !s.freeze[s.ui.track % track_count].frozen(); // frozen: its print where the strip is
+}
+
+// B1 BACK from the sheet and the picker, B3 the picker's job; on a full page B2 goes back to the slots, B1 and B3 where
+// they go.
+bool note_fx_soft(Context& c, int key) {
+    auto& ui = c.ui;
+    if (!note_fx_page_shown(c.project, ui)) return false;
+    if (ui.picker_open || ui.sheet_open) {
+        ui.key_list_at = 0; // these keys have no pages to name
+        if (key == 0) ui.picker_open = ui.sheet_open = false;
+        else if (key == 2 && ui.picker_open) pick(c);
+        return true;
+    }
+    const bool full = note_fx_full(c.project, ui);
+    ui.note_fx_panel = false;
+    if (!full || key != 1) return false;
+    ui.key_list_at = 0;
+    return true;
+}
+
+// The sheet's cards and the picker's effects; on a full page the effect's own. Else the value in hand, as on Stage.
+bool note_fx_wheel(Context& c, int delta) {
+    auto& ui = c.ui;
+    if (!note_fx_page_shown(c.project, ui)) return false;
+    if (ui.picker_open) { ui.picker_item = uint8_t(std::clamp<int>(ui.picker_item + delta, 0, int(note_fx_built_in) - 1)); return true; }
+    if (ui.sheet_open) { ui.sheet_row = uint8_t(std::clamp<int>(ui.sheet_row + delta, 0, int(note_fx_jobs_listed) - 1)); return true; }
+    return note_fx_full(c.project, ui) && screen_input(c, SAMPLE_SCREEN_WHEEL, delta);
+}
+
+void note_fx_push(Context& c) {
+    auto& ui = c.ui;
+    if (ui.picker_open) { pick(c); return; }
+    if (ui.sheet_open) { sheet_job(c); return; }
+    if (note_fx_hand(c.project, ui) < 0) { open_picker(ui, false, NoteFxKind::None); return; }
+    if (ui.shift) { // its cards, BYPASS lit (the likely job)
+        ui.note_fx_panel = false;
+        ui.sheet_open = true;
+        ui.sheet_row = uint8_t(NoteFxJob::Bypass);
+        return;
+    }
+    if (!note_fx_full(c.project, ui)) { ui.note_fx_panel = true; return; }
+    if (!screen_input(c, SAMPLE_SCREEN_PUSH, 1)) ui.note_fx_panel = false;
+}
+
+void note_fx_nudge(Context& c, int way) {
+    auto& ui = c.ui;
+    if (ui.picker_open || ui.sheet_open) { note_fx_wheel(c, way); return; }
+    if (note_fx_full(c.project, ui) && screen_input(c, SAMPLE_SCREEN_STEP, way)) return;
+    note_fx_step(c.project, ui, way);
+    if (note_fx_hand(c.project, ui) < 0) ui.note_fx_panel = false; // the plus has no page
+}
+
+// Erase tapped (shell/erase_copy.h): the effect in hand out, as REMOVE. False on the plus and in the picker.
+bool note_fx_erase(Context& c) {
+    const int slot = note_fx_hand(c.project, c.ui);
+    if (slot < 0) return false;
+    const auto& chain = c.track().note_fx;
+    const std::string name = note_fx_name(c.project, chain.slots[size_t(slot)]);
+    const unsigned count = chain.count();
+    c.remove_note_fx(unsigned(slot));
+    if (chain.count() < count) c.undo_notice(Icon::Trash, name); // a frozen track asks instead
+    return true;
+}
+
+// Shift + Erase: the effect in hand again in the slot after it. False off the page.
+bool note_fx_copy(Context& c) {
+    const int slot = note_fx_hand(c.project, c.ui);
+    if (slot < 0) return false;
+    const auto& chain = c.track().note_fx;
+    const unsigned count = chain.count();
+    c.copy_note_fx(unsigned(slot));
+    if (chain.count() > count) c.notice(Icon::Copy, note_fx_name(c.project, chain.slots[size_t(slot)])); // full: it says so; frozen: it asks
+    return true;
+}
+
+} // namespace melodee

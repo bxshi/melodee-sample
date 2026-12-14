@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <vector>
 
 namespace melodee {
 using namespace ui;
@@ -234,9 +235,9 @@ void effect_drawing(Paint& p, const EffectSlot& slot, float x, float y, float w,
     }
 }
 
-void fx_strip(Paint& p, const Chain& chain, unsigned cursor, juce::Colour c, float y) {
+void slot_row(Paint& p, const std::vector<SlotCell>& used, unsigned size, unsigned cursor, juce::Colour c, float y) {
     constexpr float gap = 4, h = 40;
-    unsigned count = chain.count(), size = std::clamp<unsigned>(chain.size, 1, max_slots);
+    const unsigned count = unsigned(used.size());
     float w = (zone::width - 2 * zone::pad - (size - 1) * gap) / size;
     for (unsigned n = 0; n < size; ++n) {
         float x = zone::pad + n * (w + gap), cx = x + w / 2;
@@ -247,19 +248,45 @@ void fx_strip(Paint& p, const Chain& chain, unsigned cursor, juce::Colour c, flo
             } else p.circle(cx, y + h / 2, 2, colour::dim);
             continue;
         }
-        const auto& slot = chain.slots[n];
-        const auto& info = effect_info(EffectKind(slot.kind));
+        const auto& slot = used[n];
         bool here = n == cursor;
         p.fill(x, y, w, h, here ? c.withAlpha(0.2f) : colour::surf, 4);
         auto ink = slot.bypass ? colour::dim : here ? c : colour::sec;
-        icon(p, family_icon(info.family), cx - 9, y + 4, 18, ink, 1.5f);
-        juce::String name = info.family == Family::Plugins ? juce::String("Plug-in") : juce::String(info.name);
+        slot.sign(cx, y + 13, ink);
         auto style = plain(slot.bypass ? colour::dim : here ? colour::text : colour::sec, type::small, Weight::Medium);
         // Its name whole, or none (the glyph alone): the one in hand is named in full under the strip (fx_in_hand).
-        auto fitted = p.fit(name, style, w - 4, type::floor);
-        if (p.width(name, fitted) <= w - 4) p.text(name, x + 2, y + 24, w - 4, 14, fitted, juce::Justification::centred);
+        auto fitted = p.fit(slot.name, style, w - 4, type::floor);
+        if (p.width(slot.name, fitted) <= w - 4) p.text(slot.name, x + 2, y + 24, w - 4, 14, fitted, juce::Justification::centred);
         if (slot.bypass) p.fill(x + 6, y + h / 2, w - 12, 1.2f, colour::dim); // struck through
     }
+}
+
+void slot_hint(Paint& p, float y, float bottom) {
+    float mid = zone::width / 2.0f, gy = y + (bottom - y) / 2 - 13;
+    icon(p, Icon::Push, mid - 28, gy, 26, colour::sec, 1.5f);
+    icon(p, Icon::Plus, mid + 6, gy + 4, 18, colour::sec, 1.8f);
+}
+
+void slot_title(Paint& p, const juce::String& name, const juce::String& family, bool bypass, float y) {
+    constexpr float x = zone::pad, w = zone::width - 2 * zone::pad;
+    auto fam = caps_text(colour::mid);
+    float fw = p.width(family, fam) + 8;
+    auto title = plain(bypass ? colour::mid : colour::text, type::title, Weight::SemiBold);
+    float room = w - fw - 28;
+    float nw = p.text(name, x, y, room, 24, p.fit(name, title, room, type::floor));
+    p.fill(x + nw + 8, y + 5, fw, 15, colour::surf, 3);
+    p.text(family, x + nw + 8, y + 5, fw, 15, fam, juce::Justification::centred);
+    if (bypass) draw_glyph(p, Glyph::LedOff, x + nw + 8 + fw + 6, y + 12.5f, colour::mid);
+}
+
+void fx_strip(Paint& p, const Chain& chain, unsigned cursor, juce::Colour c, float y) {
+    std::vector<SlotCell> used;
+    for (unsigned n = 0; n < chain.count(); ++n) {
+        const auto& info = effect_info(EffectKind(chain.slots[n].kind));
+        used.push_back({info.family == Family::Plugins ? juce::String("Plug-in") : juce::String(info.name), bool(chain.slots[n].bypass),
+                        [&p, &info](float x, float mid, juce::Colour ink) { icon(p, family_icon(info.family), x - 9, mid - 9, 18, ink, 1.5f); }});
+    }
+    slot_row(p, used, std::clamp<unsigned>(chain.size, 1, max_slots), cursor, c, y);
 }
 
 void fx_in_hand(Paint& p, const Snapshot& s, const Chain& chain, unsigned cursor, juce::Colour c, float y, float bottom) {
@@ -267,9 +294,7 @@ void fx_in_hand(Paint& p, const Snapshot& s, const Chain& chain, unsigned cursor
     unsigned count = chain.count();
     if (cursor >= count) { // the open slot: Push adds one
         if (count >= chain.size) return;
-        float mid = zone::width / 2.0f, gy = y + (bottom - y) / 2 - 13;
-        icon(p, Icon::Push, mid - 28, gy, 26, colour::sec, 1.5f);
-        icon(p, Icon::Plus, mid + 6, gy + 4, 18, colour::sec, 1.8f);
+        slot_hint(p, y, bottom);
         return;
     }
     const auto& slot = chain.slots[cursor];
@@ -282,14 +307,7 @@ void fx_in_hand(Paint& p, const Snapshot& s, const Chain& chain, unsigned cursor
     if (plugin && !slot.bypass && plugin_strip_shown(s, unsigned(slot.params[0]))) { draw_plugin_strip(p, s, 0, float(zone::height - app_profile().plugin_strip_rows)); return; } // the maker's skin strip, to the bottom
     juce::String name = plugin ? plugin_name(s, unsigned(slot.params[0])) : juce::String(info.name);
     juce::String family = plugin ? juce::String("PLUG-IN") : juce::String(family_name(info.family)).toUpperCase();
-    auto fam = caps_text(colour::mid);
-    float fw = p.width(family, fam) + 8;
-    auto title = plain(slot.bypass ? colour::mid : colour::text, type::title, Weight::SemiBold);
-    float room = w - fw - 28;
-    float nw = p.text(name, x, y, room, 24, p.fit(name, title, room, type::floor));
-    p.fill(x + nw + 8, y + 5, fw, 15, colour::surf, 3);
-    p.text(family, x + nw + 8, y + 5, fw, 15, fam, juce::Justification::centred);
-    if (slot.bypass) draw_glyph(p, Glyph::LedOff, x + nw + 8 + fw + 6, y + 12.5f, colour::mid);
+    slot_title(p, name, family, bool(slot.bypass), y);
     float dy = y + 30, dh = bottom - dy;
     if (!plugin) { effect_drawing(p, slot, x, dy, w, dh, c); return; }
     // A plug-in draws nothing of its own here: its state, and which row of its parameters the cards hold.

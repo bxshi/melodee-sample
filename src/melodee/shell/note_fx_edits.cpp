@@ -5,6 +5,7 @@
 #include "melodee/engine/engine_host.h"
 #include "melodee/shell/context.h"
 #include "melodee/shell/note_fx_jobs.h"
+#include "melodee/shell/note_fx_view.h"
 #include "melodee/shell/undo_scope.h"
 #include <algorithm>
 #include <memory>
@@ -36,6 +37,18 @@ bool Context::add_note_fx(NoteFxKind kind) {
     NoteFxChain next = track().note_fx;
     if (!insert_note_fx(next, ui.note_fx_cursor[t], new_note_fx(kind))) { notice(ui::Icon::Ban, "MIDI FX full"); return false; }
     change_note_fx(next, "Add " + note_fx_name(project, new_note_fx(kind)));
+    return true;
+}
+
+bool Context::replace_note_fx(unsigned slot, NoteFxKind kind) {
+    const unsigned t = ui.track % track_count;
+    if (kind == NoteFxKind::None || kind == NoteFxKind::Plugin || unsigned(kind) >= unsigned(NoteFxKind::Count)) return false; // as add_note_fx()
+    NoteFxChain next = track().note_fx;
+    if (slot >= next.count()) return false;
+    if (next.slots[slot].kind == kind) return true; // it is that one already: its values stay
+    if (frozen_edit(UndoScope {UndoScope::Kind::NoteFx, uint8_t(t), 0})) return false;
+    next.slots[slot] = new_note_fx(kind);
+    change_note_fx(next, "Change to " + note_fx_name(project, next.slots[slot]));
     return true;
 }
 
@@ -110,6 +123,11 @@ void Context::note_key_tick() {
 
 void Context::restore_note_fx(unsigned t, const NoteFxChain& value) {
     auto& chain = project.tracks[t % track_count].note_fx;
+    if (t % track_count == ui.track % track_count && ui.page == PageId::Stage) { // another effect under the cursor: nothing open stays on it
+        const auto &was = chain.slots[note_fx_at(project, ui)], &now_there = value.slots[note_fx_at(project, ui)];
+        const bool other = was.kind != now_there.kind || (was.kind == NoteFxKind::Plugin && was.params[0] != now_there.params[0]);
+        if (other || chain.count() != value.count()) close_note_fx(ui);
+    }
     const auto commands = note_fx_commands(t % track_count, chain, value);
     chain = value;
     for (const auto& c : commands) send(c);

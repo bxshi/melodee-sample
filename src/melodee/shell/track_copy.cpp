@@ -5,6 +5,7 @@
 #include "melodee/shell/context.h"
 #include "melodee/shell/mod_jobs.h"
 #include "melodee/shell/note_fx_jobs.h"
+#include "melodee/shell/note_fx_view.h"
 #include "melodee/shell/track_swap.h"
 #include <cstring>
 
@@ -33,6 +34,7 @@ void restore_track(Context& c, unsigned t, const TrackState& state) {
     t %= track_count;
     c.project.tracks[t] = state.track;
     c.patterns.at[t] = state.patterns;
+    if (t == c.ui.track % track_count) close_note_fx(c.ui); // what was open on its MIDI FX
     keep_note_fx_cursors(c.ui, c.project); // its MIDI FX came with it
     c.free_retired();
     send_track(c, t);

@@ -30,6 +30,7 @@
 #include "melodee/shell/mixer_channels.h"
 #include "melodee/shell/looper_jobs.h"
 #include "melodee/shell/mute_mode.h"
+#include "melodee/shell/note_fx_view.h"
 #include "melodee/shell/note_repeat.h"
 #include "melodee/shell/light_show.h"
 #include "melodee/shell/pad_lights.h"
@@ -323,6 +324,7 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
     overview_tick(context_);  // the Set Overview's Play: the project it opened played once it is in
     if (ui_.exit_saved && now - off_saved_at >= 1000) power_off.store(true); // a second to read that it is saved
     context_.note_key_tick(); // SCALE (MIDI FX) on the project's key
+    keep_note_fx_view(*project_, ui_); // what is open on Stage's MIDI FX goes with its page or its effect
     context_.song_tick();
     context_.jam_tick();      // jam capture: the bar playing outside Song (shell/jam_jobs.cpp)
     context_.free_tick();     // Free length: a take on a Free pattern grows it (shell/free_length.h)

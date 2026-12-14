@@ -7,6 +7,7 @@
 #include "melodee/shell/stock_seq.h"
 #include "melodee/shell/song_range.h"
 #include "melodee/shell/motion_points.h"
+#include "melodee/shell/note_fx_view.h"
 #include "melodee/shell/free_length.h"
 #include "melodee/shell/step_sounds.h"
 #include "melodee/shell/levels_keys.h"
@@ -457,7 +458,7 @@ bool feel_reset_value(const Binding& b, int& value) {
 
 bool erase_resets(const Binding& b) {
     int value = 0;
-    return b.kind == Kind::Param || b.kind == Kind::KnobParam || b.kind == Kind::PluginParam || b.kind == Kind::Lock
+    return b.kind == Kind::Param || b.kind == Kind::KnobParam || b.kind == Kind::PluginParam || b.kind == Kind::Lock || b.kind == Kind::NoteFxValue
         || pad_reset_value(b, value) || feel_reset_value(b, value);
 }
 
@@ -696,6 +697,7 @@ bool knob_owns(const Project& project, const UiState& ui) {
     // it (issue 130). A screen in an effect's strip leaves the knobs as they are.
     const auto place = plugin_screen_place(project, ui);
     if (place.entry >= 0 && place.area == 0 && ui.plugin_panel.screen) return false;
+    if (note_fx_full(project, ui)) return false; // and a MIDI FX's full page
     // The stock app's: its list page's always (sample-purist's Purist), elsewhere while the mode is on.
     if (stock_knob_fx()) return (project.knob_fx.on || ui.page == PageId::KnobFx) && !ui.name.open();
     return project.knob_fx.on && project.knob_fx.kind && !ui.name.open();
@@ -935,6 +937,7 @@ std::array<Binding, 3> stage_bindings(const Project& project, const UiState& ui,
         if (shift_row) return {Binding {Kind::ChordOn, 0, 0, 1, track.chord}, Binding {}, Binding {Kind::ArpHold, 0, 0, 1, track.arp_latch}};
         return {Binding {Kind::ChordType, 0, 0, 5, track.chord_type}, Binding {Kind::ChordVoicing, 0, 0, 3, track.chord_voicing},
                 Binding {Kind::ChordInvert, 0, 0, 3, track.chord_invert}};
+    case SK::NoteFx: return note_fx_cards(project, ui, shift_row);
     case SK::Fx: // the track's chain; on a kit the last pad's own (F4-B, the PadFx page's): as the mixer's FX block has it
         return door_effect_cards(project, ui, stage_fx_chain(track, t), shift_row);
     case SK::PluginSound: // the three performance knobs, the same on every plug-in (engine/macros.h)
@@ -1197,7 +1200,8 @@ std::array<Binding, 3> page_bindings(const Project& project, const UiState& ui, 
     cards = base_bindings(project, ui, pattern);
     if (!shift) return cards;
     auto second = shift_bindings(project, ui, pattern);
-    for (unsigned n = 0; n < 3; ++n) if (second[n].bound()) cards[n] = second[n];
+    for (unsigned n = 0; n < 3; ++n)
+        if (second[n].bound() || cards[n].kind == Kind::NoteFxValue) cards[n] = second[n]; // a MIDI FX: none on Shift, and the pot turns nothing
     return cards;
 }
 

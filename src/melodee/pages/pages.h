@@ -26,6 +26,8 @@ void song_view_all(Context& c);  // PAD BANK tap on Song: every lane at once, or
 // after itself; the project under Project's cursor deleted (asked first) or duplicated. False with nothing there.
 bool chain_erase(Context& c);
 bool chain_copy(Context& c);
+bool note_fx_erase(Context& c); // the same on Stage's MIDI FX (pages/note_fx_page.cpp)
+bool note_fx_copy(Context& c);
 bool project_erase(Context& c);
 bool project_copy(Context& c);
 // B3 on the Project list's questions (UiState::Ask::DeleteProject, RevertProject, LoadLoses): the job asked about.

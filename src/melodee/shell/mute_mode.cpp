@@ -4,6 +4,7 @@
 #include "melodee/shell/bindings.h"
 #include "melodee/shell/mixer_channels.h"
 #include "melodee/shell/looper_jobs.h"
+#include "melodee/shell/note_fx_view.h"
 #include "melodee/shell/context.h"
 #include "melodee/engine/engine_host.h"
 #include "melodee/engine/effect_info.h"
@@ -26,11 +27,11 @@ void mute_button(Context& c, bool pressed) {
     if (!ui.mute) return;
     ui.mute = false;
     // A tap turns the latch on or off; a hold (or one that muted something) leaves it as it was. On a door to a chain
-    // (the mixer's FX block, a chain page, Stage's FX: shell/bindings.h fx_door_chain), with no latch to undo, a tap
+    // (the mixer's FX block, a chain page, Stage's FX: shell/bindings.h fx_door_chain) or on Stage's MIDI FX, with no latch to undo, a tap
     // switches the effect in hand off or on instead (held, it still mutes); on a plug-in's own page that takes Mute
     // (sample_screen.h keys()), the tap is the plug-in's.
     if (!ui.mute_used && c.now - ui.mute_down <= mute_hold_ms) {
-        if (!ui.mute_latch && (mute_effect(c) || c.plugin_screen_key(ScreenKey::Mute))) return;
+        if (!ui.mute_latch && (mute_effect(c) || mute_note_fx(c) || c.plugin_screen_key(ScreenKey::Mute))) return;
         ui.mute_latch = !ui.mute_latch;
     }
 }
@@ -45,6 +46,16 @@ bool mute_effect(Context& c) {
     c.toggle_bypass(unsigned(chain), slot);
     const auto& s = fx.slots[slot];
     c.notice(ui::Icon::Power, notice_name(effect_info(EffectKind(s.kind)).name) + (s.bypass ? " off" : " on"));
+    return true;
+}
+
+bool mute_note_fx(Context& c) {
+    const int slot = note_fx_hand(c.project, c.ui);
+    if (slot < 0) return false; // the plus: the latch, as anywhere
+    const auto& s = c.track().note_fx.slots[size_t(slot)];
+    const bool was = s.bypass;
+    c.toggle_note_fx(unsigned(slot));
+    if (s.bypass != was) c.notice(ui::Icon::Power, note_fx_name(c.project, s) + (s.bypass ? " off" : " on")); // a frozen track asks instead
     return true;
 }
 

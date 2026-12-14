@@ -87,7 +87,7 @@ bool erase_tap(Context& c) {
     }
     case PageId::Scenes: c.clear_scene(c.project.scene % pattern_count); return true; // the sequence in hand (one undo)
     case PageId::Mixer: return mixer_fx_lit(ui) && chain_erase(c); // its FX block: the lit effect out
-    case PageId::Stage: return fx_door_chain(c.project, ui) >= 0 && chain_erase(c); // its FX: the effect in hand out ((b) step 6)
+    case PageId::Stage: return fx_door_chain(c.project, ui) >= 0 ? chain_erase(c) : note_fx_erase(c); // its FX and its MIDI FX: the effect in hand out ((b) step 6)
     case PageId::Looper: {
         unsigned loop = ui.loop % loop_tracks;
         if (c.host.looper().view(loop).state == Looper::State::Empty) c.notice(ui::Icon::Ban, "L" + std::to_string(loop + 1) + " empty");
@@ -132,7 +132,7 @@ void copy_press(Context& c, bool kit_pads, bool key_pads) {
     case CopyHere::Clip: song_copy(c); return;
     case CopyHere::Bars: song_copy_bars(c); return; // issue 60: in hand, Push places them
     case CopyHere::Project: if (!project_copy(c)) c.notice(ui::Icon::Ban, "Projects only"); return; // the cursor on a project
-    case CopyHere::Effect: chain_copy(c); return;
+    case CopyHere::Effect: if (!note_fx_copy(c)) chain_copy(c); return;
     case CopyHere::Slice: c.extract_slice(); return;
     case CopyHere::None: break;
     }

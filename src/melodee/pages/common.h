@@ -6,6 +6,8 @@
 #include "melodee/ui/chrome.h"
 #include "melodee/ui/knobs.h"
 #include <array>
+#include <functional>
+#include <vector>
 
 // Pieces most pages share: the standard header, the track tag, the knob
 // cards built from the page's Bindings, the Play group's soft keys, and the
@@ -100,6 +102,16 @@ juce::String cell_name(const juce::String& name, bool capitals);
 // the effect in hand under it, its name and family and what it does to sound drawn from its own values: a tail
 // for space, taps for time, a wave for motion, a curve for dirt, a response for tone, the gain curve for dynamics.
 ui::Icon family_icon(Family f);
+// Their parts, Stage's MIDI FX's too (pages/note_fx_page.cpp): a row of slots, `sign` drawing one's glyph round its
+// middle; Push and a plus for an open slot; a name with its family beside it.
+struct SlotCell { juce::String name; bool bypass = false; std::function<void(float x, float y, juce::Colour ink)> sign; };
+void slot_row(ui::Paint& p, const std::vector<SlotCell>& used, unsigned size, unsigned cursor, juce::Colour c, float y);
+void slot_hint(ui::Paint& p, float y, float bottom);
+void slot_title(ui::Paint& p, const juce::String& name, const juce::String& family, bool bypass, float y);
+// And the picker's (pages/chain_page.cpp): its panel, a family in the left column, an effect in the two on the right.
+void picker_panel(ui::Paint& p);
+void picker_family(ui::Paint& p, unsigned row, ui::Icon glyph, const juce::String& name, const juce::String& count, bool on, bool focus, juce::Colour c);
+void picker_effect(ui::Paint& p, unsigned n, const juce::String& name, bool built, bool on, juce::Colour c);
 void fx_strip(ui::Paint& p, const Chain& chain, unsigned cursor, juce::Colour c, float y);
 void fx_in_hand(ui::Paint& p, const Snapshot& s, const Chain& chain, unsigned cursor, juce::Colour c, float y, float bottom);
 void effect_drawing(ui::Paint& p, const EffectSlot& slot, float x, float y, float w, float h, juce::Colour c);

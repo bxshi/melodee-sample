@@ -29,6 +29,7 @@
 #include "melodee/model/print.h"
 #include "melodee/model/scales.h"
 #include "melodee/pages/input_meter.h"
+#include "melodee/pages/note_fx_page.h"
 #include "melodee/pages/sampler_common.h"
 #include "melodee/shell/key_marks.h"
 #include "melodee/shell/key_pick.h"
@@ -1189,7 +1190,7 @@ void plugin_sound_picture(Paint& p, const Snapshot& s) {
     }
 }
 
-// A page that is a thing on or off (FOLLOW and CLOUD on a kit, ARP, CHORD) says it with an LED after its key's label,
+// A page that is a thing on or off (FOLLOW and CLOUD on a kit, ARP, CHORD, MIDI FX) says it with an LED after its key's label,
 // lit while on (SoftKeys::toggles), and no header pill. The stock profile keeps the stock app's pills.
 bool stock_pills(StageKind kind) { return kind == StageKind::Arp || kind == StageKind::Chord ? stock_controls() : stock_sample_mode(); }
 void page_led(ui::SoftKeys& keys, const Snapshot& s, StageKind kind) {
@@ -1200,6 +1201,7 @@ void page_led(ui::SoftKeys& keys, const Snapshot& s, StageKind kind) {
     else if (kind == StageKind::Cloud) on = t.pads[t.last_pad % sampler_pads].cloud ? 1 : 0;
     else if (kind == StageKind::Arp) on = t.arp ? 1 : 0;
     else if (kind == StageKind::Chord) on = t.chord ? 1 : 0;
+    else if (kind == StageKind::NoteFx) on = t.note_fx.active() ? 1 : 0; // an effect in it is on
     if (on < 0) return;
     const auto bit = uint8_t(1u << unsigned(keys.active));
     keys.toggles |= bit;
@@ -1323,6 +1325,7 @@ void draw(Paint& p, const Snapshot& s) {
         draw_plugin_page(p, s, t.plugin, keys);
         return;
     }
+    if (page.kind == StageKind::NoteFx && draw_note_fx_over(p, s, keys, h)) return; // its sheet, its picker, an effect's full page
     frame(p, s, keys, h);
     if (!t.used()) { new_track_picture(p, s); return; }
     if (frozen) { frozen_picture(p, s); return; }
@@ -1337,6 +1340,7 @@ void draw(Paint& p, const Snapshot& s) {
     case StagePicture::Arp: arp_picture(p, s); break;
     case StagePicture::Chord: chord_picture(p, s); break;
     case StagePicture::Fx: fx_picture(p, s); break;
+    case StagePicture::NoteFx: draw_note_fx(p, s); break;
     case StagePicture::Wave: wave_picture(p, s, page); break;
     case StagePicture::Route: route_picture(p, s); break;
     case StagePicture::Program: program_picture(p, s); break;
@@ -1370,6 +1374,7 @@ void plugin_page_step(Context& c, int way) {
 }
 
 void soft(Context& c, int key) {
+    if (note_fx_soft(c, key)) return; // MIDI FX: its sheet, its picker, an effect's full page
     const bool zones = stage_instrument(c.project, c.track()); // ZONES: no Trim jobs, no LAYERS
     const auto& page = stage_page_now(c.ui, c.track(), stage_skip(c.project, c.ui, c.track()));
     if (c.ui.shift && c.frozen(c.ui.track) && page.picture != StagePicture::Mix && page.picture != StagePicture::Sends
@@ -1416,6 +1421,7 @@ void soft(Context& c, int key) {
 }
 
 void wheel(Context& c, int delta) {
+    if (note_fx_wheel(c, delta)) return;
     const auto& page = stage_page_now(c.ui, c.track(), stage_skip(c.project, c.ui, c.track()));
     auto cards = page_bindings(c.project, c.ui, c.pattern(), false);
     if (page.kind == StageKind::Preset) { // the sounds, one a detent
@@ -1452,6 +1458,7 @@ void push(Context& c) {
         c.open_stage_chain(c.ui.fx_cursor[UiState::cursor_of(chain)] >= c.project.chain(chain).count());
         return;
     }
+    if (page.kind == StageKind::NoteFx) { note_fx_push(c); return; }
     if (page.kind == StageKind::PluginSound) { // the whole list (PRESETS; B1 there comes back)
         c.stage_tick(UINT32_MAX);
         if (t.plugin < max_plugins && c.ui.plugin_panel.entry == t.plugin && c.ui.plugin_panel.programs) c.open_plugin_presets(t.plugin);
@@ -1478,6 +1485,7 @@ void nudge(Context& c, int way) {
         if (!c.plugin_screen_input(ScreenKey::Step, way)) plugin_page_step(c, way);
         return;
     }
+    if (kind == StageKind::NoteFx && c.track().used()) { note_fx_nudge(c, way); return; }
     if (kind == StageKind::Fx && c.track().used()) { // the effect before or after, the plus after the last (as the mixer's FX block)
         const unsigned chain = stage_fx_chain(c.track(), c.ui.track);
         fx_door_step(c.ui, c.project.chain(chain), chain, way);

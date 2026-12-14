@@ -34,7 +34,9 @@
 #include "melodee/shell/roll.h"
 #include "melodee/shell/step_edit.h"
 #include "melodee/shell/track_colours.h"
+#include "melodee/note_fx_screens/screens.h"
 #include "melodee/shell/note_fx_jobs.h"
+#include "melodee/shell/note_fx_view.h"
 #include "melodee/shell/track_copy.h"
 #include "melodee/shell/mixer_channels.h"
 #include "melodee/shell/history_list.h"
@@ -1040,6 +1042,27 @@ void on_stage(Snapshot& s, unsigned track, StageKind kind) {
     on_stage(s, track, f.at.group, f.at.sub);
     if (t.engine == EngineKind::Plugin) plugin_panel(s, t.plugin, t.plugin == 0 ? "Melodee Poly" : "Plug-in", "VST3", true, PluginStatus::Ready);
 }
+// Stage's MIDI FX on track 3: one effect in hand with values that show its picture, or none (None); `full` its page.
+void note_fx_scene(Snapshot& s, NoteFxKind kind, bool full = false) {
+    on_stage(s, 2, StageKind::NoteFx);
+    s.playing = true;
+    s.project.root = 0; s.project.scale = 1;
+    auto& t = s.project.tracks[2];
+    t.set_name("PLUCK");
+    t.note_fx = NoteFxChain {};
+    s.ui.note_fx_cursor[2] = 0;
+    s.ui.note_fx_panel = full;
+    if (kind == NoteFxKind::None) return;
+    auto& slot = t.note_fx.slots[0];
+    slot = new_note_fx(kind);
+    if (kind == NoteFxKind::Strum) slot.params = {18, 0, -40, 0, 0, 0};
+    if (kind == NoteFxKind::Echo) slot.params = {6, 3, 30, 0, 80, 0};
+    if (kind == NoteFxKind::Scale) slot.params = {0, 1, 2, 0, 0, 0};
+    if (kind == NoteFxKind::Random) slot.params = {35, 80, 25, 1, 0, 0};
+    auto cards = page_bindings(s.project, s.ui, s.pattern, false);
+    for (unsigned k = 0; k < 3; ++k) // the pots on their values
+        if (cards[k].bound()) { s.ui.pots[k].position = int16_t(std::lround(cards[k].fraction() * 127)); s.ui.pots[k].engaged = true; }
+}
 // Track 4 as a KEYGROUP track on Stage's `kind`: the .exs choir (or the break as one WAV across the keys) on its one
 // sound, pad 1.
 // Covers for the previews (ui/covers.h): made-up packs on a made-up card, each cover drawn here (rings and a word),
@@ -1333,6 +1356,38 @@ const Preview previews[] {
     {"stagechord", [](Shell&, Snapshot& s) { on_stage(s, 0, 1, 1); s.playing = true; auto& t = s.project.tracks[0]; t.chord = true; t.chord_type = 1; s.ui.chord_pad = 1; }},
     {"stagefx", [](Shell&, Snapshot& s) { on_stage(s, 2, StageKind::Fx); s.playing = true; s.ui.fx_cursor[2] = 1; }},
     {"stagefxempty", [](Shell&, Snapshot& s) { on_stage(s, 0, StageKind::Fx); s.playing = true; }},
+    {"stagenotefxempty", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::None); }}, // MIDI FX: the plus in hand
+    {"stagenotefxstrum", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Strum); }},
+    {"stagenotefxstrumpage", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Strum, true); }},
+    {"stagenotefxecho", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Echo); }},
+    {"stagenotefxechopage", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Echo, true); }},
+    {"stagenotefxscale", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Scale); }},
+    {"stagenotefxscalepage", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Scale, true); }},
+    {"stagenotefxrandom", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Random); }},
+    {"stagenotefxrandompage", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Random, true); }},
+    {"stagenotefxshift", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Echo); s.ui.shift = true; }}, // K1-K3's second values
+    {"stagenotefxpicker", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::None); s.ui.picker_open = s.ui.picker_items = true; s.ui.picker_item = 1; }},
+    {"stagenotefxsheet", [](Shell&, Snapshot& s) { // its cards; three effects, the one in the middle in hand
+         note_fx_scene(s, NoteFxKind::Strum);
+         auto& chain = s.project.tracks[2].note_fx;
+         chain.slots[1] = new_note_fx(NoteFxKind::Echo); chain.slots[2] = new_note_fx(NoteFxKind::Scale);
+         s.ui.note_fx_cursor[2] = 1; s.ui.sheet_open = true; s.ui.sheet_row = uint8_t(NoteFxJob::Bypass);
+     }},
+    {"stagenotefxfour", [](Shell&, Snapshot& s) { // a full chain, the second off
+         note_fx_scene(s, NoteFxKind::Strum);
+         auto& chain = s.project.tracks[2].note_fx;
+         for (unsigned n = 1; n < note_fx_slots; ++n) chain.slots[n] = new_note_fx(note_fx_pick(n));
+         chain.slots[1].bypass = true; s.ui.note_fx_cursor[2] = 1;
+     }},
+    {"stagenotefxplugin", [](Shell&, Snapshot& s) { // a plug-in in a slot, as a project may bring it: its name, no screen
+         note_fx_scene(s, NoteFxKind::Strum);
+         auto& slot = s.project.tracks[2].note_fx.slots[1];
+         slot = new_note_fx(NoteFxKind::Plugin); slot.params[0] = int16_t(max_plugins - 1);
+         std::snprintf(s.project.plugins[max_plugins - 1].name, sizeof s.project.plugins[0].name, "Arpeggio Lab");
+         std::snprintf(s.project.plugins[max_plugins - 1].path, plugin_path_length, "/media/card/Plugins/Arpeggio Lab.clap");
+         s.ui.note_fx_cursor[2] = 1;
+     }},
+    {"stagenotefxfrozen", [](Shell&, Snapshot& s) { frozen_scene(s); on_stage(s, 2, StageKind::NoteFx); s.project.tracks[2].note_fx.slots[0] = new_note_fx(NoteFxKind::Echo); }}, // its print where the strip is
     {"stagekitlayers", [](Shell&, Snapshot& s) { on_stage(s, 3, 0, 1); s.sample = break_sample(); s.playing = true; layered_pad(s, LayerPlay::Velocity); }},
     {"stagekitlayersshift", [](Shell&, Snapshot& s) { on_stage(s, 3, 0, 1); s.sample = break_sample(); layered_pad(s, LayerPlay::Random); s.ui.shift = true; }},
     {"stagekitlayershold", [](Shell&, Snapshot& s) { on_stage(s, 3, 0, 1); s.sample = break_sample(); layered_pad(s, LayerPlay::RandomHold); s.ui.shift = true; }}, // Note Repeat keeps one layer a hold
@@ -6139,6 +6194,175 @@ unsigned midi_fx_jobs() {
     return failed;
 }
 
+// Stage's MIDI FX page by the MPC's own keys on a real shell (shell/note_fx_view.h, pages/note_fx_page.cpp).
+unsigned note_fx_presses() {
+    auto owned_host = std::make_unique<EngineHost>();
+    auto owned_shell = std::make_unique<Shell>(*owned_host);
+    auto& shell = *owned_shell;
+    starter_project(shell.project(), shell.patterns());
+    uint32_t now = 1000;
+    unsigned failed = 0;
+    auto check = [&](bool ok, const std::string& what) {
+        if (!ok) { std::printf("MOVE_JOBS failed: MIDI FX page, %s\n", what.c_str()); ++failed; }
+    };
+    using B = SurfaceButton;
+    using F = NoteFxKind;
+    SurfaceLights lights;
+    auto tick = [&] { shell.lights(lights, now); };
+    auto send = [&](const SurfaceEvent& e) { shell.surface(e, now += 20); tick(); };
+    auto key = [&](B b, bool down) { SurfaceEvent e; e.input.kind = SurfaceInput::Kind::Button; e.input.index = uint8_t(b); e.input.pressed = down; send(e); };
+    auto press = [&](B b) { key(b, true); key(b, false); };
+    auto shifted = [&](B b) { key(B::Shift, true); press(b); key(B::Shift, false); };
+    auto wheel = [&](int delta) { SurfaceEvent e; e.input.kind = SurfaceInput::Kind::Control; e.input.index = uint8_t(SurfaceControl::Wheel); e.input.delta = delta; send(e); };
+    auto pot = [&](unsigned k, int value) { SurfaceEvent e; e.input.kind = SurfaceInput::Kind::Control; e.input.index = uint8_t(unsigned(SurfaceControl::K1) + k); e.input.value = uint8_t(value); send(e); };
+    auto with = [&](auto&& what) { return shell.console(now, what); };
+    auto chain = [&] { return with([](Context& c) { return c.track().note_fx; }); };
+    auto steps = [&] { return with([](Context& c) { c.close_gesture(); return c.edits.pushes; }); };
+    struct View { bool panel, sheet, picker; int cursor; std::string page; };
+    auto view = [&] { return with([](Context& c) {
+        return View {c.ui.note_fx_panel, c.ui.sheet_open, c.ui.picker_open, c.ui.note_fx_cursor[c.ui.track],
+                     c.ui.page == PageId::Stage ? stage_page_now(c.ui, c.track(), stage_skip(c.project, c.ui, c.track())).key : ""}; }); };
+    auto shut = [&] { const auto v = view(); return !v.panel && !v.sheet && !v.picker; };
+    unsigned t = 0; // the starter project's first track with notes for them, and one more
+    with([&](Context& c) {
+        while (!note_fx_takes(c.project.tracks[t].engine)) ++t;
+        c.ui.settings.knob_takeover = Takeover::Instant;
+        c.select_track(t); c.open(PageId::Stage);
+        stage_go(c.ui, c.track().engine, StageKind::Chord);
+        return 0;
+    });
+    press(B::TopMiddle);
+    check(view().page == "MIDI FX", "B2 after CHORD");
+    // Push on the plus: the picker, at once on its four; the wheel and Minus / Plus walk it, Push and B3 add, B1 goes back.
+    press(B::WheelPush);
+    check(view().picker, "Push on the plus: the picker");
+    press(B::TopLeft);
+    check(shut() && view().page == "MIDI FX" && !chain().count(), "B1 back, nothing added");
+    press(B::WheelPush); wheel(9); press(B::Minus); press(B::Minus); // RANDOM, SCALE, ECHO
+    press(B::WheelPush);
+    check(shut() && chain().count() == 1 && chain().slots[0].kind == F::Echo, "Push adds ECHO");
+    press(B::Plus); press(B::Plus);
+    check(view().cursor == 1, "Plus: the plus, and no further");
+    press(B::WheelPush); press(B::TopRight);
+    check(shut() && chain().count() == 2 && chain().slots[1].kind == F::Strum && view().cursor == 1, "B3 adds STRUM after it");
+    press(B::Minus); press(B::Minus);
+    check(view().cursor == 0, "Minus: ECHO, and no further");
+    // K1: one turn over many values is one undo step; each Shift value its own. Erase + a pot: its first value.
+    unsigned was = steps();
+    for (int v : {10, 40, 70, 100, 127}) pot(0, v);
+    check(chain().slots[0].params[0] == note_fx_info(F::Echo).params[0].high && steps() == was + 1, "a turn: one step");
+    key(B::Shift, true); pot(1, 0); pot(1, 127); key(B::Shift, false);
+    check(chain().slots[0].params[4] == note_fx_info(F::Echo).params[4].high && steps() == was + 2, "Shift + K2: its second value");
+    key(B::Erase, true); pot(0, 60); key(B::Erase, false);
+    check(chain().slots[0].params[0] == note_fx_info(F::Echo).params[0].initial && chain().count() == 2, "Erase + K1: its first value, the effect kept");
+    { // the wheel: the value in hand by one
+        const int before = chain().slots[0].params[0];
+        wheel(1);
+        check(chain().slots[0].params[0] == before + 1, "the wheel: one up");
+    }
+    // Push: the full page; Push, B2 or Shift + Push leave it; Minus / Plus walk on it; the plus has none.
+    press(B::WheelPush); check(view().panel, "Push: the full page");
+    press(B::WheelPush); check(shut(), "Push again: the slots");
+    press(B::WheelPush); press(B::TopMiddle);
+    check(shut() && view().page == "MIDI FX", "B2: the slots, the same page");
+    press(B::WheelPush); press(B::Plus);
+    check(view().panel && view().cursor == 1, "Plus on it: the next effect's");
+    press(B::Plus);
+    check(shut() && view().cursor == 2, "Plus again: the plus has no page");
+    press(B::Minus); press(B::WheelPush); press(B::TopRight);
+    check(shut() && view().page != "MIDI FX", "B3 from it: where B3 goes");
+    with([](Context& c) { stage_go(c.ui, c.track().engine, StageKind::NoteFx); return 0; });
+    press(B::WheelPush); shifted(B::WheelPush);
+    check(view().sheet && !view().panel, "Shift + Push from it: the sheet");
+    // The sheet: BYPASS lit and it stays; MOVE LEFT; CHANGE, with ECHO lit; REMOVE.
+    press(B::WheelPush); check(view().sheet && chain().slots[1].bypass, "BYPASS");
+    press(B::WheelPush); check(view().sheet && !chain().slots[1].bypass, "and back");
+    wheel(1); press(B::WheelPush);
+    check(shut() && chain().slots[0].kind == F::Strum && chain().slots[1].kind == F::Echo && view().cursor == 0, "MOVE LEFT, the cursor with it");
+    shifted(B::WheelPush); wheel(-1); press(B::WheelPush);
+    check(view().picker && !view().sheet, "CHANGE: the picker");
+    was = steps();
+    wheel(3); press(B::WheelPush);
+    check(shut() && chain().count() == 2 && chain().slots[0].kind == F::Random && chain().slots[0].params == new_note_fx(F::Random).params && steps() == was + 1, "another in its place, one step");
+    with([](Context& c) { c.undo(); return 0; });
+    check(chain().slots[0].kind == F::Strum, "CHANGE undone");
+    // MUTE tapped, on the strip and on the page; held with a pad it mutes as ever.
+    press(B::Mute); check(chain().slots[0].bypass, "MUTE: off");
+    check(!with([](Context& c) { return c.ui.mute_mode(); }), "and no mute mode");
+    press(B::WheelPush); press(B::Mute);
+    check(!chain().slots[0].bypass && view().panel, "MUTE on the full page: on");
+    press(B::WheelPush);
+    key(B::Mute, true); { SurfaceEvent e; e.pad = 1; e.midi.status = 0x90; e.midi.value = 100; send(e); e.midi.status = 0x80; e.midi.value = 0; send(e); } key(B::Mute, false);
+    check(!chain().slots[0].bypass && with([](Context& c) { return c.project.tracks[1].mix.mute; }), "MUTE + a pad: that track");
+    with([](Context& c) { c.set_mute(1, false); return 0; });
+    // SHIFT + ERASE again after itself; ERASE out, from the full page too; their undo.
+    shifted(B::Erase);
+    check(chain().count() == 3 && chain().slots[1].kind == F::Strum && view().cursor == 1, "SHIFT + ERASE: again after itself");
+    press(B::WheelPush); press(B::Erase);
+    check(shut() && chain().count() == 2 && chain().slots[1].kind == F::Echo, "ERASE: out, and its page closed");
+    // What was open goes with its effect, its track, its page and its project.
+    with([](Context& c) { c.ui.note_fx_cursor[c.ui.track] = 2; return 0; });
+    press(B::WheelPush); press(B::TopRight); press(B::WheelPush);
+    check(view().panel && chain().count() == 3, "STRUM added, its page open");
+    with([](Context& c) { c.undo(); return 0; }); tick();
+    check(shut() && chain().count() == 2, "its undo closes the page");
+    with([](Context& c) { c.ui.note_fx_cursor[c.ui.track] = 0; return 0; });
+    for (int what = 0; what < 4; ++what) {
+        with([](Context& c) { c.open(PageId::Stage); stage_go(c.ui, c.track().engine, StageKind::NoteFx); c.ui.note_fx_panel = true; return 0; });
+        tick();
+        check(view().panel, "the full page again");
+        with([&](Context& c) {
+            if (what == 0) c.select_track(t + 1);
+            if (what == 1) c.open(PageId::Samples);
+            if (what == 2) stage_go(c.ui, c.track().engine, StageKind::Arp);
+            if (what == 3) restore_track(c, t, {Track {}, {}});
+            return 0;
+        });
+        tick();
+        check(shut(), "gone with its track, page, Stage page or a track restored (" + std::to_string(what) + ")");
+        with([&](Context& c) { c.select_track(t); return 0; });
+    }
+    // A frozen track: the turn asks; nothing changes.
+    with([&](Context& c) {
+        c.select_track(0);
+        c.track().engine = EngineKind::Midi;
+        c.track().note_fx = NoteFxChain {}; c.track().note_fx.slots[0] = new_note_fx(F::Echo);
+        c.open(PageId::Stage); stage_go(c.ui, EngineKind::Midi, StageKind::NoteFx);
+        c.ui.note_fx_cursor[0] = 0;
+        c.prints.freeze[0].state = FreezeState::Frozen;
+        return 0;
+    });
+    const auto asked = [&] { return with([](Context& c) { const bool yes = c.ui.ask == UiState::Ask::Unfreeze; c.ui.ask = UiState::Ask::None; return yes; }); };
+    const auto frozen = chain();
+    pot(0, 5); pot(0, 120); check(asked() && same_note_fx(chain(), frozen), "frozen: a pot asks");
+    press(B::Mute); check(asked() && same_note_fx(chain(), frozen), "frozen: MUTE asks");
+    press(B::Erase); check(asked() && same_note_fx(chain(), frozen), "frozen: ERASE asks");
+    // The cards are what each effect's screen says the pots turn, with and without Shift.
+    with([&](Context& c) {
+        c.prints.freeze[0].state = FreezeState::None;
+        std::vector<uint32_t> pixels(size_t(picture_width) * app_profile().plugin_strip_rows);
+        for (unsigned n = 0; n < note_fx_built_in; ++n)
+            for (bool shift : {false, true}) {
+                const F kind = note_fx_pick(n);
+                c.track().note_fx.slots[0] = new_note_fx(kind);
+                const NoteFxScreenState state {c.track().note_fx.slots[0]};
+                sample_screen_frame_t frame {};
+                frame.pixels = pixels.data(); frame.width = frame.stride = picture_width; frame.height = app_profile().plugin_strip_rows;
+                frame.area = SAMPLE_SCREEN_STRIP; frame.redraw_all = 1; frame.shift = shift;
+                const auto* screen = note_fx_screen(kind);
+                screen->draw(&state, &frame);
+                uint32_t ids[3];
+                screen->controls(&state, ids);
+                const auto cards = page_bindings(c.project, c.ui, c.pattern(), shift);
+                for (unsigned k = 0; k < 3; ++k)
+                    check(cards[k].bound() ? ids[k] == note_fx_binding_param(cards[k].id) : ids[k] == SAMPLE_SCREEN_NO_CONTROL,
+                          std::string(note_fx_info(kind).name) + ": K" + std::to_string(k + 1) + (shift ? " with Shift" : "") + " is what its screen names");
+            }
+        return 0;
+    });
+    return failed;
+}
+
 // --melodee-move-jobs: the Move layer (melodee/move/) on a real shell: Ableton Move's controls, as the Move sends
 // them, do what docs/MOVE_CONTROLS.md says, and nothing reached here is a job the layer does not do yet.
 int move_jobs() {
@@ -6613,6 +6837,7 @@ int move_jobs() {
     if (layer.jobs_missing()) std::printf("MOVE_JOBS missing: %u, last %s\n", layer.jobs_missing(), layer.last_missing().c_str());
     failed += undo_jobs();
     failed += midi_fx_jobs();
+    failed += note_fx_presses();
     failed += move_direct();
     failed += move_seq_jobs();
     failed += move_navigation();

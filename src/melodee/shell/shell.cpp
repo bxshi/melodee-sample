@@ -31,6 +31,7 @@
 #include <chrono>
 #include "melodee/shell/takeover.h"
 #include "melodee/shell/mute_mode.h"
+#include "melodee/shell/note_fx_view.h"
 #include "melodee/shell/note_repeat.h"
 #include "melodee/shell/pad_light.h"
 #include <cstdio>
@@ -739,6 +740,7 @@ void Shell::press(Button b, bool pressed) {
         }
         else if (ui.shift && ui.page == PageId::Mixer && ui.mixer_bank == 0 && context_.track().used()) page.push(context_); // the Name sheet (pages/mixer_page.cpp)
         else if (ui.shift && stock_controls() && ui.page == PageId::Stage) page.push(context_); // the stock app: the card before
+        else if (ui.shift && note_fx_hand(*project_, ui) >= 0 && !ui.sheet_open) page.push(context_); // a MIDI FX's sheet (pages/note_fx_page.cpp)
         else if (ui.shift) context_.back();
         else encoder_press(enc, context_.now); // its job waits for the release: held, it opens the MENU (shell/menu.h)
         break;
@@ -827,6 +829,11 @@ void Shell::pot(unsigned n, int position, bool syncing) {
     }
     if (ui_.erase && b.kind == Binding::Kind::Param) { // Erase + pot: back to the initial value
         context_.apply(b, engine_info(context_.track().engine).params[b.id].initial);
+        release(pot);
+        return;
+    }
+    if (ui_.erase && b.kind == Binding::Kind::NoteFxValue) { // a MIDI FX's: as it was added
+        context_.apply(b, note_fx_info(note_fx_binding_kind(b.id)).params[note_fx_binding_param(b.id)].initial);
         release(pot);
         return;
     }

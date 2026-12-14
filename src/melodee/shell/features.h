@@ -68,6 +68,7 @@ inline StageSkip stage_skip(const Project& project, const UiState& ui, const Tra
     // own sends; the track's are the mixer's).
     kinds |= stage_bit(StageKind::Mix);
     if (track.engine != EngineKind::Sampler) kinds |= stage_bit(StageKind::Sends);
+    if (!app_profile().midi_fx) kinds |= stage_bit(StageKind::NoteFx); // an app without MIDI FX
     if (!plugin_screen_staged(ui, track)) kinds |= stage_bit(StageKind::PluginScreen);
     return StageSkip {stage_instrument(project, track), kinds};
 }

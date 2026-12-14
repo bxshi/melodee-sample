@@ -61,21 +61,16 @@ unsigned bus_of(const UiState& ui) { return ui.sends_bus % bus_count; } // the b
 // The picker: the families down the left, each with the glyph the strip uses for it and how many it holds; the
 // family in hand's effects in two columns on the right, names in Title Case; Plug-ins the card's folder.
 void picker(Paint& p, const Snapshot& s, juce::Colour c) {
-    constexpr float x = zone::pad, y = zone::picture_y + 4, w = zone::width - 2 * zone::pad, h = zone::picture_h - 8;
-    p.fill(x, y, w, h, colour::panel, 4);
-    p.fill(x + 106, y + 6, 1, h - 12, colour::line);
+    constexpr float x = zone::pad, y = zone::picture_y + 4, w = zone::width - 2 * zone::pad;
+    picker_panel(p);
     unsigned shown = families(s.ui.page);
     Family in_hand = Family(s.ui.picker_family % unsigned(Family::Count));
     for (unsigned f = 0; f < shown; ++f) {
         FamilyList list {};
         unsigned count = family_effects(Family(f), list);
         bool on = f == s.ui.picker_family, focus = on && !s.ui.picker_items;
-        float fy = y + 4 + f * 19.5f;
-        if (on) p.fill(x + 4, fy, 98, 18, focus ? colour::raised : colour::surf, 3);
-        icon(p, family_icon(Family(f)), x + 9, fy + 3.5f, 11, on ? c : colour::mid, 1.4f);
-        p.text(family_name(Family(f)), x + 26, fy, 60, 18, plain(on ? colour::text : colour::mid, type::small, on ? Weight::SemiBold : Weight::Medium));
         juce::String n = Family(f) == Family::Plugins ? (s.plugins.root.empty() ? juce::String() : juce::String(int(s.plugins.files.size()))) : juce::String(count);
-        p.text(n, x + 4, fy, 94, 18, plain(on ? c : colour::dim, type::small, Weight::SemiBold), juce::Justification::centredRight);
+        picker_family(p, f, family_icon(Family(f)), family_name(Family(f)), n, on, focus, c);
     }
     float cx = x + 114, cw = (w - 114 - 8 - 4) / 2;
     if (in_hand == Family::Plugins) { // the card's Plugins folder, one Push away
@@ -90,12 +85,7 @@ void picker(Paint& p, const Snapshot& s, juce::Colour c) {
     unsigned count = family_effects(in_hand, list);
     for (unsigned n = 0; n < count; ++n) {
         const auto& info = effect_info(list[n]);
-        bool on = s.ui.picker_items && n == s.ui.picker_item;
-        float ix = cx + (n / 6) * (cw + 4), iy = y + 6 + (n % 6) * 22;
-        if (on) p.fill(ix, iy, cw, 20, info.built ? c : colour::raised, 3);
-        juce::String name = name_case(juce::String(info.name).toUpperCase()); // Title Case: "Tape Echo"
-        auto style = plain(on && info.built ? colour::bg : info.built ? colour::sec : colour::dim, type::body, on ? Weight::SemiBold : Weight::Regular);
-        p.text(name, ix + 6, iy, cw - 8, 20, p.fit(name, style, cw - 8, type::floor));
+        picker_effect(p, n, name_case(juce::String(info.name).toUpperCase()), info.built, s.ui.picker_items && n == s.ui.picker_item, c); // Title Case: "Tape Echo"
     }
 }
 
@@ -398,6 +388,29 @@ void nudge(Context& c, int way) {
     fx_door_step(c.ui, c.project.chain(n), n, way);
 }
 } // namespace
+
+void picker_panel(Paint& p) {
+    constexpr float x = zone::pad, y = zone::picture_y + 4, w = zone::width - 2 * zone::pad, h = zone::picture_h - 8;
+    p.fill(x, y, w, h, colour::panel, 4);
+    p.fill(x + 106, y + 6, 1, h - 12, colour::line);
+}
+
+void picker_family(Paint& p, unsigned row, Icon glyph, const juce::String& name, const juce::String& count, bool on, bool focus, juce::Colour c) {
+    constexpr float x = zone::pad;
+    const float fy = zone::picture_y + 8 + row * 19.5f;
+    if (on) p.fill(x + 4, fy, 98, 18, focus ? colour::raised : colour::surf, 3);
+    icon(p, glyph, x + 9, fy + 3.5f, 11, on ? c : colour::mid, 1.4f);
+    p.text(name, x + 26, fy, 60, 18, plain(on ? colour::text : colour::mid, type::small, on ? Weight::SemiBold : Weight::Medium));
+    p.text(count, x + 4, fy, 94, 18, plain(on ? c : colour::dim, type::small, Weight::SemiBold), juce::Justification::centredRight);
+}
+
+void picker_effect(Paint& p, unsigned n, const juce::String& name, bool built, bool on, juce::Colour c) {
+    constexpr float cx = zone::pad + 114, cw = (zone::width - 2 * zone::pad - 114 - 8 - 4) / 2;
+    const float ix = cx + (n / 6) * (cw + 4), iy = zone::picture_y + 10 + (n % 6) * 22;
+    if (on) p.fill(ix, iy, cw, 20, built ? c : colour::raised, 3);
+    auto style = plain(on && built ? colour::bg : built ? colour::sec : colour::dim, type::body, on ? Weight::SemiBold : Weight::Regular);
+    p.text(name, ix + 6, iy, cw - 8, 20, p.fit(name, style, cw - 8, type::floor));
+}
 
 // Erase tapped on a door to a chain (shell/erase_copy.h; a chain page, the mixer's FX block, Stage's FX): the effect
 // in focus out, as REMOVE. False on an empty slot or with the picker open.
