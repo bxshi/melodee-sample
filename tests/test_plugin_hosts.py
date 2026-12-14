@@ -96,6 +96,7 @@ class PluginHostTests(unittest.TestCase):
             clap, folder, other = Path(temp) / "Test.clap", Path(temp) / "Notes", Path(temp) / "Test.other"
             folder.mkdir()
             other.touch()
+            (Path(temp) / "Synth.other").touch()  # the same, as an instrument
             (folder / "plugin-meta.xml").write_text('<PLUGIN name="Test Notes" file="Notes.so" isInstrument="0"/>')
             for source, library in (("clap_fixture", clap), ("vst2_fixture", folder / "Notes.so")):
                 subprocess.run([os.environ.get("CXX", "g++"), *FLAGS, "-shared", "-fPIC",

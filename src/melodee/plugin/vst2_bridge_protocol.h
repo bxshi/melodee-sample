@@ -60,7 +60,7 @@ struct Info
 // The host's transport at the start of a process block (vst2::setTime).
 struct Time
 {
-    double samplePos, ppqPos, barStartPos, tempo;
+    double samplePos, ppqPos, barStartPos, tempo, loopStart, loopEnd; // the loop's: equal, none
     int32_t playing, numerator, denominator, unused;
 };
 

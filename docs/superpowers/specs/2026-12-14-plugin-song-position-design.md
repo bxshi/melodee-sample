@@ -1,6 +1,6 @@
 # Song position for plug-ins: loop range and swing
 
-Status: 2026-12-14, waits for Kerem's yes. Nothing is built.
+Status: approved by Kerem on 2026-12-14 and built the same day. The check on the MPC is open.
 
 ## Decision asked
 
@@ -139,5 +139,6 @@ Yes, as now. Without it, a plug-in's second 1/16 at 120 BPM and 62 % would be 13
 
 - About 40 lines in the core and Melodee, 20 in the SDK, and the tests. One session.
 - No change to projects, pages or keys, and no processor load to speak of.
-- Commits in three repos: core, SDK, Melodee. The SDK gets a new version, as `Transport` in its examples changes.
+- Commits in three repos: core, SDK, Melodee. The SDK's version stays: it counts the screen
+  interface, which does not change.
 - Risk: a plug-in that reads the range and handles it badly. It would do so in any host that sends one.

@@ -97,14 +97,14 @@ struct TimeInfo
 
 namespace time
 {
-constexpr int32_t changed = 1 << 0, playing = 1 << 1, nanosValid = 1 << 8, ppqValid = 1 << 9,
-                  tempoValid = 1 << 10, barsValid = 1 << 11, timeSigValid = 1 << 13;
+constexpr int32_t changed = 1 << 0, playing = 1 << 1, cycleActive = 1 << 2, nanosValid = 1 << 8, ppqValid = 1 << 9,
+                  tempoValid = 1 << 10, barsValid = 1 << 11, cycleValid = 1 << 12, timeSigValid = 1 << 13;
 }
 
 // The host's transport for one block, as the plug-in reads it (audioMasterGetTime): `changed` set when it starts or
-// stops.
+// stops. The loop in quarter notes, as ppq; equal: none.
 inline void setTime (TimeInfo& t, bool isPlaying, double samplePos, double ppq, double barStart, double tempo,
-                     int32_t numerator, int32_t denominator)
+                     int32_t numerator, int32_t denominator, double loopStart = 0, double loopEnd = 0)
 {
     const bool was = (t.flags & time::playing) != 0;
     t.samplePos = samplePos;
@@ -113,7 +113,10 @@ inline void setTime (TimeInfo& t, bool isPlaying, double samplePos, double ppq, 
     t.tempo = tempo;
     t.timeSigNumerator = numerator;
     t.timeSigDenominator = denominator;
+    t.cycleStartPos = loopStart;
+    t.cycleEndPos = loopEnd;
     t.flags = time::tempoValid | time::ppqValid | time::barsValid | time::timeSigValid
+            | (loopEnd > loopStart ? time::cycleActive | time::cycleValid : 0)
             | (isPlaying ? time::playing : 0) | (isPlaying != was ? time::changed : 0);
 }
 

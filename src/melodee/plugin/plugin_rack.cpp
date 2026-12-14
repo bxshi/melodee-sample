@@ -726,12 +726,16 @@ private:
     // Where this processBlock of `frames` (at the plug-in's rate) starts; the next one starts after it.
     void stamp_clock(unsigned frames) {
         using Head = juce::AudioPlayHead;
+        const bool looping = now.playing && now.loop_to > now.loop_from;
+        // An instrument's part of a block after the loop's end: round to its top, as the next block's place will be.
+        if (looping && quarters >= now.loop_to - 1e-9) quarters -= now.loop_to - now.loop_from;
         double bar = 4.0 * now.sig_beats / now.sig_unit, bpm = now.bpm > 0 ? now.bpm : 120.0;
         double bars = std::floor(quarters / bar + 1e-9), seconds = quarters * 60.0 / bpm;
         Head::PositionInfo p;
         p.setIsPlaying(now.playing);
         p.setIsRecording(false);
-        p.setIsLooping(false);
+        p.setIsLooping(looping);
+        if (looping) p.setLoopPoints(Head::LoopPoints {now.loop_from, now.loop_to});
         p.setBpm(bpm);
         p.setTimeSignature(Head::TimeSignature {int(now.sig_beats), int(now.sig_unit)});
         p.setPpqPosition(quarters);

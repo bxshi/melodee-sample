@@ -47,6 +47,19 @@ std::vector<Sent> notes(juce::AudioPluginInstance& p, std::initializer_list<std:
     for (const auto m : events) out.emplace_back(m.samplePosition, m.data[0], m.numBytes > 1 ? m.data[1] : 0, m.numBytes > 2 ? m.data[2] : 0);
     return out;
 }
+// The song plays at 100 BPM from quarter note 9, in a loop of 8 to 12 or in none.
+struct Head final : juce::AudioPlayHead {
+    bool looping = false;
+    juce::Optional<PositionInfo> getPosition() const override {
+        PositionInfo at;
+        at.setIsPlaying(true);
+        at.setBpm(100.0);
+        at.setPpqPosition(9.0);
+        at.setIsLooping(looping);
+        if (looping) at.setLoopPoints(LoopPoints {8.0, 12.0});
+        return at;
+    }
+};
 } // namespace
 
 int main(int argc, char** argv) {
@@ -110,6 +123,22 @@ int main(int argc, char** argv) {
         CHECK(screen->screenInput(mute, used) && used && screen->screenKeys() == 0);
         std::array<int, 3> controls {};
         CHECK(screen->screenControls(controls) && controls[0] == 0 && controls[1] == 1 && controls[2] == -1);
+        if (!bridged) { // the song's loop, in quarter notes, with its two flags; none: both clear
+            auto time = reinterpret_cast<void (*)(vst2::TimeInfo*)>(dlsym(dlopen(argv[1], RTLD_NOW | RTLD_NOLOAD), "fixture_time"));
+            CHECK(time != nullptr);
+            Head head;
+            tone->setPlayHead(&head);
+            for (const bool looping : {true, false}) {
+                head.looping = looping;
+                run(*tone);
+                vst2::TimeInfo heard {};
+                if (time) time(&heard);
+                constexpr int32_t loop = 1 << 2 | 1 << 12; // VST 2.4: kVstTransportCycleActive, kVstCyclePosValid
+                CHECK(heard.ppqPos == 9 && (heard.flags & loop) == (looping ? loop : 0));
+                CHECK(heard.cycleStartPos == (looping ? 8 : 0) && heard.cycleEndPos == (looping ? 12 : 0));
+            }
+            tone->setPlayHead(nullptr);
+        }
         tone->releaseResources();
     }
     { // A plug-in that says it has no screen, though it answers the vendor call: none taken.

@@ -462,7 +462,7 @@ void Vst2BridgeInstance::processBlock (AudioBuffer<float>& buffer, MidiBuffer& m
     shared->numEvents = count;
     shared->frames = (uint32_t) frames;
     const auto time = hostTime (getPlayHead());
-    shared->time = { (double) time.samples, time.ppq, time.barStart, time.bpm,
+    shared->time = { (double) time.samples, time.ppq, time.barStart, time.bpm, time.loopStart, time.loopEnd,
                      time.playing ? 1 : 0, time.numerator, time.denominator, 0 };
     for (int c = 0; c < info.numInputs; ++c)
     {

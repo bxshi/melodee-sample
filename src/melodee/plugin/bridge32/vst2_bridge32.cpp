@@ -278,7 +278,7 @@ void process()
     const auto& time = shared->time;
     timeInfo.sampleRate = rate;
     vst2::setTime (timeInfo, time.playing != 0, time.samplePos, time.ppqPos, time.barStartPos, time.tempo,
-                   time.numerator, time.denominator);
+                   time.numerator, time.denominator, time.loopStart, time.loopEnd);
     effect->processReplacing (effect, inputs, outputs, frames);
 }
 

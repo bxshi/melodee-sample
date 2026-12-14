@@ -336,9 +336,11 @@ clap_process_status processNotes(Plugin& s, const clap_process* proc) {
     return CLAP_PROCESS_CONTINUE;
 }
 
+clap_event_transport heard {}; // the transport of the last block
 clap_process_status process(const clap_plugin* p, const clap_process* proc) {
     auto& s = of(p);
     s.audio();
+    heard = proc->transport ? *proc->transport : clap_event_transport {};
     if (s.notes) return processNotes(s, proc);
     for (uint32_t i = 0, n = proc->in_events->size(proc->in_events); i < n; ++i) event(s, proc->in_events->get(proc->in_events, i));
     if (!s.instrument) {
@@ -504,6 +506,7 @@ const clap_plugin_entry clap_entry { // exported by its declaration in clap/entr
 CLAP_EXPORT void fixture_counts(int* wrong, int* callbacks, int* initialised) {
     *wrong = wrongThread; *callbacks = mainCallbacks; *initialised = inits;
 }
+CLAP_EXPORT void fixture_transport(clap_event_transport* out) { *out = heard; }
 // Preset files read through get_metadata().
 CLAP_EXPORT int fixture_preset_reads() { return presetReads; }
 }

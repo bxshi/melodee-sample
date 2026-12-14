@@ -17,6 +17,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -54,7 +55,7 @@ struct Other final : juce::AudioPluginInstance {
         if (path.size() < 6 || path.compare(path.size() - 6, 6, ".other") != 0) return false;
         out.path = out.library = path;
         out.name = "Other";
-        out.instrument = 0;
+        out.instrument = path.find("Synth") != std::string::npos;
         return true;
     }
     static std::unique_ptr<juce::AudioPluginInstance> open(const PluginFile&, double, int, std::string&) { return std::make_unique<Other>(); }
@@ -62,7 +63,13 @@ struct Other final : juce::AudioPluginInstance {
     void fillInPluginDescription(juce::PluginDescription& d) const override { d.name = getName(); }
     void prepareToPlay(double, int) override { setLatencySamples(64); }
     void releaseResources() override {}
-    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override { ++blocks; buffer.clear(); midi.clear(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override {
+        ++blocks;
+        if (const auto at = getPlayHead() ? getPlayHead()->getPosition() : juce::nullopt; at && at->getIsPlaying()) heard.push_back({*at, buffer.getNumSamples()});
+        buffer.clear(); midi.clear();
+    }
+    struct Heard { juce::AudioPlayHead::PositionInfo at; int frames; };
+    static inline std::vector<Heard> heard; // while the song plays: on the thread that renders
     double getTailLengthSeconds() const override { return 0; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
@@ -422,6 +429,56 @@ void index(const std::string& self, const std::string& clap, const std::string& 
 }
 } // namespace
 
+// An instrument in a Song loop of bar 2, its clip with a note on each 1/16: it is played in parts of a block, and each
+// part has the loop's range and a place inside it, also after the loop's end in the same block.
+void song_loop(const std::string& path) {
+    auto project = std::make_unique<Project>();
+    auto bank = std::make_unique<PatternBank>();
+    auto host = std::make_unique<EngineHost>();
+    auto rack = std::make_unique<PluginRack>(*host, "loop-");
+    std::snprintf(project->plugins[0].path, sizeof(project->plugins[0].path), "%s", path.c_str());
+    load_sound(project->tracks[0], EngineKind::Plugin, 0);
+    project->tracks[0].plugin = 0;
+    auto& pattern = bank->at[0][0];
+    pattern.length = 16 * sixteenth_ticks;
+    for (unsigned n = 0; n < 16; ++n) {
+        Event e;
+        e.tick = n * sixteenth_ticks; e.length = sixteenth_ticks / 2; e.key = 60; e.velocity = 100;
+        pattern.events.push_back(e);
+    }
+    Clip clip;
+    clip.bars = 4;
+    project->song.place(clip);
+    project->song.loop_start = 1; project->song.loop_end = 2;
+    project->tempo = 1330;
+    host->load(*project, *bank);
+    const unsigned before = rack->changes();
+    rack->sync(*project);
+    for (int n = 0; n < 3000 && rack->changes() - before < 2; ++n) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    CHECK(rack->status(0) == PluginStatus::Ready);
+    std::vector<int32_t> out(EngineHost::block * 2);
+    auto play = [&](unsigned blocks) { for (; blocks > 0; --blocks) host->render(out.data(), EngineHost::block, 1.0f); };
+    play(4);
+    Other::heard.clear();
+    host->send({Command::Type::Play, 0, 0, 0, 1});
+    play(5000);
+    unsigned parts = 0, turns = 0;
+    double last = 0, frames = 0;
+    const double a_frame = 133.0 / 60 / 48000;
+    for (const auto& h : Other::heard) {
+        const auto loop = h.at.getLoopPoints();
+        const double place = h.at.getPpqPosition().orFallback(-1);
+        CHECK(h.at.getIsLooping() && loop && loop->ppqStart == 4 && loop->ppqEnd == 8);
+        CHECK(place >= 0 && place < 8);
+        const double off = std::remainder(place - frames * a_frame, 4); // from where it should be, any number of turns on
+        CHECK(std::abs(off) < 2 * a_frame);
+        if (place < last) { ++turns; parts += h.frames < int(EngineHost::block); }
+        last = place; frames += h.frames;
+    }
+    CHECK(turns >= 5 && parts > 0);
+    rack.reset();
+}
+
 int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "--list") return list_card(argv[2]);
     if (argc < 4) { std::fprintf(stderr, "usage: plugin_rack Test.clap MPC_FOLDER OTHER\n"); return 2; }
@@ -465,6 +522,8 @@ int main(int argc, char** argv) {
         s.control(22);
         CHECK((answers(s.run(1)) == Notes {{true, 48}}));
     }
+
+    song_loop(std::filesystem::path(other).replace_filename("Synth.other").string());
 
     { // a format whose notes are not taken (-1): they go past it, and it is not run
         Slot s(other, 0, false);

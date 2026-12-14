@@ -10,6 +10,8 @@
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/screen_ids.h"
 
+#include <clap/clap.h>
+
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -58,6 +60,19 @@ void write(const juce::File& f, const char* text) {
     f.getParentDirectory().createDirectory();
     f.replaceWithText(text, false, false, "\n"); // JUCE writes \r\n by default
 }
+// The song plays at 100 BPM from quarter note 9, in a loop of 8 to 12 or in none.
+struct Head final : juce::AudioPlayHead {
+    bool looping = false;
+    juce::Optional<PositionInfo> getPosition() const override {
+        PositionInfo at;
+        at.setIsPlaying(true);
+        at.setBpm(100.0);
+        at.setPpqPosition(9.0);
+        at.setIsLooping(looping);
+        if (looping) at.setLoopPoints(LoopPoints {8.0, 12.0});
+        return at;
+    }
+};
 } // namespace
 
 int main(int argc, char** argv) {
@@ -105,6 +120,24 @@ int main(int argc, char** argv) {
         run(*sine, {juce::MidiMessage::noteOn(1, 69, 1.0f)});
         CHECK(std::abs(peak(run(*sine)) - 0.5f) < 0.01f); // A at Level 0.5
 
+        { // the song's loop, in quarter notes and seconds, with its flag; none: clear
+            auto transport = reinterpret_cast<void (*)(clap_event_transport*)>(dlsym(fixture, "fixture_transport"));
+            CHECK(transport != nullptr);
+            Head head;
+            sine->setPlayHead(&head);
+            for (const bool looping : {true, false}) {
+                head.looping = looping;
+                run(*sine);
+                clap_event_transport t {};
+                if (transport) transport(&t);
+                CHECK(t.song_pos_beats == 9 * CLAP_BEATTIME_FACTOR && ((t.flags & CLAP_TRANSPORT_IS_LOOP_ACTIVE) != 0) == looping);
+                CHECK(t.loop_start_beats == (looping ? 8 * CLAP_BEATTIME_FACTOR : 0) && t.loop_end_beats == (looping ? 12 * CLAP_BEATTIME_FACTOR : 0));
+                // 100 BPM: 0.6 seconds a quarter note.
+                CHECK(std::abs(double(t.loop_start_seconds) / CLAP_SECTIME_FACTOR - (looping ? 4.8 : 0)) < 1e-6);
+                CHECK(std::abs(double(t.loop_end_seconds) / CLAP_SECTIME_FACTOR - (looping ? 7.2 : 0)) < 1e-6);
+            }
+            sine->setPlayHead(nullptr);
+        }
         level->setValue(1.0f); // the next block hears it
         CHECK(level->getValue() == 1.0f);
         CHECK(sine->wantsProcess()); // a value waits for it: the rack runs it even asleep

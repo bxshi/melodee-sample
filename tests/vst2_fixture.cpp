@@ -38,6 +38,7 @@ struct Tone {
 };
 Tone& of(vst2::Effect* e) { return *static_cast<Tone*>(e->object); }
 Tone& of(const void* e) { return of(static_cast<vst2::Effect*>(const_cast<void*>(e))); }
+vst2::TimeInfo heard {}; // the host's time as the last block of Test Tone read it
 int hostScreen = -1; // what the host answered to canDo("melodeeScreen") at open
 
 bool screenDraw(const void* plugin, const melodee_screen_frame_t* frame) {
@@ -148,6 +149,7 @@ intptr_t dispatcher(vst2::Effect* e, int32_t opcode, int32_t index, intptr_t, vo
 void setParameter(vst2::Effect* e, int32_t index, float value) { (index == 0 ? of(e).level : of(e).wave) = value; }
 float getParameter(vst2::Effect* e, int32_t index) { return index == 0 ? of(e).level : of(e).wave; }
 void processReplacing(vst2::Effect* e, float**, float** outputs, int32_t frames) {
+    if (const auto* time = reinterpret_cast<const vst2::TimeInfo*>(of(e).host(e, vst2::host::getTime, 0, 0, nullptr, 0.0f))) heard = *time;
     for (int32_t f = 0; f < frames; ++f) outputs[0][f] = outputs[1][f] = of(e).level;
 }
 } // namespace
@@ -179,4 +181,5 @@ __attribute__((visibility("default"))) vst2::Effect* VSTPluginMain(vst2::HostCal
 }
 // What the host answered to canDo("melodeeScreen") when the last one opened: 1 yes.
 __attribute__((visibility("default"))) int fixture_host_screen() { return hostScreen; }
+__attribute__((visibility("default"))) void fixture_time(vst2::TimeInfo* out) { *out = heard; }
 }

@@ -373,7 +373,7 @@ void Vst2Instance::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
 
     const auto time = hostTime (getPlayHead());
     vst2::setTime (timeInfo, time.playing, (double) time.samples, time.ppq, time.barStart, time.bpm,
-                   time.numerator, time.denominator);
+                   time.numerator, time.denominator, time.loopStart, time.loopEnd);
     for (int c = 0; c < effect->numInputs; ++c)
     {
         if (c < buffer.getNumChannels())
