@@ -8,10 +8,10 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 
 - **MIDI FX.** A plug-in, keygroup or MIDI track can have a chain of up to four effects that change its notes as they play, from clips, pads and MIDI in. Press **B2** on Stage until **MIDI FX** shows, then push the encoder on the **+**. Kits have no MIDI FX.
   - **STRUM** plays a chord's notes one after another. **DIR** at Alternate also turns on single notes.
-  - **ECHO** repeats notes at the tempo, softer each time, and can move each repeat in pitch.
+  - **ECHO** repeats notes at the tempo, softer by **DECAY**, and can move each repeat in pitch.
   - **SCALE** moves notes into a key and scale, or leaves out those that are not in it. On the Drums layout it does nothing.
   - **RANDOM** changes velocity and octave at random, and can leave notes out.
-  - MIDI FX never change a clip, and **SEQ RECORD** writes what you played. Live Set, MPC and MIDI file exports have the notes without MIDI FX. A frozen track has the sound with them.
+  - MIDI FX never change a clip, and **SEQ RECORD** writes the notes before MIDI FX, with those of **ARP** and **NOTE REPEAT**. MIDI file, Live Set and MPC exports write notes without MIDI FX. A plug-in track's prints in a Live Set or MPC export have the sound with MIDI FX. A frozen track has the sound with them.
   - MIDI out sends the result of the chain. On a MIDI track with MIDI FX, a note you play by hand goes out up to 3 ms later.
   - Melodee 0.16.0 and earlier opens such a project without MIDI FX, and saving it there removes them.
 

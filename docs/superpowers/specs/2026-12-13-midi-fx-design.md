@@ -132,8 +132,9 @@ Defaults are in brackets.
 
 - **SEQ RECORD** writes the notes before the chain. ARP and NOTE REPEAT are
   before it too and are written as today.
-- Live Set, MPC and MIDI file exports have the clip's notes before the chain.
-  The guide says so.
+- MIDI file, Live Set and MPC exports write notes without MIDI FX. A plug-in
+  track's prints in a Live Set or MPC export have the sound with MIDI FX. The
+  guide says so.
 - The auto sampler leaves the chain out: it needs the key it asks for.
 
 ## Approaches

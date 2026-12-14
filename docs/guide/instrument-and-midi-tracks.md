@@ -122,8 +122,10 @@ nothing.
 
 - MIDI FX never change a clip. With the effects off or removed, the track
   plays the clip's notes as they are.
-- **SEQ RECORD** writes what you played, without MIDI FX.
-- Live Set, MPC and MIDI file exports have the notes without MIDI FX.
+- **SEQ RECORD** writes the notes before MIDI FX, with those of **ARP** and
+  **NOTE REPEAT**.
+- MIDI file, Live Set and MPC exports write notes without MIDI FX. A plug-in
+  track's prints in a Live Set or MPC export have the sound with MIDI FX.
 - A frozen track has the sound with MIDI FX. Changing the chain asks
   **Unfreeze track N?** first (see [Freeze a track](tracks.md#freeze-a-track)).
 - On a MIDI track with MIDI FX, a note you play by hand goes out up to 3 ms
@@ -466,7 +468,7 @@ change rows.
 
 | Page | K1 | K2 | K3 |
 | --- | --- | --- | --- |
-| **DEVICE** | **PORT** | **CHANNEL** | **DELAY**: −50 to +50 ms. − sends the clip's notes that much early, for an instrument heard late (one on a computer: about −12 ms); + later. What you play goes out at once, later only by a + delay |
+| **DEVICE** | **PORT** | **CHANNEL** | **DELAY**: −50 to +50 ms. − sends the clip's notes that much early, for an instrument heard late (one on a computer: about −12 ms); + later. What you play goes out at once (up to 3 ms later with MIDI FX), later only by a + delay |
 | **PROGRAM** | **BANK MSB** | **BANK LSB** | **PROGRAM**. Second row: this clip's own program, sent when the clip starts |
 | **SLOTS 1**–**8** | Three knobs a page, 24 in all. Second row: what each sends (CC, 14-bit CC, pitch bend, channel pressure or NRPN). | | |
 | **PADS** | **LAYOUT**, as on Keys | **NOTE**: on Drums, the note of the last pad played, with its General MIDI drum name | |
