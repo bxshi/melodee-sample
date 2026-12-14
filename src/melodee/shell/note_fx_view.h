@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
-// Stage's MIDI FX page (B2, after CHORD): the selected track's chain (model/note_fx.h) in its four slots and the effect
-// in hand under them, drawn by the effect (note_fx_screens/screens.h).
+// Stage's MIDI FX page (B2, after CHORD; a kit's after CLOUD, for all its pads): the selected track's chain
+// (model/note_fx.h) in its four slots and the effect in hand under them, drawn by the effect (note_fx_screens/screens.h).
 //   K1-K3      the effect's first three values, Shift + K1-K3 the next three
 //   Minus/Plus the effect before or after, the + after the last
 //   Wheel      a plug-in's rows
@@ -23,9 +23,14 @@
 
 namespace melodee {
 
-// What the picker's cursor walks: the built-in effects, then Plug-ins, which opens the card's (pages/plugins_page.cpp).
-constexpr unsigned note_fx_built_in = 4, note_fx_picks = note_fx_built_in + 1;
-constexpr NoteFxKind note_fx_pick(unsigned row) { return NoteFxKind(unsigned(NoteFxKind::Strum) + row % note_fx_built_in); }
+// What the picker's cursor walks: the built-in effects (on a kit no SCALE), then Plug-ins, which opens the card's
+// (pages/plugins_page.cpp).
+constexpr unsigned note_fx_built_in(bool kit) { return kit ? 3 : 4; }
+constexpr unsigned note_fx_picks(bool kit) { return note_fx_built_in(kit) + 1; }
+constexpr NoteFxKind note_fx_pick(unsigned row, bool kit) {
+    const auto kind = NoteFxKind(unsigned(NoteFxKind::Strum) + row % note_fx_built_in(kit));
+    return kit && kind == NoteFxKind::Scale ? NoteFxKind::Random : kind;
+}
 
 inline bool note_fx_page_shown(const Project& project, const UiState& ui) {
     const auto& t = project.tracks[ui.track % track_count];
@@ -97,17 +102,18 @@ constexpr unsigned note_fx_binding_slot(int32_t id) { return unsigned(id) >> 4 &
 constexpr unsigned note_fx_binding_param(int32_t id) { return unsigned(id) & 0xf; }
 
 // K1-K3, as the effect's screen names them (sample_screen.h controls()): none on the +, under the sheet or the picker,
-// and where the effect has no such value. A plug-in's are its own, once it is open.
+// and where the effect has no such value (on a kit fewer: note_fx_has()). A plug-in's are its own, once it is open.
 inline std::array<Binding, 3> note_fx_cards(const Project& project, const UiState& ui, bool shift_row) {
     std::array<Binding, 3> out;
     const int slot = note_fx_hand(project, ui);
     if (slot < 0 || ui.sheet_open) return out;
     if (const int entry = note_fx_entry(project, ui); entry >= 0) return shift_row ? out : plugin_cards(ui, unsigned(entry));
-    const auto& effect = project.tracks[ui.track % track_count].note_fx.slots[size_t(slot)];
+    const auto& track = project.tracks[ui.track % track_count];
+    const auto& effect = track.note_fx.slots[size_t(slot)];
     for (unsigned k = 0; k < 3; ++k) {
         const unsigned q = k + (shift_row ? 3 : 0);
         const auto& info = note_fx_info(effect.kind).params[q];
-        if (info.label) out[k] = {Binding::Kind::NoteFxValue, note_fx_binding(effect.kind, unsigned(slot), q), info.low, info.high, effect.params[q]};
+        if (note_fx_has(effect.kind, q, track.engine == EngineKind::Sampler)) out[k] = {Binding::Kind::NoteFxValue, note_fx_binding(effect.kind, unsigned(slot), q), info.low, info.high, effect.params[q]};
     }
     return out;
 }

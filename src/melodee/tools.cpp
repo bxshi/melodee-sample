@@ -1045,15 +1045,16 @@ void on_stage(Snapshot& s, unsigned track, StageKind kind) {
     on_stage(s, track, f.at.group, f.at.sub);
     if (t.engine == EngineKind::Plugin) plugin_panel(s, t.plugin, t.plugin == 0 ? "Melodee Poly" : "Plug-in", "VST3", true, PluginStatus::Ready);
 }
-// Stage's MIDI FX on track 3: one effect in hand with values that show its picture, or none (None); `full` its page.
-void note_fx_scene(Snapshot& s, NoteFxKind kind, bool full = false) {
-    on_stage(s, 2, StageKind::NoteFx);
+// Stage's MIDI FX on track 3 (or on track 4, the kit): one effect in hand with values that show its picture, or none
+// (None); `full` its page.
+void note_fx_scene(Snapshot& s, NoteFxKind kind, bool full = false, unsigned track = 2) {
+    on_stage(s, track, StageKind::NoteFx);
     s.playing = true;
     s.project.root = 0; s.project.scale = 1;
-    auto& t = s.project.tracks[2];
-    t.set_name("PLUCK");
+    auto& t = s.project.tracks[track];
+    if (track == 2) t.set_name("PLUCK");
     t.note_fx = NoteFxChain {};
-    s.ui.note_fx_cursor[2] = 0;
+    s.ui.note_fx_cursor[track] = 0;
     s.ui.note_fx_panel = full;
     if (kind == NoteFxKind::None) return;
     auto& slot = t.note_fx.slots[0];
@@ -1228,14 +1229,14 @@ void own_screen(Snapshot& s, unsigned entry, uint8_t area) { // the panel and pi
 }
 
 // Stage's MIDI FX with a plug-in in the second slot, in hand.
-void note_fx_plugin(Snapshot& s, PluginStatus status = PluginStatus::Ready) {
-    note_fx_scene(s, NoteFxKind::Strum);
-    auto& slot = s.project.tracks[2].note_fx.slots[1];
+void note_fx_plugin(Snapshot& s, PluginStatus status = PluginStatus::Ready, unsigned track = 2) {
+    note_fx_scene(s, NoteFxKind::Strum, false, track);
+    auto& slot = s.project.tracks[track].note_fx.slots[1];
     slot = new_note_fx(NoteFxKind::Plugin); slot.params[0] = 4;
     auto& ref = s.project.plugins[4];
     std::snprintf(ref.name, sizeof ref.name, "Arpeggio Lab");
     std::snprintf(ref.path, plugin_path_length, "/media/card/Plugins/Arpeggio Lab.clap");
-    s.ui.note_fx_cursor[2] = 1;
+    s.ui.note_fx_cursor[track] = 1;
     plugin_panel(s, 4, "Arpeggio Lab", "CLAP", false, status);
     if (status == PluginStatus::Failed) std::snprintf(s.ui.plugin_panel.error, sizeof s.ui.plugin_panel.error, "Not on the card");
 }
@@ -1423,7 +1424,7 @@ const Preview previews[] {
     {"stagenotefxfour", [](Shell&, Snapshot& s) { // a full chain, the second off
          note_fx_scene(s, NoteFxKind::Strum);
          auto& chain = s.project.tracks[2].note_fx;
-         for (unsigned n = 1; n < note_fx_slots; ++n) chain.slots[n] = new_note_fx(note_fx_pick(n));
+         for (unsigned n = 1; n < note_fx_slots; ++n) chain.slots[n] = new_note_fx(note_fx_pick(n, false));
          chain.slots[1].bypass = true; s.ui.note_fx_cursor[2] = 1;
      }},
     {"stagenotefxpluginfrozen", [](Shell&, Snapshot& s) { frozen_scene(s); note_fx_plugin(s); own_screen(s, 4, 1); }},
@@ -1440,7 +1441,7 @@ const Preview previews[] {
     {"stagenotefxpluginpagemissing", [](Shell&, Snapshot& s) { note_fx_plugin(s, PluginStatus::Failed); s.ui.note_fx_panel = true; }},
     {"stagenotefxpluginlevels", [](Shell&, Snapshot& s) { note_fx_plugin(s); own_screen(s, 4, 1); s.ui.levels_held = true; s.ui.levels_down = s.now - levels_hold_ms; }},
     {"stagenotefxpluginsheet", [](Shell&, Snapshot& s) { note_fx_plugin(s); own_screen(s, 4, 1); s.ui.plugin_panel.screen = false; s.ui.sheet_open = true; s.ui.sheet_row = 3; }},
-    {"stagenotefxpickerplugins", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::None); s.ui.picker_open = s.ui.picker_items = true; s.ui.picker_item = note_fx_built_in; }},
+    {"stagenotefxpickerplugins", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::None); s.ui.picker_open = s.ui.picker_items = true; s.ui.picker_item = note_fx_built_in(false); }},
     {"pluginsnotefx", [](Shell&, Snapshot& s) { note_fx_listing(s, true); }},     // the plug-ins that are MIDI FX, ALL PLUG-INS last
     {"pluginsnotefxnone", [](Shell&, Snapshot& s) { note_fx_listing(s, true); s.plugins.files.erase(s.plugins.files.begin(), s.plugins.files.end() - 1); s.ui.plugins_cursor = 0; }},
     {"pluginsnotefxlooking", [](Shell&, Snapshot& s) { note_fx_listing(s, true); s.plugins.files.clear(); s.plugins.looking = true; s.ui.plugins_cursor = s.ui.plugins_count = 0; }}, // asked for, not listed yet
@@ -1483,6 +1484,14 @@ const Preview previews[] {
          uint32_t end = pad.end ? pad.end : s.sample.frames;
          cloud_heard(s, pad.start + (end - pad.start) * 0.52);
      }},
+    // MIDI FX on a kit: STRUM with a plug-in after it, ECHO without PITCH, RANDOM without OCTAVE and RANGE, no SCALE to pick.
+    {"stagekitnotefx", [](Shell&, Snapshot& s) { note_fx_plugin(s, PluginStatus::Ready, 3); s.ui.note_fx_cursor[3] = 0; }},
+    {"stagekitnotefxplugin", [](Shell&, Snapshot& s) { note_fx_plugin(s, PluginStatus::Ready, 3); own_screen(s, 4, 1); }},
+    {"stagekitnotefxecho", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Echo, false, 3); }},
+    {"stagekitnotefxrandom", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Random, false, 3); }},
+    {"stagekitnotefxrandompage", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Random, true, 3); }},
+    {"stagekitnotefxshift", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Echo, false, 3); s.ui.shift = true; }},
+    {"stagekitnotefxpicker", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::None, false, 3); s.ui.picker_open = s.ui.picker_items = true; s.ui.picker_item = 2; }},
     {"stagekitfilter", [](Shell&, Snapshot& s) { // FILTER (F4-B): the pad's curve lit, the kit's dashed behind it
          on_stage(s, 3, StageKind::Filter); s.sample = break_sample(); s.playing = true;
          auto& pad = s.project.tracks[3].pads[8]; pad.filter = PadFilter::Lpf4; pad.cutoff = 45; pad.resonance = 40;
@@ -6594,11 +6603,14 @@ unsigned note_fx_presses() {
     with([&](Context& c) {
         c.prints.freeze[0].state = FreezeState::None;
         std::vector<uint32_t> pixels(size_t(picture_width) * app_profile().plugin_strip_rows);
-        for (unsigned n = 0; n < note_fx_built_in; ++n)
+        for (bool kit : {false, true}) for (unsigned n = 0; n < note_fx_built_in(kit); ++n)
             for (bool shift : {false, true}) {
-                const F kind = note_fx_pick(n);
+                const F kind = note_fx_pick(n, kit);
+                c.track().engine = kit ? EngineKind::Sampler : EngineKind::Midi;
+                stage_go(c.ui, c.track().engine, StageKind::NoteFx);
                 c.track().note_fx.slots[0] = new_note_fx(kind);
-                const NoteFxScreenState state {c.track().note_fx.slots[0]};
+                NoteFxScreenState state {c.track().note_fx.slots[0]};
+                state.kit = kit;
                 sample_screen_frame_t frame {};
                 frame.pixels = pixels.data(); frame.width = frame.stride = picture_width; frame.height = app_profile().plugin_strip_rows;
                 frame.area = SAMPLE_SCREEN_STRIP; frame.redraw_all = 1; frame.shift = shift;
@@ -6609,10 +6621,59 @@ unsigned note_fx_presses() {
                 const auto cards = page_bindings(c.project, c.ui, c.pattern(), shift);
                 for (unsigned k = 0; k < 3; ++k)
                     check(cards[k].bound() ? ids[k] == note_fx_binding_param(cards[k].id) : ids[k] == SAMPLE_SCREEN_NO_CONTROL,
-                          std::string(note_fx_info(kind).name) + ": K" + std::to_string(k + 1) + (shift ? " with Shift" : "") + " is what its screen names");
+                          std::string(note_fx_info(kind).name) + (kit ? " on a kit" : "") + ": K" + std::to_string(k + 1) + (shift ? " with Shift" : "") + " is what its screen names");
             }
         return 0;
     });
+    { // A kit: the page after CLOUD, for the whole kit whatever pad was hit last; no SCALE, no PITCH, OCTAVE or RANGE.
+        with([](Context& c) {
+            c.ui.settings.knob_takeover = Takeover::Instant;
+            unsigned kit = 0;
+            while (kit + 1 < track_count && c.project.tracks[kit].engine != EngineKind::Sampler) ++kit;
+            c.select_track(kit); c.ui.settings.full_features = true;
+            c.track().note_fx = NoteFxChain {};
+            c.open(PageId::Stage); stage_go(c.ui, c.track().engine, StageKind::Cloud);
+            return 0;
+        });
+        check(with([](Context& c) { return c.track().engine == EngineKind::Sampler; }) && view().page == "CLOUD", "a kit's CLOUD");
+        press(B::TopMiddle); check(view().page == "MIDI FX" && led() == 0, "a kit: B2 after CLOUD");
+        press(B::TopMiddle); check(view().page == "PLAY", "a kit: PLAY again after it");
+        with([](Context& c) { stage_go(c.ui, c.track().engine, StageKind::NoteFx); return 0; });
+        press(B::WheelPush); wheel(9); press(B::Minus); press(B::WheelPush);
+        check(shut() && chain().count() == 1 && chain().slots[0].kind == F::Random && led() == 1, "a kit: RANDOM is the one before Plug-ins");
+        auto values = [&](bool shift) { // every knob turned, with and without Shift and Erase: the values after it
+            if (shift) key(B::Shift, true);
+            for (unsigned k = 0; k < 3; ++k) { pot(k, 0); pot(k, 127); }
+            if (shift) key(B::Shift, false);
+            return chain().slots[0].params;
+        };
+        with([](Context& c) { c.track().note_fx.slots[0].params = {10, 50, 20, 2, 0, 0}; return 0; });
+        check(values(true) == std::array<int16_t, 6> {10, 50, 20, 2, 0, 0}, "a kit's RANDOM: nothing on Shift");
+        check(values(false) == std::array<int16_t, 6> {100, 100, 20, 2, 0, 0}, "a kit's RANDOM: K3 turns nothing, OCTAVE and RANGE kept");
+        key(B::Erase, true); for (unsigned k = 0; k < 3; ++k) pot(k, 60); key(B::Erase, false);
+        check(chain().slots[0].params[2] == 20 && chain().slots[0].params[0] == note_fx_info(F::Random).params[0].initial && chain().count() == 1, "a kit's RANDOM: Erase + K1-K3");
+        with([](Context& c) { c.set_note_fx(0, 2, 90); c.set_note_fx(0, 3, 1); return 0; });
+        check(chain().slots[0].params[2] == 20 && chain().slots[0].params[3] == 2, "a kit's RANDOM: no job turns them");
+        press(B::Plus);
+        check(with([](Context& c) { const unsigned pushes = c.edits.pushes; return !c.add_note_fx(F::Scale) && c.edits.pushes == pushes; }) && chain().count() == 1, "a kit: SCALE not added");
+        press(B::Minus);
+        with([](Context& c) { c.replace_note_fx(0, F::Scale); return 0; });
+        check(chain().slots[0].kind == F::Random, "a kit: no CHANGE to SCALE");
+        shifted(B::WheelPush); wheel(-1); press(B::WheelPush); // the sheet's CHANGE, on RANDOM
+        check(view().picker && with([](Context& c) { return c.ui.picker_item == 2; }), "a kit's CHANGE: on RANDOM");
+        press(B::Minus); press(B::WheelPush);
+        check(shut() && chain().slots[0].kind == F::Echo, "a kit: RANDOM changed to ECHO");
+        with([](Context& c) { c.track().note_fx.slots[0].params[3] = 7; return 0; });
+        check(values(true)[3] == 7 && chain().slots[0].params[4] == note_fx_info(F::Echo).params[4].high && chain().slots[0].params[5] == 0, "a kit's ECHO: Shift + K2 GATE, PITCH kept");
+        const auto before = drawn();
+        const auto pad = with([](Context& c) { const auto was = c.track().last_pad; c.track().last_pad = 37; return was; }); // a pad with no sound
+        const auto after = drawn();
+        check(before.knobs == after.knobs && before.keys == after.keys && before.lit == after.lit, "a kit: the same page on another pad");
+        press(B::Mute); check(chain().slots[0].bypass && led() == 0, "a kit: MUTE, the effect");
+        shifted(B::Erase); check(chain().count() == 2, "a kit: SHIFT + ERASE, the effect again");
+        press(B::Erase); check(chain().count() == 1, "a kit: ERASE, the effect");
+        with([&](Context& c) { c.track().last_pad = pad; return 0; });
+    }
     return failed;
 }
 
@@ -6786,7 +6847,7 @@ unsigned note_fx_plugins() {
     // One with a screen of its own, in that plug-in's place (CHANGE): one step back.
     press(B::Minus);
     shifted(B::WheelPush); wheel(-9); press(B::WheelPush);
-    check(with([](Context& c) { return c.ui.picker_open && c.ui.picker_replaces && c.ui.picker_item == note_fx_built_in; }), "CHANGE: on Plug-ins");
+    check(with([](Context& c) { return c.ui.picker_open && c.ui.picker_replaces && c.ui.picker_item == note_fx_built_in(false); }), "CHANGE: on Plug-ins");
     press(B::WheelPush); listed("ALL PLUG-INS");
     const unsigned at = pushes();
     PluginFile page;

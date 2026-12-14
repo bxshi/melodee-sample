@@ -2049,10 +2049,10 @@ void button_remap() {
         Track kit; kit.engine = EngineKind::Sampler;
         const auto& g = stage_groups(EngineKind::Sampler);
         StageSkip skip = stage_skip(*project, f, kit);
-        CHECK(stage_shown(g, 0, skip) == 3 && stage_shown(g, 1, skip) == 1 && stage_shown(g, 2, skip) == 4);
+        CHECK(stage_shown(g, 0, skip) == 3 && stage_shown(g, 1, skip) == 2 && stage_shown(g, 2, skip) == 4);
         UiState full_ui = f; full_ui.settings.full_features = true;
         StageSkip none = stage_skip(*project, full_ui, kit);
-        CHECK(stage_shown(g, 0, none) == 4 && stage_shown(g, 1, none) == 4 && stage_shown(g, 2, none) == 5);
+        CHECK(stage_shown(g, 0, none) == 4 && stage_shown(g, 1, none) == 5 && stage_shown(g, 2, none) == 5);
         UiState st = f; st.track = 0;
         stage_press(st, kit, 0, skip); CHECK(stage_page_now(st, kit, skip).kind == StageKind::Tune);   // TRIM, then TUNE: LAYERS is passed over
         stage_press(st, kit, 0, skip); CHECK(stage_page_now(st, kit, skip).kind == StageKind::AmpEnv);
@@ -7321,7 +7321,7 @@ void stage() {
     }
     CHECK(stage_groups(EngineKind::Plugin).groups[0].pages[0].kind == StageKind::PluginScreen && stage_groups(EngineKind::Plugin).groups[0].pages[1].kind == StageKind::PluginSound);
     CHECK(stage_groups(EngineKind::Plugin).groups[2].pages[0].kind == StageKind::Mix && stage_groups(EngineKind::Sampler).groups[2].pages[0].kind == StageKind::PadMix);
-    CHECK(stage_groups(EngineKind::Sampler).groups[0].pages[0].kind == StageKind::Trim && stage_groups(EngineKind::Sampler).groups[1].count == 4);
+    CHECK(stage_groups(EngineKind::Sampler).groups[0].pages[0].kind == StageKind::Trim && stage_groups(EngineKind::Sampler).groups[1].count == 5);
     CHECK(stage_groups(EngineKind::None).groups[2].pages[0].kind == StageKind::NewMidi);
 
     auto project = std::make_unique<Project>();
@@ -7497,13 +7497,14 @@ void stage() {
           && cards(true)[2].kind == K::PadFDecay); // Note On: Shift + K3 the decay
     kit.pads[5].play = PadPlay::OneShot; kit.pads[5].sustain = PadSound {}.sustain; // as it was
     CHECK(cards(false)[1].kind == K::PadFDecay && cards(true)[2].kind == K::PadFRelease);
-    // B2 PLAY -> COLOUR -> FOLLOW -> CLOUD -> PLAY.
+    // B2 PLAY -> COLOUR -> FOLLOW -> CLOUD -> MIDI FX -> PLAY.
     stage_go(ui, 1, 0);
     stage_press(ui, kit, 1, false); CHECK(key() == "COLOUR" && cards(false)[0].kind == K::PadColour && !cards(false)[1].bound() && cards(true)[0].kind == K::PadColour);
     stage_press(ui, kit, 1, false); CHECK(key() == "FOLLOW" && cards(false)[0].id == sampler::Follow && cards(false)[1].id == sampler::FollowHow);
     stage_press(ui, kit, 1, false);
     CHECK(key() == "CLOUD" && cards(false)[0].kind == K::PadCloud && cards(false)[0].id == 1 && cards(false)[2].id == 3);
     CHECK(cards(true)[0].kind == K::PadCloud && cards(true)[0].id == 4 && cards(true)[2].id == 0);
+    stage_press(ui, kit, 1, false); CHECK(key() == "MIDI FX" && !cards(false)[0].bound()); // the whole kit's: none yet
     stage_press(ui, kit, 1, false); CHECK(key() == "PLAY");
     // A pad holding an instrument: its zones are its layers, so B1 is ZONES -> TUNE -> AMP ENV, three dots. A track
     // left on LAYERS shows ZONES on an instrument pad and LAYERS again on a sample pad.
@@ -13823,7 +13824,19 @@ void note_fx_page() {
     }
     ui.track = 2; // a keygroup: PLAY first
     CHECK(b2() == "PLAY" && b2() == "ARP" && b2() == "CHORD" && b2() == "MIDI FX" && b2() == "PLAY");
-    for (EngineKind kind : {EngineKind::Sampler, EngineKind::Audio, EngineKind::None}) CHECK(!stage_find(kind, StageKind::NoteFx).found);
+    for (EngineKind kind : {EngineKind::Audio, EngineKind::None}) CHECK(!stage_find(kind, StageKind::NoteFx).found);
+    ui.track = 3; // a kit: its last one, in Basic the second
+    ui.settings.full_features = true;
+    CHECK(key() == "TRIM" && b2() == "PLAY" && b2() == "COLOUR" && b2() == "FOLLOW" && b2() == "CLOUD" && b2() == "MIDI FX" && b2() == "PLAY");
+    CHECK(stage_shown(stage_groups(EngineKind::Sampler), 1, skip()) == 5);
+    ui.settings.full_features = false;
+    CHECK(b2() == "MIDI FX" && b2() == "PLAY" && stage_shown(stage_groups(EngineKind::Sampler), 1, skip()) == 2);
+    app_profile().midi_fx = false; // an app without them: a kit's pages as they were
+    CHECK(b2() == "PLAY" && stage_shown(stage_groups(EngineKind::Sampler), 1, skip()) == 1);
+    ui.settings.full_features = true;
+    CHECK(b2() == "COLOUR" && b2() == "FOLLOW" && b2() == "CLOUD" && b2() == "PLAY" && stage_shown(stage_groups(EngineKind::Sampler), 1, skip()) == 4);
+    app_profile() = AppProfile {};
+    ui.settings.full_features = UiState {}.settings.full_features;
     // An app without them (sample-purist's Purist, Melodee Move): passed over, and left on it the key's first page shows.
     ui.track = 0;
     CHECK(stage_go(ui, EngineKind::Plugin, StageKind::NoteFx) && key() == "MIDI FX" && note_fx_page_shown(project, ui));
@@ -13888,7 +13901,8 @@ void note_fx_page() {
     // The sheet: CHANGE, BYPASS, MOVE left and right, REMOVE. The picker: Built-in's four, then Plug-ins.
     DeviceJobs jobs {};
     CHECK(note_fx_jobs(project, ui, jobs) == 5 && jobs[0] == DeviceJob::Change && jobs[1] == DeviceJob::Bypass && jobs[4] == DeviceJob::Remove);
-    CHECK(note_fx_built_in == 4 && note_fx_pick(0) == F::Strum && note_fx_pick(3) == F::Random && note_fx_picks == 5);
+    CHECK(note_fx_built_in(false) == 4 && note_fx_pick(0, false) == F::Strum && note_fx_pick(2, false) == F::Scale && note_fx_pick(3, false) == F::Random
+          && note_fx_picks(false) == 5);
     // Push: the full page, the knobs still the effect's, Knob FX out of their way; the sheet and the picker cover it.
     CHECK(!note_fx_full(project, ui));
     ui.note_fx_panel = true;
@@ -13959,6 +13973,55 @@ void note_fx_page() {
     app_profile() = AppProfile {};
     CHECK(ui.sheet_open);
     ui = UiState {};
+
+    { // A kit's: the same page without SCALE, PITCH, OCTAVE and RANGE, for the whole kit whatever pad was hit last.
+        CHECK(note_fx_built_in(true) == 3 && note_fx_picks(true) == 4);
+        CHECK(note_fx_pick(0, true) == F::Strum && note_fx_pick(1, true) == F::Echo && note_fx_pick(2, true) == F::Random);
+        for (F kind : {F::None, F::Strum, F::Echo, F::Scale, F::Random, F::Plugin})
+            for (unsigned q = 0; q < 6; ++q) {
+                const bool has = note_fx_info(kind).params[q].label, another_key = kind == F::Scale || (kind == F::Echo && q == 3) || (kind == F::Random && q >= 2);
+                CHECK(note_fx_has(kind, q, false) == has && note_fx_has(kind, q, true) == (has && !another_key));
+            }
+        ui.page = PageId::Stage; ui.track = 3;
+        auto& kit = project.tracks[3];
+        auto& fx = kit.note_fx;
+        CHECK(stage_go(ui, EngineKind::Sampler, StageKind::NoteFx) && note_fx_page_shown(project, ui) && note_fx_hand(project, ui) == -1);
+        auto names = [&](bool shift) {
+            std::string out;
+            for (const auto& b : cards(shift)) out += std::string(b.bound() ? note_fx_info(note_fx_binding_kind(b.id)).params[note_fx_binding_param(b.id)].label : "-") + " ";
+            return out;
+        };
+        const auto shown = [&](F kind, const char* plain, const char* shift) {
+            fx.slots[0] = new_note_fx(kind);
+            for (unsigned pad : {0u, 5u, 127u}) { // an empty pad too
+                kit.last_pad = uint8_t(pad);
+                CHECK(names(false) == plain && names(true) == shift);
+                CHECK(copy_here(project, ui, true, false) == CopyHere::Effect);
+            }
+            for (bool row : {false, true}) for (const auto& b : cards(row))
+                if (b.bound()) CHECK(erase_resets(b) && binding_scope(project, ui, b) == (UndoScope {UndoScope::Kind::NoteFx, 3, 0}));
+        };
+        shown(F::Strum, "TIME DIR TILT ", "- - - ");
+        shown(F::Echo, "TIME REPEATS DECAY ", "- GATE - ");
+        CHECK(cards(true)[1].value == fx.slots[0].params[4]);
+        shown(F::Random, "VELOCITY CHANCE - ", "- - - ");
+        CHECK(note_fx_pots(project, ui, pattern));
+        fx.slots[0] = new_note_fx(F::Scale); // left over: nothing of it to turn
+        CHECK(none(cards(false)) && none(cards(true)));
+        { // a plug-in's slot: its own cards, as on the other tracks
+            fx.slots[0] = new_note_fx(F::Plugin); fx.slots[0].params[0] = 5;
+            auto& panel = ui.plugin_panel;
+            panel.entry = 5; panel.status = PluginStatus::Ready; panel.rows = 1; panel.params[2].used = true;
+            CHECK(note_fx_entry(project, ui) == 5 && cards(false)[2].kind == K::PluginParam && note_fx_pots(project, ui, pattern));
+            panel.has_screen = true; ui.settings.plugin_skins = true;
+            CHECK(plugin_screen_place(project, ui).entry == 5 && plugin_screen_place(project, ui).area == 1);
+        }
+        fx = NoteFxChain {};
+        CHECK(note_fx_hand(project, ui) == -1 && copy_here(project, ui, true, false) == CopyHere::None);
+        stage_go(ui, EngineKind::Sampler, StageKind::Play); // the kit's other pages: their pads
+        CHECK(copy_here(project, ui, true, false) == CopyHere::Pads);
+        ui = UiState {};
+    }
 
     // Its LED beside the bar, as ARP's and CHORD's.
     ControlsRow row;

@@ -17,9 +17,10 @@ struct NoteFxScreenState {
     NoteFxSlot slot;
     uint8_t root = 0, scale = 0; // the project's, for SCALE
     bool drums = false;          // the track's pads are on the Drums layout: SCALE does nothing there
+    bool kit = false;            // the track is a kit: fewer values (note_fx_has())
 };
 // Null for None and Plugin. `plugin` of its calls is a const NoteFxScreenState*; the controls are note_fx_info()'s
-// parameters: 0-2, and 3-5 while the last frame drawn had SHIFT.
+// parameters: 0-2, and 3-5 while the last frame drawn had SHIFT; none where a kit has no such value.
 const sample_screen_t* note_fx_screen(NoteFxKind kind);
 // Loads their typeface, else loaded at the first draw. Called before any thread starts: on Linux JUCE makes every
 // typeface from one FreeType library, without a lock.
@@ -61,6 +62,7 @@ public:
     void controls(unsigned choices);
 
 private:
+    bool has(unsigned param) const { return note_fx_has(state.slot.kind, param, state.kit); }
     struct Ink { juce::Rectangle<float> box; std::string words; };
     std::vector<Ink> inks; // the strings drawn, for the previews' text audit
     const sample_screen_frame_t& frame;
@@ -80,7 +82,7 @@ void draw_random(Sheet& s);
 bool with_flats(unsigned root, unsigned mask);
 
 // Whether SHIFT changes what the knobs turn.
-bool has_second(NoteFxKind kind);
+bool has_second(NoteFxKind kind, bool kit);
 
 } // namespace note_fx_screens
 } // namespace melodee

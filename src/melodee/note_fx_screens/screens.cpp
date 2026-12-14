@@ -81,10 +81,7 @@ Look shown(const Look& look, bool bypass) {
 
 } // namespace
 
-bool has_second(NoteFxKind kind) {
-    const auto& params = note_fx_info(kind).params;
-    return params[3].label || params[4].label || params[5].label;
-}
+bool has_second(NoteFxKind kind, bool kit) { return note_fx_has(kind, 3, kit) || note_fx_has(kind, 4, kit) || note_fx_has(kind, 5, kit); }
 
 Sheet::Sheet(juce::Graphics& graphics, float width, float height, const NoteFxScreenState& shown_state, const sample_screen_frame_t& drawn_frame, const Look& asked)
     : g(graphics), w(width), h(height), page(height > float(strip_rows)), bypass(shown_state.slot.bypass), state(shown_state),
@@ -224,7 +221,7 @@ void Sheet::second(unsigned knob, unsigned param, bool choice) {
     std::string words = parts.number + parts.unit;
     if (state.slot.kind == NoteFxKind::Random) words += value(param) == 1 ? " octave" : " octaves"; // RANGE
     Type plain {12.5f, false, ink, At::Left}, strong {12.5f, true, ink, At::Left};
-    const bool next = knob < 2 && note_fx_info(state.slot.kind).params[param + 1].label;
+    const bool next = knob < 2 && has(param + 1);
     const float room = (next ? x(pots_x[knob + 1]) - 45 : w - 4) - (at - 27); // to the next one's arrow
     while (plain.size > ui::type::floor && width_of(name, plain) + width_of(words, strong) > room) plain.size = strong.size = plain.size - 0.5f;
     const float name_width = width_of(name, plain);
@@ -234,14 +231,13 @@ void Sheet::second(unsigned knob, unsigned param, bool choice) {
 }
 
 void Sheet::controls(unsigned choices) {
-    const auto& params = note_fx_info(state.slot.kind).params;
-    const bool held = frame.shift && has_second(state.slot.kind);
+    const bool held = frame.shift && has_second(state.slot.kind, state.kit);
     const auto rest = look.ground.interpolatedWith(look.ink, 0.5f); // while the knobs turn SHIFT's values
     for (unsigned n = 0; n < 3; ++n) {
-        const bool own = held && params[n + 3].label;
-        if (page && params[n + 3].label) second(n, n + 3, choices >> (n + 3) & 1);
+        const bool own = held && has(n + 3);
+        if (page && has(n + 3)) second(n, n + 3, choices >> (n + 3) & 1);
         if (own && !page) control(n, n + 3, choices >> (n + 3) & 1, true, look.ink);
-        else control(n, n, choices >> n & 1, !frame.shift, held ? rest : look.ink);
+        else if (has(n)) control(n, n, choices >> n & 1, !frame.shift, held ? rest : look.ink);
     }
 }
 
@@ -249,7 +245,7 @@ namespace {
 
 // What a picture was drawn from: the same again, and there is nothing to draw. The colour, the clock and a pot that
 // drives its value are in no picture.
-using Drawn = std::array<int32_t, 16>;
+using Drawn = std::array<int32_t, 17>;
 Drawn drawn_of(const NoteFxScreenState& state, const sample_screen_frame_t& frame) {
     Drawn out {};
     size_t n = 0;
@@ -261,9 +257,9 @@ Drawn drawn_of(const NoteFxScreenState& state, const sample_screen_frame_t& fram
     out[n++] = scale ? state.root : 0; // HOME's name has it in every mode
     out[n++] = scale_follows(state.slot, false) ? state.scale : 0;
     out[n++] = scale && state.drums;
-    const auto& params = note_fx_info(state.slot.kind).params;
-    for (unsigned k = 0; k < 3; ++k) out[n++] = params[k + (frame.shift ? 3 : 0)].label && !frame.pots_live[k] && frame.pots[k] >= 0 ? frame.pots[k] + 1 : 0;
-    out[n++] = frame.shift && has_second(state.slot.kind);
+    out[n++] = state.kit;
+    for (unsigned k = 0; k < 3; ++k) out[n++] = note_fx_has(state.slot.kind, k + (frame.shift ? 3 : 0), state.kit) && !frame.pots_live[k] && frame.pots[k] >= 0 ? frame.pots[k] + 1 : 0;
+    out[n++] = frame.shift && has_second(state.slot.kind, state.kit);
     return out;
 }
 
@@ -299,6 +295,8 @@ template <NoteFxKind kind> struct Screen {
         NoteFxScreenState state = *static_cast<const NoteFxScreenState*>(plugin);
         state.slot.kind = kind;
         clamp_note_fx(state.slot);
+        for (unsigned n = 0; state.kit && n < state.slot.params.size(); ++n) // drawn as it plays: without what a kit does not have
+            if (!note_fx_has(kind, n, true)) state.slot.params[n] = note_fx_info(kind).params[n].initial;
         shift = frame->shift != 0;
         const Drawn now = drawn_of(state, *frame);
         if ((!frame->redraw_all && now == last) || !frame->pixels || !frame->width || !frame->height) return false;
@@ -308,10 +306,11 @@ template <NoteFxKind kind> struct Screen {
     }
     // The wheel, Push, Minus and Plus are left to the page.
     static bool input(const void*, const sample_screen_input_t*) { return false; }
-    static void controls(const void*, uint32_t ids[3]) {
+    static void controls(const void* plugin, uint32_t ids[3]) {
+        const bool kit = static_cast<const NoteFxScreenState*>(plugin)->kit;
         for (unsigned n = 0; n < 3; ++n) {
             const unsigned param = n + (shift ? 3 : 0);
-            ids[n] = note_fx_info(kind).params[param].label ? param : SAMPLE_SCREEN_NO_CONTROL;
+            ids[n] = note_fx_has(kind, param, kit) ? param : SAMPLE_SCREEN_NO_CONTROL;
         }
     }
     static constexpr sample_screen_t table {draw, input, controls};

@@ -4,6 +4,7 @@
 #include "melodee/model/scales.h"
 #include "melodee/note_fx_screens/screens.h"
 #include "melodee/ui/paint.h"
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -152,16 +153,18 @@ void values_fit() {
             ++drawn;
         }
     };
-    for (auto kind : kinds) {
+    for (bool kit : {false, true}) for (auto kind : kinds) {
         const auto& info = note_fx_info(kind);
         for (unsigned n = 0; n < 6; ++n) // every value of every parameter
-            for (int v = info.params[n].low; info.params[n].label && v <= info.params[n].high; ++v) {
+            for (int v = info.params[n].low; note_fx_has(kind, n, kit) && v <= info.params[n].high; ++v) {
                 auto state = state_of(kind);
+                state.kit = kit;
                 state.slot.params[n] = int16_t(v);
                 look(state);
             }
         for (unsigned mask = 0; mask < 64; ++mask) { // and their ends together
             auto state = state_of(kind);
+            state.kit = kit;
             for (unsigned n = 0; n < 6; ++n) if (info.params[n].label) state.slot.params[n] = mask >> n & 1 ? info.params[n].high : info.params[n].low;
             look(state);
         }
@@ -348,6 +351,60 @@ void scale_on_drums() {
     CHECK(!d.draw(strum));
 }
 
+// On a kit another key would be another pad: no PITCH, OCTAVE or RANGE, in the controls, the words or the picture.
+void kits() {
+    constexpr uint32_t none = SAMPLE_SCREEN_NO_CONTROL;
+    auto kit_of = [](NoteFxKind kind) { auto state = state_of(kind); state.kit = true; return state; };
+    auto ids_are = [&](NoteFxKind kind, bool shift, std::array<uint32_t, 3> wanted) {
+        for (uint32_t h : {144u, 218u}) {
+            Drawn d(320, h);
+            d.frame.shift = shift;
+            const auto state = kit_of(kind);
+            std::array<uint32_t, 3> ids {};
+            CHECK(d.draw(state) && d.guarded());
+            note_fx_screen(kind)->controls(&state, ids.data());
+            CHECK(ids == wanted);
+        }
+    };
+    ids_are(NoteFxKind::Strum, false, {0, 1, 2}); ids_are(NoteFxKind::Strum, true, {none, none, none});
+    ids_are(NoteFxKind::Echo, false, {0, 1, 2}); ids_are(NoteFxKind::Echo, true, {none, 4, none});
+    ids_are(NoteFxKind::Random, false, {0, 1, none}); ids_are(NoteFxKind::Random, true, {none, none, none});
+    ids_are(NoteFxKind::Scale, false, {none, none, none}); ids_are(NoteFxKind::Scale, true, {none, none, none});
+    for (auto [w, h] : sizes) for (int held = 0; held < 2; ++held) {
+        // A value the engine ignores there is in no picture, nor is a pot over it.
+        for (auto [kind, param] : {std::pair<NoteFxKind, unsigned> {NoteFxKind::Echo, 3}, {NoteFxKind::Random, 2}, {NoteFxKind::Random, 3}}) {
+            Drawn d(w, h);
+            d.frame.shift = uint8_t(held);
+            auto state = kit_of(kind);
+            CHECK(d.draw(state));
+            d.frame.redraw_all = 0;
+            state.slot.params[param] = note_fx_info(kind).params[param].high;
+            CHECK(!d.draw(state));
+            state.kit = false;
+            CHECK(d.draw(state)); // another track has it
+            state.kit = true;
+            CHECK(d.draw(state));
+            if (held || kind == NoteFxKind::Random) { d.frame.pots[2] = 90; CHECK(!d.draw(state)); }
+        }
+        Drawn kit(w, h), other(w, h); // STRUM has nothing to leave out
+        kit.frame.shift = other.frame.shift = uint8_t(held);
+        kit.draw(kit_of(NoteFxKind::Strum)); other.draw(state_of(NoteFxKind::Strum));
+        CHECK(kit.all == other.all);
+    }
+    for (uint32_t h : {144u, 218u}) { // RANDOM: K3 has no words; nothing over the line the dice are on
+        Drawn kit(320, h), other(320, h);
+        auto state = kit_of(NoteFxKind::Random);
+        kit.draw(state);
+        state.kit = false;
+        other.draw(state);
+        const uint32_t ground = kit.at(0, h - 1), line = h == 144 ? 8 : 30;
+        bool words = false, lifted = false, dots = false;
+        for (uint32_t y = h - 50; y < h; ++y) for (uint32_t x = 212; x < 320; ++x) { CHECK(kit.at(x, y) == ground); words = words || other.at(x, y) != ground; }
+        for (uint32_t y = line; y < line + 20; ++y) { lifted = lifted || kit.count(ground, y, y + 1) != 320; dots = dots || other.count(ground, y, y + 1) != 320; }
+        CHECK(words && dots && !lifted);
+    }
+}
+
 void names() {
     auto flats = [](unsigned root, const char* name) {
         for (const auto& scale : scales()) if (std::string(scale.name) == name) return note_fx_screens::with_flats(root, scale.mask);
@@ -409,6 +466,7 @@ int main() {
     lines_to_bars();
     home_is_dim();
     scale_on_drums();
+    kits();
     names();
     marks_are_clear();
     bypassed_is_dim();

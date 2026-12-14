@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // RANDOM: seven notes as dice, the same throw each time. VELOCITY sets how far their sizes differ, CHANCE leaves some
-// out (an outline), OCTAVE lifts some to a line above, and RANGE adds lines.
+// out (an outline), OCTAVE lifts some to a line above, and RANGE adds lines. A kit has neither: its dice stay on the line.
 #include "melodee/note_fx_screens/screens.h"
 #include <algorithm>
 #include <string>
@@ -30,7 +30,7 @@ void draw_random(Sheet& s) {
     if (s.page) s.title();
 
     s.line(0, base, s.w, base, s.look.soft, 1.5f);
-    for (int n = 1; n <= range; ++n) {
+    for (int n = 1; n <= range && !s.state.kit; ++n) {
         const float dash[] {2, 5};
         s.g.setColour(s.look.soft);
         s.g.drawDashedLine({0, line_of(n), s.w, line_of(n)}, dash, 2, 1.5f);
