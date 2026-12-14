@@ -118,12 +118,18 @@ void Context::save_project_to(const std::string& path) {
             for (const auto& f : pending_files) if (f.slot == int(slot)) return true; // still being written: the next save
             return false;
         });
+        auto played = samples_in_use(project, History {}); // what plays, not what only an undo could bring back (issue 185)
+        if (ui.chop_sample < sample_slots) played[ui.chop_sample] = true;
+        for (const auto& f : pending_files) if (f.slot >= 0) played[size_t(f.slot) % sample_slots] = true;
+        leave_unplayed(plan, played);
         std::vector<std::pair<std::string, SampleChop>> chops;
         for (const auto& [slot, chop] : chops_due)
             for (const auto& c : plan) if (c.slot == slot && c.from != c.to) chops.emplace_back(c.to, chop);
         chops_due.clear();
         name_copies(project, plan);
+        const auto left = take_unplayed(project, played);
         auto collected = melodee::save_project(project, patterns, &states, &prints);
+        give_back(project, left);
         name_copies(project, plan, true); // the open project plays on from the files it has
         write_jams(collected, jams);
         store->save_collected(path, std::move(collected), std::move(bytes), std::move(plan), std::move(chops), from);

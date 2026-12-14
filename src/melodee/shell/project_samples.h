@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdio>
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <string>
 #include <unordered_map>
@@ -73,6 +74,37 @@ std::vector<CollectedSample> plan_collect(const Project& project, const std::str
         plan.push_back({unsigned(n), ref.path, to});
     }
     return plan;
+}
+
+// Issue 185: a slot no pad plays, kept for an undo alone (`played` says no), is left out of the plan, so an earlier trim
+// is not copied; its name in the folder stays its own (plan_collect gave it one), so no other file is taken for its
+// copy. One whose file is in the project's folder already stays there while an undo could play it.
+inline void leave_unplayed(std::vector<CollectedSample>& plan, const std::array<bool, sample_slots>& played) {
+    plan.erase(std::remove_if(plan.begin(), plan.end(), [&](const CollectedSample& c) { return c.from != c.to && !played[c.slot % sample_slots]; }), plan.end());
+}
+
+// The slots `played` says no to emptied while the project's file is written, so it names no file only an undo needs;
+// give_back() puts them back in the open project.
+struct UnplayedSample {
+    unsigned slot = 0;
+    SampleRef ref;
+    SampleChop chop;
+};
+inline std::vector<UnplayedSample> take_unplayed(Project& project, const std::array<bool, sample_slots>& played) {
+    std::vector<UnplayedSample> left;
+    for (unsigned n = 0; n < sample_slots; ++n) {
+        if (played[n] || !project.samples[n].used()) continue;
+        left.push_back({n, project.samples[n], project.chops[n]});
+        project.samples.edit(n) = SampleRef {};
+        if (project.chops[n].used()) project.chops.edit(n) = SampleChop {};
+    }
+    return left;
+}
+inline void give_back(Project& project, const std::vector<UnplayedSample>& left) {
+    for (const auto& u : left) {
+        project.samples.edit(u.slot) = u.ref;
+        if (u.chop.used()) project.chops.edit(u.slot) = u.chop;
+    }
 }
 
 // The project's slots set to the copies in `plan`; with `back`, set back to the files they were copied from.

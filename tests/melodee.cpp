@@ -17262,6 +17262,24 @@ void project_sample_copies() {
     CHECK(std::string(project.samples[1].path) == to(1));
     name_copies(project, plan, true);
     CHECK(std::string(project.samples[1].path) == kick_b && std::string(project.samples[5].path) == to(5));
+    // Issue 185: a trimmed pad's older files, which only an undo could bring back, are not copied and not named in the
+    // file; one already in the project's folder stays there. The name an older file had is not given to another.
+    {
+        std::array<bool, sample_slots> played {};
+        played[1] = played[4] = played[6] = true;
+        auto kept = plan;
+        leave_unplayed(kept, played);
+        CHECK(kept.size() == 3); // 1, 6, and 5 in the folder already
+        for (const auto& c : kept) CHECK(c.slot == 1 || c.slot == 5 || c.slot == 6);
+        for (const auto& c : kept) if (c.slot == 1) CHECK(c.to == (folder / "kick 2.wav").string());
+        project.chops.edit(0).slices.count = 3;
+        const auto left = take_unplayed(project, played);
+        CHECK(left.size() == 4 && !project.samples[0].used() && !project.samples[5].used() && !project.chops[0].used());
+        CHECK(project.samples[1].used() && project.samples[4].used() && project.samples[6].used());
+        give_back(project, left);
+        CHECK(std::string(project.samples[0].path) == kick_a && project.samples[5].used() && project.chops[0].slices.count == 3);
+        project.chops.edit(0) = SampleChop {};
+    }
     // Opened after it moved with its folder: a sample not where the file names it is played from its own folder.
     fs::create_directories(top / "Moved" / "Song Samples");
     std::ofstream(top / "Moved" / "Song Samples" / "Kick.wav") << "RIFF";
