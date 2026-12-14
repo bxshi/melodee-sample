@@ -157,8 +157,8 @@ nothing. It works on the PRINT sheet and on a frozen track's Stage.
 A plug-in in the track's [MIDI FX](instrument-and-midi-tracks.md#midi-fx) can
 play in a clip that has no notes. While such a plug-in is on, **ALL** and
 **DEEP FREEZE** also take the clips without notes that the track uses: the one
-it is on, those in its chain of clips, in a scene or in the song (a muted
-Song clip does not count). When a deep-frozen track starts to use another such
+it is on, and those in its clip chain, a scene or the song (a muted Song clip
+does not count). When a deep-frozen track starts to use another such
 clip later, Melodee prints it then. The clip is silent until its print is
 ready.
 

@@ -8,7 +8,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 
 - **MIDI FX on kits.** A kit's Stage has a **MIDI FX** page, the last one on **B2**. Its chain is the whole kit's, with **STRUM**, **ECHO**, **RANDOM** and MIDI FX plug-ins.
   - Pads A01 to F12 go through the chain, and a plug-in can play them with notes 36 to 127. Pads F13 to H16 play past it.
-  - A hit keeps its pitch, filter, slice and step sound. On a kit **ECHO** has no **PITCH**, **RANDOM** has no **OCTAVE** and **RANGE**, and there is no **SCALE**.
+  - **STRUM**, **ECHO** and **RANDOM** keep a hit's pitch, filter, slice and step sound. On a kit **ECHO** has no **PITCH**, **RANDOM** has no **OCTAVE** and **RANGE**, and there is no **SCALE**.
   - A song's stems also have the pads that only a plug-in plays. They can take longer to write.
   - Melodee 0.17.0 and earlier opens such a project without the kit's MIDI FX, and saving it there removes them.
 - **An example MIDI FX for kits.** Plug-in makers: [MIDI FX](https://github.com/keremimo/sample-plugin-sdk/blob/main/docs/midi-fx.md) in the Sample Plugin SDK has a third example, Drum Euclid, a drum sequencer with three lanes.

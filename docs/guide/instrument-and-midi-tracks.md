@@ -169,8 +169,9 @@ On this page **−** / **+** move between the effects and do not change the bank
 
 - Pads A01 to F12 go through the effects. Pads F13 to H16 play past them,
   unchanged.
-- **STRUM** plays pads hit together one after another, in the order of the
-  pads.
+- **STRUM** plays pads hit together one after another, in pad order: **DIR** at
+  **Up** starts at the lowest pad, **Down** at the highest, and **Alternate**
+  changes direction each time.
 - **ECHO** has no **PITCH**, **RANDOM** has no **OCTAVE** and no **RANGE**,
   and **SCALE** is not in the list. On a kit another note is another pad.
 - A hit keeps its pitch, filter and slice, and the sound its step has. The
@@ -178,8 +179,9 @@ On this page **−** / **+** move between the effects and do not change the bank
 - A One Shot pad that loops stops at its next hit, so each repeat of **ECHO**
   turns it off or on.
 - A plug-in plays pads A01 to F12 with notes 36 to 127: 36 is A01, 52 is B01.
-  Its own notes play the pads as they are set. A hit it sends on unchanged
-  keeps its pitch, filter and slice.
+  Its own notes play the pads as they are set. A hit it sends on with the same
+  note and at the same time keeps its pitch, filter, slice and step sound; one
+  it delays plays the pad as it is set.
 - A plug-in's own notes are in the song's mixdown and stems. They are not in
   MIDI file, Live Set and MPC exports.
 - A track that becomes a kit loses its MIDI FX, for example a keygroup track
@@ -191,8 +193,8 @@ Limits while a kit's MIDI FX are on:
 
 - When two pads of one mute group play on the same step and one of them is past
   F12, you hear the one up to F12.
-- With a plug-in in the chain, a Note On pad holds one pitch at a time. In
-  **16 LEVELS** a second pitch ends the first.
+- While a plug-in in the chain is on and sends notes, a Note On pad holds one
+  pitch at a time. In **16 LEVELS** a second pitch ends the first.
 - A plug-in that does not end a note leaves a Note On pad sounding. Press
   **STOP**, mute the track or bypass the plug-in to end it.
 
