@@ -115,6 +115,7 @@ void Context::choose_plugin(const PluginFile& file) {
         ask(*this, UiState::Ask::ReplacePlugin, int(ui.plugins_cursor));
         return;
     }
+    const bool held = entry >= 0; // the slot's own entry, or the track's; else one nothing uses
     if (entry < 0) entry = free_plugin_entry(project);
     if (entry < 0) { notice(ui::Icon::Plug, "Plug-ins full"); return; } // every plug-in entry in use
 
@@ -129,15 +130,22 @@ void Context::choose_plugin(const PluginFile& file) {
     auto& ref = project.plugins[size_t(entry)];
     bool same = file.path == ref.path && file.id == ref.id;
     // Another plug-in over one in use: one undo step, the old plug-in back with its state (swap_plugin); on a
-    // track, its name and pads too.
-    if (!made && !same && ref.used()) {
-        made = std::make_unique<Edit>(begin_edit(("Replace " + notice_name(ref.name)).c_str(), ui.track, -1, false));
+    // track, its name and pads too. An entry nothing uses may still name a plug-in an earlier step let go of: what it
+    // named goes back in the same step as the chain or the track.
+    const bool renamed = !same && ref.used(), new_track = made != nullptr;
+    if (!made && renamed && (held || instrument)) {
+        made = std::make_unique<Edit>(begin_edit((held ? "Replace " + notice_name(ref.name) : "Add " + notice_name(file.name)).c_str(), ui.track, -1, false));
         made->motion_before.reset();
+        if (instrument) made->track_before = std::make_unique<TrackState>(track_state(*this, ui.track));
+    } else if (!made && !instrument && !note_fx && !held && !ui.recording) { // a take keeps its own moves
+        const bool added = k >= project.chain(n).count();
+        made = scope_edit(UndoScope {UndoScope::Kind::Chain, uint8_t(ui.track % track_count), uint16_t(n)}, (added ? "Add " : "Change to ") + notice_name(file.name));
+    }
+    if (made && renamed) {
         made->plugin = std::make_unique<PluginSwap>();
         made->plugin->entry = uint8_t(entry);
         made->plugin->before = ref;
         made->plugin->state_before = plugins->state(unsigned(entry));
-        if (instrument) made->track_before = std::make_unique<TrackState>(track_state(*this, ui.track));
     }
     std::snprintf(ref.path, plugin_path_length, "%s", file.path.c_str());
     std::snprintf(ref.name, sizeof(ref.name), "%s", file.name.c_str());
@@ -156,7 +164,7 @@ void Context::choose_plugin(const PluginFile& file) {
         std::transform(name.begin(), name.end(), name.begin(), [](unsigned char ch) { return char(std::toupper(ch)); });
         tr.name_from(name.c_str());
         if (made) {
-            if (!made->plugin) stage_go(ui, 0, 0); // a new track: B1's first page (PANEL, else PRESETS or its face), as a new kit's TRIM
+            if (new_track) stage_go(ui, 0, 0); // a new track: B1's first page (PANEL, else PRESETS or its face), as a new kit's TRIM
             made->track_after = std::make_unique<TrackState>(track_state(*this, t));
         }
     } else if (note_fx) {
@@ -178,8 +186,9 @@ void Context::choose_plugin(const PluginFile& file) {
         ui.fx_row[UiState::cursor_of(n)] = 0;
     }
     if (made) {
+        const bool changed = finish_scope(*made);
         if (made->plugin) made->plugin->after = ref;
-        edits.push(std::move(*made));
+        if (changed || made->plugin || made->track_before) edits.push(std::move(*made));
     }
     ui.plugin_row[size_t(entry)] = 0;
     dirty = true;

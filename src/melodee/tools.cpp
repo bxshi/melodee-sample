@@ -6757,6 +6757,89 @@ unsigned note_fx_plugins() {
     return failed;
 }
 
+// A plug-in picked from PLUG-INS into a chain's slot: one undo step, whatever its entry in Project::plugins held. With
+// all 32 filled and one of them unused, that one is taken, and an undo gives back what it named as well.
+unsigned plugin_add_steps() {
+    auto owned_host = std::make_unique<EngineHost>();
+    auto owned_shell = std::make_unique<Shell>(*owned_host);
+    auto& shell = *owned_shell;
+    starter_project(shell.project(), shell.patterns());
+    auto rack = std::make_unique<PluginRack>(*owned_host, "add-steps-");
+    uint32_t now = 1000;
+    unsigned failed = 0;
+    auto check = [&](bool ok, const std::string& what) {
+        if (!ok) { std::printf("MOVE_JOBS failed: a plug-in added, %s\n", what.c_str()); ++failed; }
+    };
+    auto with = [&](auto&& what) { return shell.console(now += 20, what); };
+    auto file = [](const char* name) {
+        PluginFile f;
+        f.path = f.library = std::string("/none/") + name + ".so"; f.name = name; f.format = PluginFormat::Vst2; f.instrument = 0; f.note_fx = 1;
+        return f;
+    };
+    constexpr unsigned spare = 7, chain = 5; // the entry nothing uses; track 6's chain
+    with([&](Context& c) {
+        c.plugins = rack.get();
+        for (auto& t : c.project.tracks) if (t.engine == EngineKind::Plugin) t.engine = EngineKind::Midi;
+        for (unsigned n = 0; n < mix_chain_count; ++n) for (unsigned k = 0; k < max_slots; ++k) c.project.chain(n).slots[k] = {};
+        unsigned e = 0;
+        for (unsigned n = 8; n < mix_chain_count && e < max_plugins; ++n)
+            for (unsigned k = 0; k < c.project.chain(n).size && e < max_plugins; ++k, ++e) {
+                std::snprintf(c.project.plugins[e].path, plugin_path_length, "/none/old%u.so", e);
+                std::snprintf(c.project.plugins[e].name, sizeof c.project.plugins[e].name, "Old %u", e);
+                if (e != spare) c.project.chain(n).slots[k] = {plugin_effect_kind, false, {int16_t(e), 0, 0, 0, 0, 0}};
+            }
+        c.select_track(chain);
+        c.plugins_tick(now);
+        return 0;
+    });
+    auto pushes = [&] { return with([](Context& c) { c.close_gesture(); return c.edits.pushes; }); };
+    auto named = [&] { return with([&](Context& c) { return std::string(c.project.plugins[spare].name); }); };
+    auto slot = [&](unsigned k) { return with([&](Context& c) { return c.project.chain(chain).slots[k]; }); };
+    auto undo = [&] { with([](Context& c) { c.undo(); return 0; }); };
+    auto redo = [&] { with([](Context& c) { c.redo(); return 0; }); };
+    auto pick = [&](unsigned k, const PluginFile& f) {
+        with([&](Context& c) { c.open(PageId::Rack); c.open_plugin_picker(UiState::PluginTarget::Effect, chain, k); c.choose_plugin(f); return 0; });
+    };
+    auto holds = [&](unsigned k) { const auto s = slot(k); return s.kind == plugin_effect_kind && s.params[0] == int(spare); };
+
+    check(with([](Context& c) { return free_plugin_entry(c.project); }) == int(spare), "one entry is unused");
+    unsigned before = pushes();
+    pick(0, file("New"));
+    check(holds(0) && named() == "New" && pushes() == before + 1, "an effect: one step (" + std::to_string(pushes() - before) + ")");
+    undo(); check(!slot(0).used() && named() == "Old 7", "undone: the slot empty, the entry as it was");
+    redo(); check(holds(0) && named() == "New", "done again");
+    before = pushes();
+    pick(0, file("Other"));
+    check(holds(0) && named() == "Other" && pushes() == before + 1, "another in its place: one step");
+    undo(); check(holds(0) && named() == "New", "undone: the one before");
+    undo(); check(!slot(0).used() && named() == "Old 7", "and the add");
+    // CHANGE on a built-in effect.
+    with([](Context& c) { c.set_effect(chain, 0, EffectKind::TapeEcho); c.set_effect_param(chain, 0, 0, 3); return 0; });
+    const auto echo = slot(0);
+    before = pushes();
+    pick(0, file("New"));
+    check(holds(0) && pushes() == before + 1, "in a built-in effect's place: one step");
+    undo(); check(slot(0).kind == echo.kind && slot(0).params == echo.params && named() == "Old 7", "undone: that effect and its values");
+    redo(); check(holds(0) && named() == "New", "done again in its place");
+    undo();
+    // An entry no plug-in was ever in: one step too.
+    with([](Context& c) { c.project.plugins[spare] = {}; c.set_effect(chain, 0, EffectKind::None); return 0; });
+    before = pushes();
+    pick(0, file("New"));
+    check(holds(0) && pushes() == before + 1, "a free entry: one step");
+    undo(); check(!slot(0).used(), "undone: the slot empty");
+    // An instrument on a track: its entry the same way.
+    with([](Context& c) { std::snprintf(c.project.plugins[spare].path, plugin_path_length, "/none/old7.so"); std::snprintf(c.project.plugins[spare].name, 16, "Old 7"); return 0; });
+    before = pushes();
+    auto synth = file("Synth"); synth.instrument = 1;
+    const auto was = with([](Context& c) { return c.track().engine; });
+    with([&](Context& c) { c.open(PageId::Stage); c.open_plugin_picker(UiState::PluginTarget::Instrument); c.choose_plugin(synth); return 0; });
+    check(with([](Context& c) { return c.track().engine == EngineKind::Plugin && c.track().plugin == spare; }) && named() == "Synth" && pushes() == before + 1, "an instrument: one step");
+    undo(); check(with([](Context& c) { return c.track().engine; }) == was && named() == "Old 7", "undone: the track and the entry as they were");
+    with([](Context& c) { c.plugins = nullptr; return 0; });
+    return failed;
+}
+
 // --melodee-move-jobs: the Move layer (melodee/move/) on a real shell: Ableton Move's controls, as the Move sends
 // them, do what docs/MOVE_CONTROLS.md says, and nothing reached here is a job the layer does not do yet.
 int move_jobs() {
@@ -7233,6 +7316,7 @@ int move_jobs() {
     failed += midi_fx_jobs();
     failed += note_fx_presses();
     failed += note_fx_plugins();
+    failed += plugin_add_steps();
     failed += move_direct();
     failed += move_seq_jobs();
     failed += move_navigation();
