@@ -492,6 +492,7 @@ public:
     void choose_plugin(const PluginFile& file);
     void close_plugin_picker();               // PLUG-INS left with nothing picked: the page it came from
     void see_plugin_rows(const std::vector<PluginFile>& files, bool note_fx);      // keeps the MIDI FX list's rows as seen
+    void plugin_list_asked();                 // another list in PLUG-INS: the cursor on its first row, none of the old ones left
     int plugin_row_seen(const std::vector<PluginFile>& files, bool note_fx) const; // the row under the cursor (seen_row()), -1 none
     void set_plugin_param(int32_t id, int value);
     void open_plugin_presets(unsigned entry); // PRESETS for that plug-in; B1 there comes back here

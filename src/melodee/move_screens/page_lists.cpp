@@ -85,7 +85,7 @@ void draw_plugins(Screen& s, const Snapshot& snap) {
     }
     if (rows.empty()) {
         title(s, "Plug-ins");
-        s.label(body_x, 28, body_w, snap.plugins.root.empty() ? "NO CARD" : "NONE ON THE CARD", Align::Centre);
+        s.label(body_x, 28, body_w, snap.plugins.looking ? "LOOKING" : snap.plugins.root.empty() ? "NO CARD" : "NONE ON THE CARD", Align::Centre);
         return;
     }
     list(s, body_x, 0, body_w, full_h, rows, std::min<int>(snap.ui.plugins_cursor, int(rows.size()) - 1));

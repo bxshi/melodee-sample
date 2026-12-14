@@ -83,6 +83,13 @@ void Context::see_plugin_rows(const std::vector<PluginFile>& files, bool note_fx
     if (note_fx) for (const auto& f : files) plugin_rows_seen.emplace_back(f.path, f.id);
 }
 
+void Context::plugin_list_asked() {
+    const auto view = plugins->view(); // none yet, or those asked for
+    ui.plugins_cursor = 0;
+    ui.plugins_count = uint16_t(view.files.size());
+    see_plugin_rows(view.files, view.note_fx);
+}
+
 int Context::plugin_row_seen(const std::vector<PluginFile>& files, bool note_fx) const {
     return seen_row(files, plugin_rows_seen, ui.plugins_cursor, note_fx || !plugin_rows_seen.empty());
 }
@@ -92,9 +99,9 @@ void Context::open_plugin_picker(UiState::PluginTarget target, unsigned chain, u
     aim_plugin(target, chain, slot);
     ui.plugin_back = target == UiState::PluginTarget::Instrument ? PageId::Stage : ui.page; // an instrument: Stage's B1 EDIT once loaded
     const bool other = target == UiState::PluginTarget::NoteFx || plugins->view().note_fx;
-    if (other) { const auto view = plugins->view(); ui.plugins_cursor = 0; see_plugin_rows(view.files, view.note_fx); plugin_came_back = true; } // another list than the one left; its rows stay up until the new ones come
     if (target == UiState::PluginTarget::NoteFx) plugins->browse_note_fx();
     else plugins->browse(plugins->view().folder); // where the picker was left, listed afresh, on the row it was on
+    if (other) { plugin_list_asked(); plugin_came_back = true; } // another list than the one left
     if (ui.page != PageId::Plugins) ui.plugin_from = ui.page;
     open(PageId::Plugins);
 }
@@ -108,7 +115,7 @@ void Context::choose_plugin(const PluginFile& file) {
     }
     const bool note_fx = ui.plugin_target == UiState::PluginTarget::NoteFx;
     if (note_fx && !note_fx_why(file).empty()) { notice(ui::Icon::PlugBroken, "Cannot load"); return; } // why: on its row
-    if (file.folder || file.several()) { plugins->browse(file.path); ui.plugins_cursor = 0; return; } // a folder, or a bundle's plug-ins
+    if (file.folder || file.several()) { plugins->browse(file.path); plugin_list_asked(); return; } // a folder, or a bundle's plug-ins
     if (!file.loadable()) { notice(ui::Icon::PlugBroken, "Cannot load"); return; } // why: on its row (file.why)
     bool instrument = ui.plugin_target == UiState::PluginTarget::Instrument;
     if (instrument && file.instrument == 0) { notice(ui::Icon::Ban, "Instruments only"); return; } // an effect

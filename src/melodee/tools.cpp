@@ -1440,6 +1440,7 @@ const Preview previews[] {
     {"stagenotefxpickerplugins", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::None); s.ui.picker_open = s.ui.picker_items = true; s.ui.picker_item = note_fx_built_in; }},
     {"pluginsnotefx", [](Shell&, Snapshot& s) { note_fx_listing(s, true); }},     // the plug-ins that are MIDI FX, ALL PLUG-INS last
     {"pluginsnotefxnone", [](Shell&, Snapshot& s) { note_fx_listing(s, true); s.plugins.files.erase(s.plugins.files.begin(), s.plugins.files.end() - 1); s.ui.plugins_cursor = 0; }},
+    {"pluginsnotefxlooking", [](Shell&, Snapshot& s) { note_fx_listing(s, true); s.plugins.files.clear(); s.plugins.looking = true; s.ui.plugins_cursor = s.ui.plugins_count = 0; }}, // asked for, not listed yet
     {"pluginsnotefxall", [](Shell&, Snapshot& s) { note_fx_listing(s, false); }}, // every plug-in, those that cannot be picked with why
     {"stagenotefxfrozen", [](Shell&, Snapshot& s) { frozen_scene(s); on_stage(s, 2, StageKind::NoteFx); s.project.tracks[2].note_fx.slots[0] = new_note_fx(NoteFxKind::Echo); }}, // its print where the strip is
     {"stagekitlayers", [](Shell&, Snapshot& s) { on_stage(s, 3, 0, 1); s.sample = break_sample(); s.playing = true; layered_pad(s, LayerPlay::Velocity); }},
@@ -6542,6 +6543,7 @@ unsigned note_fx_presses() {
 struct NotePage final : KnobPage {
     static inline std::atomic<int> wheel {0}, step {0}, pushes {0};
     static inline std::atomic<bool> turned_page {false}, one_name {false}; // the other three on the knobs; every value named alike
+    static inline std::atomic<bool> hold {false}, held {false}; // its opening waits, and the rack with it
     struct Value final : HostedParameter {
         explicit Value(int n) : number(n), now(0.1f * float(n)) {}
         float getValue() const override { return now; }
@@ -6560,7 +6562,10 @@ struct NotePage final : KnobPage {
         out.path = out.library = path; out.name = "Note Page"; out.instrument = 0;
         return true;
     }
-    static std::unique_ptr<juce::AudioPluginInstance> open(const PluginFile&, double, int, std::string&) { return std::make_unique<NotePage>(); }
+    static std::unique_ptr<juce::AudioPluginInstance> open(const PluginFile&, double, int, std::string&) {
+        while (hold) { held = true; std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+        return std::make_unique<NotePage>();
+    }
     int getNumPrograms() override { return 2; }
     const juce::String getProgramName(int n) override { return n ? "Two" : "One"; }
     bool screenInput(const sample_screen_input& in, bool& used) override {
@@ -6734,6 +6739,8 @@ unsigned note_fx_plugins() {
     key(B::Shift, true); wait([](Context&) { return true; }); std::this_thread::sleep_for(std::chrono::milliseconds(200)); key(B::Shift, false);
     check(wait([](Context& c) { return !c.ui.pots[0].engaged; }), "another value on K1: the pot lets go");
     NotePage::turned_page = NotePage::one_name = false;
+    key(B::Shift, true); wait([](Context&) { return true; }); key(B::Shift, false); // drawn again
+    check(wait([](Context& c) { return c.ui.plugin_panel.screen_params[0] == 3; }), "its first page again");
     // Off on its full page: the pads are the track's, and Plus goes on to the next slot.
     press(B::Mute);
     check(chain().slots[0].bypass && with([](Context& c) { return note_fx_full(c.project, c.ui); }), "MUTE on its full page");
@@ -6803,6 +6810,47 @@ unsigned note_fx_plugins() {
     open_list(); check(there(), "the list of the +");
     with([&](Context& c) { c.redo(); c.choose_plugin(page); return 0; });
     check(!there() && chain().count() == 1 && chain().slots[0].kind == NoteFxKind::Echo, "the echo back in that slot: it closes, the echo kept");
+
+    // Another list asked for while the rack is at something else: the rows that were up go at once, and the wheel, Push
+    // and ERASE do nothing until the new ones are there.
+    press(B::TopLeft);
+    put(plugins / "Deep" / "Inner.so");
+    set_track(7, EngineKind::Midi, {});
+    unsigned holds = 0;
+    auto busy = [&] { // the rack opens a plug-in on another track's chain, and is not done with it until `ready`
+        NotePage::held = false; NotePage::hold = true;
+        with([&](Context& c) {
+            const unsigned e = unsigned(free_plugin_entry(c.project));
+            std::snprintf(c.project.plugins[e].path, plugin_path_length, "%s", page.path.c_str());
+            c.project.chain(10 + holds++).slots[0] = {plugin_effect_kind, false, {int16_t(e), 0, 0, 0, 0, 0}};
+            return 0;
+        });
+        check(wait([](Context&) { return NotePage::held.load(); }), "the rack held");
+    };
+    auto nothing = [&](const std::string& what) { // while it waits, then the rows asked for
+        const bool empty = rows().empty();
+        wheel(1); press(B::WheelPush); press(B::Erase); press(B::Plus); press(B::WheelPush);
+        check(empty && rows().empty() && with([](Context& c) { return c.ui.page == PageId::Plugins && c.ui.ask == UiState::Ask::None && !c.ui.plugins_cursor; }) && !chain().count(),
+              what + ": no rows of the list before (" + rows() + ")");
+    };
+    auto ready = [&](const std::string& wanted) { NotePage::hold = false; listed(wanted); };
+    const std::string all_rows = "Deep, Arp Lab, Bundle";
+    hand(7); page_up(); open_list(); listed("ALL PLUG-INS");
+    press(B::WheelPush); listed(all_rows);
+    page_up(); // left on the folder
+    busy(); open_list(); nothing("the MIDI FX list"); ready("ALL PLUG-INS");
+    busy(); press(B::WheelPush); nothing("ALL PLUG-INS"); ready(all_rows);
+    busy(); press(B::WheelPush); nothing("a folder"); ready("Inner");
+    busy(); press(B::TopLeft); nothing("up a folder"); ready(all_rows);
+    check(with([](Context& c) { return c.ui.plugins_cursor == 0; }), "on the folder it came out of");
+    busy(); press(B::WheelPush); press(B::TopLeft); press(B::TopLeft); nothing("in, up and up"); ready("ALL PLUG-INS");
+    busy(); press(B::TopLeft); check(on_page(), "B1 from the MIDI FX list");
+    with([](Context& c) { c.open(PageId::Rack); c.open_plugin_picker(UiState::PluginTarget::Effect, 7, 0); return 0; });
+    nothing("an effect's list"); ready(all_rows);
+    with([&](Context& c) { c.ui.plugins_cursor = 1; c.open(PageId::Rack); return 0; });
+    busy(); with([](Context& c) { c.open_plugin_picker(UiState::PluginTarget::Effect, 7, 0); return 0; });
+    check(rows() == all_rows && with([](Context& c) { return c.ui.plugins_cursor == 1; }), "the same list again: its rows stay");
+    ready(all_rows);
 
     // A mark the card does not take: said.
     press(B::TopLeft);

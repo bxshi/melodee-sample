@@ -168,6 +168,7 @@ public:
     // library; the picker starts in its Plugins folder and goes up as far as
     // the card's top, so a plug-in anywhere on the card can be picked.
     void set_card(const std::string& top);
+    // Another list than the one in view: its rows go at once, and view() is `looking` until the new ones are there.
     // "" the Plugins folder itself. With `row` (a listed plug-in's path, and its id in a bundle of several), the
     // listing's came_from is where that row is now. A folder no longer there lists the Plugins folder.
     void browse(const std::string& folder, const std::string& row = {}, int32_t row_id = 0);
@@ -192,6 +193,7 @@ public:
         bool top = true;    // the card's top: nothing above it to go back to
         bool home = true;   // the Plugins folder itself
         bool note_fx = false; // the MIDI FX list: `folder` is where the other lists were left
+        bool looking = false; // asked for, not listed yet: no rows, the folder and where it is as asked
         int came_from = -1; // after going up: the row of the folder it came out of; after browse() with a row: that row
         std::vector<PluginFile> files;
     };
@@ -221,7 +223,7 @@ private:
     struct Job {
         enum class Kind : uint8_t { Load, Unload, Browse, Probe, Program, Sleep, Presets, NoteFxList, NoteFxMark } kind = Kind::Browse;
         unsigned entry = 0;
-        uint32_t generation = 0;
+        uint32_t generation = 0; // Browse, NoteFxList: the listing it is (`listing`)
         std::string path;
         double rate = 0;
         int32_t id = 0;
@@ -253,6 +255,7 @@ private:
     void screen_run();                              // the screen thread: draws the screen in view
     bool offer(unsigned entry, PluginHandle* handle);
     void push(Job job);
+    void ask_list(Job job, std::string at);         // a listing (Browse, NoteFxList): the only one whose rows are shown
     void changed() { change_count.fetch_add(1, std::memory_order_acq_rel); }
     bool referenced(const Project& project, unsigned entry) const;
 
@@ -267,6 +270,9 @@ private:
     bool stopping = false;
     std::string card_top, root, folder;
     View shown;
+    uint32_t listing = 0;                           // the last one asked for (under `lock`)
+    uint32_t listing_job = 0;                       // the rack's thread: the one it lists
+    std::string listed_root, listed_top;            // `root` and `card_top` as the rows have them (no links)
     // What opening a plug-in once found: its own name, instrument or effect, and every plug-in a bundle holds.
     // `time`: the file's or the folder's own when it was opened (card_changed() forgets it once that moves). `checked`
     // false: read from the card's index, its stamp not compared yet (check_known()). `opened` false: it would not

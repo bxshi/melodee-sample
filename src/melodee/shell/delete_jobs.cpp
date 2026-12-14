@@ -78,6 +78,7 @@ bool samples_erase(Context& c) {
 bool plugins_erase(Context& c) {
     if (!c.plugins) return false;
     const auto view = c.plugins->view();
+    if (view.looking) return true; // its rows are not there yet
     if (view.files.empty()) return false;
     const int row = c.plugin_row_seen(view.files, view.note_fx);
     if (row < 0) return true; // that row is gone

@@ -1364,6 +1364,7 @@ void PluginRack::set_card(const std::string& top) {
         card_top = top;
         root = wanted_root;
         index_due = true;
+        listed_root.clear(); listed_top.clear();
         // Entries named from the card's top (Melodee/Plugins/...) that could not open try again on this card at the next sync().
         for (auto& entry : entries)
             if (!entry.path.empty() && fs::path(entry.path).is_relative() && entry.status == PluginStatus::Failed) entry.reload = true;
@@ -1372,8 +1373,29 @@ void PluginRack::set_card(const std::string& top) {
 }
 
 void PluginRack::browse(const std::string& where, const std::string& row, int32_t row_id) {
-    Job job {Job::Kind::Browse, 0, 0, where, 0, row_id, row};
-    push(std::move(job));
+    ask_list({Job::Kind::Browse, 0, 0, where, 0, row_id, row}, where);
+}
+
+void PluginRack::ask_list(Job job, std::string at) {
+    const bool note_fx = job.kind == Job::Kind::NoteFxList;
+    {
+        std::lock_guard<std::mutex> held(lock);
+        job.generation = ++listing;
+        if (at.empty()) at = listed_root.empty() ? root : listed_root;
+        if (shown.root != root || shown.note_fx != note_fx || (!note_fx && shown.folder != at)) {
+            View v;
+            v.root = root;
+            v.note_fx = note_fx;
+            v.folder = note_fx && !shown.folder.empty() ? shown.folder : at;
+            v.top = note_fx || at == card_top || at == listed_top;
+            v.home = !note_fx && (at == root || at == listed_root);
+            v.looking = !root.empty();
+            shown = std::move(v);
+        }
+        jobs.push_back(std::move(job));
+    }
+    wake.notify_one();
+    changed();
 }
 
 void PluginRack::card_changed() {
@@ -1405,14 +1427,13 @@ void PluginRack::picker_shown(bool on) {
 }
 
 void PluginRack::browse_up() {
-    std::string up;
+    std::string out_of;
     {
         std::lock_guard<std::mutex> held(lock);
         if (shown.top) return;
-        up = fs::path(shown.folder).parent_path().string();
+        out_of = shown.folder;
     }
-    Job job {Job::Kind::Browse, 1, 0, up, 0}; // entry 1: going up (the row it came out of is found)
-    push(std::move(job));
+    browse(fs::path(out_of).parent_path().string(), out_of);
 }
 
 void PluginRack::browse_note_fx(bool from_all) {
@@ -1422,13 +1443,12 @@ void PluginRack::browse_note_fx(bool from_all) {
         std::lock_guard<std::mutex> held(lock);
         job.row = root; // ALL PLUG-INS
     }
-    push(std::move(job));
+    ask_list(std::move(job), {});
 }
 
 void PluginRack::relist(const std::string& row, int32_t row_id) {
     const View v = view();
-    Job job {v.note_fx ? Job::Kind::NoteFxList : Job::Kind::Browse, 0, 0, v.note_fx ? std::string() : v.folder, 0, row_id, row};
-    push(std::move(job));
+    ask_list({v.note_fx ? Job::Kind::NoteFxList : Job::Kind::Browse, 0, 0, v.note_fx ? std::string() : v.folder, 0, row_id, row}, v.folder);
 }
 
 void PluginRack::mark_note_fx(const PluginFile& file, bool on) {
@@ -1463,19 +1483,21 @@ void PluginRack::run() {
         case Job::Kind::Load: load(job); break;
         case Job::Kind::Unload: unload(job.entry, job.generation); break;
         case Job::Kind::Sleep: sleep(job.entry, job.generation); break;
-        case Job::Kind::Browse: {
-            std::string row = job.row, at;
+        case Job::Kind::Browse:
+        case Job::Kind::NoteFxList: {
+            std::string at;
             {
                 std::lock_guard<std::mutex> held(lock);
-                if (job.entry == 1) row = shown.folder; // going up: the row of the folder it came out of
+                if (job.generation != listing) break; // another one was asked for since
                 at = job.path.empty() ? root : job.path;
             }
-            list(at, row, job.entry == 1 ? 0 : job.id);
+            listing_job = job.generation;
+            if (job.kind == Job::Kind::Browse) list(at, job.row, job.id);
+            else list_note_fx(job.row, job.id);
             probe_listed();
             break;
         }
         case Job::Kind::Probe: probe_listed(); break;
-        case Job::Kind::NoteFxList: list_note_fx(job.row, job.id); probe_listed(); break;
         case Job::Kind::NoteFxMark: {
             PluginFile file;
             file.path = job.path; file.id = job.id;
@@ -1500,6 +1522,7 @@ void PluginRack::list(const std::string& at, const std::string& row, int32_t row
     load_index();
     View v;
     v.root = top;
+    std::string found_root, found_top;
     if (!top.empty()) {
         // Anywhere on the card; a folder off it lists the Plugins folder.
         std::error_code e;
@@ -1511,6 +1534,7 @@ void PluginRack::list(const std::string& at, const std::string& row, int32_t row
         v.folder = (there && (under(canonical_card, canonical_at) || device_folder) ? canonical_at : canonical_top).string();
         v.top = v.folder == canonical_card.string();
         v.home = v.folder == canonical_top.string();
+        found_root = canonical_top.string(); found_top = canonical_card.string();
         auto here = describe_plugin(v.folder);
         if (!here.folder && here.loadable()) { // a bundle of several, opened: a row for each plug-in in it
             check_known({here});
@@ -1555,6 +1579,8 @@ void PluginRack::list(const std::string& at, const std::string& row, int32_t row
             if (v.files[n].path == row && v.files[n].id == row_id) v.came_from = int(n);
     {
         std::lock_guard<std::mutex> held(lock);
+        if (listing_job != listing) return;
+        listed_root = found_root; listed_top = found_top;
         for (auto& f : v.files)
             if (f.id == 0)
                 for (const auto& k : known)
@@ -1745,6 +1771,7 @@ void PluginRack::list_note_fx(const std::string& row, int32_t row_id) {
 void PluginRack::show_note_fx(const std::string& row, int32_t row_id) {
     {
         std::lock_guard<std::mutex> held(lock);
+        if (listing_job != listing) return;
         std::vector<PluginFile> files;
         for (PluginFile f : note_fx_found) {
             const auto k = std::find_if(known.begin(), known.end(), [&](const Known& one) { return one.path == f.path; });

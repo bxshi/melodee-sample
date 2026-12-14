@@ -64,11 +64,16 @@ void draw(Paint& p, const Snapshot& s) {
     juce::String folder = v.root.empty() ? juce::String("NO CARD") : v.home ? juce::String("PLUGINS")
                         : v.top ? juce::String("CARD") : juce::String(std::filesystem::path(v.folder).stem().string());
     h.left.push_back(chip(target_text(s), c));
-    if (!v.note_fx || v.root.empty()) h.left.push_back(pill(folder + juce::String::fromUTF8(" \xc2\xb7 ") + juce::String(int(v.files.size())), c));
+    if (!v.note_fx || v.root.empty()) h.left.push_back(pill(v.looking ? folder : folder + juce::String::fromUTF8(" \xc2\xb7 ") + juce::String(int(v.files.size())), c));
     if (track) h.right.push_back(tag_of(s, s.ui.track));
     frame(p, s, {{v.top && (!note_fx || v.note_fx) ? "CANCEL" : "BACK", "", ""}, -1, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}}, h);
     if (v.files.empty()) { // a glyph and two words: no card, or an empty Plugins folder
         float mid = zone::width / 2.0f, y = zone::picture_y + 40;
+        if (v.looking) { // its rows are not there yet, as on a plug-in's presets
+            icon(p, Icon::Clock, mid - 14, y, 28, colour::dim, 1.4f);
+            p.text("LOOKING", 0, y + 36, zone::width, 14, caps_text(colour::dim), juce::Justification::centred);
+            return;
+        }
         icon(p, v.root.empty() ? Icon::Card : Icon::Folder, mid - 14, y, 28, colour::dim, 1.4f);
         p.text(v.root.empty() ? "NO CARD" : "NO PLUG-INS", 0, y + 36, zone::width, 14, caps_text(colour::dim), juce::Justification::centred);
         if (!v.root.empty() && v.home) // where they go: unzipped plug-in folders in the card's Melodee/Plugins folder
@@ -121,10 +126,11 @@ void soft(Context& c, int key) {
     const auto view = c.plugins->view();
     const bool note_fx = c.ui.plugin_target == UiState::PluginTarget::NoteFx;
     if (note_fx && view.note_fx) { c.close_plugin_picker(); return; }
-    if (note_fx && (view.home || view.top)) { c.plugin_came_back = false; c.plugins->browse_note_fx(true); return; } // up from ALL PLUG-INS: onto it
+    if (note_fx && (view.home || view.top)) { c.plugin_came_back = false; c.plugins->browse_note_fx(true); c.plugin_list_asked(); return; } // up from ALL PLUG-INS: onto it
     if (view.top) { c.close_plugin_picker(); return; } // CANCEL
     c.plugin_came_back = false; // the cursor lands on the folder it came out of
     c.plugins->browse_up();
+    c.plugin_list_asked();
 }
 } // namespace
 
