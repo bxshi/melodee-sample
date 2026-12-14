@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 """Fetch Melodee's pinned dependencies into ignored build storage: its typefaces,
-Rubik and the faces Settings' Font offers (SIL OFL 1.1), the CLAP plug-in headers (MIT), and the
+Rubik, the faces Settings' Font offers and the built-in MIDI FX's (SIL OFL 1.1), the CLAP plug-in headers (MIT), and the
 stem separator's sources: SpleeterRT (GPL-3.0), OpenBLAS (BSD-3-Clause) and Deezer's Spleeter 4-stem model (MIT).
 
 The build embeds build/deps/rubik/Rubik-VF.ttf and build/deps/fonts/*/ in the binary
@@ -25,7 +25,7 @@ FILES = {
     "OFL.txt": ("OFL.txt", "472cbe7c25441df63e9c7864b43eb3c0f4b3df950c66a76224e6cfe1eae843fb"),
 }
 
-# Settings > SCREEN > Font's other faces: folder, the google/fonts path, the font's and its OFL.txt's SHA-256.
+# Settings > SCREEN > Font's other faces, and one more: folder, the google/fonts path, the font's and its OFL.txt's SHA-256.
 FACES = {
     "intertight": ("InterTight%5Bwght%5D.ttf", "b81b73dcb64df3c230cabade7df6c5773bf863233f24c9ee51087519f1f88b6f",
                    "50240ab035cf1b6b3307940235481d515c4b6de3ab1fa843dbe59e7892cb9d58"),
@@ -39,6 +39,9 @@ FACES = {
                 "58172e0c0fac2cda8a37b348164bb55e44b0e69051e557e92b1d3f6910141f7b"),
     "vt323": ("VT323-Regular.ttf", "cf4de751ada78ceac033dbe16a687742939995b77bc2a052ae17a4957958594d",
               "27d9af34210253e7ca1251fbace86c6f65b40031d6ce1a75493a1b2093631298"),
+    # Not offered there: the built-in MIDI FX's own screens (src/melodee/note_fx_screens/).
+    "nationalpark": ("NationalPark%5Bwght%5D.ttf", "17699dc82c52b177b95dec6805c8091ab79a965c866fa0f07ffa8672ddde0b5c",
+                     "81c6c71d83b5b45d7344f96df12bb4a2477a5b092a9144757ee1d0f50f855175"),
 }
 
 

@@ -127,7 +127,9 @@ Settings > SCREEN > Font offers these, each under the SIL Open Font License
 Authors), Atkinson Hyperlegible Next (The Atkinson Hyperlegible Next Project
 Authors), Space Grotesk (The Space Grotesk Project Authors), IBM Plex Sans
 (IBM Corp., Reserved Font Name "Plex"; embedded unchanged), Manrope (The
-Manrope Project Authors), VT323 (The VT323 Project Authors).
+Manrope Project Authors), VT323 (The VT323 Project Authors). National Park
+(The National Park Project Authors), under the same licence and from the same
+commit, is not offered there: the built-in MIDI FX's screens are set in it.
 `src/melodee/dependencies.py` fetches each with its `OFL.txt` into ignored
 `build/deps/fonts/` against pinned SHA-256 digests. Release zips include
 each `OFL.txt`. Melodee Pixel is Melodee's own (`src/melodee/ui/fonts/`,

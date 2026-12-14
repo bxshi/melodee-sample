@@ -2,7 +2,9 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // Rubik and the faces Settings > SCREEN > Font offers (each SIL Open Font
 // License 1.1, by its own authors, except Melodee Pixel, Melodee's own,
-// drawn into build/deps by tools/gen_pixel_font.py), embedded so the binary carries them to the MPC and
+// drawn into build/deps by tools/gen_pixel_font.py), and National Park (OFL
+// 1.1 too), which the built-in MIDI FX's screens alone are set in, embedded so
+// the binary carries them to the MPC and
 // to host previews. src/melodee/dependencies.py fetches the pinned files; the
 // assembler reads them from the build folder (make runs at the repository root).
 #include "melodee/ui/font_data.h"
@@ -63,5 +65,11 @@ melodee_pixelnarrow_start:
     .incbin "build/deps/fonts/melodeepixel/MelodeePixelNarrow.ttf"
     .global melodee_pixelnarrow_end
 melodee_pixelnarrow_end:
+    .balign 16
+    .global melodee_nationalpark_start
+melodee_nationalpark_start:
+    .incbin "build/deps/fonts/nationalpark/face.ttf"
+    .global melodee_nationalpark_end
+melodee_nationalpark_end:
     .previous
 )");

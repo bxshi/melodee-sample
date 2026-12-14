@@ -12,7 +12,8 @@ extern "C" const unsigned char melodee_rubik_start[], melodee_rubik_end[], melod
     melodee_atkinson_start[], melodee_atkinson_end[], melodee_spacegrotesk_start[], melodee_spacegrotesk_end[],
     melodee_plex_start[], melodee_plex_end[], melodee_manrope_start[], melodee_manrope_end[],
     melodee_pixel_start[], melodee_pixel_end[],
-    melodee_vt323_start[], melodee_vt323_end[], melodee_pixelnarrow_start[], melodee_pixelnarrow_end[];
+    melodee_vt323_start[], melodee_vt323_end[], melodee_pixelnarrow_start[], melodee_pixelnarrow_end[],
+    melodee_nationalpark_start[], melodee_nationalpark_end[]; // the built-in MIDI FX's screens (note_fx_screens/), not offered
 
 namespace melodee::ui {
 struct FaceData { const unsigned char* start; const unsigned char* end; };
