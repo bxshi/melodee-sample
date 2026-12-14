@@ -76,6 +76,19 @@ inline void keep_note_fx_view(const Project& project, UiState& ui) {
     if (!note_fx_page_shown(project, ui) || effect != (!ui.picker_open || ui.picker_replaces)) close_note_fx(ui);
 }
 
+// PLUG-INS open for a slot: whether that is still there as it was. Not on another track (an effect: when it goes into the
+// chain of the track in hand), nor once an undo filled the free slot or emptied the one to change.
+inline bool plugin_place_there(const Project& project, const UiState& ui) {
+    if (ui.plugin_target == UiState::PluginTarget::Instrument) return true;
+    if (ui.plugin_target == UiState::PluginTarget::NoteFx) {
+        const auto& t = project.tracks[ui.track % track_count];
+        return ui.track == ui.plugin_track && note_fx_takes(t.engine) && ui.plugin_slot < note_fx_slots && t.note_fx.slots[ui.plugin_slot].used() != ui.plugin_adds;
+    }
+    if (ui.plugin_chain >= mix_chain_count || (ui.plugin_chain == ui.plugin_track && ui.track != ui.plugin_track)) return false;
+    const auto& chain = project.chain(ui.plugin_chain);
+    return ui.plugin_slot < chain.size && chain.slots[ui.plugin_slot].used() != ui.plugin_adds;
+}
+
 // A card's id: the effect, its slot and its value's number. The effect is in it so that a pot meets the value again
 // once another effect is in the slot.
 constexpr int32_t note_fx_binding(NoteFxKind kind, unsigned slot, unsigned param) { return int32_t(unsigned(kind) << 8 | slot << 4 | param); }

@@ -14045,6 +14045,24 @@ void note_fx_picker() {
     ui.sheet_open = true; CHECK(plugin_screen_place(project, ui).entry == -1); ui.sheet_open = false;
     chain.slots[0].bypass = true; CHECK(plugin_screen_place(project, ui).entry == -1); chain.slots[0].bypass = false;
     panel.entry = 6; CHECK(plugin_screen_place(project, ui).entry == -1); panel.entry = 5;
+    // Plug-ins opened for a slot (plugin_place_there()): there while the track is in hand and its slot is used as it was.
+    {
+        UiState list = ui;
+        list.page = PageId::Plugins; list.plugin_target = UiState::PluginTarget::NoteFx; list.plugin_track = 0; list.plugin_slot = 0; list.plugin_adds = false;
+        CHECK(plugin_place_there(project, list));
+        list.plugin_adds = true; CHECK(!plugin_place_there(project, list));                      // the + it was opened on holds one now
+        list.plugin_slot = 1; CHECK(plugin_place_there(project, list));
+        list.plugin_adds = false; CHECK(!plugin_place_there(project, list)); list.plugin_adds = true; // what it would replace is gone
+        list.track = 1; load_sound(project.tracks[1], EngineKind::Midi, 0); CHECK(!plugin_place_there(project, list));
+        list.track = 0; project.tracks[0].engine = EngineKind::Sampler; CHECK(!plugin_place_there(project, list)); project.tracks[0].engine = EngineKind::Midi;
+        // An effect: a track's own chain goes with the track, another's does not.
+        list.plugin_target = UiState::PluginTarget::Effect; list.plugin_chain = 0; list.plugin_slot = 0;
+        CHECK(plugin_place_there(project, list));
+        list.track = 1; CHECK(!plugin_place_there(project, list));
+        list.plugin_chain = uint8_t(master_chain); CHECK(plugin_place_there(project, list));
+        list.plugin_adds = false; CHECK(!plugin_place_there(project, list));
+        list.plugin_target = UiState::PluginTarget::Instrument; CHECK(plugin_place_there(project, list));
+    }
     // Its pad colours: on its full page only.
     auto bank = std::make_unique<PatternBank>();
     auto host = std::make_unique<EngineHost>();

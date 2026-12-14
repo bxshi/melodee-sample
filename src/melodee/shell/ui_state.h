@@ -446,6 +446,8 @@ struct UiState {
     bool scene_capture = false;  // Scenes' Shift + B2 CAPTURE: the next pad picks the scene the playing patterns go to
     PluginTarget plugin_target = PluginTarget::Instrument;
     uint8_t plugin_chain = 0, plugin_slot = 0;  // Effect: where it goes; NoteFx: the slot of the track in hand
+    uint8_t plugin_track = 0;                   // the track in hand as the list opened,
+    bool plugin_adds = false;                   // and whether that slot was free (plugin_place_there())
     PageId plugin_back = PageId::Stage;          // where a load goes, and an effect's B1 (CANCEL) at the top
     PageId plugin_from = PageId::Stage;          // the page it opened over: an instrument's B1 (CANCEL) at the top
     PluginPanel plugin_panel;

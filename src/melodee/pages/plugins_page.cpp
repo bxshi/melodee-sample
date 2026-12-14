@@ -116,13 +116,9 @@ void soft(Context& c, int key) {
     if (key != 0 || !c.plugins) return;
     const auto view = c.plugins->view();
     const bool note_fx = c.ui.plugin_target == UiState::PluginTarget::NoteFx;
-    if (note_fx && view.note_fx) { c.open(c.ui.plugin_back); return; }
+    if (note_fx && view.note_fx) { c.close_plugin_picker(); return; }
     if (note_fx && (view.home || view.top)) { c.plugin_came_back = false; c.plugins->browse_note_fx(true); return; } // up from ALL PLUG-INS: onto it
-    if (view.top) { // CANCEL: an instrument leaves the track as it was, on the page it came from
-        c.open(c.ui.plugin_target == UiState::PluginTarget::Instrument ? c.ui.plugin_from : c.ui.plugin_back);
-        if (c.ui.plugin_target != UiState::PluginTarget::Instrument) c.picker_done(); // from the mixer's plus: back there
-        return;
-    }
+    if (view.top) { c.close_plugin_picker(); return; } // CANCEL
     c.plugin_came_back = false; // the cursor lands on the folder it came out of
     c.plugins->browse_up();
 }

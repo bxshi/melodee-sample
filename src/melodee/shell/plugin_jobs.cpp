@@ -63,11 +63,24 @@ void Context::split_shared_plugins() {
 
 void Context::sync_plugins() { if (plugins) plugins->sync(project, plugins_asleep(), midi_senders(project, ui.settings.midi)); }
 
-void Context::open_plugin_picker(UiState::PluginTarget target, unsigned chain, unsigned slot) {
-    if (!plugins) { notice(ui::Icon::PlugBroken, "No plug-ins"); return; }
+void Context::aim_plugin(UiState::PluginTarget target, unsigned chain, unsigned slot) {
     ui.plugin_target = target;
     ui.plugin_chain = uint8_t(chain);
     ui.plugin_slot = uint8_t(slot);
+    ui.plugin_track = ui.track;
+    ui.plugin_adds = target == UiState::PluginTarget::NoteFx ? slot < note_fx_slots && !track().note_fx.slots[slot].used()
+                   : target == UiState::PluginTarget::Effect && chain < mix_chain_count && slot < project.chain(chain).size && !project.chain(chain).slots[slot].used();
+}
+
+void Context::close_plugin_picker() {
+    const bool instrument = ui.plugin_target == UiState::PluginTarget::Instrument;
+    open(instrument ? ui.plugin_from : ui.plugin_back); // an instrument leaves the track as it was
+    if (!instrument) picker_done();                      // from the mixer's plus: back there
+}
+
+void Context::open_plugin_picker(UiState::PluginTarget target, unsigned chain, unsigned slot) {
+    if (!plugins) { notice(ui::Icon::PlugBroken, "No plug-ins"); return; }
+    aim_plugin(target, chain, slot);
     ui.plugin_back = target == UiState::PluginTarget::Instrument ? PageId::Stage : ui.page; // an instrument: Stage's B1 EDIT once loaded
     const bool other = target == UiState::PluginTarget::NoteFx || plugins->view().note_fx;
     if (other) { ui.plugins_cursor = 0; plugin_rows_seen.clear(); plugin_came_back = true; } // another list than the one left
@@ -79,6 +92,11 @@ void Context::open_plugin_picker(UiState::PluginTarget target, unsigned chain, u
 
 void Context::choose_plugin(const PluginFile& file) {
     if (!plugins) return;
+    if (!plugin_place_there(project, ui)) { // the track or the slot changed under the list since the last look
+        ui.plugin_replace = false;
+        if (ui.page == PageId::Plugins) close_plugin_picker();
+        return;
+    }
     const bool note_fx = ui.plugin_target == UiState::PluginTarget::NoteFx;
     if (note_fx && !note_fx_why(file).empty()) { notice(ui::Icon::PlugBroken, "Cannot load"); return; } // why: on its row
     if (file.folder || file.several()) { plugins->browse(file.path); ui.plugins_cursor = 0; return; } // a folder, or a bundle's plug-ins
@@ -95,9 +113,7 @@ void Context::choose_plugin(const PluginFile& file) {
         if (t.engine == EngineKind::Plugin && t.plugin < max_plugins) entry = t.plugin;
     } else if (note_fx) {
         const auto& chain = track().note_fx;
-        if (!note_fx_takes(track().engine)) return;
         k = std::min(k, chain.count()); // a slot in use: in its place; else added there
-        if (k >= note_fx_slots) { notice(ui::Icon::Ban, "MIDI FX full"); return; }
         if (frozen_edit(UndoScope {UndoScope::Kind::NoteFx, uint8_t(ui.track % track_count), 0})) return; // its print was made through them
         if (chain.slots[k].kind == NoteFxKind::Plugin && unsigned(chain.slots[k].params[0]) < max_plugins) entry = chain.slots[k].params[0];
     } else {
@@ -491,9 +507,7 @@ void Context::plugin_page_action(unsigned entry, const ScreenAction& action) {
     switch (action.kind) {
     case ScreenAction::Kind::Swap: {
         const PluginFile file = describe_plugin(action.path);
-        ui.plugin_target = instrument ? UiState::PluginTarget::Instrument : UiState::PluginTarget::Effect;
-        ui.plugin_chain = uint8_t(chain);
-        ui.plugin_slot = uint8_t(slot);
+        aim_plugin(instrument ? UiState::PluginTarget::Instrument : UiState::PluginTarget::Effect, chain, slot);
         ui.plugin_back = instrument ? PageId::Stage : ui.page;
         ui.plugin_replace = true;
         const bool panel = ui.fx_panel, device = ui.fx_panel_device;
@@ -568,6 +582,7 @@ int Context::plugin_in_focus() const {
 
 void Context::plugins_tick(uint32_t at) {
     if (!plugins) return;
+    if (ui.page == PageId::Plugins && !plugin_place_there(project, ui)) close_plugin_picker(); // another track, an undo
     if (library) plugins->set_card(library->card()); // the card's top folder, as the sample library found it
     split_shared_plugins();
     if (stock_knob_fx()) stock_vst_tick(); // Purist's Knob FX on a card VST2 effect (phase 9)

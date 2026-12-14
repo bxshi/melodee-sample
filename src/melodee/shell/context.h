@@ -488,7 +488,9 @@ public:
     // with the project and the panel of the plug-in in view refreshed (often, from the shell's tick).
     PluginRack* plugins = nullptr;
     void open_plugin_picker(UiState::PluginTarget target, unsigned chain = 0, unsigned slot = 0);
+    void aim_plugin(UiState::PluginTarget target, unsigned chain, unsigned slot); // where the next choose_plugin() goes
     void choose_plugin(const PluginFile& file);
+    void close_plugin_picker();               // PLUG-INS left with nothing picked: the page it came from
     void set_plugin_param(int32_t id, int value);
     void open_plugin_presets(unsigned entry); // PRESETS for that plug-in; B1 there comes back here
     void toggle_plugin_transport(unsigned entry); // TRANSPORT on or off for that plug-in (PluginRef::transport)

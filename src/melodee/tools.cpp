@@ -6750,6 +6750,40 @@ unsigned note_fx_plugins() {
     press(B::Mute); check(!chain().slots[0].bypass && place().entry == int(entry), "MUTE: on");
     with([](Context& c) { c.undo(); c.undo(); c.undo(); return 0; });
     check(with([&](Context& c) { return std::string(c.project.plugins[entry].name); }) == "Arp Lab", "undone: the plug-in before");
+
+    // The list is for the track and the slot it was opened on: another track, or that slot used otherwise, and it closes.
+    auto there = [&] { return with([](Context& c) { c.plugins_tick(c.now += 60); return c.ui.page == PageId::Plugins; }); };
+    auto set_track = [&](unsigned t, EngineKind engine, std::initializer_list<NoteFxKind> kinds) {
+        with([&](Context& c) {
+            auto& tr = c.project.tracks[t]; tr.engine = engine; tr.note_fx = NoteFxChain {};
+            unsigned n = 0; for (auto kind : kinds) tr.note_fx.slots[n++] = new_note_fx(kind);
+            return 0;
+        });
+    };
+    auto on_stage = [&] { return with([](Context& c) { return c.ui.page == PageId::Stage; }); }; // that track's own Stage page
+    auto hand = [&](unsigned t) { with([&](Context& c) { c.select_track(t); c.ui.note_fx_cursor[t] = 0; return 0; }); };
+    auto page_up = [&] { with([](Context& c) { c.open(PageId::Stage); stage_go(c.ui, EngineKind::Midi, StageKind::NoteFx); return 0; }); };
+    set_track(7, EngineKind::Midi, {}); set_track(8, EngineKind::Midi, {NoteFxKind::Echo}); set_track(9, EngineKind::Sampler, {});
+    const auto untouched = with([](Context& c) { return c.project.tracks[8].note_fx; });
+    hand(7); page_up();
+    open_list(); check(there(), "the list of track 8's +");
+    with([&](Context& c) { c.select_track(8); c.choose_plugin(page); return 0; }); // picked before the next look
+    check(!there() && same_note_fx(chain(), untouched) && on_stage(), "another track: the list closes, its effect kept");
+    hand(7); page_up(); open_list(); there(); hand(8);
+    check(!there() && on_stage(), "another track: it closes at the next look");
+    hand(7); page_up(); open_list(); there(); hand(9);
+    check(!there(), "a kit: it closes");
+    // An undo and a redo under it.
+    hand(7); page_up();
+    with([](Context& c) { c.add_note_fx(NoteFxKind::Echo); c.ui.note_fx_cursor[7] = 0; return 0; });
+    shifted(B::WheelPush); wheel(-9); press(B::WheelPush); wheel(9); press(B::WheelPush); // CHANGE, Plug-ins
+    check(there(), "the list to change the echo");
+    with([](Context& c) { c.undo(); return 0; });
+    check(!there() && !chain().count(), "the echo undone: it closes");
+    open_list(); check(there(), "the list of the +");
+    with([&](Context& c) { c.redo(); c.choose_plugin(page); return 0; });
+    check(!there() && chain().count() == 1 && chain().slots[0].kind == NoteFxKind::Echo, "the echo back in that slot: it closes, the echo kept");
+
     with([](Context& c) { c.plugins = nullptr; return 0; });
     rack.reset();
     plugin_kinds().pop_back();
@@ -6822,6 +6856,13 @@ unsigned plugin_add_steps() {
     undo(); check(slot(0).kind == echo.kind && slot(0).params == echo.params && named() == "Old 7", "undone: that effect and its values");
     redo(); check(holds(0) && named() == "New", "done again in its place");
     undo();
+    // Another track in hand with the list still open: it closes, both tracks' effects kept.
+    with([](Context& c) { c.set_effect(chain + 1, 0, EffectKind::TapeEcho); c.open(PageId::Rack); c.open_plugin_picker(UiState::PluginTarget::Effect, chain, 0); return 0; });
+    const bool shut = with([&](Context& c) { c.select_track(chain + 1); c.choose_plugin(file("New")); return c.ui.page == PageId::Rack; });
+    check(shut && slot(0).kind == echo.kind && named() == "Old 7", "another track: the list closes, nothing replaced");
+    const bool closed = with([&](Context& c) { c.select_track(chain); c.open_plugin_picker(UiState::PluginTarget::Effect, chain, 0); c.set_effect(chain, 0, EffectKind::None); c.choose_plugin(file("New")); return c.ui.page; }) != PageId::Plugins;
+    check(closed && !slot(0).used() && named() == "Old 7", "its effect gone: the list closes, nothing added");
+    with([](Context& c) { c.set_effect(chain + 1, 0, EffectKind::None); c.select_track(chain); return 0; });
     // An entry no plug-in was ever in: one step too.
     with([](Context& c) { c.project.plugins[spare] = {}; c.set_effect(chain, 0, EffectKind::None); return 0; });
     before = pushes();
