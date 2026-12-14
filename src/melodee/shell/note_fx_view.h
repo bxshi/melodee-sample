@@ -4,14 +4,16 @@
 // in hand under them, drawn by the effect (note_fx_screens/screens.h).
 //   K1-K3      the effect's first three values, Shift + K1-K3 the next three
 //   Minus/Plus the effect before or after, the + after the last
+//   Wheel      a plug-in's rows
 //   Push       the effect's full page (again, or B2, closes it); on the + the picker
-//   Shift+Push its sheet: CHANGE, BYPASS, MOVE LEFT, MOVE RIGHT, REMOVE
+//   Shift+Push its sheet: CHANGE, BYPASS, MOVE LEFT, MOVE RIGHT, REMOVE; a plug-in's PRESETS and TRANSPORT too
 //   MUTE       tapped: off or on; ERASE tapped: out; Shift + ERASE: again, after itself
 // What is in hand and what K1-K3 turn is here, pure, for the shell, the pages and the tests. The jobs are Context's
 // (shell/note_fx_edits.cpp), the page is pages/note_fx_page.cpp.
 #pragma once
 #include "melodee/model/note_fx.h"
 #include "melodee/shell/bindings.h"
+#include "melodee/shell/device_jobs.h"
 #include "melodee/shell/features.h"
 #include "melodee/shell/note_fx_jobs.h"
 #include "melodee/shell/stage_map.h"
@@ -21,10 +23,8 @@
 
 namespace melodee {
 
-// The sheet's cards, in order, and the picker's effects: the built-in ones.
-enum class NoteFxJob : uint8_t { Change, Bypass, Left, Right, Remove, Count };
-constexpr unsigned note_fx_jobs_listed = unsigned(NoteFxJob::Count);
-constexpr unsigned note_fx_built_in = 4;
+// What the picker's cursor walks: the built-in effects, then Plug-ins, which opens the card's (pages/plugins_page.cpp).
+constexpr unsigned note_fx_built_in = 4, note_fx_picks = note_fx_built_in + 1;
 constexpr NoteFxKind note_fx_pick(unsigned row) { return NoteFxKind(unsigned(NoteFxKind::Strum) + row % note_fx_built_in); }
 
 inline bool note_fx_page_shown(const Project& project, const UiState& ui) {
@@ -42,6 +42,15 @@ inline int note_fx_hand(const Project& project, const UiState& ui) {
     const unsigned at = note_fx_at(project, ui);
     return project.tracks[ui.track % track_count].note_fx.slots[at].used() ? int(at) : -1;
 }
+// The plug-in in hand, its entry in Project::plugins; -1 a built-in effect, or none.
+inline int note_fx_entry(const Project& project, const UiState& ui) {
+    const int slot = note_fx_hand(project, ui);
+    if (slot < 0) return -1;
+    const auto& effect = project.tracks[ui.track % track_count].note_fx.slots[size_t(slot)];
+    return effect.kind == NoteFxKind::Plugin && unsigned(effect.params[0]) < max_plugins ? int(effect.params[0]) : -1;
+}
+// Its sheet's cards.
+inline unsigned note_fx_jobs(const Project& project, const UiState& ui, DeviceJobs& out) { return device_jobs(ui.plugin_panel, note_fx_entry(project, ui), out); }
 // Whether its full page is in view.
 inline bool note_fx_full(const Project& project, const UiState& ui) {
     return ui.note_fx_panel && !ui.sheet_open && note_fx_hand(project, ui) >= 0;
@@ -75,11 +84,12 @@ constexpr unsigned note_fx_binding_slot(int32_t id) { return unsigned(id) >> 4 &
 constexpr unsigned note_fx_binding_param(int32_t id) { return unsigned(id) & 0xf; }
 
 // K1-K3, as the effect's screen names them (sample_screen.h controls()): none on the +, under the sheet or the picker,
-// and where the effect has no such value.
+// and where the effect has no such value. A plug-in's are its own, once it is open.
 inline std::array<Binding, 3> note_fx_cards(const Project& project, const UiState& ui, bool shift_row) {
     std::array<Binding, 3> out;
     const int slot = note_fx_hand(project, ui);
     if (slot < 0 || ui.sheet_open) return out;
+    if (const int entry = note_fx_entry(project, ui); entry >= 0) return shift_row ? out : plugin_cards(ui, unsigned(entry));
     const auto& effect = project.tracks[ui.track % track_count].note_fx.slots[size_t(slot)];
     for (unsigned k = 0; k < 3; ++k) {
         const unsigned q = k + (shift_row ? 3 : 0);
@@ -90,10 +100,13 @@ inline std::array<Binding, 3> note_fx_cards(const Project& project, const UiStat
 }
 
 // Whether K1-K3 are the effect's now: not under a held key's cards (16 Levels, Seq, Pad Bank, Sample), on the + or
-// under the sheet. Without Shift, whose row may have nothing for a pot.
+// under the sheet. Without Shift, whose row may have nothing for a pot. A plug-in's slot with no cards (still loading,
+// or it has no parameters) has them too, while no other cards are there.
 inline bool note_fx_pots(const Project& project, const UiState& ui, const Pattern& pattern) {
-    if (note_fx_hand(project, ui) < 0) return false;
+    if (note_fx_hand(project, ui) < 0 || ui.sheet_open) return false;
     const auto cards = page_bindings(project, ui, pattern, false);
+    if (note_fx_entry(project, ui) >= 0)
+        return !ui.levels_sheet && std::all_of(cards.begin(), cards.end(), [](const Binding& b) { return !b.bound() || b.kind == Binding::Kind::PluginParam; });
     return std::any_of(cards.begin(), cards.end(), [](const Binding& b) { return b.kind == Binding::Kind::NoteFxValue; });
 }
 

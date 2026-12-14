@@ -2,7 +2,9 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // PLUG-INS (docs/MELODEE.md, Plug-ins): the card's Plugins folder, opened for
 // a PLUGIN track's instrument (Sample Select on it, or PLUGIN chosen on K1 of
-// Sounds) or for a chain's slot (the effect picker's Plug-ins family). Folders
+// Sounds), for a chain's slot (the effect picker's Plug-ins family) or for a MIDI FX slot. The last opens on a list of
+// its own (plugin/note_fx_files.h): the plug-ins that are MIDI FX, and ALL PLUG-INS, which opens the folder as the
+// others have it; B1 there comes back to the list. Folders
 // first, then the plug-ins, each with its format and whether it is an
 // instrument or an effect (found by opening it once, so it fills in a moment
 // after the folder lists). A bundle holding several plug-ins (LSP's) lists as
@@ -26,6 +28,7 @@ constexpr unsigned visible = list_rows;
 // What the picker loads into, for the header: the track, or the chain and its slot.
 juce::String target_text(const Snapshot& s) {
     if (s.ui.plugin_target == UiState::PluginTarget::Instrument) return "INSTRUMENT";
+    if (s.ui.plugin_target == UiState::PluginTarget::NoteFx) return "MIDI FX " + juce::String(s.ui.plugin_slot + 1);
     unsigned n = s.ui.plugin_chain;
     juce::String where = n < track_count ? "TRACK" : n < master_chain ? juce::String("BUS ") + char('A' + (n - track_count) % bus_count)
                        : n == master_chain ? juce::String("MASTER") : n == input_chain ? juce::String("INPUT")
@@ -39,6 +42,10 @@ const PluginRef* loaded_ref(const Snapshot& s) {
         const auto& t = s.track();
         return t.engine == EngineKind::Plugin && t.plugin < max_plugins ? &s.project.plugins[t.plugin] : nullptr;
     }
+    if (s.ui.plugin_target == UiState::PluginTarget::NoteFx) {
+        const auto& slot = s.track().note_fx.slots[s.ui.plugin_slot % note_fx_slots];
+        return slot.kind == NoteFxKind::Plugin && unsigned(slot.params[0]) < max_plugins ? &s.project.plugins[size_t(slot.params[0])] : nullptr;
+    }
     const auto& chain = s.project.chain(s.ui.plugin_chain);
     if (s.ui.plugin_slot >= chain.size) return nullptr;
     const auto& slot = chain.slots[s.ui.plugin_slot];
@@ -47,15 +54,16 @@ const PluginRef* loaded_ref(const Snapshot& s) {
 }
 
 void draw(Paint& p, const Snapshot& s) {
-    auto c = s.ui.plugin_target == UiState::PluginTarget::Instrument ? colour_of(s) : colour::text;
+    const bool note_fx = s.ui.plugin_target == UiState::PluginTarget::NoteFx, track = note_fx || s.ui.plugin_target == UiState::PluginTarget::Instrument;
+    auto c = track ? colour_of(s) : colour::text;
     const auto& v = s.plugins;
     Header h = header_of(s);
     juce::String folder = v.root.empty() ? juce::String("NO CARD") : v.home ? juce::String("PLUGINS")
                         : v.top ? juce::String("CARD") : juce::String(std::filesystem::path(v.folder).stem().string());
     h.left.push_back(chip(target_text(s), c));
-    h.left.push_back(pill(folder + juce::String::fromUTF8(" \xc2\xb7 ") + juce::String(int(v.files.size())), c));
-    if (s.ui.plugin_target == UiState::PluginTarget::Instrument) h.right.push_back(tag_of(s, s.ui.track));
-    frame(p, s, {{v.top ? "CANCEL" : "BACK", "", ""}, -1, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}}, h);
+    if (!v.note_fx || v.root.empty()) h.left.push_back(pill(folder + juce::String::fromUTF8(" \xc2\xb7 ") + juce::String(int(v.files.size())), c));
+    if (track) h.right.push_back(tag_of(s, s.ui.track));
+    frame(p, s, {{v.top && (!note_fx || v.note_fx) ? "CANCEL" : "BACK", "", ""}, -1, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}}, h);
     if (v.files.empty()) { // a glyph and two words: no card, or an empty Plugins folder
         float mid = zone::width / 2.0f, y = zone::picture_y + 40;
         icon(p, v.root.empty() ? Icon::Card : Icon::Folder, mid - 14, y, 28, colour::dim, 1.4f);
@@ -75,13 +83,16 @@ void draw(Paint& p, const Snapshot& s) {
         r.name = juce::String(file.name);
         r.accent = c;
         r.current = first + row == cursor;
+        const std::string why = note_fx ? note_fx_why(file) : file.why;
         if (file.folder) { r.icon = Icon::Folder; r.chevron = true; }
+        else if (note_fx && !why.empty()) { r.icon = Icon::PlugBroken; r.fact = juce::String(why); r.dim = true; } // a bundle of several too
         else if (file.several()) { r.icon = Icon::Plug; r.fact = juce::String(int(file.plugins)); r.chevron = true; } // a bundle of several
         else if (!file.loadable()) { r.icon = Icon::PlugBroken; r.fact = juce::String(file.why); r.dim = true; }
         else {
             r.icon = Icon::Plug;
             r.fact = format_tag(file.format);
             if (!loaded.empty() && file.path == loaded && file.id == loaded_id) r.fact_icon = Icon::Check; // the one loaded
+            else if (note_fx && file.note_fx == 1) r.fact_icon = Icon::Note;
             else if (file.instrument >= 0) r.fact_icon = file.instrument ? Icon::Keyboard : Icon::Sliders;
         }
         p.g.saveState();
@@ -103,7 +114,11 @@ void push(Context& c) {
 
 void soft(Context& c, int key) {
     if (key != 0 || !c.plugins) return;
-    if (c.plugins->view().top) { // CANCEL: an instrument leaves the track as it was, on the page it came from
+    const auto view = c.plugins->view();
+    const bool note_fx = c.ui.plugin_target == UiState::PluginTarget::NoteFx;
+    if (note_fx && view.note_fx) { c.open(c.ui.plugin_back); return; }
+    if (note_fx && (view.home || view.top)) { c.plugin_came_back = false; c.plugins->browse_note_fx(true); return; } // up from ALL PLUG-INS: onto it
+    if (view.top) { // CANCEL: an instrument leaves the track as it was, on the page it came from
         c.open(c.ui.plugin_target == UiState::PluginTarget::Instrument ? c.ui.plugin_from : c.ui.plugin_back);
         if (c.ui.plugin_target != UiState::PluginTarget::Instrument) c.picker_done(); // from the mixer's plus: back there
         return;

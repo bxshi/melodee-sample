@@ -278,6 +278,9 @@ inline void fx_door_step(UiState& ui, const Chain& chain, unsigned n, int way) {
 // The effect in hand's three on K1-K3 on any door, its FX page's row (fx_row); `shift_row` its other one. A plug-in's
 // own three (none on Shift); none on the plus.
 std::array<Binding, 3> door_effect_cards(const Project& project, const UiState& ui, unsigned chain, bool shift_row);
+// A plug-in's row of three, as the shell last read it into the panel (plugin/plugin_panel.h), or the three its own
+// screen names; none while another plug-in's panel is up or it is still loading.
+std::array<Binding, 3> plugin_cards(const UiState& ui, unsigned entry);
 // The parameter a knob position of an effect holds (row * 3 + knob): as stored, but the Compressor's knobs keep the
 // mixer strip COMP's order ((b) step 7): THRESH, RATIO, ATTACK; Shift RELEASE, MIX, MAKEUP (KEY its own row after).
 unsigned fx_knob_param(uint8_t kind, unsigned position);

@@ -54,6 +54,7 @@ public:
     {
         std::string id, name, vendor;
         bool instrument = false;
+        bool noteEffect = false; // a MIDI FX: the note-effect feature
     };
     // The plug-ins a library holds, without making any; empty and a reason on failure.
     static std::vector<Info> list (const juce::File& library, juce::String& error);

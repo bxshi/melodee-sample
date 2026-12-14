@@ -299,21 +299,24 @@ void fx_in_hand(Paint& p, const Snapshot& s, const Chain& chain, unsigned cursor
     }
     const auto& slot = chain.slots[cursor];
     const auto& info = effect_info(EffectKind(slot.kind));
-    bool plugin = info.family == Family::Plugins;
-    if (plugin && !slot.bypass && plugin_screen_shown(s, 1) && s.plugin_picture->entry == unsigned(slot.params[0])) { // its own strip, to the bottom
+    if (info.family == Family::Plugins) { plugin_in_hand(p, s, unsigned(slot.params[0]), bool(slot.bypass), true, c, y, bottom); return; }
+    slot_title(p, info.name, juce::String(family_name(info.family)).toUpperCase(), bool(slot.bypass), y);
+    effect_drawing(p, slot, x, y + 30, w, bottom - (y + 30), c);
+}
+
+void plugin_in_hand(Paint& p, const Snapshot& s, unsigned entry, bool bypass, bool sound, juce::Colour c, float y, float bottom) {
+    constexpr float x = zone::pad, w = zone::width - 2 * zone::pad;
+    if (!bypass && plugin_screen_shown(s, 1) && s.plugin_picture->entry == entry) { // its own strip, to the bottom
         draw_screen_picture(p, *s.plugin_picture, 0, float(zone::height) - float(s.plugin_picture->height * screen_picture_scale(*s.plugin_picture)));
         return;
     }
-    if (plugin && !slot.bypass && plugin_strip_shown(s, unsigned(slot.params[0]))) { draw_plugin_strip(p, s, 0, float(zone::height - app_profile().plugin_strip_rows)); return; } // the maker's skin strip, to the bottom
-    juce::String name = plugin ? plugin_name(s, unsigned(slot.params[0])) : juce::String(info.name);
-    juce::String family = plugin ? juce::String("PLUG-IN") : juce::String(family_name(info.family)).toUpperCase();
-    slot_title(p, name, family, bool(slot.bypass), y);
-    float dy = y + 30, dh = bottom - dy;
-    if (!plugin) { effect_drawing(p, slot, x, dy, w, dh, c); return; }
-    // A plug-in draws nothing of its own here: its state, and which row of its parameters the cards hold.
+    if (!bypass && plugin_strip_shown(s, entry)) { draw_plugin_strip(p, s, 0, float(zone::height - app_profile().plugin_strip_rows)); return; } // the maker's skin strip, to the bottom
+    slot_title(p, plugin_name(s, entry), "PLUG-IN", bypass, y);
+    const float dy = y + 30;
+    // It draws nothing of its own here: its state, and which row of its parameters the cards hold.
     const auto& panel = s.ui.plugin_panel;
-    bool ours = panel.entry == unsigned(slot.params[0]);
-    if (ours && panel.status == PluginStatus::Ready && !slot.bypass) { draw_plugin_sound(p, s, x, dy, w, dh); return; } // its page, its sound
+    bool ours = panel.entry == entry;
+    if (ours && panel.status == PluginStatus::Ready && !bypass) { draw_plugin_sound(p, s, x, dy, w, sound ? bottom - dy : 0); return; } // its page, its sound
     icon(p, panel.status == PluginStatus::Failed || panel.status == PluginStatus::Crashed ? Icon::PlugBroken : Icon::Plug, x, dy + 4, 28, colour::dim, 1.4f);
     juce::String state = !ours || panel.status == PluginStatus::Loading || panel.status == PluginStatus::None ? "OPENING"
                        : panel.status == PluginStatus::Failed ? "WON'T OPEN" : panel.status == PluginStatus::Crashed ? "STOPPED" : "";

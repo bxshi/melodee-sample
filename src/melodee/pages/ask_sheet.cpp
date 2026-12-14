@@ -175,8 +175,8 @@ bool ask_words(const Snapshot& s, AskWords& words) {
         sheet.title = "Replace " + juce::String::fromUTF8(s.ui.ask_name.data()) + "?";
         sheet.lines = {"Its sound and settings go.", undo_line};
         sheet.undo = true;
-        bool instrument = s.ui.plugin_target == UiState::PluginTarget::Instrument;
-        sheet.chip = instrument ? "TRACK " + juce::String(track + 1) : juce::String("EFFECT");
+        const auto target = s.ui.plugin_target;
+        sheet.chip = target == UiState::PluginTarget::Instrument ? "TRACK " + juce::String(track + 1) : target == UiState::PluginTarget::NoteFx ? juce::String("MIDI FX") : juce::String("EFFECT");
         sheet.chip_colour = colour_of(s);
         verb = "REPLACE"; verb_glyph = Icon::Swap;
         break;

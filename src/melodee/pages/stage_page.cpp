@@ -1354,25 +1354,6 @@ void draw(Paint& p, const Snapshot& s) {
     }
 }
 
-// A PLUGIN track's rows of parameters (the panel knows how many).
-void plugin_rows(Context& c, int delta) {
-    unsigned entry = c.track().plugin;
-    if (entry >= max_plugins || c.ui.plugin_panel.entry != entry || !c.ui.plugin_panel.rows) return;
-    auto& row = c.ui.plugin_row[entry];
-    row = uint16_t(std::clamp<int>(row + delta, 0, c.ui.plugin_panel.rows - 1));
-    c.ui.plugin_panel.row = row;
-    c.plugin_panel_at = 0; // its cards again at once
-}
-
-// Minus / Plus on a plug-in's page: the first row of the page after, or of the page before.
-void plugin_page_step(Context& c, int way) {
-    unsigned entry = c.track().plugin;
-    const auto& panel = c.ui.plugin_panel;
-    if (entry >= max_plugins || panel.entry != entry || !panel.rows) return;
-    unsigned to = way > 0 ? panel.next_page : panel.prev_page;
-    plugin_rows(c, int(to) - int(panel.row));
-}
-
 void soft(Context& c, int key) {
     if (note_fx_soft(c, key)) return; // MIDI FX: its sheet, its picker, an effect's full page
     const bool zones = stage_instrument(c.project, c.track()); // ZONES: no Trim jobs, no LAYERS
@@ -1430,7 +1411,7 @@ void wheel(Context& c, int delta) {
     }
     if (page.kind == StageKind::PluginSound) { c.plugin_preset_turn(delta); return; } // its presets (none: nothing)
     if (page.kind == StageKind::PluginEdit || page.kind == StageKind::PluginScreen) { // its own screen's wheel, else its rows
-        if (!c.plugin_screen_input(ScreenKey::Wheel, delta)) plugin_rows(c, delta);
+        if (!c.plugin_screen_input(ScreenKey::Wheel, delta)) step_plugin_rows(c, c.track().plugin, delta);
         return;
     }
     int n = stage_focus(c.ui, c.track());
@@ -1482,7 +1463,7 @@ void nudge(Context& c, int way) {
     if (stock_controls()) { wheel(c, way); return; } // the stock app: − / + step the selected value, as the wheel
     const auto kind = stage_page_now(c.ui, c.track(), stage_skip(c.project, c.ui, c.track())).kind;
     if (kind == StageKind::PluginEdit || kind == StageKind::PluginScreen) { // its own screen's, else its pages
-        if (!c.plugin_screen_input(ScreenKey::Step, way)) plugin_page_step(c, way);
+        if (!c.plugin_screen_input(ScreenKey::Step, way)) step_plugin_page(c, c.track().plugin, way);
         return;
     }
     if (kind == StageKind::NoteFx && c.track().used()) { note_fx_nudge(c, way); return; }

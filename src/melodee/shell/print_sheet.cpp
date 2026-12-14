@@ -3,6 +3,7 @@
 // Freeze plan F2c: the PRINT sheet, Seq held + Sample Record, and the
 // question an edit of a frozen track asks first ("Unfreeze track N?").
 #include "melodee/engine/engine_host.h"
+#include "melodee/plugin/plugin_sleep.h"
 #include "melodee/shell/ask.h"
 #include "melodee/shell/context.h"
 #include "melodee/shell/print_engine.h"
@@ -57,6 +58,7 @@ bool Context::edit_covers(const Edit& e) const {
         if (e.pad >= 0 && (differ(e.pad_after.sound, e.pad_before.sound) || differ(e.pad_after.chain, e.pad_before.chain) || !same_trims(e.pad_after, e.pad_before)))
             return true;
         if (!e.pads_before.empty() || e.sound_before || e.motion_before || e.note_fx_before) return true;
+        if (e.plugin && plugin_plays_notes(project, e.plugin->entry)) return true; // a MIDI FX's plug-in, another in its place
     }
     if (e.pattern >= 0 && e.pattern_before && pattern_frozen(t, unsigned(e.pattern))) return true;
     if (e.chain >= 0 && e.chain_before) {

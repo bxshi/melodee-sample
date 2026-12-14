@@ -34,6 +34,20 @@ juce::String plugin_name(const Snapshot& s, unsigned entry) {
     return juce::String(std::filesystem::path(ref.path).stem().string());
 }
 
+void step_plugin_rows(Context& c, unsigned entry, int way) {
+    if (entry >= max_plugins || c.ui.plugin_panel.entry != entry || !c.ui.plugin_panel.rows) return;
+    auto& row = c.ui.plugin_row[entry];
+    row = uint16_t(std::clamp<int>(row + way, 0, c.ui.plugin_panel.rows - 1));
+    c.ui.plugin_panel.row = row;
+    c.plugin_panel_at = 0; // its cards again at once
+}
+
+void step_plugin_page(Context& c, unsigned entry, int way) {
+    const auto& panel = c.ui.plugin_panel;
+    if (entry >= max_plugins || panel.entry != entry || !panel.rows) return;
+    step_plugin_rows(c, entry, int(way > 0 ? panel.next_page : panel.prev_page) - int(panel.row));
+}
+
 void draw_plugin_view(Paint& p, const Snapshot& s, unsigned entry, float top) {
     const auto& panel = s.ui.plugin_panel;
     const float x = zone::pad, w = zone::width - 2 * zone::pad;

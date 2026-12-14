@@ -6,6 +6,7 @@
 // aarch64 Linux, with Melodee's objects: plugin_rack Test.clap MPC_FOLDER OTHER, the folder one with the VST2 fixture.
 #include "melodee/engine/dsp.h"
 #include "melodee/engine/engine_host.h"
+#include "melodee/plugin/note_fx_files.h"
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/plugin_kinds.h"
 #include "melodee/plugin/plugin_rack.h"
@@ -144,6 +145,83 @@ void plays(const std::string& path, int32_t id) {
     s.off(64);
     s.run(2);
 }
+
+// The MIDI FX picker on a card (plugin/note_fx_files.h): the rows the rack finds, once `rows` of them are there.
+std::vector<PluginFile> listed(PluginRack& rack, size_t rows, bool note_fx = true) {
+    for (int n = 0; n < 2000; ++n) {
+        const auto v = rack.view();
+        if (v.note_fx == note_fx && v.files.size() >= rows
+            && std::none_of(v.files.begin(), v.files.end(), [](const PluginFile& f) { return f.loadable() && f.note_fx < 0; })) return v.files;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return {};
+}
+std::string names(const std::vector<PluginFile>& files) {
+    std::string out;
+    for (const auto& f : files) out += (out.empty() ? "" : ", ") + f.name;
+    return out;
+}
+void expect(const std::vector<PluginFile>& files, const std::string& wanted, int line) {
+    if (names(files) == wanted) return;
+    std::fprintf(stderr, "%s:%d: listed \"%s\", not \"%s\"\n", __FILE__, line, names(files).c_str(), wanted.c_str());
+    ++failures;
+}
+
+void picker(const std::string& clap, const std::string& folder) {
+    namespace fs = std::filesystem;
+    const fs::path card = fs::path(clap).parent_path() / "card", plugins = card / "Melodee" / "Plugins";
+    fs::remove_all(card);
+    fs::create_directories(plugins / "Deeper");
+    fs::copy_file(clap, plugins / "Deeper" / "Pack.clap");
+    fs::copy(folder, plugins / "Notes", fs::copy_options::recursive);
+    std::ofstream(plugins / "Notes" / "plugin-meta.xml") << "<PLUGIN name=\"Arp\" file=\"Notes.so\" isInstrument=\"0\"/>";
+    fs::create_directories(plugins / "Other.vst3");
+    auto host = std::make_unique<EngineHost>();
+    PluginFile gain;
+    {
+        PluginRack rack(*host, "picker-");
+        rack.set_card(card.string());
+        rack.browse_note_fx();
+        // The bundle's note effect (tests/clap_fixture.cpp: an instrument, an effect, a note effect) and the VST2 that
+        // sends MIDI, from the folders under Plugins too; ALL PLUG-INS last.
+        auto files = listed(rack, 3);
+        expect(files, "Arp, Test Notes, ALL PLUG-INS", __LINE__);
+        CHECK(rack.view().top && !files.empty() && files[1].id == clap_id_hash("org.melodee.test.notes") && files[1].note_fx == 1 && !files[1].marked);
+        // ALL PLUG-INS: the ordinary list. The bundle opened there has all three, each with its kind.
+        rack.browse(files.empty() ? "" : files.back().path);
+        files = listed(rack, 3, false);
+        expect(files, "Deeper, Arp, Other", __LINE__);
+        CHECK(files.size() == 3 && files[1].note_fx == 1 && files[1].instrument == 0 && !files[2].loadable());
+        rack.browse((plugins / "Deeper" / "Pack.clap").string());
+        for (int n = 0; n < 2000 && rack.view().folder.find("Pack.clap") == std::string::npos; ++n) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        files = listed(rack, 3, false);
+        expect(files, "Test Gain, Test Notes, Test Sine", __LINE__);
+        if (files.size() == 3) {
+            CHECK(files[0].instrument == 0 && files[0].note_fx == 0 && files[1].note_fx == 1 && files[2].instrument == 1 && files[2].note_fx == 0);
+            gain = files[0];
+        }
+        rack.mark_note_fx(gain, true);
+        rack.relist();
+        listed(rack, 3, false);
+        CHECK(!rack.view().note_fx); // the list that was up
+        rack.browse_note_fx();
+        files = listed(rack, 4);
+        expect(files, "Arp, Test Gain, Test Notes, ALL PLUG-INS", __LINE__);
+        CHECK(!files.empty() && files[1].marked && files[1].id == gain.id);
+    }
+    { // started again: the mark was on the card
+        CHECK(fs::exists(note_fx_marks_file(card.string())));
+        PluginRack rack(*host, "picker-");
+        rack.set_card(card.string());
+        rack.browse_note_fx();
+        expect(listed(rack, 4), "Arp, Test Gain, Test Notes, ALL PLUG-INS", __LINE__);
+        rack.mark_note_fx(gain, false);
+        rack.relist();
+        for (int n = 0; n < 2000 && rack.view().files.size() != 3; ++n) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        expect(listed(rack, 3), "Arp, Test Notes, ALL PLUG-INS", __LINE__);
+    }
+    fs::remove_all(card);
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -161,6 +239,7 @@ int main(int argc, char** argv) {
 
     plays(clap, id);
     plays(folder, 0);
+    picker(clap, folder);
 
     { // An MPC plug-in runs at 44.1 kHz with a rate converter, but at the device's rate in a MIDI FX slot. CC 22: its rate.
         CHECK(describe_plugin(folder).fixed_rate == 44100);

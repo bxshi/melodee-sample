@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+// Which plug-ins of the card the MIDI FX picker lists: those that say they are MIDI FX (PluginFile::note_fx: a CLAP
+// with the note-effect feature, a VST2 that sends MIDI and is no synth) and those marked by hand, then ALL PLUG-INS,
+// a row that opens the Plugins folder as the other pickers list it. One picked there is marked. The marks are a file on
+// the card, Melodee/Plugin Data/midi-fx.txt, a line each: the plug-in's path from the card's top and, after a tab, its
+// id in a bundle of several (left out: 0). Plain C++, no JUCE: the rack (plugin/plugin_rack.h) and the host tests read it.
+#pragma once
+#include "melodee/plugin/plugin_files.h"
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace melodee {
+
+struct NoteFxMark {
+    std::string path; // absolute, as PluginFile::path
+    int32_t id = 0;
+    bool operator==(const NoteFxMark& o) const { return path == o.path && id == o.id; }
+};
+
+inline std::string note_fx_marks_file(const std::string& card_top) {
+    return (std::filesystem::path(card_top) / "Melodee" / "Plugin Data" / "midi-fx.txt").string();
+}
+
+inline std::string note_fx_marks_text(const std::vector<NoteFxMark>& marks, const std::string& card_top) {
+    std::string out;
+    for (const auto& m : marks) {
+        out += std::filesystem::path(m.path).lexically_relative(card_top).generic_string();
+        if (m.id) out += "\t" + std::to_string(m.id);
+        out += "\n";
+    }
+    return out;
+}
+
+// A line that leads out of the card is left out.
+inline std::vector<NoteFxMark> note_fx_marks_in(std::string_view text, const std::string& card_top) {
+    std::vector<NoteFxMark> out;
+    while (!text.empty()) {
+        const size_t end = std::min(text.find('\n'), text.size());
+        std::string_view line = text.substr(0, end);
+        text.remove_prefix(std::min(end + 1, text.size()));
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        const size_t tab = std::min(line.find('\t'), line.size());
+        const std::string path = folder_path_in(std::string(line.substr(0, tab)));
+        if (path.empty()) continue;
+        NoteFxMark m;
+        m.path = (std::filesystem::path(card_top) / path).string();
+        if (tab < line.size()) m.id = int32_t(std::strtol(std::string(line.substr(tab + 1)).c_str(), nullptr, 10));
+        out.push_back(std::move(m));
+    }
+    return out;
+}
+
+// Marked, or no longer. False when it was so already.
+inline bool mark_note_fx(std::vector<NoteFxMark>& marks, const PluginFile& file, bool on) {
+    const NoteFxMark mark {file.path, file.id};
+    const auto at = std::find(marks.begin(), marks.end(), mark);
+    if (on == (at != marks.end())) return false;
+    if (on) marks.push_back(mark);
+    else marks.erase(at);
+    return true;
+}
+
+// Why it cannot go in a MIDI FX slot, for its row; empty when it can. Melodee takes no notes from these formats yet.
+inline std::string note_fx_why(const PluginFile& file) {
+    if (file.folder || !file.why.empty()) return file.why;
+    switch (file.format) {
+    case PluginFormat::Clap: case PluginFormat::Vst2: return {};
+    case PluginFormat::Vst3: return "VST3: not yet";
+    case PluginFormat::Lv2: return "LV2: not yet";
+    case PluginFormat::Vst2Arm32: return "32-bit: not yet";
+    case PluginFormat::Device: break;
+    }
+    return "Not yet";
+}
+
+// Whether opening it once can tell if it is a MIDI FX: not one that is an instrument by its own folder's word.
+inline bool note_fx_unknown(const PluginFile& file) {
+    return !file.folder && note_fx_why(file).empty() && (file.format == PluginFormat::Clap || file.instrument != 1);
+}
+
+// The picker's rows, of `files` (a bundle's plug-ins each on its own), in their order; ALL PLUG-INS last.
+inline std::vector<PluginFile> note_fx_rows(const std::vector<PluginFile>& files, const std::vector<NoteFxMark>& marks, const std::string& plugins) {
+    std::vector<PluginFile> out;
+    for (PluginFile f : files) {
+        if (f.folder || !note_fx_why(f).empty()) continue;
+        f.marked = f.note_fx != 1 && std::find(marks.begin(), marks.end(), NoteFxMark {f.path, f.id}) != marks.end();
+        if (f.note_fx == 1 || f.marked) out.push_back(std::move(f));
+    }
+    PluginFile all;
+    all.path = plugins; all.name = "ALL PLUG-INS"; all.folder = true;
+    out.push_back(std::move(all));
+    return out;
+}
+
+} // namespace melodee

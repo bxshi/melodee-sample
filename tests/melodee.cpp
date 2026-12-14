@@ -193,6 +193,7 @@
 #include "melodee/shell/loop_sheet.h"
 #include "melodee/plugin/drum_map.h"
 #include "melodee/plugin/plugin_files.h"
+#include "melodee/plugin/note_fx_files.h"
 #include "melodee/plugin/xpl_preset.h"
 #include "melodee/plugin/page_file.h"
 #include "melodee/plugin/companion_package.h"
@@ -13874,15 +13875,16 @@ void note_fx_page() {
     chain.slots[2] = new_note_fx(F::Scale); chain.slots[3] = new_note_fx(F::Random);
     CHECK(step(1) == 2 && step(1) == 3 && step(1) == 3 && note_fx_hand(project, ui) == 3);
 
-    // A plug-in's slot has no values of Melodee's.
+    // A plug-in's slot has no values of Melodee's: its cards are the plug-in's own, once it is open (note_fx_picker()).
     const auto kept = chain;
     chain.slots[3] = new_note_fx(F::Plugin);
     CHECK(note_fx_hand(project, ui) == 3 && none(cards(false)) && none(cards(true)));
     chain = kept;
 
-    // The sheet: CHANGE, BYPASS, MOVE left and right, REMOVE. The picker: Built-in's four.
-    CHECK(note_fx_jobs_listed == 5 && NoteFxJob(0) == NoteFxJob::Change && NoteFxJob(4) == NoteFxJob::Remove);
-    CHECK(note_fx_built_in == 4 && note_fx_pick(0) == F::Strum && note_fx_pick(3) == F::Random);
+    // The sheet: CHANGE, BYPASS, MOVE left and right, REMOVE. The picker: Built-in's four, then Plug-ins.
+    DeviceJobs jobs {};
+    CHECK(note_fx_jobs(project, ui, jobs) == 5 && jobs[0] == DeviceJob::Change && jobs[1] == DeviceJob::Bypass && jobs[4] == DeviceJob::Remove);
+    CHECK(note_fx_built_in == 4 && note_fx_pick(0) == F::Strum && note_fx_pick(3) == F::Random && note_fx_picks == 5);
     // Push: the full page, the knobs still the effect's, Knob FX out of their way; the sheet and the picker cover it.
     CHECK(!note_fx_full(project, ui));
     ui.note_fx_panel = true;
@@ -13958,6 +13960,110 @@ void note_fx_page() {
     ControlsRow row;
     row.page = PageId::Stage; row.keys = {"PRESETS", "MIDI FX", "FX"}; row.active = 1; row.toggles = 2;
     CHECK(controls_breaks(row).empty());
+}
+
+// Plug-ins as MIDI FX: which ones the picker lists (plugin/note_fx_files.h), and a slot with one on Stage's page: its
+// cards, its sheet, its own screen and its pad lights.
+void note_fx_picker() {
+    using K = Binding::Kind;
+    auto file = [](const char* name, PluginFormat format, int8_t instrument, int8_t note_fx, int32_t id = 0) {
+        PluginFile f;
+        f.path = std::string("/card/Melodee/Plugins/") + (id ? "Pack.clap" : name);
+        f.name = name; f.format = format; f.instrument = instrument; f.note_fx = note_fx; f.id = id; f.plugins = id ? 2 : 1;
+        return f;
+    };
+    const std::string root = "/card/Melodee/Plugins";
+    std::vector<NoteFxMark> marks;
+    // A bundle with an instrument and a note effect: the note effect only, then ALL PLUG-INS.
+    std::vector<PluginFile> files {file("Synth", PluginFormat::Clap, 1, 0, 7), file("Arp", PluginFormat::Clap, 0, 1, 8), file("Plate.so", PluginFormat::Vst2, 0, 0)};
+    auto rows = note_fx_rows(files, marks, root);
+    CHECK(rows.size() == 2 && rows[0].name == "Arp" && rows[0].id == 8 && !rows[0].marked);
+    CHECK(rows.back().folder && rows.back().path == root && rows.back().name == "ALL PLUG-INS");
+    CHECK(note_fx_rows({}, marks, root).size() == 1); // alone in an empty folder
+    // One marked by hand is listed too, and is marked again after a restart: the file read back.
+    CHECK(mark_note_fx(marks, files[2], true) && !mark_note_fx(marks, files[2], true));
+    CHECK(mark_note_fx(marks, files[0], true));
+    rows = note_fx_rows(files, marks, root);
+    CHECK(rows.size() == 4 && rows[0].name == "Synth" && rows[0].marked && rows[2].name == "Plate.so" && rows[2].marked && rows[3].folder);
+    const std::string text = note_fx_marks_text(marks, "/card");
+    CHECK(text.find("/card") == std::string::npos); // from the card's top, wherever it is mounted
+    auto read = note_fx_marks_in(text, "/media/other");
+    CHECK(read.size() == 2 && read[0].path == "/media/other/Melodee/Plugins/Plate.so" && read[0].id == 0 && read[1].id == 7);
+    CHECK(note_fx_marks_in(text, "/card") == marks);
+    CHECK(mark_note_fx(marks, files[0], false) && !mark_note_fx(marks, files[0], false) && marks.size() == 1);
+    // No file, one with a path alone on its line, and what is no line of it.
+    CHECK(note_fx_marks_in("", "/card").empty());
+    read = note_fx_marks_in("Melodee/Plugins/Plate.so\r\n\n../out.so\n/abs.so\nMelodee/Plugins/B.clap\tnot a number\n", "/card");
+    CHECK(read.size() == 2 && read[0].path == files[2].path && read[0].id == 0 && read[1].id == 0);
+    // Why one cannot be picked yet.
+    for (PluginFormat format : {PluginFormat::Vst3, PluginFormat::Lv2, PluginFormat::Vst2Arm32}) {
+        const auto f = file("x", format, 0, -1);
+        CHECK(!note_fx_why(f).empty() && note_fx_why(f).size() < 20);
+        auto marked = marks;
+        mark_note_fx(marked, f, true);
+        CHECK(note_fx_rows({f}, marked, root).size() == 1); // never in the list itself
+    }
+    CHECK(note_fx_why(files[1]).empty() && note_fx_why(files[2]).empty());
+    { auto broken = files[2]; broken.why = "Windows and Mac builds only"; CHECK(note_fx_why(broken) == broken.why); }
+    { PluginFile folder; folder.folder = true; CHECK(note_fx_why(folder).empty()); }
+
+    auto owned = std::make_unique<Project>();
+    auto& project = *owned;
+    auto held = std::make_unique<UiState>();
+    auto& ui = *held;
+    const Pattern pattern;
+    load_sound(project.tracks[0], EngineKind::Midi, 0);
+    ui.page = PageId::Stage;
+    CHECK(stage_go(ui, EngineKind::Midi, StageKind::NoteFx));
+    auto& chain = project.tracks[0].note_fx;
+    auto cards = [&](bool shift) { return page_bindings(project, ui, pattern, shift); };
+    auto& panel = ui.plugin_panel;
+    chain.slots[0] = new_note_fx(NoteFxKind::Plugin);
+    chain.slots[0].params[0] = 5;
+    CHECK(note_fx_entry(project, ui) == 5);
+    // Loading: no cards, and the pots are still the slot's. Open: its row of three; none under Shift or the sheet.
+    panel.entry = 5; panel.status = PluginStatus::Loading; panel.programs = 3;
+    CHECK(!cards(false)[0].bound() && note_fx_pots(project, ui, pattern));
+    panel.status = PluginStatus::Ready; panel.rows = 4; panel.row = 1;
+    panel.params[0].used = panel.params[1].used = true; panel.params[0].value = 300;
+    const auto own = cards(false);
+    CHECK(own[0].kind == K::PluginParam && own[0].id == plugin_binding(5, 3) && own[0].value == 300 && own[1].bound() && !own[2].bound());
+    CHECK(!cards(true)[0].bound() && !cards(true)[1].bound() && note_fx_pots(project, ui, pattern));
+    ui.sheet_open = true; CHECK(!cards(false)[0].bound()); ui.sheet_open = false;
+    { UiState levels = ui; levels.levels_held = true; CHECK(page_bindings(project, levels, pattern, false)[0].kind != K::PluginParam && !note_fx_pots(project, levels, pattern)); }
+    // The sheet: PRESETS for one with presets, TRANSPORT for any plug-in.
+    DeviceJobs jobs {};
+    CHECK(note_fx_jobs(project, ui, jobs) == 7 && jobs[1] == DeviceJob::Presets && jobs[2] == DeviceJob::Bypass && jobs[3] == DeviceJob::Transport);
+    panel.programs = 0;
+    CHECK(note_fx_jobs(project, ui, jobs) == 6 && jobs[1] == DeviceJob::Bypass && jobs[2] == DeviceJob::Transport);
+    // Its own screen: the strip under the slots, all of it on its full page; not under the sheet, and not bypassed.
+    CHECK(plugin_screen_place(project, ui).entry == -1);
+    panel.has_screen = true;
+    CHECK(plugin_screen_place(project, ui).entry == 5 && plugin_screen_place(project, ui).area == 1);
+    ui.note_fx_panel = true;
+    CHECK(plugin_screen_place(project, ui).entry == 5 && plugin_screen_place(project, ui).area == 0);
+    ui.sheet_open = true; CHECK(plugin_screen_place(project, ui).entry == -1); ui.sheet_open = false;
+    chain.slots[0].bypass = true; CHECK(plugin_screen_place(project, ui).entry == -1); chain.slots[0].bypass = false;
+    panel.entry = 6; CHECK(plugin_screen_place(project, ui).entry == -1); panel.entry = 5;
+    // Its pad colours: on its full page only.
+    auto bank = std::make_unique<PatternBank>();
+    auto host = std::make_unique<EngineHost>();
+    TrackTaps taps;
+    std::array<pad_light::Look, 16> looks;
+    ui.plugin_pads[2] = 0x00FF00; ui.plugin_pads_on = true;
+    auto lit = [&] {
+        PadScene scene {ui, project, *bank, *host, taps, PadFacts {}, 1000, nullptr, 0};
+        pad_looks(scene, looks);
+        return looks[2].colour == 0x00FF00 && !looks[0].lit();
+    };
+    CHECK(lit());
+    ui.note_fx_panel = false; CHECK(!lit()); ui.note_fx_panel = true;
+    chain.slots[0] = new_note_fx(NoteFxKind::Echo); CHECK(!lit());
+    chain.slots[0] = new_note_fx(NoteFxKind::Plugin); chain.slots[0].params[0] = 5;
+    // An app without MIDI FX: none of it.
+    app_profile().midi_fx = false;
+    CHECK(!lit() && note_fx_entry(project, ui) == -1 && plugin_screen_place(project, ui).entry == -1);
+    app_profile() = AppProfile {};
 }
 
 // MIDI FX jobs (shell/note_fx_jobs.h), as Context runs them: what each does to the chain, its undo step and what the
@@ -17209,6 +17315,7 @@ int main() {
     note_fx_plugins();
     note_fx_jobs();
     note_fx_page();
+    note_fx_picker();
     plugin_file_watch();
     midi_tracks_p4();
     mix_motion_p4();

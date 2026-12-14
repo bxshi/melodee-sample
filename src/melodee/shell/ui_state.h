@@ -440,12 +440,12 @@ struct UiState {
     int stock_vst_param(unsigned fx, unsigned k) const;
     // Plug-ins (docs/MELODEE.md): the picker's cursor and rows (copied in by the shell), what Push loads into (a
     // PLUGIN track's instrument, or a chain's slot), the plug-in in focus as the page shows it, and each entry's row.
-    enum class PluginTarget : uint8_t { Instrument, Effect };
+    enum class PluginTarget : uint8_t { Instrument, Effect, NoteFx };
     uint16_t plugins_cursor = 0, plugins_count = 0;
     bool plugin_replace = false; // REPLACE was pressed on "Replace <plug-in>?": choose_plugin goes ahead
     bool scene_capture = false;  // Scenes' Shift + B2 CAPTURE: the next pad picks the scene the playing patterns go to
     PluginTarget plugin_target = PluginTarget::Instrument;
-    uint8_t plugin_chain = 0, plugin_slot = 0;  // Effect: where it goes
+    uint8_t plugin_chain = 0, plugin_slot = 0;  // Effect: where it goes; NoteFx: the slot of the track in hand
     PageId plugin_back = PageId::Stage;          // where a load goes, and an effect's B1 (CANCEL) at the top
     PageId plugin_from = PageId::Stage;          // the page it opened over: an instrument's B1 (CANCEL) at the top
     PluginPanel plugin_panel;

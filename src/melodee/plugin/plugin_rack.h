@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #pragma once
 #include "melodee/model/project.h"
+#include "melodee/plugin/note_fx_files.h"
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/plugin_panel.h"
 #include "melodee/plugin/plugin_screen.h"
@@ -171,11 +172,19 @@ public:
     // listing's came_from is where that row is now. A folder no longer there lists the Plugins folder.
     void browse(const std::string& folder, const std::string& row = {}, int32_t row_id = 0);
     void browse_up();
+    // The MIDI FX picker's list (plugin/note_fx_files.h): the plug-ins in the Plugins folder and the folders in it that
+    // are MIDI FX or marked as one, filled in as each is opened once, and ALL PLUG-INS. `from_all`: came_from is its row.
+    void browse_note_fx(bool from_all = false);
+    // The list in view again, whichever it is, its came_from the row asked for as in browse().
+    void relist(const std::string& row = {}, int32_t row_id = 0);
+    // Marked by hand as a MIDI FX, or no longer; kept on the card.
+    void mark_note_fx(const PluginFile& file, bool on);
     struct View {
         std::string root;   // the card's Melodee/Plugins folder; empty: no card
         std::string folder; // the folder listed
         bool top = true;    // the card's top: nothing above it to go back to
         bool home = true;   // the Plugins folder itself
+        bool note_fx = false; // the MIDI FX list: `folder` is where the other lists were left
         int came_from = -1; // after going up: the row of the folder it came out of; after browse() with a row: that row
         std::vector<PluginFile> files;
     };
@@ -203,14 +212,14 @@ private:
         uint32_t ready_at = 0;            // when it last opened (rack_ms()), for restart_allowed()
     };
     struct Job {
-        enum class Kind : uint8_t { Load, Unload, Browse, Probe, Program, Sleep, Presets } kind = Kind::Browse;
+        enum class Kind : uint8_t { Load, Unload, Browse, Probe, Program, Sleep, Presets, NoteFxList, NoteFxMark } kind = Kind::Browse;
         unsigned entry = 0;
         uint32_t generation = 0;
         std::string path;
         double rate = 0;
         int32_t id = 0;
         std::string row {}; // Browse: the row to find again (browse())
-        bool note_fx = false; // Load: for a MIDI FX slot (plugin_plays_notes())
+        bool note_fx = false; // Load: for a MIDI FX slot (plugin_plays_notes()); NoteFxMark: marked, or no longer
     };
     void run();                                     // the rack's thread
     void load(const Job& job);
@@ -220,6 +229,10 @@ private:
     void find_presets(unsigned entry, uint32_t generation); // a CLAP plug-in's, once it plays
     std::string use_plugin_home();                  // before a plug-in opens: $HOME on the card; it ("" no card)
     void list(const std::string& folder, const std::string& row, int32_t row_id); // `row` as in browse()
+    void list_note_fx(const std::string& row, int32_t row_id); // browse_note_fx()
+    void show_note_fx(const std::string& row = {}, int32_t row_id = 0); // its rows, by what is known of the files found
+    void read_note_fx_marks(const std::string& top);
+    void write_note_fx_mark(const PluginFile& file, bool on);
     void probe_listed();                            // instrument or effect, for listed plug-ins not known yet
     void free_retired();                            // plug-ins the audio thread has handed back
     void watch_files();                             // plug-ins whose file changed: opened again (live rack only)
@@ -248,10 +261,13 @@ private:
     std::string card_top, root, folder;
     View shown;
     // What opening a plug-in once found: its own name, instrument or effect, and every plug-in a bundle holds.
-    struct Class { int32_t id = 0; std::string name; int8_t instrument = 0; };
+    struct Class { int32_t id = 0; std::string name; int8_t instrument = 0, note_fx = 0; };
     // `time`: the file's or the folder's own when it was opened (card_changed() forgets it once that moves).
-    struct Known { std::string path, name; int8_t instrument = 0; std::vector<Class> classes; std::filesystem::file_time_type time {}; };
+    struct Known { std::string path, name; int8_t instrument = 0, note_fx = 0; std::vector<Class> classes; std::filesystem::file_time_type time {}; };
     std::vector<Known> known;
+    // The MIDI FX list (rack's thread only): the files it is made from, and the card's marks as last read.
+    std::vector<PluginFile> note_fx_found;
+    std::vector<melodee::NoteFxMark> note_fx_marks;
     Known probe(const PluginFile& file);            // opens it just long enough to ask
     // Page files that could not be used, by file, and what was last written of them (rack's thread only).
     std::map<std::string, std::vector<std::string>> page_problems;

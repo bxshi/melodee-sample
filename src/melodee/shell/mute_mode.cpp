@@ -52,6 +52,7 @@ bool mute_effect(Context& c) {
 bool mute_note_fx(Context& c) {
     const int slot = note_fx_hand(c.project, c.ui);
     if (slot < 0) return false; // the plus: the latch, as anywhere
+    if (note_fx_full(c.project, c.ui) && note_fx_entry(c.project, c.ui) >= 0 && c.plugin_screen_key(ScreenKey::Mute)) return true; // a plug-in's page that takes it
     const auto& s = c.track().note_fx.slots[size_t(slot)];
     const bool was = s.bypass;
     c.toggle_note_fx(unsigned(slot));

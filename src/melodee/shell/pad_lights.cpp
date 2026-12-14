@@ -20,6 +20,7 @@
 #include "melodee/shell/menu.h"
 #include "melodee/shell/mute_mode.h"
 #include "melodee/shell/mixer_channels.h"
+#include "melodee/shell/note_fx_view.h"
 #include "melodee/shell/roll.h"
 #include "melodee/shell/sequences.h"
 #include "melodee/shell/track_colours.h"
@@ -195,7 +196,7 @@ Look note_look(const Project& project, unsigned at, unsigned degree) {
 Look keys_base(const PadScene& s, unsigned pad) {
     const auto& t = selected(s);
     if (!t.used()) return {};
-    if (t.engine == EngineKind::Plugin && s.ui.plugin_pads_on) { // issue 99: the plug-in lights its pads itself
+    if (s.ui.plugin_pads_on && (t.engine == EngineKind::Plugin || (note_fx_full(s.project, s.ui) && note_fx_entry(s.project, s.ui) >= 0))) { // issue 99: the plug-in lights its pads itself
         const uint32_t c = s.ui.plugin_pads[pad % 16];
         return c ? of(c, Hue::Track, 1.0f) : Look {};
     }

@@ -464,7 +464,6 @@ bool erase_resets(const Binding& b) {
 
 namespace {
 std::array<Binding, 3> effect_row(unsigned id, const EffectSlot& s, unsigned row);
-std::array<Binding, 3> plugin_cards(const UiState& ui, unsigned entry);
 } // namespace
 
 std::array<Binding, 3> mixer_cards(const Project& project, const UiState& ui, bool shift_row) {
@@ -646,8 +645,8 @@ std::array<Binding, 3> effect_row(unsigned id, const EffectSlot& s, unsigned row
     }
     return out;
 }
-// A plug-in's row of three, as the shell last read it into the panel (plugin/plugin_panel.h); none while another
-// plug-in's panel is up or it is still loading.
+} // namespace
+
 std::array<Binding, 3> plugin_cards(const UiState& ui, unsigned entry) {
     std::array<Binding, 3> out;
     const auto& panel = ui.plugin_panel;
@@ -659,7 +658,6 @@ std::array<Binding, 3> plugin_cards(const UiState& ui, unsigned entry) {
         }
     return out;
 }
-} // namespace
 
 std::array<Binding, 3> door_effect_cards(const Project& project, const UiState& ui, unsigned chain, bool shift_row) {
     const auto& c = project.chain(chain);
@@ -1200,8 +1198,9 @@ std::array<Binding, 3> page_bindings(const Project& project, const UiState& ui, 
     cards = base_bindings(project, ui, pattern);
     if (!shift) return cards;
     auto second = shift_bindings(project, ui, pattern);
+    const bool note_fx = note_fx_pots(project, ui, pattern);
     for (unsigned n = 0; n < 3; ++n)
-        if (second[n].bound() || cards[n].kind == Kind::NoteFxValue) cards[n] = second[n]; // a MIDI FX: none on Shift, and the pot turns nothing
+        if (second[n].bound() || note_fx) cards[n] = second[n]; // a MIDI FX: none on Shift, and the pot turns nothing
     return cards;
 }
 

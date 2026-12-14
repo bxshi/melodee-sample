@@ -76,12 +76,19 @@ bool samples_erase(Context& c) {
 }
 
 bool plugins_erase(Context& c) {
-    if (!c.plugins || !c.library) return false;
+    if (!c.plugins) return false;
     const auto view = c.plugins->view();
     if (view.files.empty()) return false;
     const auto& file = view.files[std::min<size_t>(c.ui.plugins_cursor, view.files.size() - 1)];
+    if (view.note_fx && file.marked) { // in the MIDI FX list by hand: off it, the file kept (as STARRED's)
+        c.plugins->mark_note_fx(file, false);
+        c.plugins->relist();
+        c.notice(ui::Icon::Trash, "Off the list");
+        return true;
+    }
+    if (!c.library) return false;
     if (view.root.empty() || !path_within(file.path, view.root) || file.path == view.root) { c.notice(ui::Icon::Ban, "Card plug-ins only"); return true; }
-    if (file.path == view.folder) { c.notice(ui::Icon::Ban, "Part of bundle"); return true; } // a bundle's plug-ins, listed
+    if (file.path == view.folder || (view.note_fx && file.id)) { c.notice(ui::Icon::Ban, "Part of bundle"); return true; } // a bundle's plug-ins, listed
     if (plugin_in_use(c, file.path)) { c.notice(ui::Icon::Ban, "In use"); return true; }
     ask_delete(c, file.path, file.name.empty() ? fs::path(file.path).filename().string() : file.name,
                file.folder ? DeleteWhat::PluginFolder : DeleteWhat::Plugin);
@@ -104,7 +111,7 @@ void delete_tick(Context& c) {
     const unsigned done = c.library->removals();
     if (done == c.removals_seen) return;
     c.removals_seen = done;
-    if (c.ui.page == PageId::Plugins) c.plugins->browse(c.plugins->view().folder); // its rows, without what went
+    if (c.ui.page == PageId::Plugins) c.plugins->relist(); // its rows, without what went
 }
 
 } // namespace melodee

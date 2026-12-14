@@ -342,7 +342,7 @@ std::vector<ClapInstance::Info> ClapInstance::list (const File& file, String& er
         for (uint32_t i = 0, n = factory->get_plugin_count (factory); i < n; ++i)
             if (auto* d = factory->get_plugin_descriptor (factory, i); d != nullptr && d->id != nullptr)
                 out.push_back ({ d->id, text (d->name).toStdString(), text (d->vendor).toStdString(),
-                                 hasFeature (*d, CLAP_PLUGIN_FEATURE_INSTRUMENT) });
+                                 hasFeature (*d, CLAP_PLUGIN_FEATURE_INSTRUMENT), hasFeature (*d, CLAP_PLUGIN_FEATURE_NOTE_EFFECT) });
     }
     if (out.empty()) error = "No plug-in in the library";
     Library::release (library);
@@ -374,7 +374,7 @@ std::unique_ptr<ClapInstance> ClapInstance::load (const File& file, int32_t id, 
     if (! plugin->init (plugin)) return fail ("The plug-in would not start", plugin);
 
     Info info { chosen->id, text (chosen->name).toStdString(), text (chosen->vendor).toStdString(),
-                hasFeature (*chosen, CLAP_PLUGIN_FEATURE_INSTRUMENT) };
+                hasFeature (*chosen, CLAP_PLUGIN_FEATURE_INSTRUMENT), hasFeature (*chosen, CLAP_PLUGIN_FEATURE_NOTE_EFFECT) };
 
     // Audio ports: the main one each way is the bus the rack plays through; the others get buffers of their own.
     std::vector<Port> inputs, outputs;

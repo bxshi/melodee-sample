@@ -2,13 +2,14 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // Which plug-in's own screen (plugin/plugin_screen.h, docs/PLUGIN_SCREENS_PLAN.md) the page in view shows, and as
 // what: its page under B1-B3 (Stage's PANEL on its PLUGIN track; an effect slot's full page, Push on it), or an
-// effect's strip under its chain's slots. Settings > SCREEN > Plug-in
+// effect's strip under its chain's slots; a MIDI FX's on Stage's MIDI FX page the same (shell/note_fx_view.h). Settings > SCREEN > Plug-in
 // screens off: none. Pure, for the shell (what the rack is told) and the pages (what is drawn), so both agree. PANEL
 // is a PLUGIN track's first page on B1 (core engine_info.cpp), and a plug-in picked from Stage moves to it once it is
 // open (plugin_screen_first()).
 #pragma once
 #include "melodee/shell/bindings.h"
 #include "melodee/shell/features.h"
+#include "melodee/shell/note_fx_view.h"
 #include "melodee/shell/stage_map.h"
 #include "melodee/shell/ui_state.h"
 
@@ -26,6 +27,10 @@ inline ScreenPlace plugin_screen_place(const Project& project, const UiState& ui
     if (!ui.settings.plugin_skins || !panel.has_screen || panel.status != PluginStatus::Ready) return {};
     const auto& t = project.tracks[ui.track % track_count];
     const bool own = t.engine == EngineKind::Plugin && t.plugin == panel.entry;
+    if (const int entry = note_fx_entry(project, ui); entry >= 0) { // a MIDI FX's, on Stage
+        const bool bypass = t.note_fx.slots[note_fx_at(project, ui)].bypass;
+        return unsigned(entry) == panel.entry && !ui.sheet_open && !bypass ? ScreenPlace {entry, uint8_t(ui.note_fx_panel ? 0 : 1)} : ScreenPlace {};
+    }
     if (ui.page == PageId::Stage)
         return own && stage_page_now(ui, t, stage_skip(project, ui, t)).kind == StageKind::PluginScreen ? ScreenPlace {t.plugin, 0} : ScreenPlace {};
     if (fx_chain_page(ui.page) && !ui.picker_open && !ui.sheet_open) {

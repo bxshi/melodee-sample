@@ -3,8 +3,10 @@
 #pragma once
 #include "melodee/engine/effect_info.h"
 #include "melodee/pages/page.h"
+#include "melodee/shell/device_jobs.h"
 #include "melodee/ui/chrome.h"
 #include "melodee/ui/knobs.h"
+#include "melodee/ui/widgets.h"
 #include <array>
 #include <functional>
 #include <vector>
@@ -108,12 +110,19 @@ struct SlotCell { juce::String name; bool bypass = false; std::function<void(flo
 void slot_row(ui::Paint& p, const std::vector<SlotCell>& used, unsigned size, unsigned cursor, juce::Colour c, float y);
 void slot_hint(ui::Paint& p, float y, float bottom);
 void slot_title(ui::Paint& p, const juce::String& name, const juce::String& family, bool bypass, float y);
-// And the picker's (pages/chain_page.cpp): its panel, a family in the left column, an effect in the two on the right.
+// And the picker's (pages/chain_page.cpp): its panel, a family in the left column, an effect in the two on the right,
+// or the card's Plugins folder there, one Push away.
 void picker_panel(ui::Paint& p);
 void picker_family(ui::Paint& p, unsigned row, ui::Icon glyph, const juce::String& name, const juce::String& count, bool on, bool focus, juce::Colour c);
 void picker_effect(ui::Paint& p, unsigned n, const juce::String& name, bool built, bool on, juce::Colour c);
+void picker_plugins(ui::Paint& p, bool on, juce::Colour c);
+// A card of an effect's sheet (shell/device_jobs.h): `at` its slot of `count` in use.
+ui::CardItem device_card(const Snapshot& s, DeviceJob job, int entry, bool bypass, unsigned at, unsigned count);
 void fx_strip(ui::Paint& p, const Chain& chain, unsigned cursor, juce::Colour c, float y);
 void fx_in_hand(ui::Paint& p, const Snapshot& s, const Chain& chain, unsigned cursor, juce::Colour c, float y, float bottom);
+// A plug-in in hand, a chain's or a MIDI FX's: its own strip or its skin's down to the bottom, else its name, then its
+// state or its page; `sound`: its sound as it plays too (a MIDI FX has none).
+void plugin_in_hand(ui::Paint& p, const Snapshot& s, unsigned entry, bool bypass, bool sound, juce::Colour c, float y, float bottom);
 void effect_drawing(ui::Paint& p, const EffectSlot& slot, float x, float y, float w, float h, juce::Colour c);
 
 // Draws soft keys, header and knob strip; the page draws the picture.
@@ -143,6 +152,9 @@ void draw_plugin_sound(ui::Paint& p, const Snapshot& s, float x, float y, float 
 bool plugin_strip_shown(const Snapshot& s, unsigned entry);
 void draw_plugin_strip(ui::Paint& p, const Snapshot& s, float x, float y);
 juce::String plugin_name(const Snapshot& s, unsigned entry); // its own name once open, else its file's
+// The rows of three of the plug-in in view: `way` rows on, held at both ends; to the first of the page after or before.
+void step_plugin_rows(Context& c, unsigned entry, int way);
+void step_plugin_page(Context& c, unsigned entry, int way);
 
 // Defaults: pads play the selected track, Minus / Plus move its octave.
 void play_pad(Context& c, unsigned pad, uint8_t velocity, bool down);

@@ -22,6 +22,7 @@
 #include "melodee/plugin/vst2_instance.h"
 #include "melodee/plugin/xpl_preset.h"
 #include "melodee/shell/app_profile.h"
+#include "melodee/shell/whole_file.h"
 #include <juce_audio_processors_headless/juce_audio_processors_headless.h>
 #include "melodee/plugin/screen_ids.h"
 #include <algorithm>
@@ -1405,6 +1406,28 @@ void PluginRack::browse_up() {
     push(std::move(job));
 }
 
+void PluginRack::browse_note_fx(bool from_all) {
+    Job job;
+    job.kind = Job::Kind::NoteFxList;
+    if (from_all) {
+        std::lock_guard<std::mutex> held(lock);
+        job.row = root; // ALL PLUG-INS
+    }
+    push(std::move(job));
+}
+
+void PluginRack::relist(const std::string& row, int32_t row_id) {
+    const View v = view();
+    Job job {v.note_fx ? Job::Kind::NoteFxList : Job::Kind::Browse, 0, 0, v.note_fx ? std::string() : v.folder, 0, row_id, row};
+    push(std::move(job));
+}
+
+void PluginRack::mark_note_fx(const PluginFile& file, bool on) {
+    Job job {Job::Kind::NoteFxMark, 0, 0, file.path, 0, file.id};
+    job.note_fx = on;
+    push(std::move(job));
+}
+
 PluginRack::View PluginRack::view() const {
     std::lock_guard<std::mutex> held(lock);
     return shown;
@@ -1443,6 +1466,13 @@ void PluginRack::run() {
             break;
         }
         case Job::Kind::Probe: probe_listed(); break;
+        case Job::Kind::NoteFxList: list_note_fx(job.row, job.id); probe_listed(); break;
+        case Job::Kind::NoteFxMark: {
+            PluginFile file;
+            file.path = job.path; file.id = job.id;
+            write_note_fx_mark(file, job.note_fx);
+            break;
+        }
         case Job::Kind::Program: switch_program(job.entry, job.generation, job.id); break;
         case Job::Kind::Presets: find_presets(job.entry, job.generation); break;
         }
@@ -1484,7 +1514,7 @@ void PluginRack::list(const std::string& at, const std::string& row, int32_t row
             }
             for (const auto& cl : found.classes) {
                 PluginFile f = here;
-                f.name = cl.name; f.instrument = cl.instrument; f.id = cl.id; f.plugins = unsigned(found.classes.size());
+                f.name = cl.name; f.instrument = cl.instrument; f.note_fx = cl.note_fx; f.id = cl.id; f.plugins = unsigned(found.classes.size());
                 v.files.push_back(f);
             }
             std::sort(v.files.begin(), v.files.end(), [](const PluginFile& a, const PluginFile& b) {
@@ -1518,9 +1548,89 @@ void PluginRack::list(const std::string& at, const std::string& row, int32_t row
             if (f.id == 0)
                 for (const auto& k : known)
                     if (k.path == f.path) {
-                        f.instrument = k.instrument; f.plugins = unsigned(k.classes.size());
+                        if (f.instrument < 0 || named_inside(f.format)) f.instrument = k.instrument; // else its own folder's word
+                        f.note_fx = k.note_fx; f.plugins = unsigned(k.classes.size());
                         if (!k.name.empty() && f.plugins <= 1) f.name = k.name;
                     }
+        shown = std::move(v);
+    }
+    changed();
+}
+
+void PluginRack::read_note_fx_marks(const std::string& top) {
+    std::ifstream in(note_fx_marks_file(top), std::ios::binary); // none yet: no marks
+    note_fx_marks = note_fx_marks_in(std::string(std::istreambuf_iterator<char>(in), {}), top);
+}
+
+void PluginRack::write_note_fx_mark(const PluginFile& file, bool on) {
+    std::string top;
+    {
+        std::lock_guard<std::mutex> held(lock);
+        top = card_top;
+    }
+    if (top.empty()) return;
+    std::error_code e;
+    top = fs::weakly_canonical(top, e).string(); // as list() gives its rows' paths
+    read_note_fx_marks(top);
+    if (!melodee::mark_note_fx(note_fx_marks, file, on)) return;
+    const std::string text = note_fx_marks_text(note_fx_marks, top), path = note_fx_marks_file(top);
+    fs::create_directories(fs::path(path).parent_path(), e);
+    if (!write_whole(path, text.data(), text.size(), true)) std::fprintf(stderr, "plug-ins: could not write %s\n", path.c_str());
+}
+
+// Every plug-in in the Plugins folder and the folders in it.
+void PluginRack::list_note_fx(const std::string& row, int32_t row_id) {
+    std::string top, plugins;
+    {
+        std::lock_guard<std::mutex> held(lock);
+        top = card_top;
+        plugins = root;
+    }
+    note_fx_found.clear();
+    if (!plugins.empty()) {
+        std::error_code e;
+        read_note_fx_marks(fs::weakly_canonical(top, e).string()); // as list() gives its rows' paths
+        constexpr unsigned deepest = 8;
+        const std::function<void(const std::string&, unsigned)> walk = [&](const std::string& folder, unsigned depth) {
+            unzip_plugins(folder); // a release zip copied as it came, as list() does
+            for (auto& f : list_plugins(folder, false)) {
+                if (!f.folder) { if (note_fx_why(f).empty()) note_fx_found.push_back(std::move(f)); }
+                else if (depth < deepest) walk(f.path, depth + 1);
+            }
+        };
+        walk(fs::weakly_canonical(plugins, e).string(), 0);
+    }
+    show_note_fx(row, row_id);
+}
+
+void PluginRack::show_note_fx(const std::string& row, int32_t row_id) {
+    {
+        std::lock_guard<std::mutex> held(lock);
+        std::vector<PluginFile> files;
+        for (PluginFile f : note_fx_found) {
+            const auto k = std::find_if(known.begin(), known.end(), [&](const Known& one) { return one.path == f.path; });
+            if (k != known.end() && k->classes.size() > 1) {
+                for (const auto& cl : k->classes) {
+                    f.name = cl.name; f.instrument = cl.instrument; f.note_fx = cl.note_fx; f.id = cl.id; f.plugins = unsigned(k->classes.size());
+                    files.push_back(f);
+                }
+                continue;
+            }
+            if (k != known.end()) { f.note_fx = k->note_fx; if (!k->name.empty()) f.name = k->name; }
+            files.push_back(std::move(f));
+        }
+        std::stable_sort(files.begin(), files.end(), [](const PluginFile& a, const PluginFile& b) {
+            return juce::String(a.name).compareNatural(juce::String(b.name)) < 0;
+        });
+        View v;
+        v.root = root;
+        v.folder = shown.folder.empty() ? root : shown.folder;
+        v.home = false;
+        v.note_fx = true;
+        if (!root.empty()) v.files = note_fx_rows(files, note_fx_marks, root);
+        if (!row.empty())
+            for (size_t n = 0; n < v.files.size(); ++n)
+                if (v.files[n].path == row && v.files[n].id == row_id) v.came_from = int(n);
         shown = std::move(v);
     }
     changed();
@@ -1550,10 +1660,14 @@ PluginRack::Known PluginRack::probe(const PluginFile& file) {
             if (!types.isEmpty()) { d = *types[0]; described = true; }
         } else if (file.format == PluginFormat::Clap) {
             auto list = ClapInstance::list(juce::File(library), why);
-            for (const auto& c : list) found.classes.push_back({clap_id_hash(c.id), c.name, int8_t(c.instrument ? 1 : 0)});
-            if (!list.empty()) { d.name = list[0].name; d.isInstrument = list[0].instrument; described = true; }
+            for (const auto& c : list) found.classes.push_back({clap_id_hash(c.id), c.name, int8_t(c.instrument ? 1 : 0), int8_t(c.noteEffect ? 1 : 0)});
+            if (!list.empty()) { found.note_fx = list[0].noteEffect; d.name = list[0].name; d.isInstrument = list[0].instrument; described = true; }
         } else if (file.format == PluginFormat::Vst2) {
-            if (auto p = Vst2Instance::load(juce::File(library), 44100, 128, why)) { p->fillInPluginDescription(d); described = true; }
+            if (auto p = Vst2Instance::load(juce::File(library), 44100, 128, why)) {
+                p->fillInPluginDescription(d);
+                found.note_fx = p->producesMidi() && !d.isInstrument; // it sends MIDI and is no synth
+                described = true;
+            }
         } else if (auto p = Vst2BridgeInstance::load(juce::File(library), juce::File(plugin_support_folder() + "/bridge32"), 44100, 128, why)) {
             p->fillInPluginDescription(d);
             described = true;
@@ -1568,32 +1682,42 @@ PluginRack::Known PluginRack::probe(const PluginFile& file) {
 
 // Opens each listed plug-in whose kind is not known yet just long enough to ask, one at a time, so the picker can
 // say INSTRUMENT or EFFECT, or how many plug-ins a bundle holds. Stops when other work comes in (it is picked up
-// again with the next listing).
+// again with the next listing). The MIDI FX list is made of what this finds, so there it comes back once that is done.
 void PluginRack::probe_listed() {
     for (;;) {
         PluginFile file;
         {
             std::lock_guard<std::mutex> held(lock);
-            if (stopping || !jobs.empty()) return;
-            auto it = std::find_if(shown.files.begin(), shown.files.end(), [&](const PluginFile& f) {
+            if (stopping) return;
+            if (!jobs.empty()) {
+                if (shown.note_fx && std::none_of(jobs.begin(), jobs.end(), [](const Job& j) { return j.kind == Job::Kind::Probe; })) {
+                    Job again;
+                    again.kind = Job::Kind::Probe;
+                    jobs.push_back(std::move(again));
+                }
+                return;
+            }
+            const auto& files = shown.note_fx ? note_fx_found : shown.files;
+            auto it = std::find_if(files.begin(), files.end(), [&](const PluginFile& f) {
                 // A VST3 bundle or a CLAP is opened once even when its kind is known: it may hold several.
-                if (!f.loadable() || f.id != 0 || (f.instrument >= 0 && !named_inside(f.format))) return false;
+                if (shown.note_fx ? !note_fx_unknown(f) : !f.loadable() || f.id != 0 || (f.instrument >= 0 && !named_inside(f.format))) return false;
                 return std::none_of(known.begin(), known.end(), [&](const Known& k) { return k.path == f.path; });
             });
-            if (it == shown.files.end()) return;
+            if (it == files.end()) return;
             file = *it;
         }
         Known found = probe(file);
         {
             std::lock_guard<std::mutex> held(lock);
             known.push_back(found);
-            for (auto& f : shown.files)
+            if (!shown.note_fx) for (auto& f : shown.files)
                 if (f.path == file.path && f.id == 0) {
-                    f.instrument = found.instrument; f.plugins = unsigned(found.classes.size());
+                    f.instrument = found.instrument; f.note_fx = found.note_fx; f.plugins = unsigned(found.classes.size());
                     if (!found.name.empty() && f.plugins <= 1) f.name = found.name;
                 }
         }
-        changed();
+        if (view().note_fx) show_note_fx();
+        else changed();
     }
 }
 

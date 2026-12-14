@@ -37,6 +37,7 @@
 #include "melodee/note_fx_screens/screens.h"
 #include "melodee/shell/note_fx_jobs.h"
 #include "melodee/shell/note_fx_view.h"
+#include "melodee/shell/screen_view.h"
 #include "melodee/shell/sample_mode.h"
 #include "melodee/shell/track_copy.h"
 #include "melodee/shell/mixer_channels.h"
@@ -1226,6 +1227,42 @@ void own_screen(Snapshot& s, unsigned entry, uint8_t area) { // the panel and pi
     s.plugin_picture = preview_screen(entry, area);
 }
 
+// Stage's MIDI FX with a plug-in in the second slot, in hand.
+void note_fx_plugin(Snapshot& s, PluginStatus status = PluginStatus::Ready) {
+    note_fx_scene(s, NoteFxKind::Strum);
+    auto& slot = s.project.tracks[2].note_fx.slots[1];
+    slot = new_note_fx(NoteFxKind::Plugin); slot.params[0] = 4;
+    auto& ref = s.project.plugins[4];
+    std::snprintf(ref.name, sizeof ref.name, "Arpeggio Lab");
+    std::snprintf(ref.path, plugin_path_length, "/media/card/Plugins/Arpeggio Lab.clap");
+    s.ui.note_fx_cursor[2] = 1;
+    plugin_panel(s, 4, "Arpeggio Lab", "CLAP", false, status);
+    if (status == PluginStatus::Failed) std::snprintf(s.ui.plugin_panel.error, sizeof s.ui.plugin_panel.error, "Not on the card");
+}
+
+// The plug-in picker for a MIDI FX slot: its own list, or every plug-in on the card.
+void note_fx_listing(Snapshot& s, bool own) {
+    note_fx_scene(s, NoteFxKind::Strum);
+    s.ui.page = PageId::Plugins; s.ui.plugin_target = UiState::PluginTarget::NoteFx; s.ui.plugin_slot = 1;
+    plugin_listing(s);
+    auto& v = s.plugins;
+    if (!own) {
+        PluginFile tape; tape.name = "Tape Deck"; tape.format = PluginFormat::Vst2; tape.instrument = 0; tape.path = v.root + "/Tape Deck.so";
+        v.files.insert(v.files.begin() + 5, tape); // an audio effect, which can be picked
+        PluginFile lv2; lv2.name = "Chord Tool"; lv2.format = PluginFormat::Lv2; lv2.instrument = 0; lv2.path = v.root + "/Chord Tool.lv2";
+        v.files.insert(v.files.begin() + 3, lv2);
+        v.files.erase(v.files.begin(), v.files.begin() + 1);
+        s.ui.plugins_cursor = 3;
+        return;
+    }
+    PluginFile arp; arp.name = "Arpeggio Lab"; arp.format = PluginFormat::Clap; arp.note_fx = 1; arp.path = v.root + "/Arpeggio Lab.clap";
+    PluginFile mine; mine.name = "Euclid"; mine.format = PluginFormat::Vst2; mine.note_fx = 0; mine.marked = true; mine.path = v.root + "/Euclid.so";
+    PluginFile all; all.name = "ALL PLUG-INS"; all.folder = true; all.path = v.root;
+    v.files = {arp, mine, all};
+    v.note_fx = v.top = true; v.home = false;
+    s.ui.plugins_cursor = 0;
+}
+
 void stage_plugin(Snapshot& s, StageKind kind, bool presets) {
     on_stage(s, 0, kind); s.playing = true;
     plugin_panel(s, 0, "Melodee Poly", "VST3", true, PluginStatus::Ready);
@@ -1376,7 +1413,7 @@ const Preview previews[] {
          note_fx_scene(s, NoteFxKind::Strum);
          auto& chain = s.project.tracks[2].note_fx;
          chain.slots[1] = new_note_fx(NoteFxKind::Echo); chain.slots[2] = new_note_fx(NoteFxKind::Scale);
-         s.ui.note_fx_cursor[2] = 1; s.ui.sheet_open = true; s.ui.sheet_row = uint8_t(NoteFxJob::Bypass);
+         s.ui.note_fx_cursor[2] = 1; s.ui.sheet_open = true; s.ui.sheet_row = uint8_t(DeviceJob::Bypass) - 1; // no PRESETS on a built-in one
      }},
     {"stagenotefxfour", [](Shell&, Snapshot& s) { // a full chain, the second off
          note_fx_scene(s, NoteFxKind::Strum);
@@ -1384,14 +1421,24 @@ const Preview previews[] {
          for (unsigned n = 1; n < note_fx_slots; ++n) chain.slots[n] = new_note_fx(note_fx_pick(n));
          chain.slots[1].bypass = true; s.ui.note_fx_cursor[2] = 1;
      }},
-    {"stagenotefxplugin", [](Shell&, Snapshot& s) { // a plug-in in a slot, as a project may bring it: its name, no screen
-         note_fx_scene(s, NoteFxKind::Strum);
-         auto& slot = s.project.tracks[2].note_fx.slots[1];
-         slot = new_note_fx(NoteFxKind::Plugin); slot.params[0] = int16_t(max_plugins - 1);
-         std::snprintf(s.project.plugins[max_plugins - 1].name, sizeof s.project.plugins[0].name, "Arpeggio Lab");
-         std::snprintf(s.project.plugins[max_plugins - 1].path, plugin_path_length, "/media/card/Plugins/Arpeggio Lab.clap");
-         s.ui.note_fx_cursor[2] = 1;
-     }},
+    {"stagenotefxpluginfrozen", [](Shell&, Snapshot& s) { frozen_scene(s); note_fx_plugin(s); own_screen(s, 4, 1); }},
+    {"stagenotefxpluginshift", [](Shell&, Snapshot& s) { note_fx_plugin(s); s.ui.shift = true; }},
+    {"stagenotefxpluginnamed", [](Shell&, Snapshot& s) { note_fx_plugin(s); std::snprintf(s.ui.plugin_panel.name, sizeof s.ui.plugin_panel.name, "Euclid"); own_screen(s, 4, 1); }}, // its name whole on the slot
+    {"stagenotefxplugin", [](Shell&, Snapshot& s) { note_fx_plugin(s); own_screen(s, 4, 1); }}, // a plug-in in hand: its own screen under the slots
+    {"stagenotefxpluginrows", [](Shell&, Snapshot& s) { note_fx_plugin(s); }}, // one without: its rows
+    {"stagenotefxpluginoff", [](Shell&, Snapshot& s) { note_fx_plugin(s); s.ui.plugin_panel.screen = false; s.project.tracks[2].note_fx.slots[1].bypass = true; }},
+    {"stagenotefxpluginmissing", [](Shell&, Snapshot& s) { note_fx_plugin(s, PluginStatus::Failed); }},
+    {"stagenotefxpluginloading", [](Shell&, Snapshot& s) { note_fx_plugin(s, PluginStatus::Loading); }},
+    {"stagenotefxpluginstopped", [](Shell&, Snapshot& s) { note_fx_plugin(s, PluginStatus::Crashed); }},
+    {"stagenotefxpluginpage", [](Shell&, Snapshot& s) { note_fx_plugin(s); own_screen(s, 4, 0); s.ui.note_fx_panel = true; }}, // its full page
+    {"stagenotefxpluginpagerows", [](Shell&, Snapshot& s) { note_fx_plugin(s); s.ui.note_fx_panel = true; }},
+    {"stagenotefxpluginpagemissing", [](Shell&, Snapshot& s) { note_fx_plugin(s, PluginStatus::Failed); s.ui.note_fx_panel = true; }},
+    {"stagenotefxpluginlevels", [](Shell&, Snapshot& s) { note_fx_plugin(s); own_screen(s, 4, 1); s.ui.levels_held = true; s.ui.levels_down = s.now - levels_hold_ms; }},
+    {"stagenotefxpluginsheet", [](Shell&, Snapshot& s) { note_fx_plugin(s); own_screen(s, 4, 1); s.ui.plugin_panel.screen = false; s.ui.sheet_open = true; s.ui.sheet_row = 3; }},
+    {"stagenotefxpickerplugins", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::None); s.ui.picker_open = s.ui.picker_items = true; s.ui.picker_item = note_fx_built_in; }},
+    {"pluginsnotefx", [](Shell&, Snapshot& s) { note_fx_listing(s, true); }},     // the plug-ins that are MIDI FX, ALL PLUG-INS last
+    {"pluginsnotefxnone", [](Shell&, Snapshot& s) { note_fx_listing(s, true); s.plugins.files.erase(s.plugins.files.begin(), s.plugins.files.end() - 1); s.ui.plugins_cursor = 0; }},
+    {"pluginsnotefxall", [](Shell&, Snapshot& s) { note_fx_listing(s, false); }}, // every plug-in, those that cannot be picked with why
     {"stagenotefxfrozen", [](Shell&, Snapshot& s) { frozen_scene(s); on_stage(s, 2, StageKind::NoteFx); s.project.tracks[2].note_fx.slots[0] = new_note_fx(NoteFxKind::Echo); }}, // its print where the strip is
     {"stagekitlayers", [](Shell&, Snapshot& s) { on_stage(s, 3, 0, 1); s.sample = break_sample(); s.playing = true; layered_pad(s, LayerPlay::Velocity); }},
     {"stagekitlayersshift", [](Shell&, Snapshot& s) { on_stage(s, 3, 0, 1); s.sample = break_sample(); layered_pad(s, LayerPlay::Random); s.ui.shift = true; }},
@@ -5887,7 +5934,7 @@ unsigned move_seq_jobs() {
 
 // A stand-in for a device's plug-in whose page takes the knobs (a Schwung module's), for move_jobs(): it keeps which
 // knobs its page was turned, a bit each.
-struct KnobPage final : juce::AudioPluginInstance, ScreenSource {
+struct KnobPage : juce::AudioPluginInstance, ScreenSource {
     static inline std::atomic<unsigned> turned {0};
     KnobPage() : juce::AudioPluginInstance(BusesProperties().withOutput("Out", juce::AudioChannelSet::stereo())) {}
     static bool describe(const std::string& path, PluginFile& out) {
@@ -6238,12 +6285,12 @@ unsigned note_fx_presses() {
     });
     press(B::TopMiddle);
     check(view().page == "MIDI FX", "B2 after CHORD");
-    // Push on the plus: the picker, at once on its four; the wheel and Minus / Plus walk it, Push and B3 add, B1 goes back.
+    // Push on the plus: the picker, at once on its effects; the wheel and Minus / Plus walk it, Push and B3 add, B1 goes back.
     press(B::WheelPush);
     check(view().picker, "Push on the plus: the picker");
     press(B::TopLeft);
     check(shut() && view().page == "MIDI FX" && !chain().count(), "B1 back, nothing added");
-    press(B::WheelPush); wheel(9); press(B::Minus); press(B::Minus); // RANDOM, SCALE, ECHO
+    press(B::WheelPush); wheel(9); press(B::Minus); press(B::Minus); press(B::Minus); // Plug-ins, RANDOM, SCALE, ECHO
     press(B::WheelPush);
     check(shut() && chain().count() == 1 && chain().slots[0].kind == F::Echo, "Push adds ECHO");
     press(B::Plus); press(B::Plus);
@@ -6485,6 +6532,228 @@ unsigned note_fx_presses() {
             }
         return 0;
     });
+    return failed;
+}
+
+// A stand-in for a MIDI FX plug-in with its own page, for note_fx_plugins(): six parameters, two presets, its pads lit
+// its own way, and what its page was handed.
+struct NotePage final : KnobPage {
+    static inline std::atomic<int> wheel {0}, step {0}, pushes {0};
+    struct Value final : HostedParameter {
+        explicit Value(int n) : number(n), now(0.1f * float(n)) {}
+        float getValue() const override { return now; }
+        void setValue(float v) override { now = v; }
+        float getDefaultValue() const override { return 0; }
+        juce::String getName(int) const override { return "Value " + juce::String(number + 1); }
+        juce::String getLabel() const override { return {}; }
+        float getValueForText(const juce::String& text) const override { return text.getFloatValue(); }
+        juce::String getParameterID() const override { return juce::String(number); }
+        const int number;
+        std::atomic<float> now;
+    };
+    NotePage() { for (int n = 0; n < 6; ++n) addHostedParameter(std::make_unique<Value>(n)); }
+    static bool describe(const std::string& path, PluginFile& out) {
+        if (path.size() < 9 || path.compare(path.size() - 9, 9, ".notepage") != 0) return false;
+        out.path = out.library = path; out.name = "Note Page"; out.instrument = 0;
+        return true;
+    }
+    static std::unique_ptr<juce::AudioPluginInstance> open(const PluginFile&, double, int, std::string&) { return std::make_unique<NotePage>(); }
+    int getNumPrograms() override { return 2; }
+    const juce::String getProgramName(int n) override { return n ? "Two" : "One"; }
+    bool screenInput(const sample_screen_input& in, bool& used) override {
+        used = true;
+        if (in.kind == SAMPLE_SCREEN_WHEEL) wheel += in.value;
+        if (in.kind == SAMPLE_SCREEN_STEP) step += in.value;
+        if (in.kind == SAMPLE_SCREEN_PUSH) ++pushes;
+        return true;
+    }
+    bool screenControls(std::array<int, 3>& indices) override { indices = {3, 4, 5}; return true; }
+    uint32_t screenKeys() const override { return 0; }
+    bool screenEvent(const ScreenInput& in, bool& used) override { return ScreenSource::screenEvent(in, used); } // as a plug-in's of sample_screen.h
+    bool screenPads(std::array<uint32_t, 16>& out) const override { out = {}; out[2] = 0x00FF00; return true; }
+};
+
+// Plug-ins on Stage's MIDI FX page by the MPC's own keys: the picker's card, one picked from ALL PLUG-INS, a slot whose
+// plug-in will not open, and one with a screen of its own.
+unsigned note_fx_plugins() {
+    namespace fs = std::filesystem;
+    auto owned_host = std::make_unique<EngineHost>();
+    auto owned_shell = std::make_unique<Shell>(*owned_host);
+    auto& shell = *owned_shell;
+    starter_project(shell.project(), shell.patterns());
+    uint32_t now = 1000;
+    unsigned failed = 0;
+    auto check = [&](bool ok, const std::string& what) {
+        if (!ok) { std::printf("MOVE_JOBS failed: MIDI FX plug-ins, %s\n", what.c_str()); ++failed; }
+    };
+    using B = SurfaceButton;
+    SurfaceLights lights;
+    auto tick = [&] { shell.lights(lights, now); };
+    auto send = [&](const SurfaceEvent& e) { shell.surface(e, now += 20); tick(); };
+    auto key = [&](B b, bool down) { SurfaceEvent e; e.input.kind = SurfaceInput::Kind::Button; e.input.index = uint8_t(b); e.input.pressed = down; send(e); };
+    auto press = [&](B b) { key(b, true); key(b, false); };
+    auto shifted = [&](B b) { key(B::Shift, true); press(b); key(B::Shift, false); };
+    auto control = [&](SurfaceControl c, int delta, int value) { SurfaceEvent e; e.input.kind = SurfaceInput::Kind::Control; e.input.index = uint8_t(c); e.input.delta = delta; e.input.value = uint8_t(value); send(e); };
+    auto wheel = [&](int delta) { control(SurfaceControl::Wheel, delta, 0); };
+    auto pot = [&](unsigned k, int value) { control(SurfaceControl(unsigned(SurfaceControl::K1) + k), 0, value); };
+    auto with = [&](auto&& what) { return shell.console(now, what); };
+    auto chain = [&] { return with([](Context& c) { return c.track().note_fx; }); };
+    // Ticks until `ready`: the rack works on its own thread.
+    auto wait = [&](auto&& ready) {
+        for (int n = 0; n < 600; ++n) {
+            now += 60;
+            if (with([&](Context& c) { c.plugins_tick(c.now); return ready(c); })) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return false;
+    };
+
+    // A card with a file that says it is an aarch64 library, a VST2 that will not open, and a VST3 with no build for this
+    // device (one with a build would be opened to be listed, which needs JUCE's message thread).
+    const fs::path card = fs::temp_directory_path() / "melodee-note-fx-card", plugins = card / "Melodee" / "Plugins";
+    fs::remove_all(card);
+    const std::string elf = std::string("\x7f" "ELF\x02\x01\x01", 7) + std::string(9, '\0') + std::string("\x03\0\xb7\0", 4) + std::string(64, '\0');
+    auto put = [&](const fs::path& at) { fs::create_directories(at.parent_path()); std::ofstream(at, std::ios::binary) << elf; };
+    put(plugins / "Arp Lab.so");
+    fs::create_directories(plugins / "Bundle.vst3" / "Contents");
+    std::ofstream(card / "One.notepage") << "x";
+    register_plugin_kind({"TEST", NotePage::describe, NotePage::open});
+    auto rack = std::make_unique<PluginRack>(*owned_host, "note-fx-");
+    rack->set_card(card.string());
+    with([&](Context& c) {
+        c.plugins = rack.get();
+        c.select_track(6); c.track().engine = EngineKind::Midi;
+        c.open(PageId::Stage); stage_go(c.ui, EngineKind::Midi, StageKind::NoteFx);
+        c.ui.settings.knob_takeover = Takeover::Instant;
+        return 0;
+    });
+    auto rows = [&] { std::string out; for (const auto& f : rack->view().files) out += (out.empty() ? "" : ", ") + f.name; return out; };
+    auto listed = [&](const std::string& wanted) {
+        const bool there = wait([&](Context& c) { return c.ui.page == PageId::Plugins && rows() == wanted && c.ui.plugins_count == rack->view().files.size(); });
+        check(there, "the list: " + wanted + " (" + rows() + ")");
+    };
+    auto on_page = [&] { return with([](Context& c) { return c.ui.page == PageId::Stage && note_fx_page_shown(c.project, c.ui) && !c.ui.picker_open && !c.ui.sheet_open; }); };
+    auto pushes = [&] { return with([](Context& c) { c.close_gesture(); return c.edits.pushes; }); };
+    auto said = [&] { return with([](Context& c) { return std::string(c.ui.notice); }); };
+    auto open_list = [&] { press(B::WheelPush); wheel(9); press(B::WheelPush); };
+
+    // The plus, Plug-ins: an empty list but for ALL PLUG-INS; B1 comes back. There the VST3 cannot be picked.
+    open_list();
+    listed("ALL PLUG-INS");
+    press(B::TopLeft);
+    check(on_page() && !chain().count(), "B1: back, nothing added");
+    open_list(); listed("ALL PLUG-INS");
+    press(B::WheelPush); listed("Arp Lab, Bundle");
+    wheel(1); press(B::WheelPush);
+    check(with([](Context& c) { return c.ui.page == PageId::Plugins; }) && !chain().count() && said() == "Cannot load", "one with no build: not picked");
+    with([&](Context& c) {
+        c.ui.notice[0] = 0;
+        for (PluginFormat format : {PluginFormat::Vst3, PluginFormat::Lv2, PluginFormat::Vst2Arm32}) {
+            PluginFile f;
+            f.path = f.library = (plugins / "Bundle.vst3").string(); f.name = "Bundle"; f.format = format; f.instrument = 0; f.plugins = 3;
+            c.choose_plugin(f);
+            check(std::string(c.ui.notice) == "Cannot load" && !c.track().note_fx.count() && c.ui.page == PageId::Plugins, std::string(format_tag(format)) + ": not picked, not opened");
+            c.ui.notice[0] = 0;
+        }
+        return 0;
+    });
+    press(B::TopLeft); listed("ALL PLUG-INS"); // B1: back to the MIDI FX
+    press(B::WheelPush); listed("Arp Lab, Bundle");
+    // Every entry in use: said, nothing changed.
+    const unsigned before = pushes();
+    const auto kept = with([](Context& c) { return std::make_shared<Project>(c.project); });
+    with([](Context& c) { // 32 users: every slot of five chains and two more
+        unsigned used = 0;
+        for (unsigned n = 0; n < mix_chain_count && used < max_plugins; ++n)
+            for (unsigned k = 0; k < c.project.chain(n).size && used < max_plugins; ++k, ++used) {
+                c.project.chain(n).slots[k] = {plugin_effect_kind, false, {int16_t(used), 0, 0, 0, 0, 0}};
+                std::snprintf(c.project.plugins[used].path, plugin_path_length, "/none/%u.so", used);
+            }
+        c.ui.plugins_cursor = 0;
+        return 0;
+    });
+    auto first = [&] { const auto files = rack->view().files; return files.empty() ? PluginFile {} : files.front(); };
+    with([&](Context& c) { c.choose_plugin(first()); return 0; });
+    check(said() == "Plug-ins full" && !chain().count() && pushes() == before, "32 in use: Plug-ins full, the chain as it was (" + said() + ")");
+    with([&](Context& c) { c.project = *kept; return 0; });
+    // Picked: in the slot, one step, back on the page; listed from then on.
+    with([](Context& c) { c.ui.plugins_cursor = 0; return 0; });
+    press(B::WheelPush);
+    check(on_page() && chain().count() == 1 && chain().slots[0].kind == NoteFxKind::Plugin && pushes() == before + 1, "picked: in the slot, one step");
+    check(with([](Context& c) { return c.edits.last()->what; }) == "Add " + notice_name("Arp Lab"), "named");
+    const unsigned entry = unsigned(chain().slots[0].params[0]);
+    with([](Context& c) { c.undo(); return 0; }); check(!chain().count(), "undone");
+    with([](Context& c) { c.redo(); return 0; }); check(chain().count() == 1, "done again");
+    check(wait([&](Context& c) { return c.ui.plugin_panel.entry == entry && c.ui.plugin_panel.status == PluginStatus::Failed; }), "it will not open: the slot says so");
+    press(B::WheelPush); press(B::Plus); // its full page has nothing to step: the next slot
+    check(with([](Context& c) { return !c.ui.note_fx_panel && c.ui.note_fx_cursor[6] == 1; }), "Plus goes on to the plus");
+    open_list(); listed("Arp Lab, ALL PLUG-INS");
+    check(first().marked, "listed by hand");
+    with([](Context& c) { c.ui.plugins_cursor = 0; return 0; });
+    press(B::Erase);
+    listed("ALL PLUG-INS");
+    check(fs::exists(plugins / "Arp Lab.so") && with([](Context& c) { return c.ui.ask == UiState::Ask::None; }), "ERASE: off the list, the file kept");
+    press(B::TopLeft);
+
+    // One with a screen of its own, in that plug-in's place (CHANGE): one step back.
+    press(B::Minus);
+    shifted(B::WheelPush); wheel(-9); press(B::WheelPush);
+    check(with([](Context& c) { return c.ui.picker_open && c.ui.picker_replaces && c.ui.picker_item == note_fx_built_in; }), "CHANGE: on Plug-ins");
+    press(B::WheelPush); listed("ALL PLUG-INS");
+    const unsigned at = pushes();
+    PluginFile page;
+    page.path = page.library = (card / "One.notepage").string(); page.name = "Note Page"; page.format = PluginFormat::Vst2; page.note_fx = 1; page.instrument = 0;
+    with([&](Context& c) { c.choose_plugin(page); return 0; });
+    check(on_page() && chain().count() == 1 && unsigned(chain().slots[0].params[0]) == entry && pushes() == at + 1, "another in its place, one step");
+    check(wait([](Context& c) { return c.ui.plugin_panel.screen; }), "its own screen");
+    auto place = [&] { return with([](Context& c) { return plugin_screen_place(c.project, c.ui); }); };
+    check(place().entry == int(entry) && place().area == 1, "its strip under the slots");
+    auto value = [&](unsigned k) { return with([&](Context& c) { c.plugin_panel_at = 0; c.plugins_tick(c.now += 60); return int(c.ui.plugin_panel.params[k].value); }); };
+    pot(0, 127); check(value(0) == plugin_param_max, "K1 turns the first its screen names");
+    key(B::Shift, true); pot(0, 10); key(B::Shift, false); check(value(0) == plugin_param_max, "Shift + K1 turns nothing");
+    key(B::SixteenLevels, true); pot(0, 30); key(B::SixteenLevels, false); check(value(0) == plugin_param_max, "16 Levels held: K1 its own");
+    wheel(1); check(with([&](Context& c) { return c.ui.plugin_row[entry]; }) == 1 && !NotePage::wheel, "the wheel: its rows");
+    // Push: its full page. The wheel, Push, Minus / Plus and the pad lights are its own; B2 comes back.
+    auto handed = [&](std::atomic<int>& what, int wanted) { for (int n = 0; n < 400 && what != wanted; ++n) std::this_thread::sleep_for(std::chrono::milliseconds(5)); return what == wanted; };
+    press(B::WheelPush); check(place().area == 0 && with([](Context& c) { return note_fx_full(c.project, c.ui); }), "Push: its full page");
+    check(wait([](Context& c) { return c.ui.plugin_panel.screen; }), "its page drawn");
+    wheel(2); check(handed(NotePage::wheel, 2), "the wheel is its own");
+    press(B::Plus); check(handed(NotePage::step, 1) && with([](Context& c) { return c.ui.note_fx_cursor[6]; }) == 0, "Plus is its own");
+    press(B::WheelPush); check(handed(NotePage::pushes, 1) && place().area == 0, "Push is its own");
+    check(wait([](Context& c) { return c.ui.plugin_pads_on && c.ui.plugin_pads[2] == 0x00FF00; }), "its pad colours");
+    press(B::TopMiddle); check(on_page() && place().area == 1, "B2: the slots");
+    check(wait([](Context& c) { return !c.ui.plugin_pads_on; }), "the pads the track's again");
+    press(B::WheelPush); shifted(B::WheelPush);
+    check(with([](Context& c) { return c.ui.sheet_open && !c.ui.note_fx_panel; }), "SHIFT + Push: the sheet");
+    // The sheet: BYPASS lit, TRANSPORT after it, PRESETS before it.
+    wheel(1); press(B::WheelPush);
+    check(with([&](Context& c) { return c.ui.sheet_open && !c.project.plugins[entry].transport; }), "TRANSPORT off, the sheet stays");
+    wheel(-2); press(B::WheelPush);
+    check(with([&](Context& c) { return c.ui.page == PageId::PluginPresets && c.ui.presets_entry == entry; }), "PRESETS");
+    press(B::TopLeft); check(on_page(), "B1: back on MIDI FX");
+    // A frozen track: a pot, the sheet's jobs, another plug-in and the undo of one ask first; nothing changes.
+    with([](Context& c) { c.prints.freeze[6].state = FreezeState::Frozen; return 0; });
+    const auto asked = [&] { return with([](Context& c) { const bool yes = c.ui.ask == UiState::Ask::Unfreeze; c.ui.ask = UiState::Ask::None; return yes; }); };
+    const int was = value(1);
+    pot(1, 5); pot(1, 120); check(asked() && value(1) == was, "frozen: a pot asks");
+    shifted(B::WheelPush); wheel(1); press(B::WheelPush);
+    check(asked() && !with([&](Context& c) { return c.project.plugins[entry].transport; }), "frozen: TRANSPORT asks");
+    wheel(-2); press(B::WheelPush); check(asked() && with([](Context& c) { return c.ui.page; }) == PageId::Stage, "frozen: PRESETS asks");
+    press(B::TopLeft);
+    with([&](Context& c) { PluginFile other = page; other.id = 7; c.ui.plugin_target = UiState::PluginTarget::NoteFx; c.choose_plugin(other); return 0; });
+    check(asked() && with([&](Context& c) { return c.project.plugins[entry].id; }) == page.id, "frozen: another plug-in asks");
+    with([](Context& c) { c.undo(); return 0; });
+    check(asked() && with([&](Context& c) { return std::string(c.project.plugins[entry].name); }) == "Note Page", "frozen: the undo of one asks");
+    with([](Context& c) { c.prints.freeze[6].state = FreezeState::None; return 0; });
+    // MUTE off and on: no screen while it is off. Undo of the plug-in: the one before.
+    press(B::Mute); check(chain().slots[0].bypass && place().entry == -1, "MUTE: off");
+    press(B::Mute); check(!chain().slots[0].bypass && place().entry == int(entry), "MUTE: on");
+    with([](Context& c) { c.undo(); c.undo(); c.undo(); return 0; });
+    check(with([&](Context& c) { return std::string(c.project.plugins[entry].name); }) == "Arp Lab", "undone: the plug-in before");
+    with([](Context& c) { c.plugins = nullptr; return 0; });
+    rack.reset();
+    plugin_kinds().pop_back();
+    fs::remove_all(card);
     return failed;
 }
 
@@ -6963,6 +7232,7 @@ int move_jobs() {
     failed += undo_jobs();
     failed += midi_fx_jobs();
     failed += note_fx_presses();
+    failed += note_fx_plugins();
     failed += move_direct();
     failed += move_seq_jobs();
     failed += move_navigation();
