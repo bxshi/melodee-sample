@@ -12,6 +12,7 @@ this repository it is the submodule `sdk/sample-plugin-sdk`.
 - Reference: [Plug-in screens](https://github.com/keremimo/sample-plugin-sdk/blob/main/docs/screens.md)
 - The header: [include/sample_screen.h](https://github.com/keremimo/sample-plugin-sdk/blob/main/include/sample_screen.h)
 - The example: [examples/screen-example](https://github.com/keremimo/sample-plugin-sdk/blob/main/examples/screen-example)
+- MIDI FX, with two examples that draw their screens: [MIDI FX](https://github.com/keremimo/sample-plugin-sdk/blob/main/docs/midi-fx.md)
 
 A plug-in that writes no code can still change how it looks in Melodee with
 a page file and a skin: [Plug-in page files](PLUGIN_PAGES.md).
