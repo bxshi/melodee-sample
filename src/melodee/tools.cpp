@@ -6390,6 +6390,24 @@ unsigned note_fx_presses() {
     check(time() == turned_time, "done again");
     sweep(110, 20); with([](Context& c) { c.undo(); c.redo(); return 0; });
     check(with([](Context& c) { return !c.ui.pots[0].engaged && !c.ui.pots[0].bound; }), "redo: the pots let go");
+    // A bypass changes no value: K1-K3 keep theirs. Another value or effect in the slot lets them go.
+    put({F::Strum, F::Echo});
+    auto all = [&] { return with([](Context& c) { return c.ui.pots[0].engaged && c.ui.pots[1].engaged && c.ui.pots[2].engaged; }); };
+    auto take = [&] { for (unsigned k = 0; k < 3; ++k) for (int from : {0, 127}) for (int n = 0; n <= 127; ++n) pot(k, std::abs(from - n)); pot(0, 64); };
+    auto turns = [&](int to) { const int before = time(); pot(0, to); return time() != before; };
+    take(); check(all(), "K1-K3 have STRUM's values");
+    press(B::Mute); check(chain().slots[0].bypass && all() && turns(70), "MUTE: off, K1-K3 keep their values");
+    press(B::Mute); check(!chain().slots[0].bypass && all() && turns(64), "MUTE: on, they keep them");
+    shifted(B::WheelPush); press(B::WheelPush); press(B::TopLeft);
+    check(shut() && chain().slots[0].bypass && all() && turns(70), "the sheet's BYPASS: they keep them");
+    steps(); press(B::Mute); with([](Context& c) { c.undo(); return 0; });
+    check(chain().slots[0].bypass && all() && turns(64), "a bypass undone: they keep them");
+    with([](Context& c) { auto next = c.track().note_fx; next.slots[1].params[0] = 1; c.restore_note_fx(c.ui.track, next); return 0; });
+    check(all(), "a value of another slot: they keep them");
+    with([](Context& c) { auto next = c.track().note_fx; next.slots[0].params[1] = 1; c.restore_note_fx(c.ui.track, next); return 0; });
+    check(!with([](Context& c) { return c.ui.pots[0].bound || c.ui.pots[1].bound || c.ui.pots[2].bound; }), "a value of this slot: let go");
+    take(); shifted(B::Erase); press(B::Minus);
+    check(chain().count() == 3 && !engaged(), "an effect more: let go");
 
     // What the page draws: B2's LED while an effect is on; whose cards K1-K3 are.
     auto drawn = [&] {
