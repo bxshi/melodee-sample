@@ -12,7 +12,8 @@
 // With FIXTURE_NOTES set it is Test Notes instead, a MIDI effect with no audio: every note back 7 semitones up at its
 // own frame, sent while it is given the notes (processEvents) on channel 1, from processReplacing on channel 2, from a
 // thread of its own on channel 3. CC 20 sends 600 starts and then the end of the first; CC 21 a start before the block
-// and one far past it; CC 22 its sample rate as a key, in kHz; CC 123 key 101 started and ended. And a note of its own, key 100 at frame 100 of every tenth block, ended in the next.
+// and one far past it; CC 22 its sample rate as a key, in kHz; CC 123 key 101 started and ended. And a note of
+// its own, key 100 at frame 100 of every tenth block, ended in the next.
 #include "melodee/plugin/vst2_abi.h"
 #include <melodee_screen.h>
 

@@ -301,7 +301,7 @@ int main(int argc, char** argv) {
         CHECK((notes(*overlap, {{0, M::controllerEvent(1, 23, 0)}})
                == V {{0, 0x90, 44, 127}, {1, 0x90, 45, 127}, {10, 0x80, 44, 0}, {12, 0x80, 45, 0}}));
         overlap->releaseResources();
-        setenv("FIXTURE_NO_START", "1", 1); // one that will not start: it says so, and nothing is left in the MidiBuffer
+        setenv("FIXTURE_NO_START", "/", 1); // one that will not start: it says so, and nothing is left in the MidiBuffer
         overlap->prepareToPlay(rate, block);
         CHECK(notes(*overlap, {{5, M::noteOn(1, 60, juce::uint8(90))}}).empty() && !overlap->ran());
         unsetenv("FIXTURE_NO_START");

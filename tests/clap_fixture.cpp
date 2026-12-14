@@ -67,8 +67,8 @@ const clap_plugin_descriptor notesDescriptor {CLAP_VERSION_INIT, "org.melodee.te
                                              "", notesFeatures};
 
 // Parameters: Sine's Level (id 7, module "Voice/Amp") and Wave (id 9, stepped 0-2, no module); Gain's Gain (id 3,
-// 0-2, module "Out"); Notes' Played (id 11, 0-100). Sine has one remote-controls page, Main: Wave, Level, the rest of its eight unused; its
-// on_main_thread says its pages changed.
+// 0-2, module "Out"); Notes' Played (id 11, 0-100). Sine has one remote-controls page, Main:
+// Wave, Level, the rest of its eight unused; its on_main_thread says its pages changed.
 uint32_t paramCount(const clap_plugin* p) { of(p).main(); return of(p).instrument ? 2 : 1; }
 bool paramInfo(const clap_plugin* p, uint32_t i, clap_param_info* info) {
     of(p).main();
@@ -252,8 +252,8 @@ void event(Plugin& s, const clap_event_header* e) {
 // Test Notes: every note back 7 semitones up at its own frame. By its MIDI channel: 1 as CLAP notes, 2 as MIDI, 3 its
 // end as a choke, 4 its end by its note id alone (key -1), 5 from a thread of its own. CC 20: 600 starts and then the end
 // of the first. CC 21: a start far past the block. CC 22, CC 23: ends by note id and by channel (below). CC 123: key 101
-// started and ended. With FIXTURE_NO_START set it will not start. And a note of its own, key 100 at frame 100 of every tenth block,
-// ended in the next, its count told as Played.
+// started and ended. While the file FIXTURE_NO_START names is there it will not start. And a note of its own, key 100 at
+// frame 100 of every tenth block, ended in the next, its count told as Played.
 bool sendNote(const clap_output_events* out, uint16_t type, uint32_t at, int16_t key, double velocity, int32_t id = -1, int16_t channel = 0) {
     clap_event_note n {};
     n.header = {sizeof(n), at, CLAP_CORE_EVENT_SPACE_ID, type, 0};
@@ -316,6 +316,7 @@ void notesEvent(Plugin&, const clap_event_header* e, const clap_output_events* o
         if (m.data[0] == 0xb0 && m.data[1] == 123) { sendNote(out, CLAP_EVENT_NOTE_ON, 0, 101, 1); sendNote(out, CLAP_EVENT_NOTE_OFF, 1, 101, 0); }
     }
 }
+bool keptOut() { const char* file = std::getenv("FIXTURE_NO_START"); struct stat s; return file && ::stat(file, &s) == 0; }
 clap_process_status processNotes(Plugin& s, const clap_process* proc) {
     if (proc->audio_inputs_count || proc->audio_outputs_count) return CLAP_PROCESS_ERROR;
     if (s.blocks % 10 == 0 && s.blocks) sendNote(proc->out_events, CLAP_EVENT_NOTE_OFF, 0, 100, 0);
@@ -458,7 +459,7 @@ const clap_plugin* create(const clap_plugin_factory*, const clap_host* host, con
     p.destroy = [](const clap_plugin* p) { of(p).main(); delete &of(p); };
     p.activate = [](const clap_plugin* p, double rate, uint32_t, uint32_t) { of(p).main(); of(p).rate = rate; return true; };
     p.deactivate = [](const clap_plugin* p) { of(p).main(); };
-    p.start_processing = [](const clap_plugin* p) { of(p).audio(); return !of(p).notes || !std::getenv("FIXTURE_NO_START"); };
+    p.start_processing = [](const clap_plugin* p) { of(p).audio(); return !of(p).notes || !keptOut(); };
     p.stop_processing = [](const clap_plugin* p) { of(p).audio(); };
     p.reset = [](const clap_plugin* p) { of(p).phases.clear(); };
     p.process = process;
