@@ -183,6 +183,9 @@ public:
     // PLUG-INS is the page in view (each tick): only then are the plug-ins listed opened to see what they are, one at a
     // time; that ends once the page is left and goes on from there when it is back.
     void picker_shown(bool on);
+    // The app's own rack, once, before set_card(): what its looks find is kept on the card (plugin/plugin_index.h).
+    // Any other (a print's beside it) neither reads nor writes those files.
+    void keep_index() { keeps_index.store(true, std::memory_order_release); }
     struct View {
         std::string root;   // the card's Melodee/Plugins folder; empty: no card
         std::string folder; // the folder listed
@@ -271,7 +274,13 @@ private:
     struct Known : PluginKnown { std::filesystem::file_time_type time {}; bool checked = true, opened = true; };
     std::vector<Known> known;
     bool index_due = false;                         // another card: its index is to be read (under `lock`)
-    std::atomic<bool> picker_open {false}, mark_failed {false};
+    std::atomic<bool> picker_open {false}, mark_failed {false}, keeps_index {false};
+    // The rack's thread: the plug-in that stopped the app while the index could not be written: its name stays in
+    // plug-in-opening.txt until it is. And whether that file went since its folder was last flushed.
+    std::string opening_held;
+    bool opening_gone = false;
+    void end_opening(const std::string& top);       // no plug-in is being opened
+    void flush_opening();                           // and that is on the card itself
     void load_index();                              // another card's index, and the plug-in that stopped the app
     bool write_index(const std::string& top, bool through);
     void check_known(const std::vector<PluginFile>& files); // what the index says of these: for a changed file, nothing

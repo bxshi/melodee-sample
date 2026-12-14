@@ -14126,12 +14126,19 @@ void plugin_index() {
     // No file, another version, lines that are none of it. A file whose plug-in's line is bad is looked at again.
     CHECK(plugin_index_in("", "/card").empty());
     CHECK(plugin_index_in("plug-ins 99" + text.substr(text.find('\n')), "/card").empty());
-    const std::string head = text.substr(0, text.find('\n') + 1), line = "file\tM/x.so\t1\t2\t0\t1\t0\tX\n";
+    const std::string head = text.substr(0, text.find('\n') + 1), line = "file\tM/x.so\t1\t2\t0\t1\t0\t0\tX\n";
     CHECK(plugin_index_in(head + line, "/card").size() == 1);
-    CHECK(plugin_index_in(head + "junk\nfile\tM/y.so\tz\t2\t0\t1\t0\tY\nfile\t../y.so\t1\t2\t0\t1\t0\tY\nfile\tM/y.so\t1\n" + line, "/card").size() == 1);
-    CHECK(plugin_index_in(head + "has\t1\t0\t0\tnone\n" + line + "has\tq\t0\t0\tBad\n", "/card").empty());
+    CHECK(plugin_index_in(head + "junk\nfile\tM/y.so\tz\t2\t0\t1\t0\t0\tY\nfile\t../y.so\t1\t2\t0\t1\t0\t0\tY\nfile\tM/y.so\t1\n" + line, "/card").size() == 1);
+    CHECK(plugin_index_in(head + "has\t1\t0\t0\tnone\nfile\tM/x.so\t1\t2\t0\t1\t0\t1\tX\nhas\tq\t0\t0\tBad\n", "/card").empty());
     read = plugin_index_in(head + line + "file\tM/cut", "/card");
     CHECK(read.size() == 1 && read[0].name == "X");
+    // Cut anywhere: a file is there with all its plug-ins and whole names, or not at all.
+    const std::string two = plugin_index_text({stopped, pack}, "/card");
+    for (size_t n = 0; n < two.size(); ++n) {
+        read = plugin_index_in(std::string_view(two).substr(0, n), "/card");
+        CHECK(read.size() <= 1 && (read.empty() || read[0].stopped));
+    }
+    CHECK(plugin_index_in(two, "/card").size() == 2);
 }
 
 // MIDI FX jobs (shell/note_fx_jobs.h), as Context runs them: what each does to the chain, its undo step and what the

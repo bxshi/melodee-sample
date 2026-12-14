@@ -1485,6 +1485,7 @@ void PluginRack::run() {
         case Job::Kind::Program: switch_program(job.entry, job.generation, job.id); break;
         case Job::Kind::Presets: find_presets(job.entry, job.generation); break;
         }
+        flush_opening(); // the looks are over, or stop for other work
         free_retired();
     }
 }
@@ -1580,6 +1581,7 @@ std::string PluginRack::canonical_card() const {
 
 // A plug-in still named in plug-in-opening.txt stopped the app: kept as that in the index, then the name goes.
 void PluginRack::load_index() {
+    if (!keeps_index.load(std::memory_order_acquire)) return;
     {
         std::lock_guard<std::mutex> held(lock);
         if (!index_due) return;
@@ -1590,8 +1592,7 @@ void PluginRack::load_index() {
     std::string text, line;
     if (!top.empty() && read_card_text(plugin_index_file(top), text))
         for (auto& k : plugin_index_in(text, top)) { Known one; static_cast<PluginKnown&>(one) = std::move(k); one.checked = false; found.push_back(std::move(one)); }
-    const std::string opening = plugin_opening_file(top);
-    if (!top.empty() && read_card_text(opening, line)) line = folder_path_in(line);
+    if (!top.empty() && read_card_text(plugin_opening_file(top), line)) line = folder_path_in(line);
     if (!line.empty()) {
         Known k;
         k.path = (fs::path(top) / line).string();
@@ -1600,17 +1601,30 @@ void PluginRack::load_index() {
         k.stopped = true; k.checked = false;
         k.instrument = k.note_fx = -1;
         found.erase(std::remove_if(found.begin(), found.end(), [&](const Known& one) { return one.path == k.path; }), found.end());
+        opening_held = k.path;
         if (k.stamp.there()) found.push_back(std::move(k));
-    }
+    } else opening_held.clear();
     {
         std::lock_guard<std::mutex> held(lock);
         known = std::move(found);
     }
+    if (!line.empty() && write_index(top, true)) end_opening(top);
+}
+
+void PluginRack::end_opening(const std::string& top) {
     std::error_code e;
-    if (!line.empty() && write_index(top, true)) fs::remove(opening, e);
+    opening_gone |= fs::remove(plugin_opening_file(top), e);
+    opening_held.clear();
+}
+
+void PluginRack::flush_opening() {
+    if (!opening_gone) return;
+    opening_gone = false;
+    reach_card(fs::path(plugin_opening_file(canonical_card())).parent_path().string());
 }
 
 bool PluginRack::write_index(const std::string& top, bool through) {
+    if (!keeps_index.load(std::memory_order_acquire)) return false;
     std::vector<PluginKnown> keep;
     {
         std::lock_guard<std::mutex> held(lock);
@@ -1642,10 +1656,15 @@ void PluginRack::check_known(const std::vector<PluginFile>& files) {
 }
 
 // The name is on the card itself before the plug-in runs: one that stops the device whole is known at the next start
-// too. A card that cannot be written: opened without it.
+// too. A card that cannot be written: opened without it, and the name of one that stopped the app is left there.
 PluginRack::Known PluginRack::look(const PluginFile& file) {
-    const std::string top = canonical_card(), line = top.empty() ? std::string() : card_line_path(file.path, top), opening = plugin_opening_file(top);
+    const std::string top = keeps_index.load(std::memory_order_acquire) ? canonical_card() : std::string(), opening = plugin_opening_file(top);
+    std::string line = top.empty() ? std::string() : card_line_path(file.path, top);
     std::error_code e;
+    if (!opening_held.empty() && !line.empty()) {
+        if (write_index(top, true)) end_opening(top);
+        else line.clear();
+    }
     if (!line.empty()) {
         fs::create_directories(fs::path(opening).parent_path(), e);
         write_whole(opening, line.data(), line.size(), true);
@@ -1658,12 +1677,13 @@ PluginRack::Known PluginRack::look(const PluginFile& file) {
     }
     if (!line.empty()) {
         if (found.opened) write_index(top, false);
-        fs::remove(opening, e);
-    }
+        end_opening(top);
+    } else if (opening_held == file.path) end_opening(top); // it stopped the app once, changed since, and did not now
     return found;
 }
 
 void PluginRack::opened_well(const std::string& path) {
+    if (!keeps_index.load(std::memory_order_acquire)) return;
     load_index();
     std::error_code e;
     const std::string at = fs::weakly_canonical(path, e).string();
@@ -1673,7 +1693,9 @@ void PluginRack::opened_well(const std::string& path) {
         if (k == known.end()) return;
         known.erase(k); // the next list looks at it as at any other
     }
-    write_index(canonical_card(), false);
+    const std::string top = canonical_card();
+    write_index(top, false);
+    if (opening_held == at) { end_opening(top); flush_opening(); }
 }
 
 bool PluginRack::read_note_fx_marks(const std::string& top) {

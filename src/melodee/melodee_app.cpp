@@ -75,6 +75,7 @@ MelodeeApp::MelodeeApp()
     melodee::crash_log::install(); // before the threads start, so a crash on any of them leaves a report on the card
     melodee::load_note_fx_font(); // before the rack's screen thread or the display's draws
     shell.set_library(&library);
+    plugins.keep_index();
     shell.set_plugins(&plugins);
     shell.set_printer(&printer);
     printer.set_pager(&host.streams()); // freeze plan F2b: prints are read through the instruments' pager

@@ -2,9 +2,10 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // What opening the card's plug-ins once found, kept on the card so the picker's lists need not open them again at the
 // next start: Melodee/Plugin Data/plug-in-index.txt. A line a file: its path from the card's top, the size and time it
-// had, what it is, and whether it stopped Melodee while it was opened; then a line for each plug-in in it. It may be
-// deleted: the plug-ins are looked at again. Beside it, plug-in-opening.txt names the one being looked at; one still
-// named there at a start stopped Melodee (PluginRack::load_index()). Plain C++, no JUCE: the host tests read it too.
+// had, what it is, whether it stopped Melodee while it was opened, and how many lines follow, one for each plug-in in
+// it. It may be deleted: the plug-ins are looked at again. Beside it, plug-in-opening.txt names the one being looked
+// at; one still named there at a start stopped Melodee (PluginRack::load_index()). The app's own rack alone has these
+// files (PluginRack::keep_index()). Plain C++, no JUCE: the host tests read it too.
 #pragma once
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/plugin_watch.h"
@@ -65,20 +66,21 @@ inline std::string plugin_index_text(const std::vector<PluginKnown>& known, cons
     for (const auto& k : known) {
         const std::string path = card_line_path(k.path, card_top);
         if (path.empty()) continue;
-        out += "file\t" + path + "\t" + number(k.stamp.size) + number(k.stamp.time) + number(k.instrument) + number(k.note_fx) + number(k.stopped) + word(k.name) + "\n";
+        out += "file\t" + path + "\t" + number(k.stamp.size) + number(k.stamp.time) + number(k.instrument) + number(k.note_fx) + number(k.stopped) + number(int64_t(k.classes.size())) + word(k.name) + "\n";
         for (const auto& c : k.classes) out += "has\t" + number(c.id) + number(c.instrument) + number(c.note_fx) + word(c.name) + "\n";
     }
     return out;
 }
 
-// A line that is none of these is passed over; a file with a bad line for one of its plug-ins is left out.
+// A line that is none of these, or is cut short, is passed over; a file without all its plug-ins is left out.
 inline std::vector<PluginKnown> plugin_index_in(std::string_view text, const std::string& card_top) {
     std::vector<PluginKnown> out;
-    bool first = true, filling = false; // filling: `has` lines are the last file's
-    while (!text.empty()) {
-        const size_t end = std::min(text.find('\n'), text.size());
+    bool first = true, filling = false; // filling: `has` lines are the last file's, `wanted` of them
+    size_t wanted = 0;
+    auto filled = [&] { if (filling && out.back().classes.size() != wanted) out.pop_back(); filling = false; };
+    for (size_t end; (end = text.find('\n')) != std::string_view::npos;) {
         std::string_view line = text.substr(0, end);
-        text.remove_prefix(std::min(end + 1, text.size()));
+        text.remove_prefix(end + 1);
         if (first) { if (line != plugin_index_head) return out; first = false; continue; }
         std::vector<std::string> part;
         for (size_t from = 0; from <= line.size();) {
@@ -95,22 +97,23 @@ inline std::vector<PluginKnown> plugin_index_in(std::string_view text, const std
             return good ? int64_t(value) : 0;
         };
         if (part[0] == "file") {
-            filling = false;
+            filled();
             PluginKnown k;
-            const std::string path = part.size() == 8 ? folder_path_in(part[1]) : std::string();
+            const std::string path = part.size() == 9 ? folder_path_in(part[1]) : std::string();
             if (path.empty()) continue;
-            k.path = (std::filesystem::path(card_top) / path).string(); k.name = part[7];
+            k.path = (std::filesystem::path(card_top) / path).string(); k.name = part[8];
             k.stamp.size = number(2, 0, INT64_MAX); k.stamp.time = number(3, INT64_MIN, INT64_MAX);
             k.instrument = int8_t(number(4, -1, 1)); k.note_fx = int8_t(number(5, -1, 1)); k.stopped = number(6, 0, 1) != 0;
+            wanted = size_t(number(7, 0, INT32_MAX));
             if (good) { out.push_back(std::move(k)); filling = true; }
         } else if (part[0] == "has" && filling) {
             PluginClass c;
             good = part.size() == 5;
             if (good) { c.id = int32_t(number(1, INT32_MIN, INT32_MAX)); c.instrument = int8_t(number(2, 0, 1)); c.note_fx = int8_t(number(3, 0, 1)); c.name = part[4]; }
             if (good) out.back().classes.push_back(std::move(c));
-            else { out.pop_back(); filling = false; }
         }
     }
+    filled();
     return out;
 }
 

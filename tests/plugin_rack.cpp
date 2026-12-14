@@ -27,7 +27,21 @@
 #include <tuple>
 #include <vector>
 
+#include <sys/stat.h>
+#include <unistd.h>
+
 using namespace melodee;
+
+// In place of the system's: which folder `flush_folder` was last on the card itself, with the file `flush_without` in it
+// (0) or gone (1).
+static std::string flush_folder, flush_without;
+static std::atomic<int> flushed {-1};
+extern "C" int fsync(int fd) {
+    struct stat a, b;
+    if (!flush_folder.empty() && ::fstat(fd, &a) == 0 && ::stat(flush_folder.c_str(), &b) == 0 && a.st_ino == b.st_ino && a.st_dev == b.st_dev)
+        flushed = ::access(flush_without.c_str(), F_OK) != 0;
+    return 0;
+}
 
 static int failures = 0;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "%s:%d: CHECK(%s)\n", __FILE__, __LINE__, #x); ++failures; } } while (0)
@@ -230,6 +244,7 @@ void picker(const std::string& clap, const std::string& folder) {
 int list_card(const std::string& card) {
     auto host = std::make_unique<EngineHost>();
     PluginRack rack(*host, "listing-");
+    rack.keep_index();
     rack.set_card(card);
     rack.picker_shown(true);
     rack.browse_note_fx();
@@ -249,7 +264,7 @@ void index(const std::string& self, const std::string& clap, const std::string& 
     fs::create_directories(plugins);
     fs::copy_file(clap, pack);
     auto host = std::make_unique<EngineHost>();
-    auto rack = [&] { auto r = std::make_unique<PluginRack>(*host, "index-"); r->set_card(card.string()); return r; };
+    auto rack = [&] { auto r = std::make_unique<PluginRack>(*host, "index-"); r->keep_index(); r->set_card(card.string()); return r; };
     { // no page open: nothing is opened; the page open: once, and again after it was left only what is left to do
         auto r = rack();
         r->browse_note_fx(); settle();
@@ -312,6 +327,81 @@ void index(const std::string& self, const std::string& clap, const std::string& 
         r->picker_shown(true); r->browse(plugins.string()); settle();
         all = r->view().files;
         CHECK(all.size() == 1 && !all[0].stopped && all[0].plugins == 3); // it opened well: looked at as any other
+    }
+    const fs::path data = fs::path(plugin_index_file(card.string())).parent_path();
+    const std::string opening = plugin_opening_file(card.string());
+    const std::string pack_line = "Melodee/Plugins/Pack.clap";
+    auto bytes = [](const fs::path& file) { std::ifstream in(file, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
+    auto load_pack = [&](PluginRack& r) {
+        auto project = std::make_unique<Project>();
+        std::snprintf(project->plugins[0].path, sizeof(project->plugins[0].path), "%s", pack.string().c_str());
+        load_sound(project->tracks[0], EngineKind::Midi, 0);
+        project->tracks[0].note_fx.slots[0] = new_note_fx(NoteFxKind::Plugin);
+        r.sync(*project);
+        for (int n = 0; n < 3000 && r.status(0) != PluginStatus::Ready; ++n) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        CHECK(r.status(0) == PluginStatus::Ready);
+        settle();
+    };
+    { // a print's rack beside the app's (shell/print_engine.cpp): the app's is at a plug-in, and these files stay as they are
+        PluginKnown was;
+        was.path = card.string() + "/" + pack_line; was.stopped = true; was.instrument = was.note_fx = -1; was.stamp = stamp_of(pack.string());
+        std::ofstream(plugin_index_file(card.string()), std::ios::binary) << plugin_index_text({was}, card.string());
+        std::ofstream(note_fx_marks_file(card.string()), std::ios::binary) << pack_line << "\n";
+        std::ofstream(opening, std::ios::binary) << pack_line;
+        auto all = [&] {
+            std::vector<std::tuple<std::string, std::string, fs::file_time_type>> out;
+            for (const auto& e : fs::directory_iterator(data)) out.emplace_back(e.path().filename().string(), bytes(e.path()), fs::last_write_time(e.path()));
+            std::sort(out.begin(), out.end());
+            return out;
+        };
+        const auto before = all();
+        CHECK(before.size() == 3);
+        PluginRack print(*host, "print-");
+        print.set_card(card.string());
+        print.browse(plugins.string()); settle();
+        CHECK(all() == before);
+        load_pack(print);
+        print.picker_shown(true); print.browse(plugins.string()); settle();
+        CHECK(all() == before);
+    }
+    { // a card that takes no index: the name of the one that stopped the app stays until it does
+        fs::remove(plugin_index_file(card.string()));
+        fs::copy_file(clap, plugins / "Second.clap", fs::copy_options::overwrite_existing);
+        const fs::path in_the_way = plugin_index_file(card.string()) + ".new";
+        fs::create_directories(in_the_way / "kept");
+        const unsigned had = openings();
+        {
+            auto r = rack();
+            r->picker_shown(true); r->browse_note_fx();
+            for (int n = 0; n < 400 && openings() == had; ++n) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            settle();
+            CHECK(openings() == had + 1 && bytes(opening) == pack_line); // the other one was looked at
+        }
+        fs::remove_all(in_the_way);
+        {
+            auto r = rack();
+            r->picker_shown(true); r->browse_note_fx(); settle();
+            CHECK(openings() == had + 2 && !fs::exists(opening));
+            const auto read = plugin_index_in(bytes(plugin_index_file(card.string())), card.string());
+            CHECK(read.size() == 2 && std::count_if(read.begin(), read.end(), [](const PluginKnown& k) { return k.stopped; }) == 1);
+        }
+        // The same, and that one opens well when picked: its name goes, index or not.
+        fs::remove(plugin_index_file(card.string()));
+        fs::create_directories(in_the_way / "kept");
+        std::ofstream(opening, std::ios::binary) << pack_line;
+        { auto r = rack(); settle(); CHECK(bytes(opening) == pack_line); load_pack(*r); CHECK(!fs::exists(opening)); }
+        fs::remove_all(in_the_way);
+        fs::remove(plugins / "Second.clap");
+    }
+    { // the look over: that no plug-in is being opened is on the card itself
+        fs::remove(plugin_index_file(card.string()));
+        flush_folder = data.string(); flush_without = opening;
+        flushed = -1;
+        auto r = rack();
+        r->picker_shown(true); r->browse_note_fx(); settle();
+        CHECK(fs::exists(plugin_index_file(card.string())) && flushed == 1);
+        r.reset();
+        flush_folder.clear();
     }
     { // marks that are there and cannot be read are not written over, and the person is told
         const fs::path marks = note_fx_marks_file(card.string());
