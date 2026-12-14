@@ -307,6 +307,7 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
             } else if (!loaded->note.empty()) context_.notice(glyph, loaded->note);
             if (context_.kit_from == loaded->path && loaded->missing.empty()) context_.kit_from.clear(); // asked: kept for RESOLVE
         }
+        for (const auto& m : store_->take_moves()) if (m.from == context_.project_path) context_.file_moved(m.to); // after a load: it may name the old path
         if (auto note = store_->take_note()) { // an MPC 3 or Live Set export's outcome
             const ui::Icon glyph = note->glyph;
             context_.notice(glyph, note->words);
@@ -348,10 +349,6 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
         ProjectStore::View v;
         store_->view(v);
         context_.user_sounds = std::move(v.sounds);
-        if (!v.moved_from.empty() && v.moved_from == context_.project_path) { // the open project followed its file
-            context_.project_path = v.moved_to;
-            samples_follow_project(context_.project, v.moved_from, v.moved_to); // issue 90: and its samples folder
-        }
     }
     ui_.user_sound_count = uint16_t(context_.user_sound_count(project_->tracks[ui_.track].engine));
     // Melodee's settings, once the card's file has been read.

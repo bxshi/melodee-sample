@@ -25,6 +25,8 @@
 #include "melodee/shell/pads_in_view.h"
 #include "melodee/shell/mute_mode.h"
 #include "melodee/shell/project_store.h"
+#include "melodee/shell/project_samples.h"
+#include "drivers/platform.h"
 #include "melodee/engine/arp.h"
 #include "melodee/shell/workflow.h"
 #include "melodee/shell/input_rows.h"
@@ -100,6 +102,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <unistd.h>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -5662,6 +5665,172 @@ unsigned move_navigation() {
     return failed;
 }
 
+// A card with the project "Mine" open, its sample in its own folder, and beside it "Other" and a folder "Set".
+struct ProjectFileBench {
+    std::unique_ptr<EngineHost> host = std::make_unique<EngineHost>();
+    std::unique_ptr<ProjectStore> store = std::make_unique<ProjectStore>();
+    std::unique_ptr<Shell> shell = std::make_unique<Shell>(*host);
+    const Platform& platform;
+    std::filesystem::path root;
+    uint32_t now = 1000;
+    template <class F> auto with(F&& what) { return shell->console(now += 5, what); }
+    ProjectFileBench(const Platform& p, const std::filesystem::path& r) : platform(p), root(r) {
+        std::error_code e;
+        std::filesystem::remove_all(root, e);
+        std::filesystem::create_directories(root / "Set", e);
+        std::filesystem::create_directories(root / "Mine Samples", e);
+        std::ofstream(root / "Mine Samples" / samples_folder_mark);
+        std::ofstream(root / "Mine Samples" / "Kick.wav") << "a sound";
+        starter_project(shell->project(), shell->patterns());
+        shell->set_store(store.get());
+        with([&](Context& c) {
+            const unsigned kick = c.project.tracks[5].pads[0].sample;
+            for (unsigned n = 0; n < sample_slots; ++n) // no other file: the starter project's are not here
+                if (n == kick || (c.project.samples[n].used() && c.project.samples[n].path[0] == '/'))
+                    std::snprintf(c.project.samples.edit(n).path, sizeof(SampleRef::path), "%s", (root / "Mine Samples" / "Kick.wav").c_str());
+        });
+        card(); // finds the folder
+        with([&](Context& c) { c.ui.settings.autosave = false; c.project.tempo = 1000; c.save_project_to(at("Other")); });
+        card();
+        with([&](Context& c) { c.project.tempo = 1200; c.project_path = at("Mine"); c.save_project(); });
+        settle();
+    }
+    std::string at(const std::string& name) const { return (root / (name + ".mldp")).string(); }
+    void card() { for (int n = 0; n < 8; ++n) store->service(platform); } // the service thread: every request done
+    void tick() { SurfaceLights lights; shell->lights(lights, now += 5); } // the MIDI thread: what came of them
+    void settle() { card(); tick(); }
+    void rename(const std::string& path, const char* name) {
+        with([&](Context& c) { c.rename_project(path, "x"); c.ui.name.set(name); c.finish_name(); });
+    }
+    void move(const std::string& path, const char* folder) { with([&](Context& c) { c.store->move(path, folder); c.store->list(""); }); }
+    void edit(unsigned bpm) { with([&](Context& c) { c.project.tempo = uint16_t(bpm * 10); c.dirty = true; }); }
+    std::string path() { return with([](Context& c) { return c.project_path; }); }
+    std::string name() { return with([](Context& c) { return std::string(c.project.name); }); }
+    std::string sample() { return with([](Context& c) { return std::string(c.project.samples[c.project.tracks[5].pads[0].sample].path); }); }
+    std::string message() { ProjectStore::View v; store->view(v); return v.message; }
+    int tempo(const std::string& path) const { // of a file; 0 not there
+        std::ifstream in(path, std::ios::binary);
+        const std::vector<uint8_t> bytes(std::istreambuf_iterator<char>(in), {});
+        auto project = std::make_unique<Project>();
+        auto patterns = std::make_unique<PatternBank>();
+        return !bytes.empty() && load_project(bytes, *project, *patterns).empty() ? project->tempo / 10 : 0;
+    }
+};
+
+// The open project and its file (shell/project_store.h): a rename or a move asked for on the MIDI thread is done later,
+// on the service thread, and may be refused. The project follows its file only once that is done, so a save never lands
+// on another project's file. Real files in a folder of their own; the failures, counted.
+unsigned project_file_jobs() {
+    namespace fs = std::filesystem;
+    using Bench = ProjectFileBench;
+    unsigned failed = 0;
+    auto check = [&](bool ok, const std::string& what) {
+        if (!ok) { std::printf("MOVE_JOBS failed: a project's file, %s\n", what.c_str()); ++failed; }
+    };
+    const fs::path top = fs::temp_directory_path() / ("melodee-project-files-" + std::to_string(::getpid()));
+    const fs::path root = top / "Projects";
+    std::error_code error;
+    fs::remove_all(top, error);
+    const char* env = std::getenv("MELODEE_PROJECTS");
+    const std::string env_before = env ? env : "";
+    ::setenv("MELODEE_PROJECTS", root.c_str(), 1);
+    const Platform platform(top / "sys", top / "proc"); // no card of its own
+
+    { // The case itself, on a save and on a background save, before the card answered and after.
+        for (bool background : {false, true}) for (bool answered : {false, true}) {
+            Bench b(platform, root);
+            const std::string how = std::string(background ? "autosave" : "save") + (answered ? "" : " before the answer");
+            check(b.tempo(b.at("Other")) == 100 && b.tempo(b.at("Mine")) == 120 && b.path() == b.at("Mine"), "the two projects there");
+            b.rename(b.at("Mine"), "Other");
+            if (answered) b.settle();
+            b.edit(140);
+            b.with([&](Context& c) { if (background) c.autosave(); else c.save_project(); });
+            b.settle();
+            check(b.tempo(b.at("Other")) == 100, "renamed to a name another has, " + how + ": the other project as it was");
+            check(b.tempo(b.at("Mine")) == 140, "renamed to a name another has, " + how + ": into its own file");
+            check(b.path() == b.at("Mine") && b.name() == "Mine", "renamed to a name another has, " + how + ": path and name kept");
+            check(b.sample() == (root / "Mine Samples" / "Kick.wav").string(), "renamed to a name another has, " + how + ": samples folder kept");
+            check(b.message() == "A project has that name", "renamed to a name another has, " + how + ": said");
+        }
+    }
+    { // The card cannot rename it (its file is gone).
+        Bench b(platform, root);
+        fs::remove(b.at("Mine"), error);
+        b.rename(b.at("Mine"), "New");
+        b.settle();
+        check(b.path() == b.at("Mine") && b.name() == "Mine" && b.sample() == (root / "Mine Samples" / "Kick.wav").string(), "not renamed: all as it was");
+        check(b.message() == "Could not rename", "not renamed: said");
+    }
+    { // Renamed: the project follows, and a save asked for before the card had done it goes into the renamed file.
+        Bench b(platform, root);
+        b.rename(b.at("Mine"), "New");
+        b.settle();
+        check(b.path() == b.at("New") && b.name() == "New", "renamed: path and name");
+        check(b.sample() == (root / "New Samples" / "Kick.wav").string() && fs::exists(b.sample(), error), "renamed: the samples folder with it");
+        b.rename(b.at("New"), "Newer");
+        b.edit(150);
+        b.with([](Context& c) { c.save_project(); });
+        b.settle();
+        check(b.path() == b.at("Newer") && b.tempo(b.at("Newer")) == 150, "a save right after a rename: in the renamed file");
+        check(!fs::exists(b.at("New"), error) && !fs::exists(root / "New Samples", error), "a save right after a rename: nothing under the old name");
+        check(fs::exists(root / "Newer Samples" / "Kick.wav", error), "a save right after a rename: its sample kept");
+        b.rename(b.at("Newer"), "One"); // twice before the shell looks
+        b.card();
+        b.rename(b.at("One"), "Two");
+        b.settle();
+        check(b.path() == b.at("Two") && b.name() == "Two", "renamed twice: the last name");
+    }
+    { // Another project renamed: the open one stays.
+        Bench b(platform, root);
+        b.rename(b.at("Other"), "Else");
+        b.settle();
+        check(b.path() == b.at("Mine") && b.name() == "Mine" && fs::exists(b.at("Else"), error), "another project renamed: the open one as it was");
+    }
+    { // Moved to a folder; a save asked for before the card had done it; the folder has one of that name.
+        Bench b(platform, root);
+        fs::copy_file(b.at("Other"), b.at("Set/Mine"), error);
+        b.move(b.at("Mine"), "Set");
+        b.edit(150);
+        b.with([](Context& c) { c.save_project(); });
+        b.settle();
+        check(b.tempo(b.at("Set/Mine")) == 100, "moved where one has its name: that one as it was");
+        check(b.path() == b.at("Set/Mine 2") && b.name() == "Mine 2" && b.tempo(b.at("Set/Mine 2")) == 150, "moved where one has its name: the number after it, the save in it");
+        check(!fs::exists(b.at("Mine"), error) && !fs::exists(root / "Mine Samples", error), "moved: nothing left where it was");
+        // A later project saved where it was is a project of its own.
+        b.with([&](Context& c) { c.new_project(); c.project.tempo = 900; c.save_project_to(c.store->named_path("Mine")); });
+        b.settle();
+        b.edit(95);
+        b.with([](Context& c) { c.save_project(); });
+        b.settle();
+        check(b.path() == b.at("Mine") && b.tempo(b.at("Mine")) == 95, "a new project where a moved one was: its own file");
+        check(b.tempo(b.at("Set/Mine 2")) == 150, "a new project where a moved one was: the moved one as it was");
+    }
+    { // A move the card cannot do.
+        Bench b(platform, root);
+        fs::remove(b.at("Mine"), error);
+        b.move(b.at("Mine"), "Set");
+        b.settle();
+        check(b.path() == b.at("Mine") && b.message() == "Could not move", "not moved: as it was, and said");
+    }
+    { // Saved under a name that is taken: on the card, by a save still waiting for it, and by a rename still waiting.
+        Bench b(platform, root);
+        b.with([](Context& c) { c.project.tempo = 1300; c.name_project(true); c.ui.name.set("Other"); c.finish_name(); });
+        b.settle();
+        check(b.tempo(b.at("Other")) == 100 && b.path() == b.at("Other 2") && b.tempo(b.at("Other 2")) == 130, "Save As a name another has: the number after it");
+        b.with([&](Context& c) { c.project.tempo = 1310; c.save_project_to(c.store->named_path("Song")); c.new_project(); });
+        b.with([&](Context& c) { c.project.tempo = 1320; c.save_project_to(c.store->path_in("", "Song")); });
+        b.settle();
+        check(b.tempo(b.at("Song")) == 131 && b.tempo(b.at("Song 2")) == 132, "a name a save is on its way to: the number after it");
+        b.rename(b.at("Other"), "Tune");
+        b.with([&](Context& c) { c.new_project(); c.project.tempo = 1330; c.save_project_to(c.store->named_path("Tune")); });
+        b.settle();
+        check(b.tempo(b.at("Tune")) == 100 && b.tempo(b.at("Tune 2")) == 133, "a name a rename is on its way to: the number after it");
+    }
+    if (env_before.empty()) ::unsetenv("MELODEE_PROJECTS"); else ::setenv("MELODEE_PROJECTS", env_before.c_str(), 1);
+    fs::remove_all(top, error);
+    return failed;
+}
+
 // Ableton Move's screens have no MIDI FX page: Shift + the wheel through a track's Stage pages never meets it, and a
 // project's chain there still plays and is saved. With the MPC's profile the same walk ends B2 on it.
 unsigned move_note_fx() {
@@ -7689,6 +7858,7 @@ int move_jobs() {
     failed += move_direct();
     failed += move_seq_jobs();
     failed += move_navigation();
+    failed += project_file_jobs();
     std::printf("MOVE_JOBS failed=%u\n", failed);
     return failed ? 1 : 0;
 }

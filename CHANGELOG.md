@@ -19,6 +19,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 
 ### Fixed
 
+- **Renaming the open project to a name another project has no longer overwrites that project.** The rename was refused, but the next save, also an automatic one, went into the other project's file. Now the open project keeps its name and its file. A save right after a rename or a move, and two projects saved under one name in quick succession, also keep to their own files.
 - **A deep-frozen track plays a MIDI FX plug-in's own notes in clips without notes too.** Before, those clips were silent. A project from 0.17.0 gets the missing prints after you open it.
 - **SHIFT** + **K1**–**K3** now turn a MIDI FX plug-in's second values, on its strip and its full page. Before, they turned nothing there. A plug-in with no second values keeps its knobs, as on an instrument track.
 - **A project's samples folder no longer fills up with earlier trims.** Each save also copied the files that only **UNDO** could bring back, so every trim of a sample stayed in `<name> Samples`. Now a save copies only what the project plays (issue 185).

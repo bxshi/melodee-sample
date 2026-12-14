@@ -1558,6 +1558,13 @@ void Context::rename_project(const std::string& path, const std::string& name) {
     open_name(NameTarget::ProjectRename, name, sizeof(project.name) - 1, false);
 }
 
+// The open project's file was renamed or moved on the card: its path, name and samples folder (issue 90) go with it.
+void Context::file_moved(const std::string& path) {
+    samples_follow_project(project, project_path, path);
+    project_path = path;
+    std::snprintf(project.name, sizeof(project.name), "%s", std::filesystem::path(path).stem().string().c_str());
+}
+
 void Context::name_marker(unsigned bar) {
     int at = project.song.marker_at(bar);
     if (at < 0) return;
@@ -1699,14 +1706,9 @@ void Context::finish_name() {
     }
     case NameTarget::ProjectFind: break; // above
     case NameTarget::ProjectRename:
-        if (name_path.empty() || name_path == project_path) std::snprintf(project.name, sizeof(project.name), "%s", text.c_str());
-        if (!name_path.empty() && store) {
-            store->rename(name_path, text);
-            if (name_path == project_path) {
-                auto p = std::filesystem::path(name_path);
-                project_path = (p.parent_path() / (text + p.extension().string())).string();
-                samples_follow_project(project, name_path, project_path); // issue 90: its samples folder went with it
-            }
+        if (name_path.empty()) std::snprintf(project.name, sizeof(project.name), "%s", text.c_str());
+        else if (store) {
+            store->rename(name_path, text); // the open project takes the name once its file has it (file_moved)
             store->list(project_folder);
         }
         break;

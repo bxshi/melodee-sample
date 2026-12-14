@@ -19,6 +19,7 @@
 #include <vector>
 
 struct Hardware;
+class Platform;
 struct StorageSpace;
 
 // Projects as files on the card, run on the service thread: Melodee/Projects
@@ -150,8 +151,13 @@ public:
     void relink(const std::string& project, std::vector<std::string> missing);
     std::unique_ptr<Relinked> take_relinked(); // MIDI thread
     bool exporting() const { return export_busy.load(std::memory_order_acquire); }
+    // Files renamed or moved since the last call, in order: the open project takes its file's new path here, once the
+    // file has it, and not when it asks (the card may refuse). Until then its saves name the old path; the store
+    // writes them to the new one (follow_moves).
+    struct Moved { std::string from, to; };
+    std::vector<Moved> take_moves(); // MIDI thread
     // A project path in the folder in view for a typed name: the name itself,
-    // or with " 2", " 3"... when a project has it already.
+    // or with " 2", " 3"... when a project has it already, or a request still waiting is about to make it.
     std::string named_path(const std::string& name) const;
     // The same in `folder` of the projects' ("" their own), there or not (SAVE AS, issue 168).
     std::string path_in(const std::string& folder, const std::string& name) const;
@@ -187,6 +193,7 @@ public:
 
     // Service thread.
     void service(Hardware& hardware);
+    void service(const Platform& platform); // the same; the self-checks have no other hardware
     // Service thread: the card came back from a computer (SD card access): look for it and list it again.
     void rescan() { root.clear(); ticks = 0; }
 
@@ -201,7 +208,6 @@ public:
         bool settings_read = false;      // the card's settings file has been read (or found missing)
         std::vector<UserSound> sounds;   // Melodee/Sounds, by name
         std::vector<std::string> folders; // every folder under the root, relative ("Live/Set 1"), by name
-        std::string moved_from, moved_to; // the last move, so an open project can follow its file
     };
     void view(View& out) const;
     unsigned generation() const { return changes.load(std::memory_order_acquire); }
@@ -221,11 +227,16 @@ private:
         std::vector<uint8_t> linked = {};
         std::vector<std::pair<std::string, SampleChop>> chops = {};
         std::vector<std::string> missing = {}; // Relink: the files looked for
+        std::string makes = {};  // Save, Rename, Move: the project file it is about to make (taken())
+        unsigned moves_seen = 0; // the moves take_moves() had handed over when it was asked
     };
     // Issue 90: the copies a save's project names made in its folder, the files no slot names taken out; false (and
     // nothing taken out) when a copy could not be made.
     bool collect_samples(const Request& r);
     void push(Request* request);
+    bool taken(const std::string& path) const;                   // there already, or about to be: not a free name
+    void moved(const std::string& from, const std::string& to);  // service thread: a project's file has another path
+    void follow_moves(Request& r);                               // service thread: asked before the shell knew of a move
     void run(Request& request);
     void scan();
     void find_all(bool internal); // FIND's list
@@ -279,6 +290,11 @@ private:
     std::unordered_map<std::string, Scanned> scanned;
     mutable std::mutex lock;
     View known;
+    std::vector<std::string> making; // under `lock`: what the requests waiting are about to make (Request::makes)
+    std::vector<Moved> moves;        // under `lock`: for take_moves()
+    unsigned moves_seen = 0;         // MIDI thread: how many it has handed over
+    std::vector<std::pair<unsigned, Moved>> moves_made; // service thread: each with its number, until every request knows it
+    unsigned move_count = 0;         // service thread
     std::vector<ProjectFound> found; // under `lock`: FIND's list until take_found()
     bool found_ready = false;
     std::atomic<unsigned> changes {0}, saved {0};

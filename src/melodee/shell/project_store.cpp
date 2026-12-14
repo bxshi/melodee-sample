@@ -297,7 +297,56 @@ ProjectStore::~ProjectStore() {
     while (loaded.pop(l)) delete l;
 }
 
-void ProjectStore::push(Request* request) { if (!requests.push(request)) delete request; }
+void ProjectStore::push(Request* request) {
+    request->moves_seen = moves_seen;
+    if (request->kind == Request::Kind::Save) request->makes = request->path;
+    const std::string makes = request->makes;
+    if (!makes.empty()) { std::lock_guard<std::mutex> guard(lock); making.push_back(makes); } // before the service thread can have it
+    if (requests.push(request)) return;
+    delete request;
+    if (!makes.empty()) { std::lock_guard<std::mutex> guard(lock); making.erase(std::find(making.begin(), making.end(), makes)); }
+}
+
+bool ProjectStore::taken(const std::string& path) const {
+    std::error_code error;
+    if (fs::exists(path, error)) return true;
+    const std::string name = lower(path); // a card's names are the same in capitals
+    std::lock_guard<std::mutex> guard(lock);
+    for (const auto& p : making) if (lower(p) == name) return true;
+    for (const auto& m : moves) if (lower(m.from) == name) return true; // the open project may still go by it
+    return false;
+}
+
+void ProjectStore::moved(const std::string& from, const std::string& to) {
+    moves_made.push_back({++move_count, {from, to}});
+    std::lock_guard<std::mutex> guard(lock);
+    moves.push_back({from, to});
+}
+
+std::vector<ProjectStore::Moved> ProjectStore::take_moves() {
+    std::vector<Moved> out;
+    std::lock_guard<std::mutex> guard(lock);
+    out.swap(moves);
+    moves_seen += unsigned(out.size());
+    return out;
+}
+
+// A save asked for between a rename (or a move) and the shell hearing of it names the old path: it goes to the file
+// where it is now, its samples folder with it, so the old name is not made again beside it.
+void ProjectStore::follow_moves(Request& r) {
+    moves_made.erase(std::remove_if(moves_made.begin(), moves_made.end(), [&](const auto& m) { return m.first <= r.moves_seen; }), moves_made.end());
+    if (r.kind != Request::Kind::Save && r.kind != Request::Kind::Opened) return;
+    for (const auto& [number, m] : moves_made) {
+        const fs::path before(project_samples_folder(m.from)), after(project_samples_folder(m.to));
+        auto follow = [&](std::string& file) {
+            if (fs::path(file).parent_path() == before) file = (after / fs::path(file).filename()).string();
+        };
+        if (r.path == m.from) r.path = m.to;
+        if (r.from == m.from) r.from = m.to;
+        for (auto& c : r.collect) { follow(c.from); follow(c.to); }
+        for (auto& chop : r.chops) follow(chop.first);
+    }
+}
 void ProjectStore::list(const std::string& f) { push(new Request {Request::Kind::List, f, {}}); }
 void ProjectStore::save(const std::string& path, std::vector<uint8_t> bytes, const std::string& from) {
     push(new Request {Request::Kind::Save, path, std::move(bytes), from});
@@ -421,10 +470,14 @@ void ProjectStore::open_at_start(const std::string& path) { push(new Request {Re
 void ProjectStore::opened(const std::string& path) { if (!path.empty()) push(new Request {Request::Kind::Opened, path, {}}); }
 void ProjectStore::save_settings(const std::string& text) { push(new Request {Request::Kind::Settings, text, {}}); }
 void ProjectStore::rename(const std::string& path, const std::string& name) {
-    push(new Request {Request::Kind::Rename, path, std::vector<uint8_t>(name.begin(), name.end())});
+    auto* r = new Request {Request::Kind::Rename, path, std::vector<uint8_t>(name.begin(), name.end())};
+    r->makes = (fs::path(path).parent_path() / (name + extension)).string();
+    push(r);
 }
 void ProjectStore::move(const std::string& path, const std::string& folder) {
-    push(new Request {Request::Kind::Move, path, std::vector<uint8_t>(folder.begin(), folder.end())});
+    auto* r = new Request {Request::Kind::Move, path, std::vector<uint8_t>(folder.begin(), folder.end())};
+    { std::lock_guard<std::mutex> guard(lock); r->makes = (fs::path(known.root) / folder / fs::path(path).filename()).string(); }
+    push(r);
 }
 void ProjectStore::save_sound(const std::string& name, std::vector<uint8_t> bytes) { push(new Request {Request::Kind::SaveSound, name, std::move(bytes)}); }
 void ProjectStore::append_usage(const std::string& file, const std::string& text) {
@@ -448,10 +501,9 @@ std::string ProjectStore::path_in(const std::string& folder, const std::string& 
     { std::lock_guard<std::mutex> guard(lock); dir = known.root; }
     if (dir.empty() || name.empty()) return {};
     if (!folder.empty()) dir += "/" + folder;
-    std::error_code error;
     for (unsigned n = 1; n < 1000; ++n) {
         const auto path = dir + "/" + name + (n == 1 ? std::string() : " " + std::to_string(n)) + extension;
-        if (!fs::exists(path, error)) return path;
+        if (!taken(path)) return path;
     }
     return {};
 }
@@ -480,7 +532,7 @@ std::string ProjectStore::named_path(const std::string& name) const {
     std::error_code error;
     for (unsigned n = 1; n < 1000; ++n) {
         const auto base = dir + "/" + name + (n == 1 ? std::string() : " " + std::to_string(n));
-        if (!fs::exists(base + (stock ? ".xpj" : extension), error) && !(stock && fs::exists(base + "_[ProjectData]", error)))
+        if (!taken(base + (stock ? ".xpj" : extension)) && !(stock && fs::exists(base + "_[ProjectData]", error)))
             return base + (stock ? ".xpj" : extension);
     }
     return {};
@@ -540,7 +592,7 @@ std::string ProjectStore::free_path(const std::string& base) const {
     for (unsigned n = 1; n < 1000; ++n) {
         std::string name = base.empty() ? "Project " + std::to_string(n) : (n == 1 ? base + " copy" : base + " copy " + std::to_string(n));
         auto path = dir + "/" + name + (stock ? ".xpj" : extension);
-        if (!fs::exists(path, error) && !(stock && fs::exists(dir + "/" + name + "_[ProjectData]", error))) return path;
+        if (!taken(path) && !(stock && fs::exists(dir + "/" + name + "_[ProjectData]", error))) return path;
     }
     return {};
 }
@@ -587,10 +639,12 @@ ProjectStore::SettingsFile ProjectStore::read_settings_file(const std::string& r
     return out;
 }
 
-void ProjectStore::service(Hardware& hardware) {
+void ProjectStore::service(Hardware& hardware) { service(hardware.platform); }
+
+void ProjectStore::service(const Platform& platform) {
     // The root: $MELODEE_PROJECTS, else Melodee/Projects on the first card, looked for every few seconds.
     if (++ticks % 600 == 1) {
-        auto storage = hardware.platform.storage();
+        auto storage = platform.storage();
         std::string found = projects_root(storage);
         const StorageSpace* card = first_card(storage);
         uint64_t free_bytes = card ? card->free_bytes : 0;
@@ -649,8 +703,13 @@ void ProjectStore::service(Hardware& hardware) {
     Request* request = nullptr;
     if (requests.pop(request)) {
         std::unique_ptr<Request> owned(request);
+        follow_moves(*owned);
         if (!root.empty()) run(*owned);
         else publish_message("No card for projects");
+        if (!owned->makes.empty()) { // made, or refused
+            std::lock_guard<std::mutex> guard(lock);
+            making.erase(std::find(making.begin(), making.end(), owned->makes));
+        }
     }
 }
 
@@ -1173,6 +1232,7 @@ void ProjectStore::run(Request& r) {
         carry_loops(r.path, target, false);
         if (start == r.path) { start = target.string(); write_settings(error); }
         if (last == r.path) remember(target.string());
+        moved(r.path, target.string());
         break;
     }
     case Request::Kind::Move: {
@@ -1190,8 +1250,7 @@ void ProjectStore::run(Request& r) {
         carry_loops(r.path, target, false);
         if (start == r.path) { start = target.string(); write_settings(error); }
         if (last == r.path) remember(target.string());
-        std::lock_guard<std::mutex> guard(lock);
-        known.moved_from = r.path; known.moved_to = target.string();
+        moved(r.path, target.string());
         break;
     }
     case Request::Kind::Usage: { // the usage log's lines, added to its file (no card: they go)

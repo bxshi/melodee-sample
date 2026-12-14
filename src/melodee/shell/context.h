@@ -171,6 +171,7 @@ public:
     void cancel_name() { ui.name.target = NameTarget::None; }
     void name_project(bool as_new);                         // Save (no file yet) or Save as new: a name first
     void rename_project(const std::string& path, const std::string& name); // Rename on the file sheet
+    void file_moved(const std::string& path); // its file is there now (ProjectStore::take_moves)
     void name_marker(unsigned bar);                         // Shift + Push on a marker
     void save_sound();                                      // Shift + Sample Select away from Sounds, synth tracks
     void save_sample();                                     // Shift + Sample Select on a kit: Save Sample, named after the pad's sample
