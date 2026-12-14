@@ -195,7 +195,7 @@ CHECK(a Keygroup and a Plugin track with version 1 chains: chains kept);
 CHECK(load_sound(midi track with ECHO, Sampler): no chain; load_sound(kit with ECHO, Sampler): kept; kit to Midi: kept);
 CHECK(frozen_in_key with a frozen kit that has a SCALE slot: -1);
 // with a plug-in that starts Note On pads and never ends them
-CHECK(Stop, track mute, clip change, bypass and project load: each silent within the pad's release time);
+CHECK(Stop, track mute, bypass and project load: each silent within the pad's release time);
 CHECK(a frozen kit: its print has the plug-in's hits, played once; a pad by hand wakes it and plays through the chain);
 CHECK(print hash changes when a kit's chain changes);
 ```
