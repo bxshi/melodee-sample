@@ -140,8 +140,10 @@ Defaults are in brackets.
     distance here too.
   - A new SCALE starts in Steps if the project's scale is Chromatic, else in
     Convert: there the pads already play the project's scale, and Steps would
-    skip notes. HOME starts at the octave of the track's pads, so pad 1 plays
-    the root.
+    skip notes. HOME starts at the octave of the track's pads and, in
+    Steps, MOVE at minus the track's transpose, so pad 1 plays the root. They
+    do not follow a later change of octave or transpose: that would change
+    notes already in clips.
   - It does nothing on the Drums layout.
 - **RANDOM.** Each note of a chord is drawn apart. For clip notes the draw
   depends on the track, effect slot, note position, key and pass, so the same
