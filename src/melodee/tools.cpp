@@ -6160,22 +6160,23 @@ unsigned midi_fx_jobs() {
         { // as a new one starts: with the project's scale, and HOME where the track's pads are; every value kept in the file
             auto& s = t.note_fx.slots[3].params;
             const uint8_t had_scale = c.project.scale;
-            const int8_t had_octave = t.octave;
+            const int8_t had_octave = t.octave, had_transpose = t.transpose;
+            t.transpose = 3;
             for (uint8_t scale : {chromatic_scale, uint8_t(1)}) {
                 c.project.scale = scale; t.octave = scale == 1 ? 4 : 2;
                 c.remove_note_fx(3);
                 one("add SCALE", "Add SCALE", [&] { cursor = 3; c.add_note_fx(K::Scale); });
-                check(s[0] == (scale == 1 ? 1 : 0) && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == t.octave, "SCALE starts in " + note_fx_value(K::Scale, 0, s[0], 0));
+                check(s[0] == (scale == 1 ? 1 : 0) && s[1] == 0 && s[2] == 0 && s[3] == (scale == 1 ? 0 : -3) && s[4] == t.octave, "SCALE starts in " + note_fx_value(K::Scale, 0, s[0], 0));
                 c.replace_note_fx(3, K::Random);
                 one("change to SCALE", "Change to SCALE", [&] { c.replace_note_fx(3, K::Scale); });
-                check(s[0] == (scale == 1 ? 1 : 0) && s[4] == t.octave, "by CHANGE too");
+                check(s[0] == (scale == 1 ? 1 : 0) && s[3] == (scale == 1 ? 0 : -3) && s[4] == t.octave, "by CHANGE too");
             }
             for (unsigned q = 0; q < 5; ++q) { const int values[] {5, 8, 3, -5, 6}; one("turn SCALE", "T7 MIDI FX", [&] { c.now += 2000; c.set_note_fx(3, q, values[q]); }); }
             auto back = std::make_unique<Project>();
             auto clips_back = std::make_unique<PatternBank>();
             check(load_project(save_project(c.project, c.patterns), *back, *clips_back).empty() && same_note_fx(back->tracks[6].note_fx, t.note_fx)
                   && back->tracks[6].note_fx.slots[3].params == std::array<int16_t, 6> {5, 8, 3, -5, 6, 0}, "saved and loaded");
-            c.project.scale = had_scale; t.octave = had_octave;
+            c.project.scale = had_scale; t.octave = had_octave; t.transpose = had_transpose;
             cursor = 3;
         }
         const unsigned pushes = c.edits.pushes;
@@ -6214,6 +6215,10 @@ unsigned midi_fx_jobs() {
         turn(Binding::Kind::Scale, scale + 1);
         check(ui.ask == UiState::Ask::None && c.project.scale == scale + 1, "Nearest with its own: set at once");
         turn(Binding::Kind::Scale, scale);
+        t.note_fx.slots[2].params = {1, 0, 0, 0, 2, 0}; // Convert on Project, as a new one is: every note as it was
+        turn(Binding::Kind::Root, (root + 1) % 12); turn(Binding::Kind::Scale, scale + 1);
+        check(ui.ask == UiState::Ask::None && c.project.root == (root + 1) % 12 && c.project.scale == scale + 1, "Convert on Project: set at once");
+        turn(Binding::Kind::Root, root); turn(Binding::Kind::Scale, scale);
         t.note_fx.slots[2].params = follows.params;
         c.unfreeze(6);
         check(!c.frozen(6), "unfrozen");
@@ -6355,6 +6360,10 @@ unsigned note_fx_presses() {
         check(chain().slots[0].params[0] == 5, "K1: MODE");
         key(B::Erase, true); pot(0, 60); key(B::Shift, true); pot(0, 60); pot(1, 60); key(B::Shift, false); key(B::Erase, false);
         check((chain().slots[0].params == std::array<int16_t, 6> {1, 0, 0, 0, 4, 0}) && chain().count() == kept.count(), "Erase + each: as it was added");
+        const int had_transpose = with([](Context& c) { const int was = c.track().transpose; c.project.scale = chromatic_scale; c.track().transpose = 5; return was; });
+        key(B::Erase, true); pot(0, 60); key(B::Shift, true); pot(0, 60); key(B::Shift, false); key(B::Erase, false);
+        check(chain().slots[0].params[0] == 0 && chain().slots[0].params[3] == -5, "Erase in a Chromatic project: Steps, MOVE back by the transpose");
+        with([&](Context& c) { c.track().transpose = int8_t(had_transpose); return 0; });
         with([&](Context& c) { c.project.scale = uint8_t(had.first); c.track().octave = int8_t(had.second); c.change_note_fx(kept, "Back"); return 0; });
     }
     { // the wheel is for a plug-in's rows: nothing here, on the strip and on the page

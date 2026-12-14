@@ -215,20 +215,22 @@ void Sheet::second(unsigned knob, unsigned param, bool choice) {
     constexpr float corners[][2] {{4.5f, -4}, {9, 1}, {6.6f, 1}, {6.6f, 5}, {2.4f, 5}, {2.4f, 1}};
     for (const auto& corner : corners) arrow.lineTo(left + corner[0], y + corner[1]);
     arrow.closeSubPath();
-    g.setColour(look.ink);
+    const bool idle = state.slot.kind == NoteFxKind::Scale && param == 4 && ScaleMode(value(0)) != ScaleMode::Steps; // HOME is for Steps
+    const auto ink = idle ? look.ground.interpolatedWith(look.ink, 0.5f) : look.ink;
+    g.setColour(ink);
     g.strokePath(arrow, juce::PathStrokeType(1.1f, juce::PathStrokeType::curved));
     const auto parts = split(note_fx_value(state.slot.kind, param, value(param), state.root));
     const std::string name = sentence(note_fx_info(state.slot.kind).params[param].label) + " ";
     std::string words = parts.number + parts.unit;
     if (state.slot.kind == NoteFxKind::Random) words += value(param) == 1 ? " octave" : " octaves"; // RANGE
-    Type plain {12.5f, false, look.ink, At::Left}, strong {12.5f, true, look.ink, At::Left};
+    Type plain {12.5f, false, ink, At::Left}, strong {12.5f, true, ink, At::Left};
     const bool next = knob < 2 && note_fx_info(state.slot.kind).params[param + 1].label;
     const float room = (next ? x(pots_x[knob + 1]) - 45 : w - 4) - (at - 27); // to the next one's arrow
     while (plain.size > ui::type::floor && width_of(name, plain) + width_of(words, strong) > room) plain.size = strong.size = plain.size - 0.5f;
     const float name_width = width_of(name, plain);
     text(name, at - 27, y + 5, plain);
     text(words, at - 27 + name_width, y + 5, strong, room - name_width);
-    if (frame.shift) scale(knob, param, y + 10, choice, true, look.ink);
+    if (frame.shift) scale(knob, param, y + 10, choice, true, ink);
 }
 
 void Sheet::controls(unsigned choices) {

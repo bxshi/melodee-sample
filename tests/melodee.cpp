@@ -14250,30 +14250,35 @@ void note_fx_jobs() {
         for (unsigned n : {3u, 5u}) { load_sound(p->tracks[n], EngineKind::Plugin, 0); p->tracks[n].note_fx.slots[1] = p->tracks[n].note_fx.slots[0] = new_note_fx(K::Scale); }
         p->tracks[3].note_fx.slots[0] = p->tracks[5].note_fx.slots[0] = new_note_fx(K::Echo);
         auto& s = p->tracks[3].note_fx.slots[1];
+        auto asked = [&](bool key) { return key ? frozen_in_key(*p, freeze, 5, p->scale) : frozen_in_key(*p, freeze, p->root, 1); }; // F, or Minor
         s.params[0] = p->tracks[5].note_fx.slots[1].params[0] = 2; // Nearest
-        CHECK(frozen_in_key(*p, freeze, true) == -1 && frozen_in_key(*p, freeze, false) == -1);
+        CHECK(asked(true) == -1 && asked(false) == -1);
         freeze[5].state = FreezeState::Frozen;
-        CHECK(frozen_in_key(*p, freeze, true) == 5);
+        CHECK(asked(true) == 5);
         freeze[3].state = FreezeState::Deep;
-        CHECK(frozen_in_key(*p, freeze, true) == 3 && frozen_in_key(*p, freeze, false) == 3);
+        CHECK(asked(true) == 3 && asked(false) == 3);
         s.params[1] = 4; // its own key, the project's scale
-        CHECK(frozen_in_key(*p, freeze, true) == 5 && frozen_in_key(*p, freeze, false) == 3);
+        CHECK(asked(true) == 5 && asked(false) == 3);
         s.params[1] = 0; s.params[2] = 4;
-        CHECK(frozen_in_key(*p, freeze, true) == 3 && frozen_in_key(*p, freeze, false) == 5);
+        CHECK(asked(true) == 3 && asked(false) == 5);
         // Steps counts from the project's root and Convert reads its key and scale, with KEY and SCALE set too.
         s.params[1] = 4;
-        CHECK(frozen_in_key(*p, freeze, true) == 5 && frozen_in_key(*p, freeze, false) == 5);
+        CHECK(asked(true) == 5 && asked(false) == 5);
         s.params[0] = 0;
-        CHECK(frozen_in_key(*p, freeze, true) == 3 && frozen_in_key(*p, freeze, false) == 5);
+        CHECK(asked(true) == 3 && asked(false) == 5);
         s.params[0] = 1;
-        CHECK(frozen_in_key(*p, freeze, true) == 3 && frozen_in_key(*p, freeze, false) == 3);
-        s.params[1] = s.params[2] = 0; s.bypass = true;
-        CHECK(frozen_in_key(*p, freeze, true) == 5);
+        CHECK(asked(true) == 3 && asked(false) == 3);
+        s.params[1] = s.params[2] = 0; // Convert from the project's to the project's changes nothing: the other track's is asked about
+        CHECK(asked(true) == 5 && asked(false) == 5);
+        s.params[3] = 2; // but MOVE does along another scale
+        CHECK(asked(true) == 3 && asked(false) == 3);
+        s.params[3] = 0; s.bypass = true;
+        CHECK(asked(true) == 5);
         s.bypass = false;
         use_drum_pads(p->tracks[3]); // the Drums layout: SCALE leaves its notes
-        CHECK(frozen_in_key(*p, freeze, true) == 5);
+        CHECK(asked(true) == 5);
         p->tracks[5].engine = EngineKind::Sampler; // a kit plays none
-        CHECK(frozen_in_key(*p, freeze, true) == -1);
+        CHECK(asked(true) == -1);
         // a print made later is in the project's key as it is then
         auto clips2 = std::make_unique<PatternBank>();
         p->root = 7; p->scale = 2;
@@ -14289,6 +14294,18 @@ void note_fx_jobs() {
         p->scale = 1; p->tracks[4].octave = -1;
         CHECK((start_note_fx(K::Scale, *p, 4).params == std::array<int16_t, 6> {1, 0, 0, 0, -1, 0}));
         for (auto kind : {K::Strum, K::Echo, K::Random}) CHECK(start_note_fx(kind, *p, 4).params == new_note_fx(kind).params);
+        p->root = 0; p->tracks[4].transpose = 3;
+        CHECK(start_note_fx(K::Scale, *p, 4).params[3] == 0); // Convert
+        for (int transpose : {0, 3, 12, -12}) { // Steps: pads 1-8 up the scale from the root, wherever the transpose has them
+            p->scale = chromatic_scale; p->tracks[4].transpose = int8_t(transpose); p->tracks[4].octave = 2;
+            auto steps = start_note_fx(K::Scale, *p, 4);
+            CHECK(steps.params[0] == 0 && steps.params[3] == -transpose && steps.params[4] == 2);
+            steps.params[2] = 2;
+            std::vector<int> keys;
+            for (unsigned pad = 0; pad < 8; ++pad) keys.push_back(scale_key(steps, pad_note(*p, p->tracks[4], pad).key, p->root, p->scale));
+            CHECK((keys == std::vector<int> {36, 38, 39, 41, 43, 44, 46, 48}));
+        }
+        p->tracks[4].transpose = 0;
         // Pad 1 plays the root then, and each pad the next note.
         p->scale = chromatic_scale; p->root = 9; p->tracks[4].octave = 3;
         auto slot = start_note_fx(K::Scale, *p, 4);

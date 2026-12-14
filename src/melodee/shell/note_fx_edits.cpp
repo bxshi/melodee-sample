@@ -105,10 +105,10 @@ void Context::set_note_fx(unsigned slot, unsigned param, int value) {
 }
 
 // The project's key (`key`) or scale about to become `value`: a frozen track whose print holds it through SCALE asks
-// "Unfreeze track N?" first, the first such track named. Everything that sets them goes through apply().
+// "Unfreeze track N?" first where a note of it changes, the first such track named. Everything that sets them goes through apply().
 bool Context::frozen_key_edit(bool key, int value) {
     if (value == int(key ? project.root : project.scale)) return false;
-    const int t = frozen_in_key(project, prints.freeze, key);
+    const int t = frozen_in_key(project, prints.freeze, key ? unsigned(value) : project.root, key ? project.scale : unsigned(value));
     return t >= 0 && frozen_edit(UndoScope {UndoScope::Kind::NoteFx, uint8_t(t), 0});
 }
 

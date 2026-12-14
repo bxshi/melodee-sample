@@ -286,8 +286,39 @@ void lines_to_bars() {
     CHECK((lines == Notes {3, 5, 7, 8, 10, 0, 2, 3, 5, 7, 8, 10}));
     look(5, 1, 1, 1, 0, chromatic_scale); // Drop with MOVE: the keys left out have no line
     CHECK((lines == Notes {2, 4, 5, 7, 9, 11, 0}));
+    // Drop's crosses are on the keys themselves: on the row under the keys there is no ink but the lines' colours.
+    for (int move : {2, -1}) {
+        look(5, 1, 1, move, 0, chromatic_scale);
+        CHECK(d.count(0x2a2933, 56, 84) == 0 && d.count(0xf2e9d7, 8, 24) > 20); // and the black keys' are cut out of them
+    }
+    // A far MOVE: the bars stay as wide, and have their letters.
+    auto white = [&] { return d.count(0xffffff, 110, 150); };
+    look(0, 1, 2, 2, 0, chromatic_scale);
+    const unsigned letters = white();
+    CHECK(letters > 400);
+    for (int move : {7, 14, -7, -14}) { look(0, 1, 2, move, 0, chromatic_scale, 4); CHECK(white() > letters / 2 && feet.size() == 12); }
+    // A letter keeps a margin in its bar, a sharp too: no white beside the ground.
+    for (int key = 1; key <= 12; ++key) for (int move : {0, 2, 5}) for (int mode : {0, 1}) {
+        look(mode, key, 2, move, 0, 1);
+        for (uint32_t y = 100; y < 160; ++y) for (uint32_t x = 4; x < 636; ++x)
+            if (d.at(x, y) == 0xffffff) for (int by : {-4, 4}) CHECK(d.at(uint32_t(int(x) + by), y) != 0xf2e9d7);
+    }
     look(0, 1, 1, -14, 0, chromatic_scale, -1); // every note under 0: none played, no line
     CHECK(lines.empty() && feet.empty());
+}
+
+// HOME does something in Steps alone: dim on the page in the other modes.
+void home_is_dim() {
+    for (int held = 0; held < 2; ++held) for (int mode = 0; mode < 6; ++mode) {
+        Drawn d(320, 218);
+        d.frame.shift = uint8_t(held);
+        auto state = state_of(NoteFxKind::Scale);
+        state.slot.params[0] = int16_t(mode);
+        d.draw(state);
+        unsigned move = 0, home = 0;
+        for (uint32_t y = 142; y < 162; ++y) for (uint32_t x = 0; x < 320; ++x) if (d.at(x, y) == 0x2a2933) ++(x < 110 ? move : home);
+        CHECK(move > 10 && (home > 10) == (mode == 0));
+    }
 }
 
 // The Drums layout: SCALE leaves every note as it is, so the bars are the keys, whatever its values.
@@ -376,6 +407,7 @@ int main() {
     controls();
     pictures_follow();
     lines_to_bars();
+    home_is_dim();
     scale_on_drums();
     names();
     marks_are_clear();

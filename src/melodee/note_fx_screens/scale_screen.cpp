@@ -3,11 +3,12 @@
 // SCALE: a glockenspiel, one colour a note, higher notes the shorter bars. What each key plays comes from the engine's own
 // rule (scale_key()).
 // Steps and Convert, and the other modes with MOVE: the twelve keys from the root over the bars of the scale, and a line
-// from each key to the bar it plays. A bar no line comes to has no colour; a key that Drop leaves out has a cross.
+// from each key to the bar it plays. A bar no line comes to has no colour; a key that Drop leaves out has a cross on it.
 // Nearest, Up, Down and Drop without MOVE: thirteen bars, the keys C to C, in colour on the scale, hollow off it, with an
 // arrow to the bar the note goes to or Drop's cross. On the Drums layout the effect does nothing: each key is its note.
 #include "melodee/model/scales.h"
 #include "melodee/note_fx_screens/screens.h"
+#include "melodee/ui/paint.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -40,9 +41,9 @@ bool with_flats(unsigned root, unsigned mask) {
 
 namespace {
 
-void cross(const Sheet& s, float x, float y) {
-    s.line(x - 3.5f, y - 3.5f, x + 3.5f, y + 3.5f, s.look.ink, 1.8f);
-    s.line(x - 3.5f, y + 3.5f, x + 3.5f, y - 3.5f, s.look.ink, 1.8f);
+void cross(const Sheet& s, float x, float y, juce::Colour c, float r = 3.5f) {
+    s.line(x - r, y - r, x + r, y + r, c, 1.8f);
+    s.line(x - r, y + r, x + r, y - r, c, 1.8f);
 }
 
 void pins(const Sheet& s, float centre, float y, float tall, float in, float size = 4.4f) {
@@ -52,7 +53,12 @@ void pins(const Sheet& s, float centre, float y, float tall, float in, float siz
 
 juce::Colour letter_of(const Sheet& s) { return s.bypass ? s.look.ground : juce::Colours::white; }
 
+// A letter's size on a bar: a sharp is 17 wide at 13.5, and reaches further to the right (letter_at()).
+float letter_size(float wide) { return juce::jlimit(ui::type::floor, 13.5f, (wide - 6) * 0.9f); }
+
 bool black(int key) { return std::strchr(note_letter(unsigned((key % 12 + 12) % 12)), '#') != nullptr; }
+
+float letter_at(float centre, int key) { return black(key) ? centre - 0.8f : centre; }
 
 // The twelve keys from `first`, a piano's with every key as wide as the others, round the middles `at`.
 void piano(const Sheet& s, int first, const std::array<float, 12>& at, float column, float y, float tall) {
@@ -89,6 +95,10 @@ void draw_lines(Sheet& s, unsigned root, unsigned mask, bool flats) {
     }
     std::vector<int> notes;
     for (int key = low; key <= high; ++key) if (mask >> (((key - int(root)) % 12 + 12) % 12) & 1) notes.push_back(key);
+    // A far MOVE: only so many of the bars it passes over that the others keep their letters.
+    auto played = [&](int key) { return std::find(to.begin(), to.end(), key) != to.end(); };
+    while (notes.size() > 14 && !played(notes.front())) notes.erase(notes.begin());
+    while (notes.size() > 14 && !played(notes.back())) notes.pop_back();
 
     const float top = s.page ? 31 : 2, bottom = s.h - (s.page ? 82 : 54), room = bottom - top;
     const float keys = room * (s.page ? 0.23f : 0.25f), gap = room * 0.2f, start = top + keys + gap, full = bottom - start - 2;
@@ -104,19 +114,20 @@ void draw_lines(Sheet& s, unsigned root, unsigned mask, bool flats) {
     const float least = tall(notes.size() - 1);
     const bool pinned = wide > 8 && least > 22, lettered = wide > 14.2f && least > 14; // all the bars alike
     for (size_t bar = 0; bar < notes.size(); ++bar) {
-        const bool played = std::find(to.begin(), to.end(), notes[bar]) != to.end() && notes[bar] >= 0 && notes[bar] < 128;
+        const bool sounds = played(notes[bar]) && notes[bar] >= 0 && notes[bar] < 128;
         const float height = tall(bar), y = start + (full - height) / 2, x = middle(bar);
         const unsigned pitch = unsigned((notes[bar] % 12 + 12) % 12);
-        s.g.setColour(played ? s.own(colours[pitch]) : s.look.soft);
-        if (played) s.g.fillRoundedRectangle(x - wide / 2, y, wide, height, 3);
+        s.g.setColour(sounds ? s.own(colours[pitch]) : s.look.soft);
+        if (sounds) s.g.fillRoundedRectangle(x - wide / 2, y, wide, height, 3);
         else s.g.drawRoundedRectangle(x - wide / 2 + 1, y + 1, wide - 2, height - 2, 3, 1.4f);
-        if (!played) continue;
+        if (!sounds) continue;
         if (pinned) pins(s, x, y, height, std::min(7.0f, height * 0.15f), s.page ? 4.4f : 3.4f);
-        if (lettered) s.note(pitch, flats, x, y + height / 2 + 5, 13.5f, letter_of(s), wide - 4); // a flat is 4 wider than it says
+        if (lettered) s.note(pitch, flats, letter_at(x, notes[bar]), y + height / 2 + 5, letter_size(wide), letter_of(s));
     }
     for (size_t n = 0; n < 12; ++n) {
-        const float y = top + keys * (black(first + int(n)) ? 0.6f : 1.0f);
-        if (to[n] == scale_no_key && !convert) cross(s, at[n], top + keys + gap / 2);
+        const bool dark = black(first + int(n));
+        const float tip = keys * (dark ? 0.6f : 1.0f), y = top + tip;
+        if (to[n] == scale_no_key && !convert) cross(s, at[n], top + tip / 2, dark ? s.look.ground : s.look.ink, std::min(3.5f, tip * 0.3f));
         if (to[n] < 0 || to[n] > 127) continue; // not played, as in the engine
         const size_t bar = size_t(std::find(notes.begin(), notes.end(), to[n]) - notes.begin());
         if (bar == notes.size()) continue;
@@ -146,13 +157,13 @@ void draw_arrows(Sheet& s, unsigned root, unsigned mask, bool flats) {
             s.g.setColour(s.own(colours[pitch]));
             s.g.fillRoundedRectangle(x, y, wide, tall, 3);
             if (!s.page || tall > 34) pins(s, centre, y, tall, std::min(7.0f, tall * 0.22f));
-            if (s.page && tall > 12) s.note(pitch, flats, centre, middle + 5, 13.5f, letter_of(s), wide - 1);
+            if (s.page && tall > 12) s.note(pitch, flats, letter_at(centre, n), middle + 5, letter_size(wide), letter_of(s));
             continue;
         }
         s.g.setColour(s.look.soft);
         s.g.drawRoundedRectangle(x + 1, y + 1, wide - 2, tall - 2, 3, 1.6f);
         const int key = scale_key(s.state.slot, 60 + n, s.state.root, s.state.scale);
-        if (key == scale_no_key) { cross(s, centre, over(n) - 4.5f); continue; }
+        if (key == scale_no_key) { cross(s, centre, over(n) - 4.5f, s.look.ink); continue; }
         const int to = key - 60;
         const float way = to < n ? -1.0f : 1.0f, ay = over(n), end = juce::jlimit(6.0f, s.w - 6, left(to) + wide / 2), ey = over(to) - 1;
         const float lift = std::min(15 + 3.0f * float(std::abs(to - n) - 1), 2 * (ay - (s.page ? 30.0f : 1.0f)));
