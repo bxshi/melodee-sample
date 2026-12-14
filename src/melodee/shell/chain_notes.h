@@ -111,6 +111,25 @@ inline bool prints_landed(TrackFreeze& f, AddedPrints& more, const ClipSet& adde
     return changed;
 }
 
+// How a freeze's job ended. Replaced: a later ask has queued its own (a freeze, an unfreeze, a copy, another project
+// opened: each gives the track a new serial). Renamed: the project is saved under another name since, its serials as they were.
+// NotSent: the audio thread's queue was full.
+enum class PrintEnd : uint8_t { Ready, Replaced, Renamed, Failed, NotSent };
+inline PrintEnd print_end(bool same_serial, bool same_path, bool pack) {
+    return !same_serial ? PrintEnd::Replaced : !same_path ? PrintEnd::Renamed : pack ? PrintEnd::Ready : PrintEnd::Failed;
+}
+
+// What a job of track `t` that had `added` and plays nothing (`end`) does to the track's sets and the tracks `waiting`.
+// Renamed and NotSent are asked for again: the freeze's own job by its bit, new clips by clips_to_add().
+inline void print_lost(PrintEnd end, AddedPrints& more, uint32_t& waiting, unsigned t, const ClipSet& added) {
+    if (end == PrintEnd::Ready || end == PrintEnd::Replaced) return;
+    if (end != PrintEnd::Failed && added == ClipSet {}) waiting |= 1u << t;
+    for (size_t n = 0; n < added.size(); ++n) {
+        more.adding[n] &= ~added[n];
+        if (end == PrintEnd::Failed) more.failed[n] |= added[n];
+    }
+}
+
 // The kit pads a song can play on track `t`: those its clips hit (a muted one's none), where a plug-in plays by itself
 // those with a MIDI key (A01 to F12), and the pads either links to (Pad Link), each holding a sound.
 inline std::array<bool, sampler_pads> song_pads(const Project& project, const PatternBank& bank, unsigned t) {

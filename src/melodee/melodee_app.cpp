@@ -73,7 +73,7 @@ void stop_stock_web_server() {
 
 MelodeeApp::MelodeeApp()
     : shell(host), library(host), plugins(host), printer(&library), frame(std::make_unique<melodee::Snapshot>()) {
-    melodee::fit_profile(melodee::app_profile()); // before the threads start, which read it
+    melodee::fit_profile(melodee::app_profile()); // before the input and screen threads, which read it; the rack's and the print engine's run already and never read midi_fx
     melodee::crash_log::install(); // before the threads start, so a crash on any of them leaves a report on the card
     melodee::load_note_fx_font(); // before the rack's screen thread or the display's draws
     shell.set_library(&library);

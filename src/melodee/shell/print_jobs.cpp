@@ -130,7 +130,8 @@ void Context::print_tick() {
     FreezeReady ready;
     while (printer->take_ready(ready)) {
         const unsigned t = ready.track % track_count;
-        bool wanted = ready.project_path == project_path && ready.serial == freeze_serial[t] && frozen(t);
+        const PrintEnd end = print_end(ready.serial == freeze_serial[t] && frozen(t), ready.project_path == project_path, ready.pack != nullptr);
+        const bool wanted = end == PrintEnd::Ready || end == PrintEnd::Failed;
         // Freeze plan F2c: the PRINT sheet waiting for this freeze closes once it is sent (or says why not).
         auto& sheet = ui.print_sheet;
         bool sheet_waits = wanted && sheet.printing && sheet.track == t && sheet.serial == ready.serial;
@@ -138,11 +139,11 @@ void Context::print_tick() {
             sheet.printing = false;
             if (ui.page == PageId::Print) back();
         }
-        const bool adding = ready.added != ClipSet {};
-        if (!wanted || !ready.pack) {
+        if (end != PrintEnd::Ready) {
             printer->discard(ready.pack);
-            if (wanted && adding) prints_landed(prints.freeze[t], added_prints[t], ready.added, {}); // the prints before play on: no notice
-            else if (wanted) notice(ui::Icon::Warn, "T" + std::to_string(t + 1) + " not frozen"); // ready.error: in the print log
+            print_lost(end, added_prints[t], freeze_waiting, t, ready.added);
+            if (end == PrintEnd::Failed && ready.added == ClipSet {}) // new clips: the prints before play on, no notice
+                notice(ui::Icon::Warn, "T" + std::to_string(t + 1) + " not frozen"); // ready.error: in the print log
             continue;
         }
         print_peaks[t] = std::move(ready.peaks); // freeze plan F2c: Stage's picture of each print
@@ -151,7 +152,7 @@ void Context::print_tick() {
         const bool deep_pack = ready.pack->deep;
         if (!host.send(c)) {
             printer->discard(ready.pack);
-            if (adding) added_prints[t].adding = {}; // asked for again, their prints made
+            print_lost(PrintEnd::NotSent, added_prints[t], freeze_waiting, t, ready.added);
         } else {
             if (prints_landed(prints.freeze[t], added_prints[t], ready.added, ready.in_pack)) dirty = true;
             if (deep_pack) deep_sent[t] = now ? now : 1; // freeze plan F2d: its plug-ins go once the engine sleeps

@@ -14840,6 +14840,25 @@ void chain_notes() {
         // A pack of the old prints alone, landing while the new ones print, says nothing of those.
         more = {}; more.adding = added;
         CHECK(!prints_landed(old, more, {}, was.patterns) && old == was && more.adding == added && more.failed == ClipSet {});
+        // A job that plays nothing never leaves its track waiting for it. Track 4 of the tracks waiting, 1 waits already.
+        for (bool own : {true, false}) { // the freeze's own job; one with new clips
+            const ClipSet had = own ? ClipSet {} : added;
+            auto end = [&](PrintEnd how) {
+                more = {}; more.adding = had; more.failed = bits({60});
+                uint32_t waiting = 1u << 1;
+                print_lost(how, more, waiting, 4, had);
+                CHECK((waiting & ~(1u << 4)) == 1u << 1);
+                return (waiting >> 4) & 1;
+            };
+            CHECK(print_end(true, false, true) == PrintEnd::Renamed && print_end(true, false, false) == PrintEnd::Renamed); // Save As, a rename
+            CHECK(end(PrintEnd::Renamed) == own && more.adding == ClipSet {} && more.failed == bits({60}));
+            CHECK(clips_to_add(*p, *bank, t, old, more) == added); // the next tick asks again
+            CHECK(print_end(false, false, true) == PrintEnd::Replaced && print_end(false, true, true) == PrintEnd::Replaced); // another project opened; frozen again
+            CHECK(!end(PrintEnd::Replaced) && more.adding == had && more.failed == bits({60})); // the sets are the later ask's
+            CHECK(end(PrintEnd::NotSent) == own && more.adding == ClipSet {} && more.failed == bits({60})); // a full queue
+            CHECK(print_end(true, true, false) == PrintEnd::Failed && print_end(true, true, true) == PrintEnd::Ready);
+            CHECK(!end(PrintEnd::Failed) && more.adding == ClipSet {} && more.failed == (own ? bits({60}) : bits({9, 60, 101})));
+        }
         // Of the tracks waiting, one with a freeze's own prints to check goes before one with new clips, which plays meanwhile.
         auto tracks = std::make_unique<std::array<AddedPrints, track_count>>();
         auto next = [&](List waiting) { uint32_t w = 0; for (unsigned n : waiting) w |= 1u << n; return next_to_print(w, *tracks); };
