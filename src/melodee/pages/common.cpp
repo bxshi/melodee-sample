@@ -636,8 +636,8 @@ void describe_card(const Snapshot& s, const Binding& b, ui::KnobCard& c) {
     case Kind::NoteFxValue: {
         const auto kind = note_fx_binding_kind(b.id);
         const unsigned param = note_fx_binding_param(b.id);
-        c.label = note_fx_info(kind).params[param].label; c.value = juce::String::fromUTF8(note_fx_value(kind, param, b.value).c_str());
-        c.bipolar = b.min < 0;
+        c.label = note_fx_info(kind).params[param].label; c.value = juce::String::fromUTF8(note_fx_value(kind, param, b.value, s.project.root).c_str());
+        c.bipolar = b.min < 0 && b.min == -b.max; // not SCALE's HOME
         break;
     }
     case Kind::SendBus: c.label = "BUS"; c.value = juce::String::charToString(juce::juce_wchar('A' + b.value)); break;

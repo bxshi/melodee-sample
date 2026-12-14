@@ -15,7 +15,7 @@ namespace melodee {
 
 struct NoteFxScreenState {
     NoteFxSlot slot;
-    uint8_t root = 0, scale = 0; // the project's, for SCALE on Project
+    uint8_t root = 0, scale = 0; // the project's, for SCALE
     bool drums = false;          // the track's pads are on the Drums layout: SCALE does nothing there
 };
 // Null for None and Plugin. `plugin` of its calls is a const NoteFxScreenState*; the controls are note_fx_info()'s

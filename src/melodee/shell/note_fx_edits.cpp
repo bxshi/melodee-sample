@@ -35,7 +35,7 @@ bool Context::add_note_fx(NoteFxKind kind) {
     if (!note_fx_takes(track().engine)) return false; // a kit and an audio track have none
     if (frozen_edit(UndoScope {UndoScope::Kind::NoteFx, uint8_t(t), 0})) return false;
     NoteFxChain next = track().note_fx;
-    if (!insert_note_fx(next, ui.note_fx_cursor[t], new_note_fx(kind))) { notice(ui::Icon::Ban, "MIDI FX full"); return false; }
+    if (!insert_note_fx(next, ui.note_fx_cursor[t], start_note_fx(kind, project, t))) { notice(ui::Icon::Ban, "MIDI FX full"); return false; }
     change_note_fx(next, "Add " + note_fx_name(project, new_note_fx(kind)));
     return true;
 }
@@ -47,7 +47,7 @@ bool Context::replace_note_fx(unsigned slot, NoteFxKind kind) {
     if (slot >= next.count()) return false;
     if (next.slots[slot].kind == kind) return true; // it is that one already: its values stay
     if (frozen_edit(UndoScope {UndoScope::Kind::NoteFx, uint8_t(t), 0})) return false;
-    next.slots[slot] = new_note_fx(kind);
+    next.slots[slot] = start_note_fx(kind, project, t);
     change_note_fx(next, "Change to " + note_fx_name(project, next.slots[slot]));
     return true;
 }
@@ -112,9 +112,9 @@ bool Context::frozen_key_edit(bool key, int value) {
     return t >= 0 && frozen_edit(UndoScope {UndoScope::Kind::NoteFx, uint8_t(t), 0});
 }
 
-// SCALE on Project plays the project's key and scale, and leaves a track on the Drums layout as it is. Whatever changed
-// them (Settings, Stage, an undo, another project), the audio thread is told here, at the next tick; a full queue, the
-// one after. Straight to the host: it changes nothing in the project.
+// SCALE plays from the project's key and scale (scale_follows()), and leaves a track on the Drums layout as it is.
+// Whatever changed them (Settings, Stage, an undo, another project), the audio thread is told here, at the next tick; a
+// full queue, the one after. Straight to the host: it changes nothing in the project.
 void Context::note_key_tick() {
     const Command now_key = note_key_command(project);
     if (note_key_sent && note_key_sent->index == now_key.index && note_key_sent->value == now_key.value && note_key_sent->position == now_key.position) return;

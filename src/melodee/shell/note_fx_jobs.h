@@ -14,6 +14,10 @@
 // project file keeps the slots up to the first empty one).
 namespace melodee {
 
+// An effect as it is added to track `t`, and what Erase + a knob goes back to. SCALE: Steps in a Chromatic project, else
+// Convert (the pads play the project's scale already), and HOME at the octave of the track's pads.
+NoteFxSlot start_note_fx(NoteFxKind kind, const Project& project, unsigned t);
+
 // Each false, and the chain as it was, where it cannot be done.
 bool insert_note_fx(NoteFxChain& chain, unsigned at, const NoteFxSlot& slot); // at most at its end; the rest one along
 bool take_note_fx(NoteFxChain& chain, unsigned slot);                         // out; the rest close up
@@ -31,7 +35,8 @@ std::vector<Command> note_fx_commands(unsigned t, const NoteFxChain& was, const 
 // The project's key and scale, and the tracks on the Drums layout, for SCALE.
 Command note_key_command(const Project& project);
 
-// The first frozen track whose print holds a SCALE that is on and follows the project's key (`key`) or its scale; -1 none.
+// The first frozen track whose print holds a SCALE that is on and follows the project's key (`key`) or its scale
+// (scale_follows()); -1 none.
 int frozen_in_key(const Project& project, const std::array<TrackFreeze, track_count>& freeze, bool key);
 
 bool same_note_fx(const NoteFxChain& a, const NoteFxChain& b);

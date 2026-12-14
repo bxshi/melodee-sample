@@ -31,6 +31,7 @@
 #include <chrono>
 #include "melodee/shell/takeover.h"
 #include "melodee/shell/mute_mode.h"
+#include "melodee/shell/note_fx_jobs.h"
 #include "melodee/shell/note_fx_view.h"
 #include "melodee/shell/note_repeat.h"
 #include "melodee/shell/pad_light.h"
@@ -834,7 +835,7 @@ void Shell::pot(unsigned n, int position, bool syncing) {
         return;
     }
     if (ui_.erase && b.kind == Binding::Kind::NoteFxValue) { // a MIDI FX's: as it was added
-        context_.apply(b, note_fx_info(note_fx_binding_kind(b.id)).params[note_fx_binding_param(b.id)].initial);
+        context_.apply(b, start_note_fx(note_fx_binding_kind(b.id), *project_, ui_.track).params[note_fx_binding_param(b.id)]);
         release(pot);
         return;
     }

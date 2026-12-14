@@ -1060,7 +1060,7 @@ void note_fx_scene(Snapshot& s, NoteFxKind kind, bool full = false) {
     slot = new_note_fx(kind);
     if (kind == NoteFxKind::Strum) slot.params = {18, 0, -40, 0, 0, 0};
     if (kind == NoteFxKind::Echo) slot.params = {6, 3, 30, 0, 80, 0};
-    if (kind == NoteFxKind::Scale) slot.params = {0, 1, 2, 0, 0, 0};
+    if (kind == NoteFxKind::Scale) { slot.params = {0, 1, 2, 0, 2, 0}; s.project.scale = chromatic_scale; } // Steps
     if (kind == NoteFxKind::Random) slot.params = {35, 80, 25, 1, 0, 0};
     auto cards = page_bindings(s.project, s.ui, s.pattern, false);
     for (unsigned k = 0; k < 3; ++k) // the pots on their values
@@ -1404,6 +1404,9 @@ const Preview previews[] {
     {"stagenotefxechopage", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Echo, true); }},
     {"stagenotefxscale", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Scale); }},
     {"stagenotefxscalepage", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Scale, true); }},
+    {"stagenotefxconvert", [](Shell&, Snapshot& s) { // SCALE, from the project's C major
+         note_fx_scene(s, NoteFxKind::Scale); s.project.scale = 0; s.project.tracks[2].note_fx.slots[0].params[0] = int16_t(ScaleMode::Convert);
+     }},
     {"stagenotefxrandom", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Random); }},
     {"stagenotefxrandompage", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Random, true); }},
     {"stagenotefxshift", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Echo); s.ui.shift = true; }}, // K1-K3's second values
@@ -6154,6 +6157,27 @@ unsigned midi_fx_jobs() {
         check(cursor == 1 && t.note_fx.slots[1].kind == K::Strum, "the cursor goes with it");
         cursor = 3;
         one("add a fourth", "Add SCALE", [&] { c.add_note_fx(K::Scale); });
+        { // as a new one starts: with the project's scale, and HOME where the track's pads are; every value kept in the file
+            auto& s = t.note_fx.slots[3].params;
+            const uint8_t had_scale = c.project.scale;
+            const int8_t had_octave = t.octave;
+            for (uint8_t scale : {chromatic_scale, uint8_t(1)}) {
+                c.project.scale = scale; t.octave = scale == 1 ? 4 : 2;
+                c.remove_note_fx(3);
+                one("add SCALE", "Add SCALE", [&] { cursor = 3; c.add_note_fx(K::Scale); });
+                check(s[0] == (scale == 1 ? 1 : 0) && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == t.octave, "SCALE starts in " + note_fx_value(K::Scale, 0, s[0], 0));
+                c.replace_note_fx(3, K::Random);
+                one("change to SCALE", "Change to SCALE", [&] { c.replace_note_fx(3, K::Scale); });
+                check(s[0] == (scale == 1 ? 1 : 0) && s[4] == t.octave, "by CHANGE too");
+            }
+            for (unsigned q = 0; q < 5; ++q) { const int values[] {5, 8, 3, -5, 6}; one("turn SCALE", "T7 MIDI FX", [&] { c.now += 2000; c.set_note_fx(3, q, values[q]); }); }
+            auto back = std::make_unique<Project>();
+            auto clips_back = std::make_unique<PatternBank>();
+            check(load_project(save_project(c.project, c.patterns), *back, *clips_back).empty() && same_note_fx(back->tracks[6].note_fx, t.note_fx)
+                  && back->tracks[6].note_fx.slots[3].params == std::array<int16_t, 6> {5, 8, 3, -5, 6, 0}, "saved and loaded");
+            c.project.scale = had_scale; t.octave = had_octave;
+            cursor = 3;
+        }
         const unsigned pushes = c.edits.pushes;
         check(!c.add_note_fx(K::Echo) && t.note_fx.count() == 4 && c.edits.pushes == pushes, "full");
         one("remove the last", "Remove SCALE", [&] { c.remove_note_fx(3); });
@@ -6171,7 +6195,7 @@ unsigned midi_fx_jobs() {
         const int root = (c.project.root + 3) % 12, scale = (c.project.scale + 1) % 5;
         turn(Binding::Kind::Root, root); turn(Binding::Kind::Scale, scale);
         check(ui.ask == UiState::Ask::None && c.project.root == root && c.project.scale == scale, "a new key, no SCALE frozen: set at once");
-        NoteFxSlot follows = new_note_fx(K::Scale);
+        NoteFxSlot follows = new_note_fx(K::Scale); // Steps on Project
         check(insert_note_fx(t.note_fx, 2, follows), "SCALE on Project");
         turn(Binding::Kind::Root, root);
         check(ui.ask == UiState::Ask::None, "the same key again: nothing asked");
@@ -6180,6 +6204,17 @@ unsigned midi_fx_jobs() {
             check(ui.ask == UiState::Ask::Unfreeze && ui.ask_target == 6 && c.project.root == root && c.project.scale == scale, "a new key with SCALE frozen: asked first");
             ui.ask = UiState::Ask::None;
         }
+        t.note_fx.slots[2].params = {1, 1, 1, 0, 2, 0}; // Convert to a key and scale of its own: from the project's
+        for (auto kind : {Binding::Kind::Root, Binding::Kind::Scale}) {
+            turn(kind, kind == Binding::Kind::Root ? (root + 1) % 12 : scale + 1);
+            check(ui.ask == UiState::Ask::Unfreeze && c.project.root == root && c.project.scale == scale, "Convert with its own key and scale: asked too");
+            ui.ask = UiState::Ask::None;
+        }
+        t.note_fx.slots[2].params[0] = 2; // Nearest: the project's play no part
+        turn(Binding::Kind::Scale, scale + 1);
+        check(ui.ask == UiState::Ask::None && c.project.scale == scale + 1, "Nearest with its own: set at once");
+        turn(Binding::Kind::Scale, scale);
+        t.note_fx.slots[2].params = follows.params;
         c.unfreeze(6);
         check(!c.frozen(6), "unfrozen");
         turn(Binding::Kind::Root, (root + 1) % 12);
@@ -6310,6 +6345,18 @@ unsigned note_fx_presses() {
     check(chain().slots[0].params[4] == note_fx_info(F::Echo).params[4].high && steps() == was + 2, "Shift + K2: its second value");
     key(B::Erase, true); pot(0, 60); key(B::Erase, false);
     check(chain().slots[0].params[0] == note_fx_info(F::Echo).params[0].initial && chain().count() == 2, "Erase + K1: its first value, the effect kept");
+    { // SCALE's Shift row, and Erase + a pot: as the effect was added, Convert and the pads' octave here
+        const auto kept = chain();
+        const auto had = with([](Context& c) { const auto was = std::pair(int(c.project.scale), int(c.track().octave)); c.project.scale = 1; c.track().octave = 4; c.replace_note_fx(0, F::Scale); return was; });
+        check(chain().slots[0].params[0] == 1 && chain().slots[0].params[4] == 4, "SCALE in a Minor project: Convert, HOME at the pads");
+        key(B::Shift, true); pot(0, 0); pot(0, 127); pot(1, 0); pot(1, 127); key(B::Shift, false);
+        check(chain().slots[0].params[3] == 14 && chain().slots[0].params[4] == 7, "Shift + K1 and K2: MOVE and HOME");
+        pot(0, 0); pot(0, 127);
+        check(chain().slots[0].params[0] == 5, "K1: MODE");
+        key(B::Erase, true); pot(0, 60); key(B::Shift, true); pot(0, 60); pot(1, 60); key(B::Shift, false); key(B::Erase, false);
+        check((chain().slots[0].params == std::array<int16_t, 6> {1, 0, 0, 0, 4, 0}) && chain().count() == kept.count(), "Erase + each: as it was added");
+        with([&](Context& c) { c.project.scale = uint8_t(had.first); c.track().octave = int8_t(had.second); c.change_note_fx(kept, "Back"); return 0; });
+    }
     { // the wheel is for a plug-in's rows: nothing here, on the strip and on the page
         const auto before = chain();
         wheel(1); press(B::WheelPush); wheel(1); press(B::WheelPush);

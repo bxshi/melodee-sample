@@ -177,8 +177,9 @@ float Sheet::share(unsigned param) const {
 void Sheet::scale(unsigned knob, unsigned param, float y, bool choice, bool turns, juce::Colour ink) {
     const bool waits = turns && !frame.pots_live[knob] && frame.pots[knob] >= 0;
     if (choice && !waits) return;
+    const auto& p = note_fx_info(state.slot.kind).params[param];
     const float wide = x(scale_w), left = x(pots_x[knob]) - wide / 2, at = share(param);
-    const float from = choice ? at : note_fx_info(state.slot.kind).params[param].low < 0 ? 0.5f : 0.0f;
+    const float from = choice ? at : p.low < 0 && p.low == -p.high ? 0.5f : 0.0f;
     const float a = std::min(from, at) * wide, length = std::max(3.0f, std::abs(at - from) * wide);
     g.setColour(look.soft);
     g.fillRect(left, y, wide, 2.0f);
@@ -194,7 +195,7 @@ void Sheet::scale(unsigned knob, unsigned param, float y, bool choice, bool turn
 void Sheet::control(unsigned knob, unsigned param, bool choice, bool turns, juce::Colour ink) {
     const float at = x(pots_x[knob]), most = x(100);
     text(note_fx_info(state.slot.kind).params[param].label, at, h - 37, {11.5f, true, ink, At::Centre, 0.5f}, most);
-    const auto parts = split(note_fx_value(state.slot.kind, param, value(param)));
+    const auto parts = split(note_fx_value(state.slot.kind, param, value(param), state.root));
     const Type big {23, true, ink, At::Left}, small {13, false, ink, At::Left};
     if (parts.unit.empty()) {
         text(parts.number, at, h - 14, {23, true, ink}, most);
@@ -216,7 +217,7 @@ void Sheet::second(unsigned knob, unsigned param, bool choice) {
     arrow.closeSubPath();
     g.setColour(look.ink);
     g.strokePath(arrow, juce::PathStrokeType(1.1f, juce::PathStrokeType::curved));
-    const auto parts = split(note_fx_value(state.slot.kind, param, value(param)));
+    const auto parts = split(note_fx_value(state.slot.kind, param, value(param), state.root));
     const std::string name = sentence(note_fx_info(state.slot.kind).params[param].label) + " ";
     std::string words = parts.number + parts.unit;
     if (state.slot.kind == NoteFxKind::Random) words += value(param) == 1 ? " octave" : " octaves"; // RANGE
@@ -255,8 +256,8 @@ Drawn drawn_of(const NoteFxScreenState& state, const sample_screen_frame_t& fram
     out[n++] = state.slot.bypass;
     for (auto value : state.slot.params) out[n++] = value;
     const bool scale = state.slot.kind == NoteFxKind::Scale;
-    out[n++] = scale && !state.slot.params[1] ? state.root : 0;
-    out[n++] = scale && !state.slot.params[2] ? state.scale : 0;
+    out[n++] = scale ? state.root : 0; // HOME's name has it in every mode
+    out[n++] = scale_follows(state.slot, false) ? state.scale : 0;
     out[n++] = scale && state.drums;
     const auto& params = note_fx_info(state.slot.kind).params;
     for (unsigned k = 0; k < 3; ++k) out[n++] = params[k + (frame.shift ? 3 : 0)].label && !frame.pots_live[k] && frame.pots[k] >= 0 ? frame.pots[k] + 1 : 0;

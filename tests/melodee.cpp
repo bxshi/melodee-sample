@@ -14250,6 +14250,7 @@ void note_fx_jobs() {
         for (unsigned n : {3u, 5u}) { load_sound(p->tracks[n], EngineKind::Plugin, 0); p->tracks[n].note_fx.slots[1] = p->tracks[n].note_fx.slots[0] = new_note_fx(K::Scale); }
         p->tracks[3].note_fx.slots[0] = p->tracks[5].note_fx.slots[0] = new_note_fx(K::Echo);
         auto& s = p->tracks[3].note_fx.slots[1];
+        s.params[0] = p->tracks[5].note_fx.slots[1].params[0] = 2; // Nearest
         CHECK(frozen_in_key(*p, freeze, true) == -1 && frozen_in_key(*p, freeze, false) == -1);
         freeze[5].state = FreezeState::Frozen;
         CHECK(frozen_in_key(*p, freeze, true) == 5);
@@ -14259,7 +14260,14 @@ void note_fx_jobs() {
         CHECK(frozen_in_key(*p, freeze, true) == 5 && frozen_in_key(*p, freeze, false) == 3);
         s.params[1] = 0; s.params[2] = 4;
         CHECK(frozen_in_key(*p, freeze, true) == 3 && frozen_in_key(*p, freeze, false) == 5);
-        s.params[2] = 0; s.bypass = true;
+        // Steps counts from the project's root and Convert reads its key and scale, with KEY and SCALE set too.
+        s.params[1] = 4;
+        CHECK(frozen_in_key(*p, freeze, true) == 5 && frozen_in_key(*p, freeze, false) == 5);
+        s.params[0] = 0;
+        CHECK(frozen_in_key(*p, freeze, true) == 3 && frozen_in_key(*p, freeze, false) == 5);
+        s.params[0] = 1;
+        CHECK(frozen_in_key(*p, freeze, true) == 3 && frozen_in_key(*p, freeze, false) == 3);
+        s.params[1] = s.params[2] = 0; s.bypass = true;
         CHECK(frozen_in_key(*p, freeze, true) == 5);
         s.bypass = false;
         use_drum_pads(p->tracks[3]); // the Drums layout: SCALE leaves its notes
@@ -14271,6 +14279,29 @@ void note_fx_jobs() {
         p->root = 7; p->scale = 2;
         print_project(*p, *clips2, 3, 0);
         CHECK(p->root == 7 && p->scale == 2 && p->tracks[3].note_fx.slots[1].kind == K::Scale);
+    }
+
+    { // a new SCALE: Steps in a Chromatic project, else Convert, HOME at the octave of the track's pads
+        auto p = std::make_unique<Project>();
+        p->scale = chromatic_scale;
+        p->tracks[4].octave = 3;
+        CHECK((start_note_fx(K::Scale, *p, 4).params == std::array<int16_t, 6> {0, 0, 0, 0, 3, 0}) && start_note_fx(K::Scale, *p, 5).params[4] == 2);
+        p->scale = 1; p->tracks[4].octave = -1;
+        CHECK((start_note_fx(K::Scale, *p, 4).params == std::array<int16_t, 6> {1, 0, 0, 0, -1, 0}));
+        for (auto kind : {K::Strum, K::Echo, K::Random}) CHECK(start_note_fx(kind, *p, 4).params == new_note_fx(kind).params);
+        // Pad 1 plays the root then, and each pad the next note.
+        p->scale = chromatic_scale; p->root = 9; p->tracks[4].octave = 3;
+        auto slot = start_note_fx(K::Scale, *p, 4);
+        slot.params[2] = 2;
+        const int pad1 = pad_note(*p, p->tracks[4], 0).key;
+        CHECK(pad1 == 57 && scale_key(slot, pad1, p->root, p->scale) == 57 && scale_key(slot, pad_note(*p, p->tracks[4], 1).key, p->root, p->scale) == 59);
+        // The audio thread gets all five values.
+        NoteFxChain had, has;
+        has.slots[0] = slot; has.slots[0].params = {1, 8, 3, -5, 6, 0};
+        heard = had;
+        play(note_fx_commands(2, had, has));
+        CHECK(same_note_fx(heard, has));
+        heard = chain;
     }
 
     { // the undo scope: its name three words at most, and a frozen track's print holds the chain, Pre FX too
@@ -14442,6 +14473,7 @@ void note_fx_jobs() {
         auto clips2 = std::make_unique<PatternBank>();
         load_sound(p->tracks[0], EngineKind::Midi, 0);
         p->tracks[0].note_fx.slots[0] = new_note_fx(K::Scale);
+        p->tracks[0].note_fx.slots[0].params[0] = 2; // Nearest
         p->root = 0; p->scale = 0;
         auto host = std::make_unique<EngineHost>();
         host->load(*p, *clips2);
@@ -14462,6 +14494,12 @@ void note_fx_jobs() {
         CHECK(host->send(note_key_command(*p)) && note(60) == 59);
         p->root = 0;
         CHECK(host->send(note_key_command(*p)) && note(60) == 60 && note(61) == 60);
+        p->tracks[0].note_fx.slots[0].params = {1, 1, 2, 0, 2, 0}; // Convert to C minor: from the project's key and scale as they change
+        host->load(*p, *clips2);
+        CHECK(note(64) == 63);
+        p->root = 4; p->scale = 1; // E minor
+        CHECK(host->send(note_key_command(*p)) && note(64) == 60 && note(67) == 63);
+        p->root = 0; p->scale = 0;
         load_sound(p->tracks[0], EngineKind::Plugin, 0);
         CHECK(note_key_command(*p).position == 0);
         use_drum_pads(p->tracks[0]);

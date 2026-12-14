@@ -13,6 +13,15 @@ namespace {
 bool same_slot(const NoteFxSlot& a, const NoteFxSlot& b) { return a.kind == b.kind && a.bypass == b.bypass && a.params == b.params; }
 } // namespace
 
+NoteFxSlot start_note_fx(NoteFxKind kind, const Project& project, unsigned t) {
+    NoteFxSlot slot = new_note_fx(kind);
+    if (kind != NoteFxKind::Scale) return slot;
+    slot.params[0] = int16_t(project.scale == chromatic_scale ? ScaleMode::Steps : ScaleMode::Convert);
+    slot.params[4] = project.tracks[t % track_count].octave;
+    clamp_note_fx(slot);
+    return slot;
+}
+
 bool insert_note_fx(NoteFxChain& chain, unsigned at, const NoteFxSlot& slot) {
     const unsigned count = chain.count();
     if (count >= note_fx_slots || !slot.used()) return false;
@@ -80,7 +89,7 @@ int frozen_in_key(const Project& project, const std::array<TrackFreeze, track_co
         const auto& track = project.tracks[t];
         if (!freeze[t].frozen() || !note_fx_takes(track.engine) || drum_pads(track)) continue; // SCALE leaves the Drums layout as it is
         for (const auto& s : track.note_fx.slots)
-            if (s.kind == NoteFxKind::Scale && !s.bypass && !s.params[key ? 1 : 2]) return int(t); // 0: Project
+            if (!s.bypass && scale_follows(s, key)) return int(t);
     }
     return -1;
 }

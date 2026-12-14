@@ -110,7 +110,7 @@ void draws_only_changes() {
         other.frame.redraw_all = 0;
         CHECK(other.draw(state)); // another size
     }
-    Drawn d(320, 144); // the project's key and scale, only while SCALE is on Project
+    Drawn d(320, 144); // the project's key at all times (HOME is its root), its scale only where it changes what plays
     auto state = state_of(NoteFxKind::Scale);
     d.draw(state);
     d.frame.redraw_all = 0;
@@ -120,7 +120,17 @@ void draws_only_changes() {
     CHECK(d.draw(state));
     state.slot.params[1] = state.slot.params[2] = 1;
     CHECK(d.draw(state));
-    state.root = 5; state.scale = 4;
+    state.scale = 4; // Steps with a scale of its own
+    CHECK(!d.draw(state));
+    state.root = 5;
+    CHECK(d.draw(state));
+    state.slot.params[0] = 1; // Convert reads both
+    CHECK(d.draw(state));
+    state.scale = 2;
+    CHECK(d.draw(state));
+    state.slot.params[0] = 2; // Nearest with its own
+    CHECK(d.draw(state));
+    state.scale = 3;
     CHECK(!d.draw(state));
 }
 
@@ -156,9 +166,10 @@ void values_fit() {
             look(state);
         }
     }
-    for (unsigned root = 0; root < 12; ++root) for (unsigned scale = 0; scale < scales().size(); ++scale) for (int fit = 0; fit < 4; ++fit) {
+    for (unsigned root = 0; root < 12; ++root) for (unsigned scale = 0; scale < scales().size(); ++scale) for (int mode = 0; mode < 6; ++mode) for (int move : {0, 2}) {
+        if (move && mode == 2 && scale % 3) continue; // enough of them
         auto state = state_of(NoteFxKind::Scale);
-        state.root = uint8_t(root); state.scale = uint8_t(scale); state.slot.params[0] = int16_t(fit);
+        state.root = uint8_t(root); state.scale = uint8_t(scale); state.slot.params[0] = int16_t(mode); state.slot.params[3] = int16_t(move);
         look(state);
     }
     CHECK(drawn > 1000);
@@ -209,14 +220,15 @@ void pictures_follow() {
     const uint32_t dark = 0x2a2933, cream = 0xf4ead5, dice = 0xf7ebda, pip = 0xb3262e;
     Drawn d(320, 144);
     auto scale = state_of(NoteFxKind::Scale);
+    scale.slot.params[0] = 2;
     d.draw(scale);
     CHECK(d.count(dark, 0, 16) > 20); // arrows over the bars
-    scale.slot.params[0] = 3;
+    scale.slot.params[0] = 5;
     d.draw(scale);
     const unsigned crosses = d.count(dark, 0, 18);
     CHECK(crosses > 5);
-    for (int fit = 0; fit < 4; ++fit) for (int by : {-24, 0, 7}) {
-        scale.slot.params = {int16_t(fit), 3, int16_t(chromatic_scale + 1), int16_t(by), 0, 0};
+    for (int mode = 2; mode < 6; ++mode) {
+        scale.slot.params = {int16_t(mode), 3, int16_t(chromatic_scale + 1), 0, 2, 0};
         d.draw(scale);
         CHECK(d.count(dark, 0, 90) == 0); // Chromatic: nothing moves
     }
@@ -235,12 +247,55 @@ void pictures_follow() {
     CHECK(d.count(dice, 0, 90) > 2000);
 }
 
+// Steps and Convert, and MOVE: the lines from the keys and the bars they go to, by their colours.
+void lines_to_bars() {
+    constexpr uint32_t colours[12] {0xc8352b, 0xd4502b, 0xe0702a, 0xe6a62a, 0xa3a038, 0x5e9a46, 0x45936a, 0x2b8c8c, 0x2f62a6, 0x4e55a2, 0x6c479b, 0x9a3f66};
+    Drawn d(640, 288);
+    // The notes by their colours from left to right on a row: of lines just under the keys, of bars under their letters.
+    // A letter or a pin in a bar does not make it two.
+    auto near = [](uint32_t a, uint32_t b) { for (int n = 0; n < 24; n += 8) if (std::abs(int(a >> n & 255) - int(b >> n & 255)) > 8) return false; return true; };
+    auto found = [&](uint32_t y) {
+        std::vector<unsigned> notes;
+        uint32_t last = 0;
+        for (uint32_t x = 0; x < 640; ++x) for (unsigned n = 0; n < 12; ++n) {
+            if (!near(d.at(x, y), colours[n])) continue;
+            if (notes.empty() || notes.back() != n || x - last > 20) notes.push_back(n);
+            last = x;
+        }
+        return notes;
+    };
+    auto state = state_of(NoteFxKind::Scale);
+    std::vector<unsigned> lines, feet;
+    auto look = [&](int mode, int key, int scale, int move, unsigned root, unsigned project, int home = 2) {
+        state.slot.params = {int16_t(mode), int16_t(key), int16_t(scale), int16_t(move), int16_t(home), 0};
+        state.root = uint8_t(root); state.scale = uint8_t(project);
+        d.draw(state);
+        lines = found(52); feet = found(141);
+    };
+    using Notes = std::vector<unsigned>;
+    const Notes minor {0, 2, 3, 5, 7, 8, 10};
+    look(0, 1, 2, 0, 0, chromatic_scale); // Steps: twelve keys, twelve bars, in the scale's order
+    CHECK((lines == Notes {0, 2, 3, 5, 7, 8, 10, 0, 2, 3, 5, 7}) && feet == lines);
+    look(1, 1, 2, 0, 0, 0); // Convert: the project scale's keys alone
+    CHECK(lines == minor && feet == minor);
+    look(1, 0, 0, 0, 0, 1);
+    CHECK(lines == minor && feet == minor);
+    look(1, 1, 11, 0, 0, 0); // a scale of five: two keys to one bar, twice
+    CHECK(lines.size() == 7 && (feet == Notes {0, 3, 5, 7, 10}));
+    look(0, 1, 2, 2, 0, chromatic_scale); // MOVE: each key's line to the note two further
+    CHECK((lines == Notes {3, 5, 7, 8, 10, 0, 2, 3, 5, 7, 8, 10}));
+    look(5, 1, 1, 1, 0, chromatic_scale); // Drop with MOVE: the keys left out have no line
+    CHECK((lines == Notes {2, 4, 5, 7, 9, 11, 0}));
+    look(0, 1, 1, -14, 0, chromatic_scale, -1); // every note under 0: none played, no line
+    CHECK(lines.empty() && feet.empty());
+}
+
 // The Drums layout: SCALE leaves every note as it is, so the bars are the keys, whatever its values.
 void scale_on_drums() {
     for (uint32_t h : {144u, 218u}) {
         Drawn keys(320, h), d(320, h);
         auto state = state_of(NoteFxKind::Scale);
-        state.slot.params = {0, 1, int16_t(chromatic_scale + 1), 0, 0, 0}; // what moves nothing looks so too
+        state.slot.params = {2, 1, int16_t(chromatic_scale + 1), 0, 2, 0}; // what moves nothing looks so too
         keys.draw(state);
         const uint32_t rows = h == 144 ? h - 54 : h - 82;
         d.draw(state_of(NoteFxKind::Scale));
@@ -248,8 +303,8 @@ void scale_on_drums() {
         auto drums = state_of(NoteFxKind::Scale);
         drums.drums = true;
         CHECK(d.draw(drums) && !d.draw(drums));
-        for (int fit = 0; fit < 4; ++fit) for (int by : {-24, 0, 7}) for (int scale : {0, 2, 11}) {
-            drums.slot.params = {int16_t(fit), 3, int16_t(scale), int16_t(by), 0, 0};
+        for (int mode = 0; mode < 6; ++mode) for (int move : {-14, 0, 7}) for (int scale : {0, 2, 11}) {
+            drums.slot.params = {int16_t(mode), 3, int16_t(scale), int16_t(move), 2, 0};
             d.draw(drums);
             for (uint32_t y = h == 144 ? 0 : 30; y < rows; ++y) for (uint32_t x = 0; x < 320; ++x) CHECK(d.at(x, y) == keys.at(x, y));
         }
@@ -291,10 +346,10 @@ void marks_are_clear() {
 
 // Bypassed: the ground, one dim ink and the pixels between them at edges.
 void bypassed_is_dim() {
-    for (auto kind : kinds) for (auto [w, h] : sizes) {
+    for (auto kind : kinds) for (auto [w, h] : sizes) for (int mode = 0; mode < (kind == NoteFxKind::Scale ? 6 : 1); ++mode) {
         Drawn on(w, h), d(w, h);
         auto state = state_of(kind);
-        state.slot.params[0] = kind == NoteFxKind::Scale ? 0 : state.slot.params[0];
+        if (kind == NoteFxKind::Scale) state.slot.params[0] = int16_t(mode);
         on.draw(state);
         state.slot.bypass = true;
         d.draw(state);
@@ -320,6 +375,7 @@ int main() {
     draws_only_changes();
     controls();
     pictures_follow();
+    lines_to_bars();
     scale_on_drums();
     names();
     marks_are_clear();
