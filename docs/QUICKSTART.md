@@ -310,6 +310,8 @@ When Melodee starts again, it opens the project you had open.
 - [Audio tracks](guide/audio-tracks.md): record the input into a clip.
 - [Chord progressions](guide/instrument-and-midi-tracks.md#chord-progressions):
   hold **16 LEVELS** and press **B2** (**CHORDS**).
+- [MIDI FX](guide/instrument-and-midi-tracks.md#midi-fx): strum, repeat or
+  randomise a track's notes, or play them in another scale.
 - [Looper](guide/looper.md): press **LOOP** and **16 LEVELS** together (in
   Full).
 - [Effects](guide/mixer-and-effects.md): effect chains, Knob FX and Pad FX.

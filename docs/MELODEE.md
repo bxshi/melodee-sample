@@ -307,7 +307,7 @@ beat; the meters show the mix.
   Push is Back, −/+ the octave (a kit's bank; EDIT: the rows).
   - **A synth** (a PLUGIN track: Melodee Poly, PD and Chip are plug-ins,
     below, "Synths"): B1 **PRESETS → EDIT** (**PANEL → PRESETS → EDIT** for a plug-in that draws its own screen:
-    its page first, docs/PLUGIN_SCREENS.md), B2 **ARP → CHORD**, B3 **FX**. PRESETS: the plug-in's presets as a poster, the one
+    its page first, docs/PLUGIN_SCREENS.md), B2 **ARP → CHORD → MIDI FX**, B3 **FX**. PRESETS: the plug-in's presets as a poster, the one
     playing large with the plug-in and its format under it and the ones
     before and after small in the corners, the header n / count; the wheel
     walks them, the one turned to loading 250 ms after the last turn
@@ -332,7 +332,10 @@ beat; the meters show the mix.
     scale, K1 type (Triad, Dia 7, Sus2, Sus4, Power, Dia 9), K2 voicing
     (Close, Open, Drop 2, Spread), K3 inversion, Shift + K1 chords on or
     off, Shift + K3 hold; the chord the last pad played drawn with its notes
-    on two octaves of keys. FX: the slot of the track's chain the cards edit
+    on two octaves of keys. MIDI FX: a chain of up to four effects on the
+    track's notes (Strum, Echo, Scale, Random, or a CLAP or 64-bit VST2
+    plug-in), each with its own screen under the slots; clips are never
+    changed. FX: the slot of the track's chain the cards edit
     (Push the next one; with none yet, Push opens the effect picker; Shift +
     Knob FX adds effects), all six slots drawn with their family glyphs.
   - **A kit**: Akai's pages on the last pad hit, B1 **TRIM →
@@ -374,7 +377,7 @@ beat; the meters show the mix.
     it began to where it reads, at its window's strength, leaving a faint
     mark for 150 ms; the bars a grain covers lighten, and with Scan moving
     the cloud travels and GRAINS AROUND follows it (K1's line stays).
-  - **A MIDI track**: B1 **DEVICE → PROGRAM → CC**, B2 **ARP → CHORD**, B3 nothing (no audio). DEVICE
+  - **A MIDI track**: B1 **DEVICE → PROGRAM → CC**, B2 **ARP → CHORD → MIDI FX**, B3 nothing (no audio). DEVICE
     (and Edit's DEVICE alike): the route, alive. The track, its port (the
     MIDI Out jack, a computer over USB-C, every USB device; amber when
     nothing is there) and the instrument as glyphs on one line, notes

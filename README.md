@@ -57,6 +57,9 @@ page and control, read the [user guide](docs/GUIDE.md).
   MIDI jacks, with program changes, CC knobs and SysEx.
 - **Chords**: MPC 3 chord progressions on the pads, on any track, and a
   chord builder for your own.
+- **MIDI FX**: up to four effects that change a track's notes as they play:
+  Strum, Echo, Scale, Random, and CLAP or VST2 plug-ins. On plug-in, keygroup
+  and MIDI tracks.
 - **Sequencing**: 128 clips per track in 8 banks, up to 128 bars each. Step
   sequencer, piano roll, step entry, parameter locks, ratchets and trig
   conditions. Scenes (the stock app's sequences), scene chains and follow
