@@ -108,7 +108,7 @@ the track when it is copied or moved.
 | --- | --- | --- | --- | --- |
 | **STRUM** | **TIME** 0-120 ms between notes (18) | **DIR** Up, Down, Alternate (Up) | **TILT** -100 to 100 % velocity from first to last (0) | |
 | **ECHO** | **TIME** 1/32 to 1/1, with triplets and dotted (1/8) | **REPEATS** 1-8 (3) | **DECAY** 0-100 % velocity lost each repeat (30) | **K1 PITCH** -12 to 12 semitones each repeat (0). **K2 GATE** 10-100 % of TIME (80) |
-| **SCALE** | **FIT** Nearest, Up, Down, Drop (Nearest) | **KEY** Project, C to B (Project) | **SCALE** Project, or one from the list (Project) | **K1 TRANSPOSE** -24 to 24, before the fit (0) |
+| **SCALE** | **MODE** Steps, Convert, Nearest, Up, Down, Drop (see below) | **KEY** Project, C to B (Project) | **SCALE** Project, or one from the list (Project) | **K1 MOVE** -14 to 14 steps of the scale, after MODE (0). **K2 HOME** octave -1 to 7, the key that plays the root in Steps (the octave of the track's pads) |
 | **RANDOM** | **VELOCITY** 0-100 (20) | **CHANCE** 0-100 % that a note plays (100) | **OCTAVE** 0-100 % that a note moves (0) | **K1 RANGE** 1-3 octaves, up or down (1) |
 
 Defaults are in brackets.
@@ -121,8 +121,28 @@ Defaults are in brackets.
   A repeat lasts as long as the note did, at most GATE. A repeat with velocity
   under 1 or a key outside 0-127 is not played. **PITCH** before **SCALE**
   gives repeats in the key.
-- **SCALE.** Nearest goes down on a tie. Drop leaves out notes off the scale.
-  With the Chromatic scale nothing moves. It does nothing on the Drums layout.
+- **SCALE.** (Changed 2026-12-14: moving each key to the nearest note gave two
+  keys the same note.) KEY and SCALE are the key the notes come out in.
+  - **Steps.** Each key plays the next note of the scale, as 16 Levels does.
+    The project's root in the HOME octave plays KEY's root nearest to it. The
+    key n semitones from there plays the note n steps of the scale from there,
+    down as well as up. No two keys play the same note.
+  - **Convert.** For notes already in the project's key and scale. A note
+    plays the same degree of KEY and SCALE, in the octave it was in, the whole
+    moved by the nearest way from the project's root to KEY (-5 to 6). A note
+    off the project's scale keeps its distance from the degree below it. If
+    the two scales do not have the same number of notes, the moved note goes
+    to the nearest one, as in Nearest.
+  - **Nearest, Up, Down** move a note off the scale to one on it. Nearest goes
+    down on a tie. **Drop** leaves it out.
+  - **MOVE** then goes that many steps along the scale, so 2 is a third above
+    in a scale of seven notes. A note off the scale (Convert) keeps its
+    distance here too.
+  - A new SCALE starts in Steps if the project's scale is Chromatic, else in
+    Convert: there the pads already play the project's scale, and Steps would
+    skip notes. HOME starts at the octave of the track's pads, so pad 1 plays
+    the root.
+  - It does nothing on the Drums layout.
 - **RANDOM.** Each note of a chord is drawn apart. For clip notes the draw
   depends on the track, effect slot, note position, key and pass, so the same
   song plays the same way each time from the top. Notes by hand are drawn
