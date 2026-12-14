@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <dlfcn.h>
 #include <tuple>
 #include <vector>
@@ -288,6 +289,23 @@ int main(int argc, char** argv) {
         CHECK((notes(*p, {{0, M::controllerEvent(1, 21, 0)}}) == V {{127, 0x90, 50, 127}}));       // past the block: its last frame
         auto many = notes(*p, {{0, M::controllerEvent(1, 20, 0)}});                                // full: the end is kept
         CHECK(many.size() == 512 && many.back() == Sent(3, 0x80, 0, 0) && many[510] == Sent(0, 0x90, 10, 127));
+        // An end that names its key and another note's id or channel is not that note's; its own still ends it.
+        auto overlap = ClapInstance::load(file, clap_id_hash("org.melodee.test.notes"), rate, block, error);
+        CHECK(overlap != nullptr);
+        if (!overlap) return 1;
+        overlap->prepareToPlay(rate, block);
+        CHECK((notes(*overlap, {{0, M::controllerEvent(1, 22, 0)}})
+               == V {{0, 0x90, 40, 127}, {10, 0x90, 40, 127}, {30, 0x80, 40, 0}, {40, 0x90, 41, 127}, {41, 0x80, 41, 0},
+                     {42, 0x90, 42, 127}, {43, 0x80, 42, 0}, {50, 0x90, 43, 127}, {51, 0x90, 43, 127}, {53, 0x80, 43, 0}}));
+        // Started as MIDI, ended by a CLAP end with no key: one channel's, then (none left on channel 1) any channel's.
+        CHECK((notes(*overlap, {{0, M::controllerEvent(1, 23, 0)}})
+               == V {{0, 0x90, 44, 127}, {1, 0x90, 45, 127}, {10, 0x80, 44, 0}, {12, 0x80, 45, 0}}));
+        overlap->releaseResources();
+        setenv("FIXTURE_NO_START", "1", 1); // one that will not start: it says so, and nothing is left in the MidiBuffer
+        overlap->prepareToPlay(rate, block);
+        CHECK(notes(*overlap, {{5, M::noteOn(1, 60, juce::uint8(90))}}).empty() && !overlap->ran());
+        unsetenv("FIXTURE_NO_START");
+        CHECK(notes(*overlap, {{5, M::noteOn(1, 60, juce::uint8(90))}}).size() == 1 && overlap->ran());
         auto* played = param(*p, "Played");
         CHECK(notes(*p).empty() && played && played->getValue() == 0.0f);
         CHECK((notes(*p, {{101, M::noteOn(1, 60, juce::uint8(100))}, {100, M::noteOn(1, 61, juce::uint8(100))}}) // block 10: one of its own too

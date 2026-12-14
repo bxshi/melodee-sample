@@ -40,6 +40,14 @@ public:
         if (kind == 0x90 && !data2) kind = 0x80;
         return push({uint16_t(std::clamp<int64_t>(at, 0, frames - 1)), kind, data1, std::min<uint8_t>(data2, 127)});
     }
+    // In place of what is in `midi` (a juce::MidiBuffer, which keeps time order, those of one frame as they were sent).
+    template <class MidiBuffer> void replace(MidiBuffer& midi) const {
+        midi.clear();
+        for (const auto& note : *this) {
+            const uint8_t bytes[3] {note.status, note.data1, note.data2};
+            midi.addEvent(bytes, 3, note.at);
+        }
+    }
     const RunnerNote* begin() const { return notes.data(); }
     const RunnerNote* end() const { return notes.data() + count; }
     unsigned size() const { return count; }

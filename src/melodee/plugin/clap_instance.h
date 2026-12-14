@@ -14,9 +14,10 @@
 // its next block, as CLAP parameter events. getValue() reads what the plug-in
 // last said, so the MIDI thread never calls into it for a value.
 //
-// processBlock() leaves in its MidiBuffer the notes and key pressure the plug-in sent in that block, at their frames, in
-// place of what went in (plugin/note_output.h); one that would not start leaves that as it came. It allocates nothing where the caller made room for NoteOutput::room
-// messages.
+// processBlock() leaves in its MidiBuffer the notes and key pressure the plug-in
+// sent in that block, at their frames, in place of what went in
+// (plugin/note_output.h). It allocates nothing where the caller made room for
+// NoteOutput::room messages.
 #pragma once
 
 #include "melodee/plugin/note_output.h"
@@ -76,6 +77,8 @@ public:
     void prepareToPlay (double rate, int block) override;
     void releaseResources() override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    // After processBlock(), on its thread: whether the plug-in was run. One that will not activate or start is not.
+    bool ran() const { return blockRan; }
     double getTailLengthSeconds() const override;
     bool takeTailChange (double& seconds); // audio thread, before the rack decides whether to sleep
     bool acceptsMidi() const override { return notePort >= 0; }
@@ -194,6 +197,7 @@ private:
     NoteOutput sent;
     std::array<Started, 128> started {};
     uint32_t sentFrames = 0;
+    bool blockRan = false;
 };
 
 } // namespace melodee

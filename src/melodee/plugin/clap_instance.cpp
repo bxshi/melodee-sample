@@ -668,30 +668,40 @@ bool ClapInstance::pushOut (const clap_output_events* list, const clap_event_hea
 // not played.
 void ClapInstance::takeNote (const clap_event_header& e)
 {
+    const auto start = [&] (int key, uint8_t velocity, int16_t channel, int32_t id) {
+        if (sent.midi (e.time, sentFrames, 0x90, (uint8_t) key, velocity)) started[(size_t) key] = { true, channel, id };
+    };
+    // Key -1: every key it has started, of that id and channel. A key has one note here, the last started on it: the end
+    // of one with another id or channel is that of a note the last one ended. -1 is any.
+    const auto end = [&] (int wanted, int16_t channel, int32_t id) {
+        for (int key = std::max (wanted, 0); key <= (wanted < 0 ? 127 : wanted); ++key)
+        {
+            auto& s = started[(size_t) key];
+            const bool other = (channel >= 0 && s.channel >= 0 && channel != s.channel)
+                            || (id >= 0 && id != s.id && (s.id >= 0 || wanted < 0)); // an id alone names only its own note
+            if (s.on ? other : wanted < 0) continue;
+            s.on = false;
+            sent.midi (e.time, sentFrames, 0x80, (uint8_t) key, 0);
+        }
+    };
     if (e.type == CLAP_EVENT_MIDI)
     {
         const auto& m = reinterpret_cast<const clap_event_midi&> (e);
-        sent.midi (e.time, sentFrames, m.data[0], m.data[1], m.data[2]);
+        const uint8_t kind = m.data[0] & 0xf0;
+        const auto channel = (int16_t) (m.data[0] & 0x0f);
+        if (m.data[1] > 127) return;
+        if (kind == 0x90 && m.data[2] > 0) start (m.data[1], m.data[2], channel, -1);
+        else if (kind == 0x80 || kind == 0x90) end (m.data[1], channel, -1);
+        else sent.midi (e.time, sentFrames, m.data[0], m.data[1], m.data[2]); // a key's pressure
         return;
     }
     if (e.type != CLAP_EVENT_NOTE_ON && e.type != CLAP_EVENT_NOTE_OFF && e.type != CLAP_EVENT_NOTE_CHOKE) return;
     const auto& n = reinterpret_cast<const clap_event_note&> (e);
-    if (n.key > 127) return;
-    if (e.type == CLAP_EVENT_NOTE_ON)
-    {
-        if (n.key < 0) return;
-        const double velocity = n.velocity > 0 ? std::min (n.velocity, 1.0) : 0.0;
-        started[(size_t) n.key] = { true, n.channel, n.note_id };
-        sent.midi (e.time, sentFrames, 0x90, (uint8_t) n.key, (uint8_t) std::max (1L, std::lround (velocity * 127)));
-        return;
-    }
-    auto end = [&] (size_t key) {
-        started[key].on = false;
-        sent.midi (e.time, sentFrames, 0x80, (uint8_t) key, 0);
-    };
-    if (n.key >= 0) return end ((size_t) n.key);
-    for (size_t key = 0; key < started.size(); ++key)
-        if (const auto& s = started[key]; s.on && (n.note_id < 0 || n.note_id == s.id) && (n.channel < 0 || n.channel == s.channel)) end (key);
+    if (n.key > 127 || n.key < -1) return;
+    if (e.type != CLAP_EVENT_NOTE_ON) return end (n.key, n.channel, n.note_id);
+    if (n.key < 0) return;
+    const double velocity = n.velocity > 0 ? std::min (n.velocity, 1.0) : 0.0;
+    start (n.key, (uint8_t) std::max (1L, std::lround (velocity * 127)), n.channel, n.note_id);
 }
 
 void ClapInstance::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
@@ -699,10 +709,12 @@ void ClapInstance::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     const int frames = std::min (buffer.getNumSamples(), block);
     // This block answers any request to be run so far; one made from here on wants the next.
     host->process.store (false, std::memory_order_release);
-    if (! active || frames <= 0) { buffer.clear(); return; }
+    blockRan = false;
+    if (! active || frames <= 0) { buffer.clear(); midi.clear(); return; }
     AudioScope audioThread;
     if (! processing) processing = plugin->start_processing (plugin);
-    if (! processing) { buffer.clear(); return; }
+    if (! processing) { buffer.clear(); midi.clear(); return; }
+    blockRan = true;
 
     // Events, in time order: the transport, parameter changes at 0, then the notes and MIDI.
     eventCount = 0;
@@ -843,12 +855,7 @@ void ClapInstance::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     const auto* outer = std::exchange (playing, this);
     const auto status = plugin->process (plugin, &process);
     playing = outer;
-    midi.clear();
-    for (const auto& note : sent)
-    {
-        const uint8 bytes[3] { note.status, note.data1, note.data2 };
-        midi.addEvent (bytes, 3, note.at); // in time order, those of one frame as they were sent
-    }
+    sent.replace (midi);
 
     const int mainOut = outCount > 0 ? (int) outputPorts[0].channels : 0;
     for (int c = 0; c < buffer.getNumChannels(); ++c)

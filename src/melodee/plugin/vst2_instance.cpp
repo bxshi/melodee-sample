@@ -383,12 +383,7 @@ void Vst2Instance::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     }
     effect->processReplacing (effect, inputPointers.data(), outputPointers.data(), frames);
     playing = outer;
-    midi.clear();
-    for (const auto& note : sent)
-    {
-        const uint8 bytes[3] { note.status, note.data1, note.data2 };
-        midi.addEvent (bytes, 3, note.at); // in time order, those of one frame as they were sent
-    }
+    sent.replace (midi);
     for (int c = 0; c < buffer.getNumChannels(); ++c)
     {
         if (c < effect->numOutputs)

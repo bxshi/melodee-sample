@@ -10,9 +10,10 @@
 // plug-in's own screen (plugin/screen_source.h) is never drawn while the rack
 // or the MIDI thread is in it.
 //
-// processBlock() leaves in its MidiBuffer the notes and key pressure the plug-in sent in that block, at their frames, in
-// place of what went in (plugin/note_output.h). It allocates nothing where the caller made room for NoteOutput::room
-// messages.
+// processBlock() leaves in its MidiBuffer the notes and key pressure the plug-in
+// sent in that block, at their frames, in place of what went in
+// (plugin/note_output.h). It allocates nothing where the caller made room for
+// NoteOutput::room messages.
 #pragma once
 
 #include "melodee/plugin/note_output.h"

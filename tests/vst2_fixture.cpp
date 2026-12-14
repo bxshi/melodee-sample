@@ -12,7 +12,7 @@
 // With FIXTURE_NOTES set it is Test Notes instead, a MIDI effect with no audio: every note back 7 semitones up at its
 // own frame, sent while it is given the notes (processEvents) on channel 1, from processReplacing on channel 2, from a
 // thread of its own on channel 3. CC 20 sends 600 starts and then the end of the first; CC 21 a start before the block
-// and one far past it. And a note of its own, key 100 at frame 100 of every tenth block, ended in the next.
+// and one far past it; CC 22 its sample rate as a key, in kHz; CC 123 key 101 started and ended. And a note of its own, key 100 at frame 100 of every tenth block, ended in the next.
 #include "melodee/plugin/vst2_abi.h"
 #include <melodee_screen.h>
 
@@ -31,6 +31,7 @@ struct Tone {
     vst2::HostCallback host = nullptr;
     float level = 0.5f, wave = 0.0f;
     int drawnBar = -1;
+    float rate = 0;
     unsigned blocks = 0;                // Test Notes: blocks run,
     std::vector<vst2::MidiEvent> later; // and what processReplacing sends
 };
@@ -93,6 +94,8 @@ void takeNotes(Tone& t, const vst2::Events<1>& list) {
             send(t, {message(3, 0x90, 0, 0)}); // an end as a start without velocity
         }
         if (kind == 0xb0 && e.data[1] == 21) send(t, {message(5000, 0x90, 50, 127), message(-5, 0x90, 51, 127)});
+        if (kind == 0xb0 && e.data[1] == 22) send(t, {message(0, 0x90, int(t.rate / 1000), 127)});
+        if (kind == 0xb0 && channel == 0 && e.data[1] == 123) send(t, {message(0, 0x90, 101, 127), message(1, 0x80, 101, 0)});
         if (kind == 0x80 || kind == 0x90) e.data[1] = char(e.data[1] + 7);
         if (channel == 1) t.later.push_back(e);
         else if (channel == 2) std::thread([&] { send(t, {e}); }).join();
@@ -109,7 +112,7 @@ void playNotes(vst2::Effect* e, float**, float**, int32_t) {
 
 void copy(void* ptr, const char* text) { std::snprintf(static_cast<char*>(ptr), 64, "%s", text); }
 
-intptr_t dispatcher(vst2::Effect* e, int32_t opcode, int32_t index, intptr_t, void* ptr, float) {
+intptr_t dispatcher(vst2::Effect* e, int32_t opcode, int32_t index, intptr_t, void* ptr, float opt) {
     auto& t = of(e);
     const bool notes = e->numOutputs == 0;
     const bool shown = std::getenv("FIXTURE_NO_SCREEN") == nullptr && !notes;
@@ -119,6 +122,7 @@ intptr_t dispatcher(vst2::Effect* e, int32_t opcode, int32_t index, intptr_t, vo
         hostScreen = int(t.host(e, vst2::host::canDo, 0, 0, (void*) MELODEE_SCREEN_VST2_CANDO, 0.0f));
         return 0;
     case vst2::op::close: delete &t; return 0;
+    case vst2::op::setSampleRate: t.rate = opt; return 0;
     case vst2::op::getEffectName: copy(ptr, notes ? "Test Notes" : "Test Tone"); return 1;
     case vst2::op::getVendorString: copy(ptr, "Melodee"); return 1;
     case vst2::op::getParamName: copy(ptr, index == 0 ? "Level" : "Wave"); return 0;

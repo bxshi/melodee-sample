@@ -503,7 +503,7 @@ public:
     // Roadmap P4: what the plug-in reports (at its own rate, so scaled to the device's) and the rate bridge's.
     // In a MIDI FX slot that the notes go past (render_notes() gives -1) it holds nothing back.
     unsigned latency() const override {
-        if (note_fx && !sends_notes) return 0;
+        if (note_fx && !(sends_notes && runs())) return 0;
         int own = std::max(instance->getLatencySamples(), 0);
         return unsigned(std::lround(own * (sample_rate / plugin_rate))) + bridge.latency();
     }
@@ -550,6 +550,8 @@ public:
             else run(left, right, frames, instrument);
         });
     }
+    // Whether its last processBlock() ran it: a CLAP plug-in may refuse to start. Audio thread.
+    bool runs() const { return !clap || clap->ran(); }
     // In a MIDI FX slot, in place of render(): silence in, its audio out left alone, and it runs every block, as it may
     // play a note of its own with nothing to show for it yet (no IdleGate). What midi() and silence() queued goes first.
     int render_notes(const RunnerNote* in, unsigned count, RunnerNote* out, unsigned room, unsigned frames) override {
@@ -577,7 +579,7 @@ public:
             for (const auto sent : midi_in) // in time order (ClapInstance, Vst2Instance)
                 if (made < room && sent.numBytes == 3) out[made++] = {uint16_t(sent.samplePosition), sent.data[0], sent.data[1], sent.data[2]};
         });
-        return int(made);
+        return runs() ? int(made) : -1;
     }
     // One processBlock of `frames`: an effect's input in left/right; the output added there (`add`) or in their place.
     void run(float* left, float* right, unsigned frames, bool add) {

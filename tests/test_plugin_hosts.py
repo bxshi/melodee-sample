@@ -2,18 +2,23 @@
 # Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 """Melodee's plug-in hosts against fixture plug-ins, linked with the objects
 make built: the CLAP host (tests/clap_host.cpp), the VST2 host
-(tests/vst2_host.cpp) and JUCE's LV2 host as the rack uses it
-(tests/lv2_host.cpp). Runs where those objects are: aarch64
+(tests/vst2_host.cpp), JUCE's LV2 host as the rack uses it
+(tests/lv2_host.cpp) and the rack with a plug-in in a MIDI FX slot
+(tests/plugin_rack.cpp). Runs where those objects are: aarch64
 Linux (./build.sh)."""
 import os
 from pathlib import Path
 import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from test_melodee import SOURCES as MELODEE_SOURCES  # noqa: E402
 OBJ = ROOT / "build/obj"
 OBJECTS = ["melodee/plugin/plugin_files.o", "juce_core.o", "juce_core_CompilationTime.o", "juce_core_zlib.o",
            "juce_events.o", "juce_audio_basics.o", "juce_audio_processors_headless.o",
@@ -27,12 +32,12 @@ FLAGS = ["-std=c++17", "-O2", "-pthread", "-Wall", "-Wextra", "-Werror", *["-I" 
          "-isystem", str(ROOT / LV2_SDK / "lv2"), *DEFINES]  # the LV2 headers as JUCE ships them: their warnings are not ours
 
 
-def compile_and_run(test, temp, plugin, host_source, extra_objects, expected):
+def compile_and_run(test, temp, plugin, host_source, extra_objects, expected, libraries=()):
     cxx = os.environ.get("CXX", "g++")
     host = Path(temp) / "host"
     subprocess.run([cxx, *FLAGS, str(ROOT / host_source), *[str(OBJ / o) for o in extra_objects + OBJECTS],
-                    "-ldl", "-pthread", "-lrt", "-o", str(host)], check=True)
-    result = subprocess.run([str(host), str(plugin)], capture_output=True, text=True, timeout=60,
+                    *libraries, "-ldl", "-pthread", "-lrt", "-o", str(host)], check=True)
+    result = subprocess.run([str(host), *map(str, plugin if isinstance(plugin, list) else [plugin])], capture_output=True, text=True, timeout=60,
                             env={**os.environ, "HOME": temp})
     test.assertEqual(result.returncode, 0, result.stderr)
     test.assertIn(expected, result.stdout)
@@ -78,6 +83,25 @@ class PluginHostTests(unittest.TestCase):
                             str(ROOT / "tests/vst2_fixture.cpp"), "-o", str(plugin)], check=True)
             compile_and_run(self, temp, plugin, "tests/vst2_host.cpp",
                             ["melodee/plugin/vst2_instance.o", "melodee/plugin/vst2_bridge_instance.o"], "vst2 ok")
+
+    def test_rack_with_a_midi_fx_plugin(self):
+        # The engine, the rack and what they use: the objects of the host tests' sources, then the rack's own.
+        rack = [s.replace("src/", "", 1).replace(".cpp", ".o") for s in MELODEE_SOURCES]
+        rack += ["melodee/plugin/%s.o" % n for n in ("plugin_rack", "plugin_support", "plugin_skin", "companion_screen",
+                                                     "clap_instance", "vst2_instance", "vst2_bridge_instance")]
+        rack += ["sample_host/%s.o" % Path(s).stem for s in sorted((ROOT / "sdk/sample-plugin-sdk/host/src").glob("*.cpp"))]
+        rack += sorted(o.name for o in OBJ.glob("juce_graphics*.o"))
+        libraries = subprocess.run(["pkg-config", "--libs", "freetype2", "fontconfig"], capture_output=True, text=True, check=True).stdout.split()
+        with tempfile.TemporaryDirectory() as temp:
+            clap, folder, other = Path(temp) / "Test.clap", Path(temp) / "Notes", Path(temp) / "Test.other"
+            folder.mkdir()
+            other.touch()
+            (folder / "plugin-meta.xml").write_text('<PLUGIN name="Test Notes" file="Notes.so" isInstrument="0"/>')
+            for source, library in (("clap_fixture", clap), ("vst2_fixture", folder / "Notes.so")):
+                subprocess.run([os.environ.get("CXX", "g++"), *FLAGS, "-shared", "-fPIC",
+                                str(ROOT / "tests" / (source + ".cpp")), "-o", str(library)], check=True)
+            with mock.patch.dict(os.environ, MELODEE_PLUGIN_STAGE=temp + "/stage", MELODEE_PLUGIN_HOME=temp + "/home"):
+                compile_and_run(self, temp, [clap, folder, other], "tests/plugin_rack.cpp", rack, "rack ok", libraries)
 
     def test_screen_example(self):
         """The plug-in SDK's Screen Example (its IDs, sample.screen/1 and sampleScreen) builds with both entry points, and

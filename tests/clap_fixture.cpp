@@ -251,13 +251,45 @@ void event(Plugin& s, const clap_event_header* e) {
 
 // Test Notes: every note back 7 semitones up at its own frame. By its MIDI channel: 1 as CLAP notes, 2 as MIDI, 3 its
 // end as a choke, 4 its end by its note id alone (key -1), 5 from a thread of its own. CC 20: 600 starts and then the end
-// of the first. CC 21: a start far past the block. And a note of its own, key 100 at frame 100 of every tenth block,
+// of the first. CC 21: a start far past the block. CC 22, CC 23: ends by note id and by channel (below). CC 123: key 101
+// started and ended. With FIXTURE_NO_START set it will not start. And a note of its own, key 100 at frame 100 of every tenth block,
 // ended in the next, its count told as Played.
-bool sendNote(const clap_output_events* out, uint16_t type, uint32_t at, int16_t key, double velocity, int32_t id = -1) {
+bool sendNote(const clap_output_events* out, uint16_t type, uint32_t at, int16_t key, double velocity, int32_t id = -1, int16_t channel = 0) {
     clap_event_note n {};
     n.header = {sizeof(n), at, CLAP_CORE_EVENT_SPACE_ID, type, 0};
-    n.note_id = id; n.port_index = 0; n.channel = 0; n.key = key; n.velocity = velocity;
+    n.note_id = id; n.port_index = 0; n.channel = channel; n.key = key; n.velocity = velocity;
     return out->try_push(out, &n.header);
+}
+bool sendMidi(const clap_output_events* out, uint32_t at, int status, int data1, int data2) {
+    clap_event_midi m {};
+    m.header = {sizeof(m), at, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, 0};
+    m.data[0] = uint8_t(status); m.data[1] = uint8_t(data1); m.data[2] = uint8_t(data2);
+    return out->try_push(out, &m.header);
+}
+void overlaps(int which, const clap_output_events* out) {
+    constexpr uint16_t on = CLAP_EVENT_NOTE_ON, off = CLAP_EVENT_NOTE_OFF, choke = CLAP_EVENT_NOTE_CHOKE;
+    if (which == 22) {
+        sendNote(out, on, 0, 40, 1, 1);    // two ids on one key: the first one's end is not the second's
+        sendNote(out, on, 10, 40, 1, 2);
+        sendNote(out, off, 20, 40, 0, 1);
+        sendNote(out, choke, 21, 40, 0, 1);
+        sendNote(out, off, 30, 40, 0, 2);
+        sendNote(out, on, 40, 41, 1, 3);   // no id, or no channel, is any
+        sendNote(out, off, 41, 41, 0, -1, -1);
+        sendNote(out, on, 42, 42, 1, -1, -1);
+        sendNote(out, off, 43, 42, 0, 4, 7);
+        sendNote(out, on, 50, 43, 1, -1, 1); // two channels on one key
+        sendNote(out, on, 51, 43, 1, -1, 2);
+        sendNote(out, off, 52, 43, 0, -1, 1);
+        sendNote(out, off, 53, 43, 0, -1, 2);
+    } else {
+        sendMidi(out, 0, 0x90, 44, 127);   // started as MIDI, ended as a CLAP note with no key
+        sendMidi(out, 1, 0x91, 45, 127);
+        sendNote(out, choke, 10, -1, 0, -1, 0);
+        sendNote(out, off, 11, -1, 0);
+        sendMidi(out, 12, 0x91, 45, 0);    // ended already
+        sendNote(out, off, 13, -1, 0, -1, -1);
+    }
 }
 void notesEvent(Plugin&, const clap_event_header* e, const clap_output_events* out) {
     if (e->space_id != CLAP_CORE_EVENT_SPACE_ID) return;
@@ -266,10 +298,7 @@ void notesEvent(Plugin&, const clap_event_header* e, const clap_output_events* o
         const int16_t key = int16_t(n.key + 7);
         const bool on = e->type == CLAP_EVENT_NOTE_ON;
         if (n.channel == 1) {
-            clap_event_midi m {};
-            m.header = {sizeof(m), e->time, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, 0};
-            m.data[0] = uint8_t((on ? 0x90 : 0x80) | n.channel); m.data[1] = uint8_t(key); m.data[2] = uint8_t(std::lround(n.velocity * 127));
-            out->try_push(out, &m.header);
+            sendMidi(out, e->time, (on ? 0x90 : 0x80) | n.channel, key, int(std::lround(n.velocity * 127)));
         } else if (n.channel == 2 && !on) sendNote(out, CLAP_EVENT_NOTE_CHOKE, e->time, key, 0);
         else if (n.channel == 3) sendNote(out, e->type, e->time, on ? key : int16_t(-1), n.velocity, n.key);
         else if (n.channel == 4) std::thread([&] { sendNote(out, e->type, e->time, key, n.velocity); }).join();
@@ -283,6 +312,8 @@ void notesEvent(Plugin&, const clap_event_header* e, const clap_output_events* o
             sendNote(out, CLAP_EVENT_NOTE_OFF, 3, 0, 0);
         }
         if ((m.data[0] & 0xf0) == 0xb0 && m.data[1] == 21) sendNote(out, CLAP_EVENT_NOTE_ON, 5000, 50, 1);
+        if ((m.data[0] & 0xf0) == 0xb0 && (m.data[1] == 22 || m.data[1] == 23)) overlaps(m.data[1], out);
+        if (m.data[0] == 0xb0 && m.data[1] == 123) { sendNote(out, CLAP_EVENT_NOTE_ON, 0, 101, 1); sendNote(out, CLAP_EVENT_NOTE_OFF, 1, 101, 0); }
     }
 }
 clap_process_status processNotes(Plugin& s, const clap_process* proc) {
@@ -427,7 +458,7 @@ const clap_plugin* create(const clap_plugin_factory*, const clap_host* host, con
     p.destroy = [](const clap_plugin* p) { of(p).main(); delete &of(p); };
     p.activate = [](const clap_plugin* p, double rate, uint32_t, uint32_t) { of(p).main(); of(p).rate = rate; return true; };
     p.deactivate = [](const clap_plugin* p) { of(p).main(); };
-    p.start_processing = [](const clap_plugin* p) { of(p).audio(); return true; };
+    p.start_processing = [](const clap_plugin* p) { of(p).audio(); return !of(p).notes || !std::getenv("FIXTURE_NO_START"); };
     p.stop_processing = [](const clap_plugin* p) { of(p).audio(); };
     p.reset = [](const clap_plugin* p) { of(p).phases.clear(); };
     p.process = process;
