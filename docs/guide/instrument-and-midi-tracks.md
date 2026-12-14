@@ -121,10 +121,15 @@ picture shows which key plays which note.
   when the pads or the keyboard play all twelve notes. Twelve keys cover more
   than an octave: with a scale of seven notes, an octave on the keys is an
   octave and five notes of the scale. **HOME** is the key that plays the root.
+  Keys far from **HOME** are silent, because their notes would pass MIDI's
+  range. In a new **SCALE** pad 1 plays the root. After you change the track's
+  octave with **−** / **+** or its transpose, set **HOME** or **MOVE** again.
 - **Convert**: for pads and clips that are already in the project's key and
   scale. Each note becomes the same step of the new key and scale: a melody
-  in C Major plays in C Minor. If the two scales do not have the same number
-  of notes, some keys play the same note.
+  in C Major plays in C Minor. It reads the notes in the project's key, so
+  keep the track's transpose at 0. Two keys can play the same note when one is
+  not in the project's scale, or when the two scales do not have the same
+  number of notes.
 - **Nearest**, **Up** and **Down** move only the notes that are not in the
   scale, to one that is. Two keys can then play the same note. **Nearest**
   moves down when two are as near. **Drop** leaves the note out.
