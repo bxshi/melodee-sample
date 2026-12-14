@@ -1316,7 +1316,9 @@ plug-ins on its chain, which saves their RAM as well as the CPU. They are
 let go once the print plays and the engine has been quiet for a second
 (8 s at most). The pads play nothing and stay dark, MIDI keyboard notes
 and the arp too; a clip without a print is silent. One without notes that the
-track comes to play later, under a MIDI FX plug-in, is printed then. The glyph is the
+track comes to play later, under a MIDI FX plug-in, is printed then. If that
+print fails, the clip stays silent and the others play on as before; it is
+tried again when the project is opened or the track frozen again. The glyph is the
 snowflake on a filled ice tile, on Stage, the MENU's header, the Seq sheet and
 the PRINT sheet; Stage shows DEEP FREEZE and PADS OFF. Seq held + Sample
 Record does not pick clips on a deep-frozen track. A plug-in a bus or

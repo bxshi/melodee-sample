@@ -203,6 +203,7 @@ void Context::switch_to(const Project& next, const PatternBank& bank, const std:
     freeze_waiting = 0; // freeze plan F2b: its frozen tracks play live until their prints are checked and mapped again
     deep_hold = thawing = 0; // freeze plan F2d: its deep-frozen tracks' plug-ins are never loaded (plugins_asleep())
     deep_sent.fill(0);
+    added_prints.fill({});
     for (unsigned t = 0; t < track_count; ++t) { ++freeze_serial[t]; if (frozen(t)) freeze_waiting |= 1u << t; }
     audio_stale = 0xffff; // freeze plan F3: its audio tracks' regions mapped again (the audio thread lets the last go)
     audio_peaks.reset();  // and their takes' overviews read again (another folder's)

@@ -5,6 +5,7 @@
 #include "melodee/engine/engine_host.h"
 #include "melodee/model/print.h"
 #include "melodee/shell/auto_sample.h"
+#include "melodee/shell/chain_notes.h"
 #include "melodee/model/project.h"
 #include <algorithm>
 #include <array>
@@ -39,6 +40,7 @@ struct PrintJob {
     std::string card_top;                // the card's top folder, where the plug-ins are
     unsigned track = 0;
     std::vector<uint8_t> patterns;       // to print, in this order
+    ClipSet added {};                    // those of them the freeze does not hold yet: one that fails is left out of its pack
     PrintTap tap = PrintTap::PostFx;
     PrintTail tail = PrintTail::Loop;
     std::unique_ptr<Project> project;    // copies, as they are now
@@ -102,6 +104,7 @@ struct FreezeReady {
     unsigned track = 0;
     uint32_t serial = 0;
     FreezePack* pack = nullptr; // the caller's to send or give back (discard()); nullptr: failed
+    ClipSet added {}, in_pack {}; // PrintJob::added, and the patterns `pack` holds
     std::string error;
     std::vector<std::pair<uint8_t, PrintPeaks>> peaks; // freeze plan F2c: each pattern's print, in small
 };

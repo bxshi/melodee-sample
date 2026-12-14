@@ -3,8 +3,10 @@
 #pragma once
 #include "melodee/model/print.h"
 #include "melodee/model/project.h"
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <vector>
 
 // A plug-in in a track's MIDI FX can play notes of its own, with none in the clip. So a clip without notes can sound,
 // and so can a pad no clip hits: what a freeze prints (shell/print_jobs.cpp) and the pads a song's stems hold
@@ -47,14 +49,54 @@ inline ClipSet clips_to_print(const Project& project, const PatternBank& bank, u
         if (clip_prints(project, t, p, !bank.at[t % track_count][p].empty())) out[p / 64] |= uint64_t(1) << (p % 64);
     return out;
 }
+// The clips a deep freeze prints by itself, beside those it holds (not saved): `adding` until their print lands, `failed`
+// those that did not print, not tried again until the project is opened or the track frozen again.
+struct AddedPrints {
+    ClipSet adding {}, failed {};
+};
+
 // The clips without notes a deep freeze `f` of track `t` holds no print of and the track plays now: one launched, put in
-// the song or kept in a scene since. Nothing plays them live.
-inline ClipSet clips_to_add(const Project& project, const PatternBank& bank, unsigned t, const TrackFreeze& f) {
+// the song or kept in a scene since. Nothing plays them live. Not one asked for already (`added`).
+inline ClipSet clips_to_add(const Project& project, const PatternBank& bank, unsigned t, const TrackFreeze& f, const AddedPrints& added) {
     ClipSet out {};
     if (f.state != FreezeState::Deep || !plays_own_notes(project.tracks[t % track_count])) return out;
     for (unsigned p = 0; p < pattern_count; ++p)
-        if (!f.plays(p) && bank.at[t % track_count][p].empty() && clip_used(project, t, p)) out[p / 64] |= uint64_t(1) << (p % 64);
+        if (!f.plays(p) && !has_clip(added.adding, p) && !has_clip(added.failed, p) && bank.at[t % track_count][p].empty() && clip_used(project, t, p))
+            out[p / 64] |= uint64_t(1) << (p % 64);
     return out;
+}
+
+// What a job for the freeze `f` of track `t` prints, the freeze's own clips first: those with notes, and where a plug-in
+// plays by itself all it holds, also one nothing plays now.
+inline std::vector<uint8_t> clips_in_job(const Project& project, const PatternBank& bank, unsigned t, const TrackFreeze& f, const ClipSet& adding) {
+    std::vector<uint8_t> out;
+    const bool own_notes = plays_own_notes(project.tracks[t % track_count]);
+    auto prints = [&](unsigned p) { return own_notes || !bank.at[t % track_count][p].empty(); };
+    for (unsigned p = 0; p < pattern_count; ++p) if (f.plays(p) && prints(p)) out.push_back(uint8_t(p));
+    for (unsigned p = 0; p < pattern_count; ++p) if (!f.plays(p) && has_clip(adding, p) && prints(p)) out.push_back(uint8_t(p));
+    return out;
+}
+
+// Of a job's `clips`, those its pack holds: the ones `printed`. An `added` one that failed is left out; false: one of the
+// freeze's own failed, and there is no pack.
+inline bool clips_in_pack(std::vector<uint8_t>& clips, const ClipSet& added, const ClipSet& printed) {
+    for (uint8_t p : clips) if (!has_clip(printed, p) && !has_clip(added, p)) return false;
+    clips.erase(std::remove_if(clips.begin(), clips.end(), [&](uint8_t p) { return !has_clip(printed, p); }), clips.end());
+    return true;
+}
+
+// A job that had `added` has ended, its pack holding `in_pack` (no pack: none). The clips in it join the freeze `f`, the
+// rest have failed. True when `f` has changed.
+inline bool prints_landed(TrackFreeze& f, AddedPrints& more, const ClipSet& added, const ClipSet& in_pack) {
+    bool changed = false;
+    for (size_t n = 0; n < added.size(); ++n) {
+        const uint64_t made = added[n] & in_pack[n];
+        changed |= made != 0;
+        f.patterns[n] |= made;
+        more.failed[n] |= added[n] & ~in_pack[n];
+        more.adding[n] &= ~added[n];
+    }
+    return changed;
 }
 
 // The kit pads a song can play on track `t`: those its clips hit (a muted one's none), where a plug-in plays by itself

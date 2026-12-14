@@ -14700,18 +14700,61 @@ void chain_notes() {
     TrackFreeze f;
     f.state = FreezeState::Deep;
     for (unsigned n : {3u, 9u, 20u, 70u, 100u}) f.set(n, true);
-    CHECK(clips_to_add(*p, *bank, t, f) == ClipSet {});
+    CHECK(clips_to_add(*p, *bank, t, f, {}) == ClipSet {});
     track.pattern = 8;
-    CHECK((clips_to_add(*p, *bank, t, f) == ClipSet {uint64_t(1) << 8, 0}));
+    CHECK((clips_to_add(*p, *bank, t, f, {}) == ClipSet {uint64_t(1) << 8, 0}));
     p->song.clips[1].muted = false; // the one of bar 1
-    CHECK((clips_to_add(*p, *bank, t, f) == ClipSet {uint64_t(1) << 8, uint64_t(1) << (101 - 64)}));
+    CHECK((clips_to_add(*p, *bank, t, f, {}) == ClipSet {uint64_t(1) << 8, uint64_t(1) << (101 - 64)}));
     put(bank->at[t][8], 0, 60, 100);  // notes put into a clip are the edit's to ask about
-    CHECK((clips_to_add(*p, *bank, t, f) == ClipSet {0, uint64_t(1) << (101 - 64)}));
+    CHECK((clips_to_add(*p, *bank, t, f, {}) == ClipSet {0, uint64_t(1) << (101 - 64)}));
     f.state = FreezeState::Frozen;    // plays it live
-    CHECK(clips_to_add(*p, *bank, t, f) == ClipSet {});
+    CHECK(clips_to_add(*p, *bank, t, f, {}) == ClipSet {});
     f.state = FreezeState::Deep;
     track.note_fx.slots[1].bypass = true;
-    CHECK(clips_to_add(*p, *bank, t, f) == ClipSet {});
+    CHECK(clips_to_add(*p, *bank, t, f, {}) == ClipSet {});
+    track.note_fx.slots[1].bypass = false;
+
+    {   // They stay apart from the freeze until they are printed. Clips 9 and 101 are new, 3 and 70 were printed before.
+        auto bits = [](List clips) { ClipSet set {}; for (unsigned n : clips) set[n / 64] |= uint64_t(1) << (n % 64); return set; };
+        using Job = std::vector<uint8_t>;
+        TrackFreeze old;
+        old.state = FreezeState::Deep;
+        for (unsigned n : {3u, 8u, 20u, 70u, 100u}) old.set(n, true);
+        const TrackFreeze was = old;
+        AddedPrints more;
+        more.adding = clips_to_add(*p, *bank, t, old, more);
+        CHECK(more.adding == bits({9, 101}) && old == was);
+        CHECK(clips_to_add(*p, *bank, t, old, more) == ClipSet {}); // asked for once
+        Job job = clips_in_job(*p, *bank, t, old, more.adding);
+        CHECK((job == Job {3, 8, 20, 70, 100, 9, 101})); // the freeze's own first
+        // 101 fails: the pack holds the rest, 9 is in the freeze from then on and 101 is not asked for again.
+        const ClipSet added = more.adding;
+        CHECK(clips_in_pack(job, added, bits({3, 8, 9, 20, 70, 100})) && (job == Job {3, 8, 20, 70, 100, 9}));
+        CHECK(prints_landed(old, more, added, bits({3, 8, 9, 20, 70, 100})));
+        TrackFreeze with = was;
+        with.set(9, true);
+        CHECK(old == with && more.adding == ClipSet {} && more.failed == bits({101}));
+        CHECK(clips_to_add(*p, *bank, t, old, more) == ClipSet {});
+        // Both fail: the old prints make a pack all the same; the freeze stays as it was, and nothing has changed.
+        old = was; more = {};
+        job = clips_in_job(*p, *bank, t, old, added);
+        CHECK(clips_in_pack(job, added, was.patterns) && (job == Job {3, 8, 20, 70, 100}));
+        CHECK(!prints_landed(old, more, added, was.patterns) && old == was && more.failed == added);
+        // No pack came at all: the same.
+        old = was; more = {}; more.adding = added;
+        CHECK(!prints_landed(old, more, added, {}) && old == was && more.failed == added && more.adding == ClipSet {});
+        // The track printed again with a failed try behind it: the old prints alone.
+        CHECK((clips_in_job(*p, *bank, t, old, more.adding) == Job {3, 8, 20, 70, 100}));
+        // One of the freeze's own that fails leaves no pack, as ever.
+        job = {3, 8, 9};
+        CHECK(!clips_in_pack(job, added, bits({3, 9})));
+        // A pack of the old prints alone, landing while the new ones print, says nothing of those.
+        more = {}; more.adding = added;
+        CHECK(!prints_landed(old, more, {}, was.patterns) && old == was && more.adding == added && more.failed == ClipSet {});
+        // The project opened again or a new freeze (AddedPrints {}): asked for again.
+        CHECK(clips_to_add(*p, *bank, t, old, {}) == added);
+    }
+    track.note_fx.slots[1].bypass = true;
 
     // Heard: a kit's clip without notes, under a plug-in that plays A01, its track asleep in a deep freeze.
     struct Plays final : PluginRunner {

@@ -18,6 +18,7 @@
 #include "melodee/shell/auto_sample.h"
 #include "melodee/shell/bindings.h"
 #include "melodee/shell/capture_ring.h"
+#include "melodee/shell/chain_notes.h"
 #include "melodee/shell/history.h"
 #include "melodee/shell/note_preview.h"
 #include "melodee/shell/notice.h"
@@ -674,6 +675,9 @@ public:
     bool frozen(unsigned track) const { return prints.freeze[track % track_count].frozen(); }
     std::array<uint32_t, track_count> freeze_serial {};
     uint32_t freeze_waiting = 0;
+    // The clips without notes a deep freeze prints by itself once the track plays them (print_tick()), apart from its
+    // freeze until they are printed. Not saved; let go with a project load and a new freeze.
+    std::array<AddedPrints, track_count> added_prints {};
     // Freeze plan F2d: a deep freeze also lets go of the track's plug-in and its chain's plug-ins (PluginRack::sync's
     // `asleep`): its pads play nothing and only its prints sound. `deep_hold`: deep-frozen tracks whose plug-ins stay
     // until their prints play and the engine sleeps (`deep_sent`: when their pack went, ms). Unfreezing one thaws it:

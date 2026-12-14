@@ -25,7 +25,10 @@ bool none_of(const ClipSet& bits) {
 
 // ---- the question before an edit of a frozen track
 
-bool Context::print_covers(const UndoScope& s) const { return melodee::print_covers(prints.freeze, s); } // shell/undo_scope.h
+bool Context::print_covers(const UndoScope& s) const {
+    if (s.kind == UndoScope::Kind::Pattern && has_clip(added_prints[s.track % track_count].adding, s.index)) return true; // its print is being made
+    return melodee::print_covers(prints.freeze, s); // shell/undo_scope.h
+}
 
 void Context::ask_unfreeze(unsigned track) {
     ask(*this, UiState::Ask::Unfreeze, int(track % track_count));
@@ -46,7 +49,10 @@ bool Context::frozen_edit(unsigned track) {
 bool Context::edit_covers(const Edit& e) const {
     if (e.swap_a >= 0 || e.track_before) return false; // a move or a copy: the tracks are printed again (freeze plan F2b)
     const unsigned t = e.track % track_count;
-    auto pattern_frozen = [&](unsigned track, unsigned p) { return frozen(track) && prints.freeze[track % track_count].plays(p); };
+    auto pattern_frozen = [&](unsigned track, unsigned p) {
+        track %= track_count;
+        return frozen(track) && (prints.freeze[track].plays(p) || has_clip(added_prints[track].adding, p));
+    };
     if (frozen(t)) {
         auto differ = [](const auto& a, const auto& b) { return std::memcmp(&a, &b, sizeof(a)) != 0; }; // copies of model data, as undo compares them
         if (e.pad >= 0 && (differ(e.pad_after.sound, e.pad_before.sound) || differ(e.pad_after.chain, e.pad_before.chain) || !same_trims(e.pad_after, e.pad_before)))

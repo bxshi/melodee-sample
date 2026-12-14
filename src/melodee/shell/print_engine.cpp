@@ -345,7 +345,7 @@ void PrintEngine::run() {
         empty_trash();
         if (!job) continue;
         PrintTable known = job->known; // with each print made or found unchanged, for a freeze's pack
-        bool failed = false;
+        ClipSet printed {};
         {
             std::lock_guard<std::mutex> held(lock);
             shown = PrintProgress {};
@@ -434,7 +434,7 @@ void PrintEngine::run() {
             continue;
         }
         for (uint8_t pattern : job->patterns) {
-            if (cancelled.load()) { failed = true; break; }
+            if (cancelled.load()) break;
             empty_trash();
             {
                 std::lock_guard<std::mutex> held(lock);
@@ -442,8 +442,7 @@ void PrintEngine::run() {
                 shown.pattern = int16_t(pattern); shown.fraction = 0;
             }
             PrintResult r = print_one(*job, pattern, samples);
-            if (r.error.empty()) known.put(r.record);
-            else failed = true;
+            if (r.error.empty()) { known.put(r.record); printed[pattern / 64] |= uint64_t(1) << (pattern % 64); }
             std::lock_guard<std::mutex> held(lock);
             auto& bits = r.error.empty() ? shown.done : shown.failed;
             bits[pattern / 64] |= uint64_t(1) << (pattern % 64);
@@ -456,14 +455,17 @@ void PrintEngine::run() {
         if (library) library->release_samples();
         if (job->freeze) { // freeze plan F2b: the prints mapped for the audio thread, or why not
             FreezeReady f;
+            const bool stopped = cancelled.load(), failed = stopped || !clips_in_pack(job->patterns, job->added, printed);
             if (failed) {
                 f.project_path = job->project_path; f.track = job->track; f.serial = job->serial;
-                f.error = cancelled.load() ? "stopped" : "a print failed";
+                f.error = stopped ? "stopped" : "a print failed";
             } else {
                 std::lock_guard<std::mutex> held(lock);
                 doing = "track=" + std::to_string(job->track + 1) + " mapping";
             }
             if (!failed) f = freeze_pack(*job, known);
+            f.added = job->added;
+            if (f.pack) for (uint8_t p : job->patterns) f.in_pack[p / 64] |= uint64_t(1) << (p % 64);
             std::lock_guard<std::mutex> held(lock);
             lines.push_back("freeze track=" + std::to_string(job->track + 1) + (f.pack ? " ready" : " error=" + f.error));
             while (lines.size() > kept_lines) lines.pop_front();
