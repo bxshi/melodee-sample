@@ -13995,6 +13995,27 @@ void note_fx_picker() {
     CHECK(note_fx_marks_in("", "/card").empty());
     read = note_fx_marks_in("Melodee/Plugins/Plate.so\r\n\n../out.so\n/abs.so\nMelodee/Plugins/B.clap\tnot a number\n", "/card");
     CHECK(read.size() == 2 && read[0].path == files[2].path && read[0].id == 0 && read[1].id == 0);
+    { // a path its line cannot hold is left out, whole; a file there that cannot be read is not the same as none
+        auto odd = files[2]; odd.path = "/card/Melodee/Plugins/Pla\tte.so";
+        auto some = marks;
+        CHECK(!mark_note_fx(some, odd, true) && some == marks);
+        some.push_back({"/card/Melodee/Plugins/a\nb.so", 0});
+        CHECK(note_fx_marks_text(some, "/card") == note_fx_marks_text(marks, "/card"));
+        CHECK(card_line_path("/other/x.so", "/card").empty() && card_line_path(files[2].path, "/card") == "Melodee/Plugins/Plate.so");
+        const auto folder = std::filesystem::temp_directory_path() / "melodee-unreadable";
+        std::filesystem::create_directories(folder);
+        std::string got = "x";
+        CHECK(!read_card_text(folder.string(), got) && read_card_text((folder / "none").string(), got) && got.empty());
+        std::filesystem::remove_all(folder);
+    }
+    // The row a Push means is the one that was seen there, wherever it is now.
+    {
+        const PluginRowsSeen seen {{files[1].path, files[1].id}, {files[2].path, 0}};
+        const std::vector<PluginFile> now {files[0], files[1], files[2]};
+        CHECK(seen_row(now, seen, 0, true) == 1 && seen_row(now, seen, 1, true) == 2 && seen_row(now, seen, 2, true) == -1);
+        CHECK(seen_row({files[0]}, seen, 1, true) == -1 && seen_row(now, {}, 1, true) == -1); // gone; not seen yet
+        CHECK(seen_row(now, {}, 1, false) == 1 && seen_row(now, {}, 3, false) == -1);          // the other lists: by place
+    }
     // Why one cannot be picked yet.
     for (PluginFormat format : {PluginFormat::Vst3, PluginFormat::Lv2, PluginFormat::Vst2Arm32}) {
         const auto f = file("x", format, 0, -1);
@@ -14082,6 +14103,35 @@ void note_fx_picker() {
     app_profile().midi_fx = false;
     CHECK(!lit() && note_fx_entry(project, ui) == -1 && plugin_screen_place(project, ui).entry == -1);
     app_profile() = AppProfile {};
+}
+
+// What opening a plug-in found, kept on the card (plugin/plugin_index.h).
+void plugin_index() {
+    PluginKnown pack;
+    pack.path = "/card/Melodee/Plugins/Pack.clap"; pack.name = "Synth"; pack.instrument = 1; pack.stamp = {1234, 987654321012345};
+    pack.classes = {{7, "Synth", 1, 0}, {-8, "Arp\tOne\n", 0, 1}};
+    PluginKnown stopped;
+    stopped.path = "/card/Melodee/Plugins/Bad.so"; stopped.instrument = stopped.note_fx = -1; stopped.stopped = true; stopped.stamp = {5, -6};
+    const std::string text = plugin_index_text({pack, stopped}, "/card");
+    CHECK(text.find("/card") == std::string::npos);
+    auto read = plugin_index_in(text, "/media/other");
+    CHECK(read.size() == 2 && read[0].path == "/media/other/Melodee/Plugins/Pack.clap" && read[0].stamp == pack.stamp && read[0].name == "Synth"
+          && read[0].instrument == 1 && read[0].note_fx == 0 && !read[0].stopped);
+    CHECK(read.size() == 2 && read[0].classes.size() == 2 && read[0].classes[1].id == -8 && read[0].classes[1].note_fx == 1 && read[0].classes[1].name == "Arp One ");
+    CHECK(read.size() == 2 && read[1].stopped && read[1].instrument == -1 && read[1].stamp == stopped.stamp && read[1].classes.empty());
+    // A path its line cannot hold, or one off the card: left out with its plug-ins.
+    auto odd = pack; odd.path = "/card/a\tb.clap";
+    auto off = pack; off.path = "/elsewhere/b.clap";
+    CHECK(plugin_index_in(plugin_index_text({odd, off, stopped}, "/card"), "/card").size() == 1);
+    // No file, another version, lines that are none of it. A file whose plug-in's line is bad is looked at again.
+    CHECK(plugin_index_in("", "/card").empty());
+    CHECK(plugin_index_in("plug-ins 99" + text.substr(text.find('\n')), "/card").empty());
+    const std::string head = text.substr(0, text.find('\n') + 1), line = "file\tM/x.so\t1\t2\t0\t1\t0\tX\n";
+    CHECK(plugin_index_in(head + line, "/card").size() == 1);
+    CHECK(plugin_index_in(head + "junk\nfile\tM/y.so\tz\t2\t0\t1\t0\tY\nfile\t../y.so\t1\t2\t0\t1\t0\tY\nfile\tM/y.so\t1\n" + line, "/card").size() == 1);
+    CHECK(plugin_index_in(head + "has\t1\t0\t0\tnone\n" + line + "has\tq\t0\t0\tBad\n", "/card").empty());
+    read = plugin_index_in(head + line + "file\tM/cut", "/card");
+    CHECK(read.size() == 1 && read[0].name == "X");
 }
 
 // MIDI FX jobs (shell/note_fx_jobs.h), as Context runs them: what each does to the chain, its undo step and what the
@@ -17334,6 +17384,7 @@ int main() {
     note_fx_jobs();
     note_fx_page();
     note_fx_picker();
+    plugin_index();
     plugin_file_watch();
     midi_tracks_p4();
     mix_motion_p4();

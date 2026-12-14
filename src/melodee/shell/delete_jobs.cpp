@@ -79,11 +79,13 @@ bool plugins_erase(Context& c) {
     if (!c.plugins) return false;
     const auto view = c.plugins->view();
     if (view.files.empty()) return false;
-    const auto& file = view.files[std::min<size_t>(c.ui.plugins_cursor, view.files.size() - 1)];
+    const int row = c.plugin_row_seen(view.files, view.note_fx);
+    if (row < 0) return true; // that row is gone
+    const auto& file = view.files[size_t(row)];
     if (view.note_fx && file.marked) { // in the MIDI FX list by hand: off it, the file kept (as STARRED's)
         c.plugins->mark_note_fx(file, false);
         c.plugins->relist();
-        c.notice(ui::Icon::Trash, "Off the list");
+        c.notice(ui::Icon::Minus, "Off the list");
         return true;
     }
     if (!c.library) return false;

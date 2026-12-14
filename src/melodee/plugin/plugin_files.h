@@ -44,6 +44,7 @@ struct PluginFile {
     int8_t instrument = -1;    // 1 instrument, 0 effect, -1 not known until it is opened once
     int8_t note_fx = -1;       // 1 it says it is a MIDI FX, 0 not, -1 not known until it is opened once
     bool marked = false;       // a row of the MIDI FX list that is there by hand (plugin/note_fx_files.h)
+    bool stopped = false;      // it stopped Melodee as a list opened it (plugin/plugin_index.h): only a pick opens it
     // The rate it runs at whatever it is opened at, 0 none: an MPC plug-in folder, written to MPC OS's 44.1 kHz
     // (plugin/rate_bridge.h converts it to the device's)
     unsigned fixed_rate = 0;

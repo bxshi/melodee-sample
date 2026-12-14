@@ -1249,6 +1249,8 @@ void note_fx_listing(Snapshot& s, bool own) {
     if (!own) {
         PluginFile tape; tape.name = "Tape Deck"; tape.format = PluginFormat::Vst2; tape.instrument = 0; tape.path = v.root + "/Tape Deck.so";
         v.files.insert(v.files.begin() + 5, tape); // an audio effect, which can be picked
+        PluginFile cloud; cloud.name = "Cloud Arp"; cloud.format = PluginFormat::Vst2; cloud.stopped = true; cloud.path = v.root + "/Cloud Arp.so";
+        v.files.insert(v.files.begin() + 4, cloud); // Melodee stopped as it opened it
         PluginFile lv2; lv2.name = "Chord Tool"; lv2.format = PluginFormat::Lv2; lv2.instrument = 0; lv2.path = v.root + "/Chord Tool.lv2";
         v.files.insert(v.files.begin() + 3, lv2);
         v.files.erase(v.files.begin(), v.files.begin() + 1);
@@ -6539,12 +6541,13 @@ unsigned note_fx_presses() {
 // its own way, and what its page was handed.
 struct NotePage final : KnobPage {
     static inline std::atomic<int> wheel {0}, step {0}, pushes {0};
+    static inline std::atomic<bool> turned_page {false}, one_name {false}; // the other three on the knobs; every value named alike
     struct Value final : HostedParameter {
         explicit Value(int n) : number(n), now(0.1f * float(n)) {}
         float getValue() const override { return now; }
         void setValue(float v) override { now = v; }
         float getDefaultValue() const override { return 0; }
-        juce::String getName(int) const override { return "Value " + juce::String(number + 1); }
+        juce::String getName(int) const override { return one_name ? juce::String("Value") : "Value " + juce::String(number + 1); }
         juce::String getLabel() const override { return {}; }
         float getValueForText(const juce::String& text) const override { return text.getFloatValue(); }
         juce::String getParameterID() const override { return juce::String(number); }
@@ -6567,7 +6570,7 @@ struct NotePage final : KnobPage {
         if (in.kind == SAMPLE_SCREEN_PUSH) ++pushes;
         return true;
     }
-    bool screenControls(std::array<int, 3>& indices) override { indices = {3, 4, 5}; return true; }
+    bool screenControls(std::array<int, 3>& indices) override { indices = turned_page ? std::array<int, 3> {0, 1, 2} : std::array<int, 3> {3, 4, 5}; return true; }
     uint32_t screenKeys() const override { return 0; }
     bool screenEvent(const ScreenInput& in, bool& used) override { return ScreenSource::screenEvent(in, used); } // as a plug-in's of sample_screen.h
     bool screenPads(std::array<uint32_t, 16>& out) const override { out = {}; out[2] = 0x00FF00; return true; }
@@ -6723,7 +6726,24 @@ unsigned note_fx_plugins() {
     check(wait([](Context& c) { return c.ui.plugin_pads_on && c.ui.plugin_pads[2] == 0x00FF00; }), "its pad colours");
     press(B::TopMiddle); check(on_page() && place().area == 1, "B2: the slots");
     check(wait([](Context& c) { return !c.ui.plugin_pads_on; }), "the pads the track's again");
-    press(B::WheelPush); shifted(B::WheelPush);
+    // Its page turned, with the same name on the knob: another value, so the pot lets go.
+    NotePage::one_name = true;
+    press(B::WheelPush); check(wait([](Context& c) { return c.ui.plugin_panel.screen; }), "its page again");
+    pot(0, 64); check(with([](Context& c) { return c.ui.pots[0].engaged; }), "K1 has its value");
+    NotePage::turned_page = true;
+    key(B::Shift, true); wait([](Context&) { return true; }); std::this_thread::sleep_for(std::chrono::milliseconds(200)); key(B::Shift, false);
+    check(wait([](Context& c) { return !c.ui.pots[0].engaged; }), "another value on K1: the pot lets go");
+    NotePage::turned_page = NotePage::one_name = false;
+    // Off on its full page: the pads are the track's, and Plus goes on to the next slot.
+    press(B::Mute);
+    check(chain().slots[0].bypass && with([](Context& c) { return note_fx_full(c.project, c.ui); }), "MUTE on its full page");
+    check(wait([](Context& c) { return !c.ui.plugin_pads_on; }), "off: its pad colours go");
+    const int steps_had = NotePage::step, row_had = with([&](Context& c) { return int(c.ui.plugin_row[entry]); });
+    press(B::Plus);
+    check(with([&](Context& c) { return c.ui.note_fx_cursor[6] == 1 && int(c.ui.plugin_row[entry]) == row_had; }) && NotePage::step == steps_had, "off: Plus goes to the next slot");
+    with([](Context& c) { c.ui.note_fx_cursor[6] = 0; c.ui.note_fx_panel = true; c.undo(); return 0; });
+    check(!chain().slots[0].bypass, "on again");
+    shifted(B::WheelPush);
     check(with([](Context& c) { return c.ui.sheet_open && !c.ui.note_fx_panel; }), "SHIFT + Push: the sheet");
     // The sheet: BYPASS lit, TRANSPORT after it, PRESETS before it.
     wheel(1); press(B::WheelPush);
@@ -6783,6 +6803,16 @@ unsigned note_fx_plugins() {
     open_list(); check(there(), "the list of the +");
     with([&](Context& c) { c.redo(); c.choose_plugin(page); return 0; });
     check(!there() && chain().count() == 1 && chain().slots[0].kind == NoteFxKind::Echo, "the echo back in that slot: it closes, the echo kept");
+
+    // A mark the card does not take: said.
+    press(B::TopLeft);
+    const fs::path marks = note_fx_marks_file(card.string());
+    fs::remove_all(marks); fs::create_directories(marks / "in the way");
+    hand(7); page_up(); with([](Context& c) { c.ui.note_fx_cursor[7] = 1; return 0; });
+    auto unmarked = page; unmarked.note_fx = 0;
+    open_list(); there();
+    with([&](Context& c) { c.choose_plugin(unmarked); return 0; });
+    check(wait([](Context& c) { return std::string(c.ui.notice) == "Not saved"; }), "a mark not written: said");
 
     with([](Context& c) { c.plugins = nullptr; return 0; });
     rack.reset();
@@ -6863,6 +6893,31 @@ unsigned plugin_add_steps() {
     const bool closed = with([&](Context& c) { c.select_track(chain); c.open_plugin_picker(UiState::PluginTarget::Effect, chain, 0); c.set_effect(chain, 0, EffectKind::None); c.choose_plugin(file("New")); return c.ui.page; }) != PageId::Plugins;
     check(closed && !slot(0).used() && named() == "Old 7", "its effect gone: the list closes, nothing added");
     with([](Context& c) { c.set_effect(chain + 1, 0, EffectKind::None); c.select_track(chain); return 0; });
+    // A MIDI FX the same way: added, then in a built-in one's place.
+    with([](Context& c) { c.set_effect(chain, 0, EffectKind::None); c.track().engine = EngineKind::Midi; c.track().note_fx = NoteFxChain {}; return 0; });
+    auto fx = [&] { return with([](Context& c) { return c.track().note_fx; }); };
+    auto pick_fx = [&](unsigned k, const PluginFile& f) {
+        with([&](Context& c) { c.open(PageId::Stage); stage_go(c.ui, EngineKind::Midi, StageKind::NoteFx); c.open_plugin_picker(UiState::PluginTarget::NoteFx, chain, k); c.choose_plugin(f); return 0; });
+    };
+    auto plays = [&](unsigned k) { const auto c = fx(); return c.slots[k].kind == NoteFxKind::Plugin && c.slots[k].params[0] == int(spare); };
+    before = pushes();
+    pick_fx(0, file("New"));
+    check(plays(0) && named() == "New" && pushes() == before + 1, "a MIDI FX: one step");
+    undo(); check(!fx().count() && named() == "Old 7", "a MIDI FX undone: the slot empty, the entry as it was");
+    redo(); check(plays(0) && named() == "New", "a MIDI FX done again");
+    before = pushes();
+    pick_fx(0, file("Other"));
+    check(plays(0) && named() == "Other" && pushes() == before + 1, "another MIDI FX in its place: one step");
+    undo(); check(plays(0) && named() == "New", "undone: the MIDI FX before");
+    undo(); check(!fx().count() && named() == "Old 7", "and its add");
+    with([](Context& c) { c.add_note_fx(NoteFxKind::Strum); return 0; });
+    const auto strum = fx();
+    before = pushes();
+    pick_fx(0, file("New"));
+    check(plays(0) && fx().count() == 1 && pushes() == before + 1, "in a built-in MIDI FX's place: one step");
+    undo(); check(same_note_fx(fx(), strum) && named() == "Old 7", "undone: that MIDI FX and its values");
+    redo(); check(plays(0) && named() == "New", "done again in that MIDI FX's place");
+    undo();
     // An entry no plug-in was ever in: one step too.
     with([](Context& c) { c.project.plugins[spare] = {}; c.set_effect(chain, 0, EffectKind::None); return 0; });
     before = pushes();

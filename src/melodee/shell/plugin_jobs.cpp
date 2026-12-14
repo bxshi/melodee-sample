@@ -78,12 +78,21 @@ void Context::close_plugin_picker() {
     if (!instrument) picker_done();                      // from the mixer's plus: back there
 }
 
+void Context::see_plugin_rows(const std::vector<PluginFile>& files, bool note_fx) {
+    plugin_rows_seen.clear();
+    if (note_fx) for (const auto& f : files) plugin_rows_seen.emplace_back(f.path, f.id);
+}
+
+int Context::plugin_row_seen(const std::vector<PluginFile>& files, bool note_fx) const {
+    return seen_row(files, plugin_rows_seen, ui.plugins_cursor, note_fx || !plugin_rows_seen.empty());
+}
+
 void Context::open_plugin_picker(UiState::PluginTarget target, unsigned chain, unsigned slot) {
     if (!plugins) { notice(ui::Icon::PlugBroken, "No plug-ins"); return; }
     aim_plugin(target, chain, slot);
     ui.plugin_back = target == UiState::PluginTarget::Instrument ? PageId::Stage : ui.page; // an instrument: Stage's B1 EDIT once loaded
     const bool other = target == UiState::PluginTarget::NoteFx || plugins->view().note_fx;
-    if (other) { ui.plugins_cursor = 0; plugin_rows_seen.clear(); plugin_came_back = true; } // another list than the one left
+    if (other) { const auto view = plugins->view(); ui.plugins_cursor = 0; see_plugin_rows(view.files, view.note_fx); plugin_came_back = true; } // another list than the one left; its rows stay up until the new ones come
     if (target == UiState::PluginTarget::NoteFx) plugins->browse_note_fx();
     else plugins->browse(plugins->view().folder); // where the picker was left, listed afresh, on the row it was on
     if (ui.page != PageId::Plugins) ui.plugin_from = ui.page;
@@ -153,9 +162,10 @@ void Context::choose_plugin(const PluginFile& file) {
         made = std::make_unique<Edit>(begin_edit((held ? "Replace " + notice_name(ref.name) : "Add " + notice_name(file.name)).c_str(), ui.track, -1, false));
         made->motion_before.reset();
         if (instrument) made->track_before = std::make_unique<TrackState>(track_state(*this, ui.track));
-    } else if (!made && !instrument && !note_fx && !held && !ui.recording) { // a take keeps its own moves
-        const bool added = k >= project.chain(n).count();
-        made = scope_edit(UndoScope {UndoScope::Kind::Chain, uint8_t(ui.track % track_count), uint16_t(n)}, (added ? "Add " : "Change to ") + notice_name(file.name));
+    } else if (!made && !instrument && !held && !ui.recording) { // a take keeps its own moves
+        const bool added = k >= (note_fx ? track().note_fx.count() : project.chain(n).count());
+        const auto kind = note_fx ? UndoScope::Kind::NoteFx : UndoScope::Kind::Chain;
+        made = scope_edit(UndoScope {kind, uint8_t(ui.track % track_count), uint16_t(note_fx ? 0 : n)}, (added ? "Add " : "Change to ") + notice_name(file.name));
     }
     if (made && renamed) {
         made->plugin = std::make_unique<PluginSwap>();
@@ -187,10 +197,9 @@ void Context::choose_plugin(const PluginFile& file) {
         NoteFxChain next = track().note_fx;
         NoteFxSlot slot = new_note_fx(NoteFxKind::Plugin);
         slot.params[0] = int16_t(entry);
-        const bool added = k >= next.count();
-        if (added) insert_note_fx(next, k, slot);
-        else if (next.slots[k].kind != NoteFxKind::Plugin || next.slots[k].params[0] != entry) next.slots[k] = slot;
-        change_note_fx(next, (added ? "Add " : "Change to ") + note_fx_name(project, slot)); // another plug-in on its own entry: `made` is the step
+        if (k >= next.count()) insert_note_fx(next, k, slot);
+        else if (!held) next.slots[k] = slot; // else another plug-in on the slot's own entry
+        if (!same_note_fx(track().note_fx, next)) restore_note_fx(ui.track % track_count, next);
         release_pots(ui); // other values under them
         if (file.note_fx != 1) plugins->mark_note_fx(file, true); // listed as a MIDI FX from now on
     } else {
@@ -583,6 +592,8 @@ int Context::plugin_in_focus() const {
 void Context::plugins_tick(uint32_t at) {
     if (!plugins) return;
     if (ui.page == PageId::Plugins && !plugin_place_there(project, ui)) close_plugin_picker(); // another track, an undo
+    plugins->picker_shown(ui.page == PageId::Plugins);
+    if (plugins->take_mark_failed()) notice(ui::Icon::Warn, "Not saved");
     if (library) plugins->set_card(library->card()); // the card's top folder, as the sample library found it
     split_shared_plugins();
     if (stock_knob_fx()) stock_vst_tick(); // Purist's Knob FX on a card VST2 effect (phase 9)
@@ -604,12 +615,9 @@ void Context::plugins_tick(uint32_t at) {
         auto view = plugins->view();
         ui.plugins_count = uint16_t(view.files.size());
         if (view.came_from >= 0 && !plugin_came_back) { ui.plugins_cursor = uint16_t(view.came_from); plugin_came_back = true; }
-        else if (view.note_fx && ui.plugins_cursor < plugin_rows_seen.size()) { // it fills in as plug-ins are opened: the cursor stays on its row
-            const auto& on = plugin_rows_seen[ui.plugins_cursor];
-            for (size_t n = 0; n < view.files.size(); ++n) if (view.files[n].path == on.first && view.files[n].id == on.second) ui.plugins_cursor = uint16_t(n);
-        }
-        plugin_rows_seen.clear();
-        if (view.note_fx) for (const auto& f : view.files) plugin_rows_seen.emplace_back(f.path, f.id);
+        else if (view.note_fx) // it fills in as plug-ins are opened: the cursor stays on its row
+            if (const int row = plugin_row_seen(view.files, true); row >= 0) ui.plugins_cursor = uint16_t(row);
+        see_plugin_rows(view.files, view.note_fx);
         if (ui.plugins_cursor >= ui.plugins_count) ui.plugins_cursor = uint16_t(ui.plugins_count ? ui.plugins_count - 1 : 0);
     }
     { // A plug-in's own screen in view: what it is told, each tick, so a pot reaches its picture at once.
@@ -637,7 +645,8 @@ void Context::plugins_tick(uint32_t at) {
     companion_requests();
     { // issue 99: the selected plug-in track's own pad colours, for the pad lights; a MIDI FX's on its full page first
         const auto& t = track();
-        ui.plugin_pads_on = (note_fx_full(project, ui) && plugins->screen_pads(unsigned(note_fx_entry(project, ui)), ui.plugin_pads))
+        const auto page = plugin_screen_place(project, ui);
+        ui.plugin_pads_on = (note_fx_full(project, ui) && page.entry >= 0 && page.area == 0 && plugins->screen_pads(unsigned(page.entry), ui.plugin_pads))
             || (t.engine == EngineKind::Plugin && t.plugin < max_plugins && plugins->screen_pads(t.plugin, ui.plugin_pads));
     }
     // The cards' texts twenty times a second; at once for another plug-in in focus, so a track whose plug-in draws its
@@ -655,7 +664,7 @@ void Context::plugins_tick(uint32_t at) {
     plugins->panel(unsigned(entry), ui.plugin_row[size_t(entry)], ui.plugin_panel);
     if (const auto& now_there = ui.plugin_panel; note_fx_entry(project, ui) == entry && was.entry == entry && was.screen && now_there.screen)
         for (unsigned k = 0; k < 3; ++k) // a MIDI FX's screen puts another value on the knob
-            if (std::strcmp(was.params[k].name, now_there.params[k].name) != 0) release(ui.pots[k]);
+            if (was.screen_params[k] != now_there.screen_params[k]) release(ui.pots[k]);
     ui.plugin_row[size_t(entry)] = ui.plugin_panel.row; // clamped to its rows
     plugin_screen_first(project, ui); // a plug-in just picked: its own screen once it is open (shell/screen_view.h)
 }

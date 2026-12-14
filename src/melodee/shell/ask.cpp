@@ -51,7 +51,7 @@ void do_asked(Context& c, UiState::Ask kind) {
     else if (kind == UiState::Ask::DeleteFile) delete_asked(c);    // shell/delete_jobs.h: Erase in a browser
     else if (kind == UiState::Ask::ReplacePlugin && c.plugins) { // the picker's row asked about, picked again
         auto view = c.plugins->view();
-        if (unsigned(ui.ask_target) < view.files.size()) { ui.plugin_replace = true; c.choose_plugin(view.files[size_t(ui.ask_target)]); }
+        if (const int row = c.plugin_row_seen(view.files, view.note_fx); row >= 0) { ui.plugin_replace = true; c.choose_plugin(view.files[size_t(row)]); }
         ui.plugin_replace = false;
     }
     else if (kind == UiState::Ask::InstallUpdate) begin_update(c); // shell/update.h

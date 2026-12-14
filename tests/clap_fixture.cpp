@@ -316,6 +316,12 @@ void notesEvent(Plugin&, const clap_event_header* e, const clap_output_events* o
         if (m.data[0] == 0xb0 && m.data[1] == 123) { sendNote(out, CLAP_EVENT_NOTE_ON, 0, 101, 1); sendNote(out, CLAP_EVENT_NOTE_OFF, 1, 101, 0); }
     }
 }
+// FIXTURE_OPENED: a file that gets a byte for each opening. FIXTURE_STOPS: while that file is there, opening it stops the app.
+void noteOpening() {
+    struct stat s;
+    if (const char* file = std::getenv("FIXTURE_OPENED")) if (FILE* f = std::fopen(file, "a")) { std::fputc('+', f); std::fclose(f); }
+    if (const char* file = std::getenv("FIXTURE_STOPS")) if (::stat(file, &s) == 0) std::_Exit(99);
+}
 bool keptOut() { const char* file = std::getenv("FIXTURE_NO_START"); struct stat s; return file && ::stat(file, &s) == 0; }
 clap_process_status processNotes(Plugin& s, const clap_process* proc) {
     if (proc->audio_inputs_count || proc->audio_outputs_count) return CLAP_PROCESS_ERROR;
@@ -486,7 +492,7 @@ const clap_plugin_factory factory {count, descriptor, create};
 extern "C" {
 const clap_plugin_entry clap_entry { // exported by its declaration in clap/entry.h
     CLAP_VERSION_INIT,
-    [](const char* path) { libraryPath = path; ++inits; return true; },
+    [](const char* path) { noteOpening(); libraryPath = path; ++inits; return true; },
     [] { --inits; },
     [](const char* id) -> const void* {
         if (!std::strcmp(id, CLAP_PLUGIN_FACTORY_ID)) return &factory;

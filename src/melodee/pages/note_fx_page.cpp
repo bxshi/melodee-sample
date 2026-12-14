@@ -279,7 +279,8 @@ void note_fx_nudge(Context& c, int way, const sample_screen_t* screen) {
     if (ui.picker_open || ui.sheet_open) { note_fx_wheel(c, way); return; }
     const int entry = note_fx_entry(c.project, ui);
     const auto& panel = ui.plugin_panel;
-    if (note_fx_full(c.project, ui) && entry >= 0 && panel.entry == unsigned(entry) && panel.status == PluginStatus::Ready) { // an open plug-in's own, as on PANEL
+    if (note_fx_full(c.project, ui) && entry >= 0 && panel.entry == unsigned(entry) && panel.status == PluginStatus::Ready
+        && !c.track().note_fx.slots[note_fx_at(c.project, ui)].bypass) { // an open plug-in's own, as on PANEL
         if (!c.plugin_screen_input(ScreenKey::Step, way)) step_plugin_page(c, unsigned(entry), way);
         return;
     }

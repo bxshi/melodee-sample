@@ -2,9 +2,10 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // PLUG-INS (docs/MELODEE.md, Plug-ins): the card's Plugins folder, opened for
 // a PLUGIN track's instrument (Sample Select on it, or PLUGIN chosen on K1 of
-// Sounds), for a chain's slot (the effect picker's Plug-ins family) or for a MIDI FX slot. The last opens on a list of
-// its own (plugin/note_fx_files.h): the plug-ins that are MIDI FX, and ALL PLUG-INS, which opens the folder as the
-// others have it; B1 there comes back to the list. Folders
+// Sounds), for a chain's slot (the effect picker's Plug-ins family) or for a
+// MIDI FX slot. The last opens on a list of its own (plugin/note_fx_files.h):
+// the plug-ins that are MIDI FX, and ALL PLUG-INS, which opens the folder as
+// the others have it. Folders
 // first, then the plug-ins, each with its format and whether it is an
 // instrument or an effect (found by opening it once, so it fills in a moment
 // after the folder lists). A bundle holding several plug-ins (LSP's) lists as
@@ -13,7 +14,9 @@
 // or loads the plug-in (on the track, or into the slot) and goes back; B1
 // goes up a folder, past the Plugins folder as far as the card's top (a
 // plug-in anywhere on the card can be picked), and there back where it came
-// from. The pads play the track.
+// from. For a MIDI FX, B1 goes from the Plugins folder, and from the card's
+// top, to the MIDI FX list, and from that back to Stage. The pads play the
+// track.
 #include "melodee/pages/common.h"
 #include "melodee/pages/pages.h"
 #include "melodee/plugin/plugin_rack.h"
@@ -86,12 +89,14 @@ void draw(Paint& p, const Snapshot& s) {
         const std::string why = note_fx ? note_fx_why(file) : file.why;
         if (file.folder) { r.icon = Icon::Folder; r.chevron = true; }
         else if (note_fx && !why.empty()) { r.icon = Icon::PlugBroken; r.fact = juce::String(why); r.dim = true; } // a bundle of several too
+        else if (file.stopped) { r.icon = Icon::PlugBroken; r.fact = "Stopped Melodee"; } // a list does not open it; Push does
         else if (file.several()) { r.icon = Icon::Plug; r.fact = juce::String(int(file.plugins)); r.chevron = true; } // a bundle of several
         else if (!file.loadable()) { r.icon = Icon::PlugBroken; r.fact = juce::String(file.why); r.dim = true; }
         else {
             r.icon = Icon::Plug;
             r.fact = format_tag(file.format);
             if (!loaded.empty() && file.path == loaded && file.id == loaded_id) r.fact_icon = Icon::Check; // the one loaded
+            else if (file.marked) r.fact_icon = Icon::Pin; // added by hand: ERASE takes it off the list
             else if (note_fx && file.note_fx == 1) r.fact_icon = Icon::Note;
             else if (file.instrument >= 0) r.fact_icon = file.instrument ? Icon::Keyboard : Icon::Sliders;
         }
@@ -108,8 +113,7 @@ void wheel(Context& c, int delta) {
 void push(Context& c) {
     if (!c.plugins) return;
     auto view = c.plugins->view();
-    if (c.ui.plugins_cursor >= view.files.size()) return;
-    c.choose_plugin(view.files[c.ui.plugins_cursor]);
+    if (const int row = c.plugin_row_seen(view.files, view.note_fx); row >= 0) c.choose_plugin(view.files[size_t(row)]);
 }
 
 void soft(Context& c, int key) {

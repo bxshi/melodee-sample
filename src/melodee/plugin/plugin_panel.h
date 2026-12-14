@@ -37,6 +37,7 @@ struct PluginPanel {
     // drawn at least once, and `params` hold the three it puts on K1-K3 (bound as plugin_screen_slot + k).
     bool has_screen = false;
     bool screen = false;
+    std::array<int, 3> screen_params {-1, -1, -1}; // while `screen`: which parameters of the plug-in K1-K3 are, by index
     uint8_t screen_keys = 0;       // the printed buttons that screen's page takes (screen_key_mute, screen_key_erase)
     // That page's own lights (plugin/plugin_screen.h ScreenLights, 0xRRGGBB, ScreenLights::none where it lights none),
     // `page_lit` it lights any; and its words for a screen reader, the latest (`said_serial` a new number each, 0 none).

@@ -177,8 +177,12 @@ public:
     void browse_note_fx(bool from_all = false);
     // The list in view again, whichever it is, its came_from the row asked for as in browse().
     void relist(const std::string& row = {}, int32_t row_id = 0);
-    // Marked by hand as a MIDI FX, or no longer; kept on the card.
+    // Marked by hand as a MIDI FX, or no longer; kept on the card. take_mark_failed(): once, after one was not.
     void mark_note_fx(const PluginFile& file, bool on);
+    bool take_mark_failed() { return mark_failed.exchange(false, std::memory_order_acq_rel); }
+    // PLUG-INS is the page in view (each tick): only then are the plug-ins listed opened to see what they are, one at a
+    // time; that ends once the page is left and goes on from there when it is back.
+    void picker_shown(bool on);
     struct View {
         std::string root;   // the card's Melodee/Plugins folder; empty: no card
         std::string folder; // the folder listed
@@ -231,7 +235,7 @@ private:
     void list(const std::string& folder, const std::string& row, int32_t row_id); // `row` as in browse()
     void list_note_fx(const std::string& row, int32_t row_id); // browse_note_fx()
     void show_note_fx(const std::string& row = {}, int32_t row_id = 0); // its rows, by what is known of the files found
-    void read_note_fx_marks(const std::string& top);
+    bool read_note_fx_marks(const std::string& top); // false: the file is there and could not be read
     void write_note_fx_mark(const PluginFile& file, bool on);
     void probe_listed();                            // instrument or effect, for listed plug-ins not known yet
     void free_retired();                            // plug-ins the audio thread has handed back
@@ -261,10 +265,19 @@ private:
     std::string card_top, root, folder;
     View shown;
     // What opening a plug-in once found: its own name, instrument or effect, and every plug-in a bundle holds.
-    struct Class { int32_t id = 0; std::string name; int8_t instrument = 0, note_fx = 0; };
-    // `time`: the file's or the folder's own when it was opened (card_changed() forgets it once that moves).
-    struct Known { std::string path, name; int8_t instrument = 0, note_fx = 0; std::vector<Class> classes; std::filesystem::file_time_type time {}; };
+    // `time`: the file's or the folder's own when it was opened (card_changed() forgets it once that moves). `checked`
+    // false: read from the card's index, its stamp not compared yet (check_known()). `opened` false: it would not
+    // open; not kept in the index, so it is tried again at the next start.
+    struct Known : PluginKnown { std::filesystem::file_time_type time {}; bool checked = true, opened = true; };
     std::vector<Known> known;
+    bool index_due = false;                         // another card: its index is to be read (under `lock`)
+    std::atomic<bool> picker_open {false}, mark_failed {false};
+    void load_index();                              // another card's index, and the plug-in that stopped the app
+    bool write_index(const std::string& top, bool through);
+    void check_known(const std::vector<PluginFile>& files); // what the index says of these: for a changed file, nothing
+    Known look(const PluginFile& file);             // probe(), named on the card while it runs, and what it found kept
+    void opened_well(const std::string& path);      // one that stopped the app once did not now
+    std::string canonical_card() const;             // the card's top as list() gives its rows' paths
     // The MIDI FX list (rack's thread only): the files it is made from, and the card's marks as last read.
     std::vector<PluginFile> note_fx_found;
     std::vector<melodee::NoteFxMark> note_fx_marks;

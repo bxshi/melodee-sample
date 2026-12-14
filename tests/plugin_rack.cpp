@@ -181,6 +181,7 @@ void picker(const std::string& clap, const std::string& folder) {
     {
         PluginRack rack(*host, "picker-");
         rack.set_card(card.string());
+        rack.picker_shown(true);
         rack.browse_note_fx();
         // The bundle's note effect (tests/clap_fixture.cpp: an instrument, an effect, a note effect) and the VST2 that
         // sends MIDI, from the folders under Plugins too; ALL PLUG-INS last.
@@ -213,6 +214,7 @@ void picker(const std::string& clap, const std::string& folder) {
         CHECK(fs::exists(note_fx_marks_file(card.string())));
         PluginRack rack(*host, "picker-");
         rack.set_card(card.string());
+        rack.picker_shown(true);
         rack.browse_note_fx();
         expect(listed(rack, 4), "Arp, Test Gain, Test Notes, ALL PLUG-INS", __LINE__);
         rack.mark_note_fx(gain, false);
@@ -222,9 +224,116 @@ void picker(const std::string& clap, const std::string& folder) {
     }
     fs::remove_all(card);
 }
+
+// A rack on `card` with the MIDI FX list open until every plug-in in it was looked at: --list CARD, in a process of its
+// own, as one that stops the app stops this one.
+int list_card(const std::string& card) {
+    auto host = std::make_unique<EngineHost>();
+    PluginRack rack(*host, "listing-");
+    rack.set_card(card);
+    rack.picker_shown(true);
+    rack.browse_note_fx();
+    listed(rack, 2);
+    return 0;
+}
+
+// What opening found is on the card (plugin/plugin_index.h): nothing is opened twice, one that changed is, the look
+// ends with the page, and one that stopped the app is not opened by the list again.
+void index(const std::string& self, const std::string& clap, const std::string& folder) {
+    namespace fs = std::filesystem;
+    const fs::path card = fs::path(clap).parent_path() / "index card", plugins = card / "Melodee" / "Plugins", pack = plugins / "Pack.clap";
+    const std::string opened = clap + ".opened", stops = clap + ".stops";
+    auto openings = [&] { std::error_code e; const auto n = fs::file_size(opened, e); return e ? 0u : unsigned(n); };
+    auto settle = [] { std::this_thread::sleep_for(std::chrono::milliseconds(300)); };
+    fs::remove_all(card); fs::remove(opened); fs::remove(stops);
+    fs::create_directories(plugins);
+    fs::copy_file(clap, pack);
+    auto host = std::make_unique<EngineHost>();
+    auto rack = [&] { auto r = std::make_unique<PluginRack>(*host, "index-"); r->set_card(card.string()); return r; };
+    { // no page open: nothing is opened; the page open: once, and again after it was left only what is left to do
+        auto r = rack();
+        r->browse_note_fx(); settle();
+        CHECK(openings() == 0);
+        r->picker_shown(true);
+        expect(listed(*r, 2), "Test Notes, ALL PLUG-INS", __LINE__);
+        CHECK(openings() == 1);
+        r->picker_shown(false);
+        fs::copy(folder, plugins / "Notes", fs::copy_options::recursive);
+        fs::copy_file(clap, plugins / "Second.clap");
+        r->browse_note_fx(); settle();
+        CHECK(openings() == 1);
+        r->picker_shown(true);
+        for (int n = 0; n < 2000 && r->view().files.size() < 4; ++n) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        CHECK(r->view().files.size() == 4 && openings() == 2);
+    }
+    CHECK(fs::exists(plugin_index_file(card.string())) && !fs::exists(plugin_opening_file(card.string())));
+    { // started again: from the card
+        auto r = rack();
+        r->picker_shown(true); r->browse_note_fx();
+        const auto files = listed(*r, 4);
+        CHECK(files.size() == 4 && openings() == 2);
+        r->browse(plugins.string());
+        const auto all = listed(*r, 3, false);
+        const auto bundle = std::find_if(all.begin(), all.end(), [](const PluginFile& f) { return f.path.find("Pack.clap") != std::string::npos; });
+        CHECK(bundle != all.end() && bundle->plugins == 3 && openings() == 2);
+    }
+    fs::last_write_time(pack, fs::last_write_time(pack) + std::chrono::hours(1));
+    { auto r = rack(); r->picker_shown(true); r->browse_note_fx(); for (int n = 0; n < 400 && openings() < 3; ++n) std::this_thread::sleep_for(std::chrono::milliseconds(5)); settle(); CHECK(openings() == 3); } // changed: once more
+    fs::remove(plugin_index_file(card.string())); // deleted: a new look, no more
+    { auto r = rack(); r->picker_shown(true); r->browse_note_fx(); CHECK(listed(*r, 4).size() == 4 && openings() == 5); }
+
+    // One that stops the app: the next start does not open it; its row is there and says so; a pick opens it.
+    fs::remove(plugins / "Second.clap"); fs::remove_all(plugins / "Notes");
+    fs::last_write_time(pack, fs::last_write_time(pack) + std::chrono::hours(1));
+    std::ofstream(stops).put('\n');
+    const std::string command = "'" + self + "' --list '" + card.string() + "'";
+    CHECK(std::system(command.c_str()) != 0 && openings() == 6);
+    CHECK(fs::exists(plugin_opening_file(card.string())));
+    CHECK(std::system(command.c_str()) == 0 && openings() == 6);
+    CHECK(std::system(command.c_str()) == 0 && openings() == 6); // and the start after that
+    CHECK(!fs::exists(plugin_opening_file(card.string())));
+    fs::remove(stops);
+    {
+        auto r = rack();
+        r->picker_shown(true); r->browse_note_fx(); settle();
+        CHECK(r->view().files.size() == 1);
+        r->browse(plugins.string()); settle();
+        auto all = r->view().files;
+        CHECK(all.size() == 1 && all[0].stopped && all[0].loadable() && !all[0].several() && all[0].instrument < 0 && openings() == 6);
+        auto project = std::make_unique<Project>();
+        std::snprintf(project->plugins[0].path, sizeof(project->plugins[0].path), "%s", pack.string().c_str());
+        load_sound(project->tracks[0], EngineKind::Midi, 0);
+        project->tracks[0].note_fx.slots[0] = new_note_fx(NoteFxKind::Plugin);
+        r->picker_shown(false);
+        r->sync(*project);
+        for (int n = 0; n < 3000 && r->status(0) == PluginStatus::Loading; ++n) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        CHECK(r->status(0) == PluginStatus::Ready);
+        settle();
+        r->picker_shown(true); r->browse(plugins.string()); settle();
+        all = r->view().files;
+        CHECK(all.size() == 1 && !all[0].stopped && all[0].plugins == 3); // it opened well: looked at as any other
+    }
+    { // marks that are there and cannot be read are not written over, and the person is told
+        const fs::path marks = note_fx_marks_file(card.string());
+        fs::remove_all(marks);
+        std::ofstream(marks) << "Melodee/Plugins/Kept.so\n";
+        fs::permissions(marks, fs::perms::none);
+        auto r = rack();
+        PluginFile f; f.path = pack.string(); f.format = PluginFormat::Clap;
+        r->mark_note_fx(f, true); settle();
+        CHECK(r->take_mark_failed() && !r->take_mark_failed());
+        fs::permissions(marks, fs::perms::owner_read | fs::perms::owner_write);
+        std::string text;
+        CHECK(read_card_text(marks.string(), text) && text == "Melodee/Plugins/Kept.so\n");
+        r->mark_note_fx(f, true); settle();
+        CHECK(!r->take_mark_failed() && read_card_text(marks.string(), text) && text == "Melodee/Plugins/Kept.so\nMelodee/Plugins/Pack.clap\n");
+    }
+    fs::remove_all(card); fs::remove(opened);
+}
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string(argv[1]) == "--list") return list_card(argv[2]);
     if (argc < 4) { std::fprintf(stderr, "usage: plugin_rack Test.clap MPC_FOLDER OTHER\n"); return 2; }
     const std::string clap = argv[1], folder = argv[2], other = argv[3];
     const int32_t id = clap_id_hash("org.melodee.test.notes");
@@ -236,10 +345,13 @@ int main(int argc, char** argv) {
     std::filesystem::remove(kept_out);
     setenv("FIXTURE_NOTES", "1", 1);
     setenv("FIXTURE_NO_START", kept_out.c_str(), 1);
+    setenv("FIXTURE_OPENED", (clap + ".opened").c_str(), 1);
+    setenv("FIXTURE_STOPS", (clap + ".stops").c_str(), 1);
 
     plays(clap, id);
     plays(folder, 0);
     picker(clap, folder);
+    index(std::filesystem::absolute(argv[0]).string(), clap, folder);
 
     { // An MPC plug-in runs at 44.1 kHz with a rate converter, but at the device's rate in a MIDI FX slot. CC 22: its rate.
         CHECK(describe_plugin(folder).fixed_rate == 44100);

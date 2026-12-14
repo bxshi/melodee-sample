@@ -4,15 +4,17 @@
 // with the note-effect feature, a VST2 that sends MIDI and is no synth) and those marked by hand, then ALL PLUG-INS,
 // a row that opens the Plugins folder as the other pickers list it. One picked there is marked. The marks are a file on
 // the card, Melodee/Plugin Data/midi-fx.txt, a line each: the plug-in's path from the card's top and, after a tab, its
-// id in a bundle of several (left out: 0). Plain C++, no JUCE: the rack (plugin/plugin_rack.h) and the host tests read it.
+// id in a bundle of several (left out: 0). One whose path a line cannot hold is not marked. Plain C++, no JUCE: the rack (plugin/plugin_rack.h) and the host tests read it.
 #pragma once
 #include "melodee/plugin/plugin_files.h"
+#include "melodee/plugin/plugin_index.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace melodee {
@@ -24,13 +26,15 @@ struct NoteFxMark {
 };
 
 inline std::string note_fx_marks_file(const std::string& card_top) {
-    return (std::filesystem::path(card_top) / "Melodee" / "Plugin Data" / "midi-fx.txt").string();
+    return plugin_data_file(card_top, "midi-fx.txt");
 }
 
 inline std::string note_fx_marks_text(const std::vector<NoteFxMark>& marks, const std::string& card_top) {
     std::string out;
     for (const auto& m : marks) {
-        out += std::filesystem::path(m.path).lexically_relative(card_top).generic_string();
+        const std::string path = card_line_path(m.path, card_top);
+        if (path.empty()) continue;
+        out += path;
         if (m.id) out += "\t" + std::to_string(m.id);
         out += "\n";
     }
@@ -56,11 +60,12 @@ inline std::vector<NoteFxMark> note_fx_marks_in(std::string_view text, const std
     return out;
 }
 
-// Marked, or no longer. False when it was so already.
+// Marked, or no longer. False when it was so already, or its path is one a line cannot hold.
 inline bool mark_note_fx(std::vector<NoteFxMark>& marks, const PluginFile& file, bool on) {
     const NoteFxMark mark {file.path, file.id};
     const auto at = std::find(marks.begin(), marks.end(), mark);
     if (on == (at != marks.end())) return false;
+    if (on && file.path.find_first_of("\t\r\n") != std::string::npos) return false;
     if (on) marks.push_back(mark);
     else marks.erase(at);
     return true;
@@ -96,6 +101,17 @@ inline std::vector<PluginFile> note_fx_rows(const std::vector<PluginFile>& files
     all.path = plugins; all.name = "ALL PLUG-INS"; all.folder = true;
     out.push_back(std::move(all));
     return out;
+}
+
+// The list is put in order again as its plug-ins are opened, between one look of the shell at it and the next: `seen`
+// its rows as the cursor was on them, path and id. The row now the one at `cursor` there, -1 gone. `sorting` false, any
+// other list: by its place.
+using PluginRowsSeen = std::vector<std::pair<std::string, int32_t>>;
+inline int seen_row(const std::vector<PluginFile>& files, const PluginRowsSeen& seen, size_t cursor, bool sorting) {
+    if (!sorting) return cursor < files.size() ? int(cursor) : -1;
+    if (cursor >= seen.size()) return -1;
+    for (size_t n = 0; n < files.size(); ++n) if (files[n].path == seen[cursor].first && files[n].id == seen[cursor].second) return int(n);
+    return -1;
 }
 
 } // namespace melodee
