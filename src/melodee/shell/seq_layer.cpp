@@ -53,6 +53,7 @@ void launch_column(Context& c, unsigned pattern) { c.launch_scene(pattern); }
 // whatever Launch says, as an edit's launch does (shell/launch_at.cpp); notes played before it land in its last bar
 // (Context::record).
 void new_take(Context& c) {
+    if (!c.ui.recording && c.frozen_edit(c.ui.track)) return; // as Seq Record asks
     unsigned t = c.ui.track % track_count;
     int empty = -1;
     for (unsigned n = 0; n < pattern_count && empty < 0; ++n)

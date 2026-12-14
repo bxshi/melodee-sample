@@ -174,7 +174,13 @@ frozen clip's notes) asks **Unfreeze track N?** first: **B3**
 (**UNFREEZE**) or **B1** (**CANCEL**). A deep-frozen track plays nothing
 live, so a change to any of its clips asks, also to one without a print.
 On other frozen tracks you can change a clip without a print: it plays
-live. **SEQ RECORD** asks on every frozen track.
+live. **SEQ RECORD** asks on every frozen track. If you arm it on another
+track and then press **PLAY** on a frozen one, the clips play, Melodee asks,
+and nothing is recorded.
+
+Another track copied onto a frozen one is printed again. A deep-frozen
+track takes all the clips that came. A MIDI track, or a kit with pads sent
+to submixes, plays live there.
 
 To unfreeze, open the **PRINT** sheet and press **SHIFT** + **B1**
 (**UNFREEZE**), or press **B3** (**UNFREEZE**) with no clip lit. A

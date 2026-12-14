@@ -49,6 +49,17 @@ inline ClipSet clips_to_print(const Project& project, const PatternBank& bank, u
         if (clip_prints(project, t, p, !bank.at[t % track_count][p].empty())) out[p / 64] |= uint64_t(1) << (p % 64);
     return out;
 }
+// Whether a track can be frozen: it has a sound, and no pads sent to submixes (a print holds the whole kit).
+inline bool can_freeze(const Track& track) {
+    if (!track.used() || track.engine == EngineKind::Midi) return false;
+    if (track.engine == EngineKind::Sampler) for (const auto& pad : track.pads) if (pad.used() && pad.out) return false;
+    return true;
+}
+// Track `t` holds another content now (a copy, an undo): a deep freeze plays nothing live, so it takes that content's
+// clips. Another freeze keeps the clips picked for it; the rest play live.
+inline void freeze_takes(TrackFreeze& f, const Project& project, const PatternBank& bank, unsigned t) {
+    if (f.state == FreezeState::Deep) f.patterns = clips_to_print(project, bank, t);
+}
 // The clips a deep freeze prints by itself, beside those it holds (not saved): `adding` until their print lands, `failed`
 // those that did not print, not tried again until the project is opened, the track frozen again or another's content put on it.
 struct AddedPrints {

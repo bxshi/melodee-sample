@@ -41,6 +41,7 @@
 #include "melodee/shell/expansion_install.h"
 #include "melodee/shell/packs.h"
 #include "melodee/shell/project_samples.h"
+#include "melodee/shell/sample_sound.h"
 #include "melodee/engine/stream_pager.h"
 #include "melodee/shell/sample_cache.h"
 #include "melodee/engine/take_recorder.h"
@@ -14814,6 +14815,27 @@ void chain_notes() {
     CHECK(clips_to_add(*p, *bank, t, f, {}) == ClipSet {});
     track.note_fx.slots[1].bypass = false;
 
+    {   // Another track's content put on a frozen one (a copy, an undo): a deep freeze holds its clips, not the last ones.
+        TrackFreeze deep, normal;
+        deep.state = FreezeState::Deep; normal.state = FreezeState::Frozen;
+        for (auto* each : {&deep, &normal}) each->set(50, true);
+        freeze_takes(deep, *p, *bank, t);
+        freeze_takes(normal, *p, *bank, t);
+        CHECK(deep.state == FreezeState::Deep && deep.patterns == clips_to_print(*p, *bank, t) && !deep.plays(50) && deep.plays(70));
+        CHECK(normal.plays(50) && !normal.plays(70)); // the others play live
+        Track other;
+        CHECK(!can_freeze(other));
+        load_sound(other, EngineKind::Midi, 0);
+        CHECK(!can_freeze(other));
+        load_sound(other, EngineKind::Plugin, 0);
+        CHECK(can_freeze(other));
+        load_sound(other, EngineKind::Sampler, 0);
+        other.pads[3].sample = 0;
+        CHECK(can_freeze(other));
+        other.pads[3].out = 1; // sent to a submix
+        CHECK(!can_freeze(other));
+    }
+
     {   // They stay apart from the freeze until they are printed. Clips 9 and 101 are new, 3 and 70 were printed before.
         auto bits = [](List clips) { ClipSet set {}; for (unsigned n : clips) set[n / 64] |= uint64_t(1) << (n % 64); return set; };
         using Job = std::vector<uint8_t>;
@@ -17566,6 +17588,49 @@ void expansion_covers() {
 }
 
 
+// What a sample file sounds like (shell/sample_sound.h): the same for a copy of it, with slices written into it or not.
+void sample_sounds_of_files() {
+    namespace fs = std::filesystem;
+    const auto top = fs::temp_directory_path() / "melodee-sound-test";
+    fs::remove_all(top);
+    fs::create_directories(top / "Copy");
+    auto u32 = [](uint32_t v) { return std::string {char(v), char(v >> 8), char(v >> 16), char(v >> 24)}; };
+    auto wav = [&](const fs::path& path, const std::string& frames, const std::string& after, char rate = 1) {
+        const std::string body = "WAVEfmt " + u32(16) + std::string(16, rate) + "data" + u32(uint32_t(frames.size())) + frames + after;
+        std::ofstream(path, std::ios::binary) << "RIFF" << u32(uint32_t(body.size())) << body;
+        return sample_sound(path.string());
+    };
+    std::string frames(300000, 'a');
+    for (size_t n = 0; n < frames.size(); ++n) frames[n] = char(n * 7 + n / 256);
+    const uint64_t kick = wav(top / "Kick.wav", frames, "");
+    CHECK(kick && wav(top / "Copy" / "Kick 2.wav", frames, "") == kick);
+    CHECK(wav(top / "Copy" / "Kick 2.wav", frames, "atem" + u32(4) + "1234") == kick); // Chop's slices
+    CHECK(wav(top / "Rate.wav", frames, "", 2) != kick);
+    for (size_t at : {size_t(0), size_t(150001), frames.size() - 1}) { // any frame counts
+        auto other = frames;
+        other[at] = char(other[at] + 1);
+        CHECK(wav(top / "Other.wav", other, "") != kick);
+    }
+    CHECK(wav(top / "Short.wav", frames.substr(0, frames.size() - 4), "") != kick);
+    CHECK(sample_sound((top / "None.wav").string()) == 0 && sample_sound(top.string()) == 0);
+    std::ofstream(top / "Empty.wav");
+    CHECK(sample_sound((top / "Empty.wav").string()) == 0);
+    std::ofstream(top / "A.flac", std::ios::binary) << frames; // not a WAV: the whole file
+    std::ofstream(top / "B.flac", std::ios::binary) << frames;
+    CHECK(sample_sound((top / "A.flac").string()) && sample_sound((top / "A.flac").string()) == sample_sound((top / "B.flac").string()));
+    // A long one read in pieces: its ends and its length count.
+    const std::string a = (top / "A.flac").string(), c = (top / "C.flac").string();
+    const uint64_t pieces = sample_sound(a, 1000);
+    CHECK(pieces && pieces != 1);
+    auto last = frames;
+    last.back() = char(last.back() + 1);
+    std::ofstream(c, std::ios::binary) << last;
+    CHECK(sample_sound(c, 1000) != pieces);
+    std::ofstream(c, std::ios::binary) << frames << 'x';
+    CHECK(sample_sound(c, 1000) != pieces);
+    fs::remove_all(top);
+}
+
 // Issue 90: a project's samples copied into "<name> Samples" beside it, the file naming the copies; a copy found there
 // once the project moved; the open project's copies named where a rename took them.
 void project_sample_copies() {
@@ -17780,6 +17845,7 @@ int main() {
     pad_tuner_maths();
     short_names();
     expansion_covers();
+    sample_sounds_of_files();
     project_sample_copies();
     stock_sequencer_cards();
     step_sound_cards();

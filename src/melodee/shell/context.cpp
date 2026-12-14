@@ -3004,6 +3004,14 @@ void Context::send_click(bool hear) {
     send({Type::Click, set.click_sound, uint8_t(hear), set.click_level, int16_t(on)});
 }
 
+// Play with Seq Record armed: the take begins. Not on a frozen track, selected or frozen since it was armed: it plays, and
+// "Unfreeze track N?" says why nothing is recorded.
+void Context::start_armed() {
+    if (!ui.rec_armed) return;
+    ui.rec_armed = false;
+    if (!frozen_edit(ui.track)) set_recording(true);
+}
+
 // Play: from the start (on Song, the arrangement from the cursor). Seq Record
 // armed, the take begins, after a bar's count when Count-In is on.
 void Context::play(bool external) {
@@ -3017,7 +3025,7 @@ void Context::play(bool external) {
     played_song = ui.page == PageId::Song && !stock_song();
     if (played_song) song_started = ui.song_cursor;
     ui.span_count = 0; // the punches heard (pad-fx C) counted from this Play
-    if (ui.rec_armed) { ui.rec_armed = false; set_recording(true); }
+    start_armed();
     // A loop armed while stopped counts in as a recording does (docs/LOOPER.md).
     bool count = (ui.recording || host.looper().armed()) && ui.settings.count_in && !external;
     if (played_song) send({Type::Play, uint8_t(count), 0, ui.song_cursor, 1});
@@ -3047,7 +3055,7 @@ void Context::play_continue(bool external) {
         if (song_started >= std::max(project.song.length(), 1u)) song_started = 0;
     }
     ui.span_count = 0; // the punches heard (pad-fx C) counted from this Play
-    if (ui.rec_armed) { ui.rec_armed = false; set_recording(true); }
+    start_armed();
     bool count = (ui.recording || host.looper().armed()) && ui.settings.count_in && !external;
     if (played_song) send({Type::Play, uint8_t(count), 0, uint16_t(song_started), 1});
     else { Command c {Type::Play, uint8_t(count)}; c.position = uint32_t(played_ticks(ui.locate, track().speed)); send(c); } // as the track plays it
@@ -3181,6 +3189,7 @@ void Context::set_recording(bool on) {
 // it records at once; recording, it stops recording and playback goes on.
 void Context::seq_record() {
     if (ui.recording) { set_recording(false); return; }
+    if (ui.rec_armed && frozen(ui.track)) { ui.rec_armed = false; return; } // armed on another track: let go
     if (frozen_edit(ui.track)) return; // freeze plan F2c: "Unfreeze track N?" first
     const bool song_audio = track().is_audio() && (host.playing() ? host.song_playing() : ui.page == PageId::Song); // a clip of its own
     if (track().used() && track().off && !host.song_playing() && !song_audio) { // off in its sequence: a new take in its first empty pattern, kept

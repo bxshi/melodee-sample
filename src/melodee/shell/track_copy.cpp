@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/shell/track_copy.h"
 #include "melodee/engine/engine_host.h"
+#include "melodee/shell/chain_notes.h"
 #include "melodee/shell/context.h"
 #include "melodee/shell/mod_jobs.h"
 #include "melodee/shell/note_fx_jobs.h"
@@ -38,7 +39,9 @@ void restore_track(Context& c, unsigned t, const TrackState& state) {
     keep_note_fx_cursors(c.ui, c.project); // its MIDI FX came with it
     c.added_prints[t] = {}; // the clips that failed to print were the last content's
     c.free_retired();
+    freeze_takes(c.prints.freeze[t], c.project, c.patterns, t);
     send_track(c, t);
+    if (c.frozen(t) && !can_freeze(c.project.tracks[t])) c.go_live(t);
     c.dirty = true;
 }
 
