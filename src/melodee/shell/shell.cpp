@@ -791,6 +791,7 @@ void Shell::pot(unsigned n, int position, bool syncing) {
     if (!b.bound()) { // the usage log: a knob with no card here
         static const char* const knobs[] {"K1", "K2", "K3"};
         context_.usage.nojob(context_.now, knobs[n % 3], ui_.page);
+        release(pot); // it moved and its value did not (a MIDI FX under Shift or its sheet): it picks it up again
         return;
     }
     check_pickup(n, b);

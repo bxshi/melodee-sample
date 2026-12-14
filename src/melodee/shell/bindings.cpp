@@ -697,7 +697,7 @@ bool knob_owns(const Project& project, const UiState& ui) {
     // it (issue 130). A screen in an effect's strip leaves the knobs as they are.
     const auto place = plugin_screen_place(project, ui);
     if (place.entry >= 0 && place.area == 0 && ui.plugin_panel.screen) return false;
-    if (note_fx_full(project, ui)) return false; // and a MIDI FX's full page
+    if (note_fx_hand(project, ui) >= 0) return false; // and a MIDI FX, its strip too: it shows its own values there
     // The stock app's: its list page's always (sample-purist's Purist), elsewhere while the mode is on.
     if (stock_knob_fx()) return (project.knob_fx.on || ui.page == PageId::KnobFx) && !ui.name.open();
     return project.knob_fx.on && project.knob_fx.kind && !ui.name.open();

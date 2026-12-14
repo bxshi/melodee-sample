@@ -37,6 +37,7 @@
 #include "melodee/note_fx_screens/screens.h"
 #include "melodee/shell/note_fx_jobs.h"
 #include "melodee/shell/note_fx_view.h"
+#include "melodee/shell/sample_mode.h"
 #include "melodee/shell/track_copy.h"
 #include "melodee/shell/mixer_channels.h"
 #include "melodee/shell/history_list.h"
@@ -49,6 +50,7 @@
 #include "melodee/shell/button_jobs.h"
 #include "melodee/shell/levels_keys.h"
 #include "melodee/pages/common.h"
+#include "melodee/pages/note_fx_page.h"
 #include "melodee/pages/pages.h"
 #include "melodee/shell/stage_map.h"
 #include "melodee/shell/expansion_install.h"
@@ -1366,6 +1368,9 @@ const Preview previews[] {
     {"stagenotefxrandom", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Random); }},
     {"stagenotefxrandompage", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Random, true); }},
     {"stagenotefxshift", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Echo); s.ui.shift = true; }}, // K1-K3's second values
+    {"stagenotefxknobfx", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Echo); s.project.knob_fx.on = true; s.project.knob_fx.kind = uint8_t(EffectKind::Echo); }}, // Knob FX on: the effect keeps its knobs
+    {"stagenotefxlevels", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Echo); s.ui.levels_held = true; s.ui.levels_down = s.now - levels_hold_ms; }}, // 16 Levels held: its cards over the effect
+    {"stagenotefxlevelspage", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::Echo, true); s.ui.levels_held = true; s.ui.levels_down = s.now - levels_hold_ms; }},
     {"stagenotefxpicker", [](Shell&, Snapshot& s) { note_fx_scene(s, NoteFxKind::None); s.ui.picker_open = s.ui.picker_items = true; s.ui.picker_item = 1; }},
     {"stagenotefxsheet", [](Shell&, Snapshot& s) { // its cards; three effects, the one in the middle in hand
          note_fx_scene(s, NoteFxKind::Strum);
@@ -6255,10 +6260,10 @@ unsigned note_fx_presses() {
     check(chain().slots[0].params[4] == note_fx_info(F::Echo).params[4].high && steps() == was + 2, "Shift + K2: its second value");
     key(B::Erase, true); pot(0, 60); key(B::Erase, false);
     check(chain().slots[0].params[0] == note_fx_info(F::Echo).params[0].initial && chain().count() == 2, "Erase + K1: its first value, the effect kept");
-    { // the wheel: the value in hand by one
-        const int before = chain().slots[0].params[0];
-        wheel(1);
-        check(chain().slots[0].params[0] == before + 1, "the wheel: one up");
+    { // the wheel is for a plug-in's rows: nothing here, on the strip and on the page
+        const auto before = chain();
+        wheel(1); press(B::WheelPush); wheel(1); press(B::WheelPush);
+        check(same_note_fx(chain(), before) && shut(), "the wheel changes nothing");
     }
     // Push: the full page; Push, B2 or Shift + Push leave it; Minus / Plus walk on it; the plus has none.
     press(B::WheelPush); check(view().panel, "Push: the full page");
@@ -6337,6 +6342,108 @@ unsigned note_fx_presses() {
     pot(0, 5); pot(0, 120); check(asked() && same_note_fx(chain(), frozen), "frozen: a pot asks");
     press(B::Mute); check(asked() && same_note_fx(chain(), frozen), "frozen: MUTE asks");
     press(B::Erase); check(asked() && same_note_fx(chain(), frozen), "frozen: ERASE asks");
+    // Pickup: a pot that moved away from its value meets it again before it turns it.
+    with([&](Context& c) {
+        c.prints.freeze[0].state = FreezeState::None;
+        c.ui.settings.knob_takeover = Takeover::Pickup;
+        return 0;
+    });
+    auto put = [&](std::initializer_list<F> kinds) {
+        with([&](Context& c) {
+            NoteFxChain next; unsigned n = 0;
+            for (F kind : kinds) next.slots[n++] = new_note_fx(kind);
+            c.restore_note_fx(c.ui.track, next);
+            c.ui.note_fx_cursor[c.ui.track] = 0;
+            return 0;
+        });
+    };
+    auto time = [&](unsigned slot = 0) { return int(chain().slots[slot].params[0]); };
+    auto sweep = [&](int from, int to) { for (int v = from; v != to; v += from < to ? 1 : -1) pot(0, v); pot(0, to); };
+    auto engaged = [&] { return with([](Context& c) { return c.ui.pots[0].engaged; }); };
+    put({F::Strum});
+    sweep(0, 127); sweep(127, 40);
+    const int at_40 = time();
+    check(engaged() && at_40 > 0 && at_40 < note_fx_info(F::Strum).params[0].high, "Pickup: K1 has TIME");
+    key(B::Shift, true); sweep(40, 90); key(B::Shift, false); // STRUM has nothing on Shift + K1
+    check(time() == at_40 && !engaged(), "Shift + K1 turns nothing");
+    pot(0, 91); check(time() == at_40, "Shift let go: no jump");
+    sweep(91, 41); check(engaged() && std::abs(time() - at_40) <= 2, "K1 back on TIME: it has it");
+    sweep(41, 40);
+    shifted(B::WheelPush); sweep(40, 90); press(B::TopLeft);
+    check(shut() && time() == at_40, "K1 under the sheet turns nothing");
+    pot(0, 91); check(time() == at_40, "the sheet closed: no jump");
+    put({F::Echo, F::Echo});
+    const int second = time(1);
+    sweep(0, 127); check(engaged() && time() == note_fx_info(F::Echo).params[0].high, "K1 has the first ECHO");
+    press(B::Erase);
+    check(chain().count() == 1 && time() == second, "the first out: the second in its slot");
+    pot(0, 126); check(time() == second && !engaged(), "the second ECHO: no jump");
+    sweep(126, 0); sweep(0, 64); steps();
+    const int kept_time = time();
+    sweep(64, 110); steps();
+    const int turned_time = time();
+    with([](Context& c) { c.undo(); return 0; });
+    check(time() == kept_time && turned_time != kept_time, "a turn undone");
+    pot(0, 111); check(time() == kept_time, "undone: no jump");
+    pot(0, 110);
+    with([](Context& c) { c.redo(); return 0; });
+    check(time() == turned_time, "done again");
+    sweep(110, 20); with([](Context& c) { c.undo(); c.redo(); return 0; });
+    check(with([](Context& c) { return !c.ui.pots[0].engaged && !c.ui.pots[0].bound; }), "redo: the pots let go");
+
+    // What the page draws: B2's LED while an effect is on; whose cards K1-K3 are.
+    auto drawn = [&] {
+        auto snap = std::make_unique<Snapshot>();
+        shell.snapshot(*snap, now);
+        juce::Image image(juce::Image::ARGB, int(ui::zone::width), int(ui::zone::height), true);
+        ui::ControlsSeen seen;
+        ui::audit_controls(&seen);
+        { juce::Graphics g(image); draw(g, *snap); }
+        ui::audit_controls(nullptr);
+        return seen;
+    };
+    auto led = [&] { const auto seen = drawn(); return (seen.toggles & 2) ? (seen.lit & 2 ? 1 : 0) : -1; };
+    put({}); check(led() == 0, "LED: no effect, dark");
+    put({F::Echo, F::Strum}); check(led() == 1, "LED: lit");
+    press(B::Mute); check(led() == 1, "LED: one of two off, lit");
+    press(B::Plus); press(B::Mute); check(led() == 0, "LED: both off, dark");
+    press(B::WheelPush); check(view().panel && led() == 0, "LED: dark on the full page");
+    press(B::Mute); check(led() == 1, "LED: lit on the full page");
+    press(B::WheelPush); press(B::Minus);
+    auto knob_fx = [&](bool on) { // its key, then back here from its page
+        press(B::KnobFx);
+        with([](Context& c) { c.open(PageId::Stage); return 0; }); tick();
+        check(with([&](Context& c) { return (c.project.knob_fx.on && c.project.knob_fx.kind) == on; }) && view().page == "MIDI FX", on ? "Knob FX on" : "Knob FX off");
+    };
+    knob_fx(true);
+    check(drawn().knobs[0] == "TIME" && with([](Context& c) { return page_bindings(c.project, c.ui, c.pattern())[0].kind == Binding::Kind::NoteFxValue; }), "Knob FX on: the strip keeps its knobs");
+    press(B::Plus); press(B::Plus);
+    check(with([](Context& c) { return page_bindings(c.project, c.ui, c.pattern())[0].kind == Binding::Kind::KnobParam; }), "on the plus: Knob FX's");
+    knob_fx(false); press(B::Minus); press(B::Minus);
+    for (bool full : {false, true}) {
+        if (full) press(B::WheelPush);
+        key(B::SixteenLevels, true);
+        const auto before = chain();
+        check(drawn().knobs[0].isNotEmpty() && drawn().knobs[0] != "TIME", "16 Levels held: its cards");
+        sweep(0, 30); check(same_note_fx(chain(), before), "16 Levels held: K1 its own");
+        key(B::SixteenLevels, false);
+        pot(0, 31); check(same_note_fx(chain(), before) && !engaged(), "16 Levels let go: no jump");
+        if (full) press(B::WheelPush);
+    }
+    { // Minus / Plus on a full page whose effect uses them (none of the four does): its own; one that does not: the effects
+        static int used_value; static bool takes;
+        static const sample_screen_t stand_in {nullptr, [](const void*, const sample_screen_input_t* in) { if (in->kind == SAMPLE_SCREEN_STEP) used_value += in->value; return takes; }, nullptr};
+        put({F::Echo, F::Strum}); press(B::WheelPush);
+        used_value = 0; takes = true;
+        with([](Context& c) { note_fx_nudge(c, 1, &stand_in); return 0; });
+        check(used_value == 1 && view().cursor == 0 && view().panel, "Plus the effect uses: its own");
+        takes = false;
+        with([](Context& c) { note_fx_nudge(c, 1, &stand_in); return 0; });
+        check(used_value == 2 && view().cursor == 1 && view().panel, "Plus it does not use: the next effect");
+        press(B::WheelPush);
+        with([](Context& c) { note_fx_nudge(c, -1, &stand_in); return 0; });
+        check(used_value == 2 && view().cursor == 0, "Minus on the strip: never the effect's");
+    }
     // The cards are what each effect's screen says the pots turn, with and without Shift.
     with([&](Context& c) {
         c.prints.freeze[0].state = FreezeState::None;

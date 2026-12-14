@@ -34,7 +34,7 @@ void restore_track(Context& c, unsigned t, const TrackState& state) {
     t %= track_count;
     c.project.tracks[t] = state.track;
     c.patterns.at[t] = state.patterns;
-    if (t == c.ui.track % track_count) close_note_fx(c.ui); // what was open on its MIDI FX
+    if (t == c.ui.track % track_count) { close_note_fx(c.ui); release_pots(c.ui); } // what was open on its MIDI FX; its values are picked up again
     keep_note_fx_cursors(c.ui, c.project); // its MIDI FX came with it
     c.free_retired();
     send_track(c, t);

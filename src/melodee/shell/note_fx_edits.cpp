@@ -128,6 +128,7 @@ void Context::restore_note_fx(unsigned t, const NoteFxChain& value) {
         const bool other = was.kind != now_there.kind || (was.kind == NoteFxKind::Plugin && was.params[0] != now_there.params[0]);
         if (other || chain.count() != value.count()) close_note_fx(ui);
     }
+    if (t % track_count == ui.track % track_count) release_pots(ui); // other values under them, or another effect of the same kind
     const auto commands = note_fx_commands(t % track_count, chain, value);
     chain = value;
     for (const auto& c : commands) send(c);

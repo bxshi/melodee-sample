@@ -89,4 +89,12 @@ inline std::array<Binding, 3> note_fx_cards(const Project& project, const UiStat
     return out;
 }
 
+// Whether K1-K3 are the effect's now: not under a held key's cards (16 Levels, Seq, Pad Bank, Sample), on the + or
+// under the sheet. Without Shift, whose row may have nothing for a pot.
+inline bool note_fx_pots(const Project& project, const UiState& ui, const Pattern& pattern) {
+    if (note_fx_hand(project, ui) < 0) return false;
+    const auto cards = page_bindings(project, ui, pattern, false);
+    return std::any_of(cards.begin(), cards.end(), [](const Binding& b) { return b.kind == Binding::Kind::NoteFxValue; });
+}
+
 } // namespace melodee

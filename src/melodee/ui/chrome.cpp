@@ -109,7 +109,7 @@ void soft_keys(Paint& p, const SoftKeys& keys) {
         seen->keys_drawn = true;
         seen->keys = keys.labels;
         for (size_t k = 0; k < 3; ++k) seen->back[k] = keys.icons[k] == KeyIcon::Back;
-        seen->active = keys.active; seen->dots = keys.dots; seen->dot_at = keys.dot_at; seen->toggles = keys.toggles;
+        seen->active = keys.active; seen->dots = keys.dots; seen->dot_at = keys.dot_at; seen->toggles = keys.toggles; seen->lit = keys.lit;
         seen->shift = keys.shift;
     }
     if (const auto own = app_look().soft_keys) { own(p, keys); return; } // an app's own row (ui/app_look.h)

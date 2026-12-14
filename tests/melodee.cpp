@@ -13856,6 +13856,13 @@ void note_fx_page() {
     chain.slots[0] = new_note_fx(F::Strum);
     CHECK(cards(false)[0].key(0) != random);
 
+    // Every kind's key is its own, the ones past 255 too; a track's and an id's as well.
+    for (unsigned a = 0; a <= unsigned(K::NoteFxValue); ++a) {
+        Binding one; one.kind = K(a); one.id = 5;
+        CHECK((one.key(3) & 0xf) == 3 && ((one.key(3) >> 24) | (one.key(3) >> 4 & 0xf) << 8) == a);
+    }
+    { Binding zoom; zoom.kind = K::RollZoom; CHECK(zoom.key(0) != Binding {}.key(0)); }
+
     // Minus / Plus: the effects and the +, held at both ends; a full chain has no +.
     chain.slots[1] = new_note_fx(F::Echo);
     ui.note_fx_cursor[0] = 0;
@@ -13882,7 +13889,29 @@ void note_fx_page() {
     project.knob_fx.on = true; project.knob_fx.kind = uint8_t(EffectKind::Echo);
     CHECK(cards(false)[0].kind == K::NoteFxValue);
     ui.note_fx_panel = false;
-    CHECK(cards(false)[0].kind == K::KnobParam); // the strip leaves them as they are
+    CHECK(cards(false)[0].kind == K::NoteFxValue && note_fx_pots(project, ui, pattern)); // on its strip too
+    ui.sheet_open = true; CHECK(none(cards(false)) && !note_fx_pots(project, ui, pattern)); ui.sheet_open = false;
+    ui.picker_open = true; CHECK(cards(false)[0].kind == K::KnobParam); ui.picker_open = false;
+    { // the plus, and an empty chain: Knob FX's
+        const auto four = chain;
+        chain.slots[3] = NoteFxSlot {}; CHECK(note_fx_hand(project, ui) == -1 && cards(false)[0].kind == K::KnobParam);
+        chain = NoteFxChain {}; CHECK(cards(false)[0].kind == K::KnobParam);
+        chain = four;
+    }
+    // A held key's cards are over it, with Knob FX on or off: 16 Levels, Seq, Pad Bank, a track copy's picking.
+    for (bool knob : {true, false}) {
+        project.knob_fx.on = knob;
+        auto other = [&](auto&& set) {
+            UiState held_ui = ui; set(held_ui);
+            CHECK(page_bindings(project, held_ui, pattern, false)[0].kind != K::NoteFxValue && !note_fx_pots(project, held_ui, pattern));
+        };
+        other([](UiState& u) { u.levels_held = true; });
+        other([](UiState& u) { u.seq_held = true; });
+        other([](UiState& u) { u.pad_bank = true; });
+        other([](UiState& u) { u.copying = UiState::Copying::Tracks; });
+        other([](UiState& u) { u.levels_sheet = levels_sheet_files; }); // no cards at all
+        UiState shifted = ui; shifted.shift = true; CHECK(note_fx_pots(project, shifted, pattern));
+    }
     project.knob_fx.on = false;
     ui.note_fx_panel = true; ui.sheet_open = true;
     CHECK(!note_fx_full(project, ui) && note_fx_hand(project, ui) == 3 && none(cards(false)));

@@ -67,9 +67,13 @@ void effect_screen(Paint& p, const Snapshot& s, const sample_screen_t& screen, u
     frame.time_ms = s.now;
     frame.playing = s.playing;
     frame.shift = s.ui.shift;
-    for (unsigned k = 0; k < 3; ++k) { frame.pots[k] = s.ui.pots[k].position; frame.pots_live[k] = s.ui.pots[k].engaged; }
+    const bool own = note_fx_pots(s.project, s.ui, s.pattern); // else the pots are another's, and the effect marks none
+    for (unsigned k = 0; k < 3; ++k) { frame.pots[k] = own ? s.ui.pots[k].position : int16_t(-1); frame.pots_live[k] = own && s.ui.pots[k].engaged; }
     if (screen.draw(&state, &frame) || moved) ++picture.serial;
     draw_screen_picture(p, picture, 0, float(zone::height) - float(rows));
+    if (own) return;
+    p.fill(0, zone::knobs_y, zone::width, zone::knobs_h, colour::bg); // 16 Levels held, or another key: the cards the pots turn
+    knob_strip(p, cards_of(s));
 }
 
 // A plug-in's slot, with no screen of its own here: its name, and what it is.
@@ -137,10 +141,10 @@ void sheet_job(Context& c) {
 }
 
 // The wheel, Push and Minus / Plus on an effect's full page: whether the effect used it.
-bool screen_input(Context& c, uint32_t kind, int value) {
+bool screen_input(Context& c, uint32_t kind, int value, const sample_screen_t* other = nullptr) {
     const auto& t = c.track();
     const auto& slot = t.note_fx.slots[note_fx_at(c.project, c.ui)];
-    const auto* screen = note_fx_screen(slot.kind);
+    const auto* screen = other ? other : note_fx_screen(slot.kind);
     if (!screen || !screen->input) return false;
     const NoteFxScreenState state {slot, c.project.root, c.project.scale, drum_pads(t)};
     const sample_screen_input_t input {kind, value, c.ui.shift ? 1u : 0u};
@@ -194,7 +198,7 @@ void draw_note_fx(Paint& p, const Snapshot& s) {
 }
 
 bool note_fx_screen_shown(const Snapshot& s) {
-    if (s.ui.sheet_open || note_fx_hand(s.project, s.ui) < 0 || !note_fx_screen(slot_at(s).kind)) return false;
+    if (!note_fx_pots(s.project, s.ui, s.pattern) || !note_fx_screen(slot_at(s).kind)) return false;
     return note_fx_full(s.project, s.ui) || !s.freeze[s.ui.track % track_count].frozen(); // frozen: its print where the strip is
 }
 
@@ -216,13 +220,16 @@ bool note_fx_soft(Context& c, int key) {
     return true;
 }
 
-// The sheet's cards and the picker's effects; on a full page the effect's own. Else the value in hand, as on Stage.
+// The sheet's cards and the picker's effects; on a full page the effect's own. Else nothing: the wheel is for a
+// plug-in's rows. On the +, and while a held key has the pots, Stage's own (the card in hand).
 bool note_fx_wheel(Context& c, int delta) {
     auto& ui = c.ui;
     if (!note_fx_page_shown(c.project, ui)) return false;
     if (ui.picker_open) { ui.picker_item = uint8_t(std::clamp<int>(ui.picker_item + delta, 0, int(note_fx_built_in) - 1)); return true; }
     if (ui.sheet_open) { ui.sheet_row = uint8_t(std::clamp<int>(ui.sheet_row + delta, 0, int(note_fx_jobs_listed) - 1)); return true; }
-    return note_fx_full(c.project, ui) && screen_input(c, SAMPLE_SCREEN_WHEEL, delta);
+    if (!note_fx_pots(c.project, ui, c.pattern())) return false;
+    if (note_fx_full(c.project, ui)) screen_input(c, SAMPLE_SCREEN_WHEEL, delta);
+    return true;
 }
 
 void note_fx_push(Context& c) {
@@ -240,10 +247,10 @@ void note_fx_push(Context& c) {
     if (!screen_input(c, SAMPLE_SCREEN_PUSH, 1)) ui.note_fx_panel = false;
 }
 
-void note_fx_nudge(Context& c, int way) {
+void note_fx_nudge(Context& c, int way, const sample_screen_t* screen) {
     auto& ui = c.ui;
     if (ui.picker_open || ui.sheet_open) { note_fx_wheel(c, way); return; }
-    if (note_fx_full(c.project, ui) && screen_input(c, SAMPLE_SCREEN_STEP, way)) return;
+    if (note_fx_full(c.project, ui) && screen_input(c, SAMPLE_SCREEN_STEP, way, screen)) return;
     note_fx_step(c.project, ui, way);
     if (note_fx_hand(c.project, ui) < 0) ui.note_fx_panel = false; // the plus has no page
 }

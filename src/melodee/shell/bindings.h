@@ -161,7 +161,7 @@ struct Binding {
         // time signature, one of the stock app's thirteen (model/project.h stock_signatures); RT Swing 0-100 %.
         StockLength, StockBars, StockDivision, StockSignature, RtSwing,
         RollZoom, // Roll's Shift + K3: the view's width, a stop of roll_zoom_stops() (shell/roll.h)
-        NoteFxValue, // MIDI FX: a value of an effect on the selected track, id note_fx_binding() (shell/note_fx_view.h)
+        NoteFxValue, // MIDI FX: a value of an effect on the selected track, id note_fx_binding() (shell/note_fx_view.h). The last: key() checks it
     };
     Kind kind = Kind::None;
     int32_t id = 0;      // Param: the parameter
@@ -169,7 +169,9 @@ struct Binding {
     // Which control this is, for pickup; a song clip's index may move as clips change, so it is left out.
     uint32_t key(unsigned track) const {
         bool clip = kind == Kind::SongPattern || kind == Kind::SongLength;
-        return uint32_t(kind) << 24 | uint32_t(clip ? 0 : uint16_t(id)) << 8 | track;
+        // The kind's low eight bits at the top, its next four over the track's: never kept in a file, so free to change.
+        static_assert(unsigned(Kind::NoteFxValue) < 4096 && track_count <= 16, "a kind and a track have their own bits in a key");
+        return uint32_t(uint8_t(kind)) << 24 | uint32_t(clip ? 0 : uint16_t(id)) << 8 | (uint32_t(kind) >> 8) << 4 | track;
     }
     bool bound() const { return kind != Kind::None && max > min; }
     float fraction() const { return max > min ? float(value - min) / float(max - min) : 0; }
