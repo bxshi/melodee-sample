@@ -33,7 +33,7 @@ bool Context::add_note_fx(NoteFxKind kind) {
     const unsigned t = ui.track % track_count;
     if (kind == NoteFxKind::None || kind == NoteFxKind::Plugin || unsigned(kind) >= unsigned(NoteFxKind::Count)) return false; // a plug-in comes with its entry, from its picker
     if (!note_fx_takes(track().engine)) return false; // an audio track has none
-    if (kind == NoteFxKind::Scale && track().engine == EngineKind::Sampler) return false; // another key is another pad
+    if (kind == NoteFxKind::Scale && note_fx_kit(track().engine)) return false; // another key is another pad
     if (frozen_edit(UndoScope {UndoScope::Kind::NoteFx, uint8_t(t), 0})) return false;
     NoteFxChain next = track().note_fx;
     if (!insert_note_fx(next, ui.note_fx_cursor[t], start_note_fx(kind, project, t))) { notice(ui::Icon::Ban, "MIDI FX full"); return false; }
@@ -44,7 +44,7 @@ bool Context::add_note_fx(NoteFxKind kind) {
 bool Context::replace_note_fx(unsigned slot, NoteFxKind kind) {
     const unsigned t = ui.track % track_count;
     if (kind == NoteFxKind::None || kind == NoteFxKind::Plugin || unsigned(kind) >= unsigned(NoteFxKind::Count)) return false; // as add_note_fx()
-    if (kind == NoteFxKind::Scale && track().engine == EngineKind::Sampler) return false;
+    if (kind == NoteFxKind::Scale && note_fx_kit(track().engine)) return false;
     NoteFxChain next = track().note_fx;
     if (slot >= next.count()) return false;
     if (next.slots[slot].kind == kind) return true; // it is that one already: its values stay
@@ -95,7 +95,7 @@ void Context::set_note_fx(unsigned slot, unsigned param, int value) {
     const unsigned t = ui.track % track_count;
     auto& chain = track().note_fx;
     if (slot >= chain.count() || param >= chain.slots[slot].params.size()) return;
-    if (!note_fx_has(chain.slots[slot].kind, param, track().engine == EngineKind::Sampler)) return; // none there (a plug-in's first is its entry)
+    if (!note_fx_has(chain.slots[slot].kind, param, note_fx_kit(track().engine))) return; // none there (a plug-in's first is its entry)
     const auto& info = note_fx_info(chain.slots[slot].kind).params[param];
     value = std::clamp<int>(value, info.low, info.high);
     if (chain.slots[slot].params[param] == value) return;

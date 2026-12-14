@@ -35,6 +35,7 @@
 #include "melodee/shell/key_pick.h"
 #include "melodee/shell/meter_lights.h"
 #include "melodee/shell/new_track.h"
+#include "melodee/shell/note_fx_view.h"
 #include "melodee/shell/pad_tuner.h"
 #include "melodee/shell/sound_list.h"
 #include "melodee/shell/print_engine.h"
@@ -1201,7 +1202,7 @@ void page_led(ui::SoftKeys& keys, const Snapshot& s, StageKind kind) {
     else if (kind == StageKind::Cloud) on = t.pads[t.last_pad % sampler_pads].cloud ? 1 : 0;
     else if (kind == StageKind::Arp) on = t.arp ? 1 : 0;
     else if (kind == StageKind::Chord) on = t.chord ? 1 : 0;
-    else if (kind == StageKind::NoteFx) on = t.note_fx.active() ? 1 : 0; // an effect in it is on
+    else if (kind == StageKind::NoteFx) on = note_fx_lit(t) ? 1 : 0; // an effect that does something is on
     if (on < 0) return;
     const auto bit = uint8_t(1u << unsigned(keys.active));
     keys.toggles |= bit;

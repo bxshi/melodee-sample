@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // Stage's MIDI FX page on B2, after CHORD (a kit's after CLOUD): shell/note_fx_view.h says which key does what.
-// Melodee draws the soft keys, the header and the slots; the effect in hand draws all under them, or on its full page all under the keys, through
-// the interface a plug-in has (note_fx_screens/screens.h). The slots, the sheet and the picker are the audio effects'
-// own (pages/fx_drawing.cpp, pages/chain_page.cpp), and so are a plug-in's strip and its full page (Stage's PANEL,
-// pages/plugin_view.cpp); the picker's Plug-ins open the card's list (pages/plugins_page.cpp).
+// Melodee draws the soft keys, the header and the slots; the effect in hand draws all under them, or on its full page
+// all under the keys, through the interface a plug-in has (note_fx_screens/screens.h). The slots, the sheet and the
+// picker are the audio effects' own (pages/fx_drawing.cpp, pages/chain_page.cpp), and so are a plug-in's
+// strip and its full page (Stage's PANEL, pages/plugin_view.cpp); the picker's Plug-ins open the card's list
+// (pages/plugins_page.cpp).
 #include "melodee/pages/note_fx_page.h"
 #include "melodee/engine/engine_host.h"
 #include "melodee/model/scales.h"
@@ -24,7 +25,7 @@ using namespace ui;
 
 const NoteFxSlot& slot_at(const Snapshot& s) { return s.track().note_fx.slots[note_fx_at(s.project, s.ui)]; }
 
-bool on_kit(const Track& t) { return t.engine == EngineKind::Sampler; }
+bool on_kit(const Track& t) { return note_fx_kit(t.engine); }
 
 // An effect's sign in its slot, round x, y: strings struck, taps that fade, steps up, notes strewn.
 void sign(Paint& p, NoteFxKind kind, float x, float y, juce::Colour ink) {

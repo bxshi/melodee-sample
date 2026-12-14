@@ -13,6 +13,7 @@
 #include "drivers/power_button.h"
 #include "drivers/sd_update.h"
 #include "melodee/shell/app_profile.h"
+#include "melodee/shell/device_places.h"
 #include "melodee/shell/stock_song.h"
 #include "melodee/shell/track_colours.h"
 #include "melodee/shell/update.h"
@@ -72,6 +73,7 @@ void stop_stock_web_server() {
 
 MelodeeApp::MelodeeApp()
     : shell(host), library(host), plugins(host), printer(&library), frame(std::make_unique<melodee::Snapshot>()) {
+    melodee::fit_profile(melodee::app_profile()); // before the threads start, which read it
     melodee::crash_log::install(); // before the threads start, so a crash on any of them leaves a report on the card
     melodee::load_note_fx_font(); // before the rack's screen thread or the display's draws
     shell.set_library(&library);

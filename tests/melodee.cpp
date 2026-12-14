@@ -13837,6 +13837,16 @@ void note_fx_page() {
     CHECK(b2() == "COLOUR" && b2() == "FOLLOW" && b2() == "CLOUD" && b2() == "PLAY" && stage_shown(stage_groups(EngineKind::Sampler), 1, skip()) == 4);
     app_profile() = AppProfile {};
     ui.settings.full_features = UiState {}.settings.full_features;
+    // Melodee on Ableton Move, which has its libraries: without them. Elsewhere the profile is as it was.
+    for (bool move : {false, true}) {
+        DevicePlaces places;
+        if (move) places.ableton = {"/data/CoreLibrary", "/data/UserData/UserLibrary"};
+        set_device_places(places);
+        AppProfile profile;
+        fit_profile(profile);
+        CHECK(profile.midi_fx == !move);
+    }
+    set_device_places({});
     // An app without them (sample-purist's Purist, Melodee Move): passed over, and left on it the key's first page shows.
     ui.track = 0;
     CHECK(stage_go(ui, EngineKind::Plugin, StageKind::NoteFx) && key() == "MIDI FX" && note_fx_page_shown(project, ui));
@@ -14021,6 +14031,22 @@ void note_fx_page() {
         stage_go(ui, EngineKind::Sampler, StageKind::Play); // the kit's other pages: their pads
         CHECK(copy_here(project, ui, true, false) == CopyHere::Pads);
         ui = UiState {};
+    }
+
+    { // Its LED: an effect that is on and does something. SCALE leaves a kit and the Drums layout as they are.
+        Track keys; keys.engine = EngineKind::Midi;
+        Track kit; kit.engine = EngineKind::Sampler;
+        Track drums = keys; use_drum_pads(drums);
+        for (Track* t : {&keys, &kit, &drums}) {
+            CHECK(!note_fx_lit(*t));
+            t->note_fx.slots[0] = new_note_fx(F::Scale);
+            CHECK(note_fx_lit(*t) == (t == &keys));
+            t->note_fx.slots[1] = new_note_fx(F::Echo);
+            CHECK(note_fx_lit(*t));
+            t->note_fx.slots[1].bypass = true;
+            CHECK(note_fx_lit(*t) == (t == &keys));
+        }
+        CHECK(note_fx_kit(EngineKind::Sampler) && !note_fx_kit(EngineKind::Keygroup) && !note_fx_kit(EngineKind::Plugin) && !note_fx_kit(EngineKind::Midi));
     }
 
     // Its LED beside the bar, as ARP's and CHORD's.

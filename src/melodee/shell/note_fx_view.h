@@ -12,6 +12,7 @@
 // (shell/note_fx_edits.cpp), the page is pages/note_fx_page.cpp.
 #pragma once
 #include "melodee/model/note_fx.h"
+#include "melodee/model/scales.h"
 #include "melodee/shell/bindings.h"
 #include "melodee/shell/device_jobs.h"
 #include "melodee/shell/features.h"
@@ -59,6 +60,12 @@ inline unsigned note_fx_jobs(const Project& project, const UiState& ui, DeviceJo
 // Whether its full page is in view.
 inline bool note_fx_full(const Project& project, const UiState& ui) {
     return ui.note_fx_panel && !ui.sheet_open && note_fx_hand(project, ui) >= 0;
+}
+// Whether an effect that does something on this track is on: the LED after MIDI FX.
+inline bool note_fx_lit(const Track& track) {
+    const bool pads = note_fx_kit(track.engine) || drum_pads(track);
+    for (const auto& s : track.note_fx.slots) if (s.used() && !s.bypass && note_fx_does(s.kind, pads)) return true;
+    return false;
 }
 // Minus / Plus: the effect before or after, held at both ends.
 inline void note_fx_step(const Project& project, UiState& ui, int way) {
@@ -113,7 +120,7 @@ inline std::array<Binding, 3> note_fx_cards(const Project& project, const UiStat
     for (unsigned k = 0; k < 3; ++k) {
         const unsigned q = k + (shift_row ? 3 : 0);
         const auto& info = note_fx_info(effect.kind).params[q];
-        if (note_fx_has(effect.kind, q, track.engine == EngineKind::Sampler)) out[k] = {Binding::Kind::NoteFxValue, note_fx_binding(effect.kind, unsigned(slot), q), info.low, info.high, effect.params[q]};
+        if (note_fx_has(effect.kind, q, note_fx_kit(track.engine))) out[k] = {Binding::Kind::NoteFxValue, note_fx_binding(effect.kind, unsigned(slot), q), info.low, info.high, effect.params[q]};
     }
     return out;
 }

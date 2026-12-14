@@ -58,6 +58,7 @@
 #include "melodee/shell/mpc_program.h"
 #include "melodee/shell/mpc_project.h"
 #include "melodee/shell/delete_jobs.h"
+#include "melodee/shell/device_places.h"
 #include "melodee/shell/live_export.h"
 #include "melodee/shell/mpc3_export.h"
 #include "melodee/shell/new_track.h"
@@ -5661,6 +5662,69 @@ unsigned move_navigation() {
     return failed;
 }
 
+// Ableton Move's screens have no MIDI FX page: Shift + the wheel through a track's Stage pages never meets it, and a
+// project's chain there still plays and is saved. With the MPC's profile the same walk ends B2 on it.
+unsigned move_note_fx() {
+    unsigned failed = 0;
+    auto check = [&](bool ok, const std::string& what) {
+        if (!ok) { std::printf("MOVE_JOBS failed: the Move's MIDI FX, %s\n", what.c_str()); ++failed; }
+    };
+    for (bool on_move : {true, false}) {
+        const auto profile = app_profile();
+        const auto places = device_places();
+        DevicePlaces device;
+        if (on_move) device.ableton = {"/data/CoreLibrary", "/data/UserData/UserLibrary"}; // as melodee-move names them
+        set_device_places(device);
+        fit_profile(app_profile());
+        {
+            auto host = std::make_unique<EngineHost>();
+            auto owned_shell = std::make_unique<Shell>(*host);
+            auto& shell = *owned_shell;
+            starter_project(shell.project(), shell.patterns());
+            shell.load_engine();
+            move::MoveLayer layer(shell);
+            uint32_t now = 1000;
+            auto send = [&](const MoveInput& in) { layer.input(in, now); now += 20; layer.tick(now); };
+            auto with = [&](auto&& what) { return shell.console(now, what); };
+            std::vector<int32_t> out(EngineHost::block * 2);
+            SurfaceLights lights;
+            for (unsigned t : {5u, unsigned(track_count)}) { // the drum kit, then the first plug-in track
+                with([&](Context& c) {
+                    if (t == track_count) for (t = 0; c.project.tracks[t].engine != EngineKind::Plugin && t + 1 < track_count; ++t) {}
+                    c.ui.settings.full_features = true;
+                    c.select_track(t);
+                    c.open(PageId::Stage); stage_go(c.ui, 0, 0);
+                    return 0;
+                });
+                const std::string name = t == 5 ? "a kit" : "a plug-in track";
+                check(with([&](Context& c) { return c.track().engine == (t == 5 ? EngineKind::Sampler : EngineKind::Plugin) && c.add_note_fx(NoteFxKind::Echo); }), name + " with ECHO");
+                const auto chain = with([](Context& c) { return c.track().note_fx; });
+                std::vector<std::string> met;
+                now += 400;
+                send(move_key(move_surface::Button::Shift, true));
+                for (int way : {1, -1}) for (int n = 0; n < 20; ++n) {
+                    MoveInput in; in.kind = MoveInput::Kind::Wheel; in.delta = way;
+                    send(in);
+                    met.push_back(with([](Context& c) { return std::string(stage_page_now(c.ui, c.track(), stage_skip(c.project, c.ui, c.track())).key); }));
+                }
+                send(move_key(move_surface::Button::Shift, false));
+                const auto has = [&](const char* page) { return std::find(met.begin(), met.end(), page) != met.end(); };
+                check(has(t == 5 ? "CLOUD" : "CHORD") && has("FX"), name + ": Shift + the wheel walks its pages");
+                check(has("MIDI FX") != on_move, name + (on_move ? ": no MIDI FX page on the Move" : ": the MPC's profile has the page"));
+                for (int n = 0; n < 40; ++n) { now += 5; shell.lights(lights, now); host->render(out.data(), EngineHost::block, 1.0f); }
+                check(host->note_fx_on(t), name + ": its notes go through ECHO");
+                auto back = std::make_unique<Project>();
+                auto clips = std::make_unique<PatternBank>();
+                check(with([&](Context& c) { return load_project(save_project(c.project, c.patterns), *back, *clips).empty() && same_note_fx(c.track().note_fx, chain); })
+                          && chain.count() == 1 && same_note_fx(back->tracks[t].note_fx, chain), name + ": ECHO saved and loaded");
+            }
+        }
+        set_device_places(places);
+        app_profile() = profile;
+    }
+    return failed;
+}
+
 // The Move's pattern, sequencing and sound jobs (the 2026-12-11 audit, builder A), pressed as the Move sends them:
 // Loop held the whole pattern, Loop Mode's long keys, Delete + a step, a held step one undo step, a note track's step
 // held + pad, Repeat and the arp one rate and never both on, Copy across a kit's banks, Delete and Shift + Delete on
@@ -6623,19 +6687,21 @@ unsigned note_fx_presses() {
                     check(cards[k].bound() ? ids[k] == note_fx_binding_param(cards[k].id) : ids[k] == SAMPLE_SCREEN_NO_CONTROL,
                           std::string(note_fx_info(kind).name) + (kit ? " on a kit" : "") + ": K" + std::to_string(k + 1) + (shift ? " with Shift" : "") + " is what its screen names");
             }
+        c.track().engine = EngineKind::Midi; // as the loop found it
+        c.track().note_fx = NoteFxChain {};
         return 0;
     });
     { // A kit: the page after CLOUD, for the whole kit whatever pad was hit last; no SCALE, no PITCH, OCTAVE or RANGE.
         with([](Context& c) {
             c.ui.settings.knob_takeover = Takeover::Instant;
-            unsigned kit = 0;
-            while (kit + 1 < track_count && c.project.tracks[kit].engine != EngineKind::Sampler) ++kit;
-            c.select_track(kit); c.ui.settings.full_features = true;
+            c.select_track(5); // the starter project's drum kit
+            c.ui.settings.full_features = true;
             c.track().note_fx = NoteFxChain {};
             c.open(PageId::Stage); stage_go(c.ui, c.track().engine, StageKind::Cloud);
             return 0;
         });
-        check(with([](Context& c) { return c.track().engine == EngineKind::Sampler; }) && view().page == "CLOUD", "a kit's CLOUD");
+        check(with([](Context& c) { const auto& t = c.track(); return t.engine == EngineKind::Sampler && t.pads[t.last_pad % sampler_pads].used(); })
+                  && view().page == "CLOUD", "a kit's CLOUD, a pad with a sound hit last");
         press(B::TopMiddle); check(view().page == "MIDI FX" && led() == 0, "a kit: B2 after CLOUD");
         press(B::TopMiddle); check(view().page == "PLAY", "a kit: PLAY again after it");
         with([](Context& c) { stage_go(c.ui, c.track().engine, StageKind::NoteFx); return 0; });
@@ -6666,13 +6732,15 @@ unsigned note_fx_presses() {
         with([](Context& c) { c.track().note_fx.slots[0].params[3] = 7; return 0; });
         check(values(true)[3] == 7 && chain().slots[0].params[4] == note_fx_info(F::Echo).params[4].high && chain().slots[0].params[5] == 0, "a kit's ECHO: Shift + K2 GATE, PITCH kept");
         const auto before = drawn();
-        const auto pad = with([](Context& c) { const auto was = c.track().last_pad; c.track().last_pad = 37; return was; }); // a pad with no sound
+        const auto pad = with([](Context& c) { const auto was = c.track().last_pad; c.track().last_pad = 100; return was; });
+        check(with([](Context& c) { return !c.track().pads[100].used(); }), "a kit: a pad with no sound");
         const auto after = drawn();
         check(before.knobs == after.knobs && before.keys == after.keys && before.lit == after.lit, "a kit: the same page on another pad");
         press(B::Mute); check(chain().slots[0].bypass && led() == 0, "a kit: MUTE, the effect");
         shifted(B::Erase); check(chain().count() == 2, "a kit: SHIFT + ERASE, the effect again");
         press(B::Erase); check(chain().count() == 1, "a kit: ERASE, the effect");
-        with([&](Context& c) { c.track().last_pad = pad; return 0; });
+        with([&](Context& c) { c.track().last_pad = pad; c.track().note_fx.slots[0] = new_note_fx(F::Scale); return 0; });
+        check(led() == 0, "a kit: a SCALE left there does nothing, LED dark");
     }
     return failed;
 }
@@ -7617,6 +7685,7 @@ int move_jobs() {
     failed += note_fx_presses();
     failed += note_fx_plugins();
     failed += plugin_add_steps();
+    failed += move_note_fx();
     failed += move_direct();
     failed += move_seq_jobs();
     failed += move_navigation();
