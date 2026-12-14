@@ -189,6 +189,9 @@ samples](#a-projects-samples)).
 - Each Drum track becomes a kit track. Each sequence becomes that numbered
   clip, with its tempo. A sequence's name becomes the scene's name on
   **Scenes** (a default name, such as *Sequence 01*, stays blank).
+- Each clip keeps its sequence's time signature. When the sequences have
+  different ones, **BPM per clip** is on, and with one global tempo every
+  clip has that tempo.
 - The song becomes **Song** (see [Song](song.md)):
   - Each step becomes a clip on each track that has notes in its sequence.
     A track with no notes in that sequence gets no clip there.
@@ -221,6 +224,9 @@ change the project.
 - A file already copied is copied again only when the file it came from has
   changed since.
 - A sample no pad uses any more is taken out of the folder at the next save.
+  After **Trim Sample**, the folder has only the trimmed file. When the
+  longer one was in the folder already, it stays until the first save after
+  you open the project again, so **UNDO** can bring it back.
 - Instruments (`.sfz`, `.xpm`, `.sf2` and the rest) are not copied. They
   name other files of their own, so the project plays them from where they
   are.

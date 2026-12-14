@@ -2,6 +2,13 @@
 
 Changes in Melodee for the Akai MPC Sample. Install and update steps, and the notes of earlier versions, are on the [releases page](https://github.com/keremimo/melodee-sample/releases).
 
+## Unreleased
+
+### Fixed
+
+- **A project's samples folder no longer fills up with earlier trims.** Each save also copied the files that only **UNDO** could bring back, so every trim of a sample stayed in `<name> Samples`. Now a save copies only what the project plays (issue 185).
+- **MPC projects keep each sequence's time signature with a global tempo too.** Before, every clip took the first sequence's. When the sequences differ, **BPM per clip** is now on, with every clip at the global tempo (issue 159).
+
 ## 0.17.0 (2026-12-14)
 
 ### Added
