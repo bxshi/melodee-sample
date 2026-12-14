@@ -50,7 +50,7 @@ inline ClipSet clips_to_print(const Project& project, const PatternBank& bank, u
     return out;
 }
 // The clips a deep freeze prints by itself, beside those it holds (not saved): `adding` until their print lands, `failed`
-// those that did not print, not tried again until the project is opened or the track frozen again.
+// those that did not print, not tried again until the project is opened, the track frozen again or another's content put on it.
 struct AddedPrints {
     ClipSet adding {}, failed {};
 };
@@ -64,6 +64,18 @@ inline ClipSet clips_to_add(const Project& project, const PatternBank& bank, uns
         if (!f.plays(p) && !has_clip(added.adding, p) && !has_clip(added.failed, p) && bank.at[t % track_count][p].empty() && clip_used(project, t, p))
             out[p / 64] |= uint64_t(1) << (p % 64);
     return out;
+}
+
+// Which of the tracks waiting for prints (`waiting`, a bit each) is next, -1 none: the first one whose freeze has its own
+// to check, as it may be silent until then; with none, the first one with new clips, whose prints play meanwhile.
+inline int next_to_print(uint32_t waiting, const std::array<AddedPrints, track_count>& added) {
+    int first = -1;
+    for (unsigned t = 0; t < track_count; ++t) {
+        if (!((waiting >> t) & 1)) continue;
+        if (added[t].adding == ClipSet {}) return int(t);
+        if (first < 0) first = int(t);
+    }
+    return first;
 }
 
 // What a job for the freeze `f` of track `t` prints, the freeze's own clips first: those with notes, and where a plug-in

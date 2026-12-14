@@ -188,8 +188,7 @@ void Context::print_tick() {
         if (more.adding != ClipSet {}) freeze_waiting |= bit;
     }
     if (freeze_waiting && card_hold == CardHold::None && !printer->busy() && !project_path.empty()) {
-        unsigned t = 0;
-        while (!((freeze_waiting >> t) & 1)) ++t;
+        const unsigned t = unsigned(next_to_print(freeze_waiting, added_prints));
         const auto& f = prints.freeze[t];
         PrintJob job;
         job.project_path = project_path;

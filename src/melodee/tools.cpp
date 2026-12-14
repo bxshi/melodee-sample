@@ -6250,7 +6250,9 @@ unsigned midi_fx_jobs() {
         auto tick = [&] { for (int n = 0; n < 3; ++n) { c.now += 20; c.plugins_tick(c.now); } };
         tick();
         check(rack->holds(entry), "the rack opens a chain's plug-in");
+        c.added_prints[8].failed[0] = 2;
         copy_track(c, 6, 8);
+        check(c.added_prints[8].failed == ClipSet {}, "a track copied onto: its failed prints forgotten");
         tick();
         const unsigned own = unsigned(c.project.tracks[8].note_fx.slots[2].params[0]);
         check(own != entry && own < max_plugins && rack->holds(own) && unsigned(t.note_fx.slots[2].params[0]) == entry, "a copied track's: its own entry");
@@ -6300,7 +6302,9 @@ unsigned midi_fx_jobs() {
         c.note_key_tick();
         check(c.note_key_sent && c.note_key_sent->index == c.project.root, "a new key told");
         cursor = 2;
+        c.added_prints[6].failed[0] = 2;
         trade_tracks(c, 6, 9);
+        check(c.added_prints[6].failed == ClipSet {} && c.added_prints[9].failed[0] == 2, "a track moved: its failed prints go with it");
         check(!c.note_key_sent, "a track loaded: told again at the next tick");
         check(ui.note_fx_cursor[9] == 2 && ui.note_fx_cursor[6] == 0, "a track's cursor goes with it");
     });

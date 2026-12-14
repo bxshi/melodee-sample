@@ -676,7 +676,7 @@ public:
     std::array<uint32_t, track_count> freeze_serial {};
     uint32_t freeze_waiting = 0;
     // The clips without notes a deep freeze prints by itself once the track plays them (print_tick()), apart from its
-    // freeze until they are printed. Not saved; let go with a project load and a new freeze.
+    // freeze until they are printed. Not saved; let go with a project load, a new freeze and a track put in its place (restore_track()).
     std::array<AddedPrints, track_count> added_prints {};
     // Freeze plan F2d: a deep freeze also lets go of the track's plug-in and its chain's plug-ins (PluginRack::sync's
     // `asleep`): its pads play nothing and only its prints sound. `deep_hold`: deep-frozen tracks whose plug-ins stay

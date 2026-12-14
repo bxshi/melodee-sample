@@ -14751,6 +14751,17 @@ void chain_notes() {
         // A pack of the old prints alone, landing while the new ones print, says nothing of those.
         more = {}; more.adding = added;
         CHECK(!prints_landed(old, more, {}, was.patterns) && old == was && more.adding == added && more.failed == ClipSet {});
+        // Of the tracks waiting, one with a freeze's own prints to check goes before one with new clips, which plays meanwhile.
+        auto tracks = std::make_unique<std::array<AddedPrints, track_count>>();
+        auto next = [&](List waiting) { uint32_t w = 0; for (unsigned n : waiting) w |= 1u << n; return next_to_print(w, *tracks); };
+        CHECK(next({}) == -1 && next({2, 5}) == 2);
+        (*tracks)[1].adding = added;
+        CHECK(next({1, 2}) == 2 && next({1}) == 1 && next({1, 15}) == 15);
+        (*tracks)[2].adding = added;
+        CHECK(next({1, 2}) == 1 && next({2}) == 2 && next({1, 2, 5}) == 5 && next({}) == -1);
+        (*tracks)[2] = {}; // frozen anew by hand
+        (*tracks)[5].failed = added;
+        CHECK(next({1, 2}) == 2 && next({1, 5}) == 5);
         // The project opened again or a new freeze (AddedPrints {}): asked for again.
         CHECK(clips_to_add(*p, *bank, t, old, {}) == added);
     }

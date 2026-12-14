@@ -36,6 +36,7 @@ void restore_track(Context& c, unsigned t, const TrackState& state) {
     c.patterns.at[t] = state.patterns;
     if (t == c.ui.track % track_count) { close_note_fx(c.ui); release_pots(c.ui); } // what was open on its MIDI FX; its values are picked up again
     keep_note_fx_cursors(c.ui, c.project); // its MIDI FX came with it
+    c.added_prints[t] = {}; // the clips that failed to print were the last content's
     c.free_retired();
     send_track(c, t);
     c.dirty = true;
