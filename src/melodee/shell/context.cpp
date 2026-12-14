@@ -18,7 +18,6 @@
 #include "melodee/shell/free_length.h"
 #include "melodee/shell/follow_tempo.h"
 #include "melodee/shell/mute_mode.h"
-#include "melodee/shell/note_fx_jobs.h"
 #include "melodee/model/pad_params.h"
 #include "melodee/shell/input_choices.h"
 #include "melodee/shell/step_edit.h"
@@ -794,6 +793,7 @@ void Context::apply(const Binding& b, int value) {
         if (own.bound()) apply(own, value); // none: the lane's parameter is gone (or a CC): nothing to turn
         return;
     }
+    if ((b.kind == Kind::Root || b.kind == Kind::Scale) && frozen_key_edit(b.kind == Kind::Root, value)) return;
     if (frozen_edit(freeze_scope(project, ui, b))) return; // freeze plan F2c: what a frozen track's prints hold asks "Unfreeze track N?" first
     touch_gesture(b); // one undo step per control's turns (shell/undo_scope.cpp)
     learn_lane(*this, b); // roadmap P4: what ADD on the MOD page takes
@@ -2880,92 +2880,6 @@ void Context::copy_effect(unsigned n, unsigned slot) {
     for (unsigned k = count; k > slot + 1; --k) chain.slots[k] = chain.slots[k - 1];
     chain.slots[slot + 1] = chain.slots[slot];
     sync_chain(n);
-}
-
-// MIDI FX on the track in hand (shell/note_fx_jobs.h). Each is one undo step and changes no clip; a frozen track asks
-// first, its prints being made through them. While a take records no step is kept, as with the other effects.
-void Context::change_note_fx(const NoteFxChain& next, const std::string& what) {
-    const unsigned t = ui.track % track_count;
-    close_gesture(); // a pot's turns just made: their own step, before this one
-    Edit e;
-    e.what = what; e.track = uint8_t(t);
-    e.note_fx_before = std::make_unique<NoteFxChain>(track().note_fx);
-    e.note_fx_after = std::make_unique<NoteFxChain>(next);
-    restore_note_fx(t, next);
-    dirty = true;
-    if (!ui.recording) edits.push(std::move(e));
-}
-
-bool Context::add_note_fx(NoteFxKind kind) {
-    const unsigned t = ui.track % track_count;
-    if (kind == NoteFxKind::None || kind == NoteFxKind::Plugin || unsigned(kind) >= unsigned(NoteFxKind::Count)) return false; // a plug-in comes with its entry, from its picker
-    if (!note_fx_takes(track().engine)) return false; // a kit and an audio track have none
-    if (frozen_edit(UndoScope {UndoScope::Kind::NoteFx, uint8_t(t), 0})) return false;
-    NoteFxChain next = track().note_fx;
-    if (!insert_note_fx(next, ui.note_fx_cursor[t], new_note_fx(kind))) { notice(ui::Icon::Ban, "MIDI FX full"); return false; }
-    change_note_fx(next, "Add " + note_fx_name(project, new_note_fx(kind)));
-    return true;
-}
-
-void Context::remove_note_fx(unsigned slot) {
-    const unsigned t = ui.track % track_count;
-    NoteFxChain next = track().note_fx;
-    const std::string name = note_fx_name(project, next.slots[slot % note_fx_slots]);
-    if (!take_note_fx(next, slot) || frozen_edit(UndoScope {UndoScope::Kind::NoteFx, uint8_t(t), 0})) return;
-    auto& cursor = ui.note_fx_cursor[t]; // stays on the effect it was on, or on the next; the last one gone: the one before
-    if (cursor && (slot < cursor || cursor >= next.count())) --cursor;
-    change_note_fx(next, "Remove " + name);
-}
-
-void Context::copy_note_fx(unsigned slot) {
-    const unsigned t = ui.track % track_count;
-    NoteFxChain next = track().note_fx;
-    if (slot >= next.count() || frozen_edit(UndoScope {UndoScope::Kind::NoteFx, uint8_t(t), 0})) return;
-    const NoteFxSlot copied = next.slots[slot]; // a plug-in gets an entry of its own at the next look (split_shared_plugins())
-    if (!insert_note_fx(next, slot + 1, copied)) { notice(ui::Icon::Ban, "MIDI FX full"); return; }
-    change_note_fx(next, "Copy " + note_fx_name(project, copied));
-    ui.note_fx_cursor[t] = uint8_t(slot + 1); // onto the copy
-}
-
-void Context::move_note_fx(unsigned slot, int way) {
-    const unsigned t = ui.track % track_count;
-    NoteFxChain next = track().note_fx;
-    if (!swap_note_fx(next, slot, way) || frozen_edit(UndoScope {UndoScope::Kind::NoteFx, uint8_t(t), 0})) return;
-    change_note_fx(next, "Move " + note_fx_name(project, next.slots[size_t(int(slot) + way)]));
-    if (ui.note_fx_cursor[t] == slot) ui.note_fx_cursor[t] = uint8_t(int(slot) + way); // goes with it
-}
-
-void Context::toggle_note_fx(unsigned slot) {
-    const unsigned t = ui.track % track_count;
-    NoteFxChain next = track().note_fx;
-    if (slot >= next.count() || frozen_edit(UndoScope {UndoScope::Kind::NoteFx, uint8_t(t), 0})) return;
-    auto& s = next.slots[slot];
-    s.bypass = !s.bypass;
-    change_note_fx(next, note_fx_name(project, s) + (s.bypass ? " off" : " on"));
-}
-
-void Context::set_note_fx(unsigned slot, unsigned param, int value) {
-    const unsigned t = ui.track % track_count;
-    auto& chain = track().note_fx;
-    if (slot >= chain.count() || param >= chain.slots[slot].params.size()) return;
-    const auto& info = note_fx_info(chain.slots[slot].kind).params[param];
-    if (!info.label) return; // the effect has none there (a plug-in's first is its entry)
-    value = std::clamp<int>(value, info.low, info.high);
-    if (chain.slots[slot].params[param] == value) return;
-    const UndoScope scope {UndoScope::Kind::NoteFx, uint8_t(t), 0};
-    if (frozen_edit(scope)) return;
-    touch_scope(scope, slot << 8 | param);
-    chain.slots[slot].params[param] = int16_t(value);
-    send({Type::NoteFx, uint8_t(t), uint8_t(param), uint16_t(slot), int16_t(value)});
-}
-
-// SCALE on Project plays the project's key and scale, and leaves a track on the Drums layout as it is. Whatever changed
-// them (Settings, Stage, an undo, another project), the audio thread is told here, at the next tick; a full queue, the
-// one after. Straight to the host: it changes nothing in the project.
-void Context::note_key_tick() {
-    const Command now_key = note_key_command(project);
-    if (note_key_sent && note_key_sent->index == now_key.index && note_key_sent->value == now_key.value && note_key_sent->position == now_key.position) return;
-    if (host.send(now_key)) note_key_sent = now_key;
 }
 
 void Context::sync_chain(unsigned n) {

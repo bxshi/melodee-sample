@@ -1037,7 +1037,7 @@ public:
     void toggle_bypass(unsigned chain, unsigned slot);
     void move_effect(unsigned chain, unsigned slot, int way);
     void copy_effect(unsigned chain, unsigned slot); // again in the slot after it (Shift + Erase)
-    // MIDI FX of the track in hand (shell/note_fx_jobs.h), each one undo step; the cursor is ui.note_fx_cursor.
+    // MIDI FX of the track in hand (shell/note_fx_edits.cpp), each one undo step; the cursor is ui.note_fx_cursor.
     bool add_note_fx(NoteFxKind kind);                          // at the cursor; false and "MIDI FX full" at four
     void remove_note_fx(unsigned slot);                         // the rest close up
     void copy_note_fx(unsigned slot);                           // after itself
@@ -1045,6 +1045,7 @@ public:
     void toggle_note_fx(unsigned slot);                         // bypassed or not
     void set_note_fx(unsigned slot, unsigned param, int value); // one undo step a gesture, as pots
     void change_note_fx(const NoteFxChain& next, const std::string& what);
+    bool frozen_key_edit(bool key, int value); // a new key or scale that a frozen track's print does not have: asked first
     void note_key_tick();                  // the project's key and the Drums layouts to the audio thread, when they changed
     std::optional<Command> note_key_sent;  // as it was last told; none: what a load brought it, told again
     void sync_chain(unsigned chain); // after moving or removing: the whole chain again

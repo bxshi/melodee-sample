@@ -6056,7 +6056,36 @@ unsigned midi_fx_jobs() {
         c.remove_note_fx(0);
         check(ui.ask == UiState::Ask::Unfreeze && same_note_fx(t.note_fx, kept), "a frozen track: asked first");
         ui.ask = UiState::Ask::None;
-        c.prints.freeze[6].state = FreezeState::None;
+        // The project's key: asked about where the print holds a SCALE that follows it, set where none does.
+        auto turn = [&](Binding::Kind kind, int value) { Binding b; b.kind = kind; b.min = value; b.max = value; c.now += 20; c.apply(b, value); };
+        const int root = (c.project.root + 3) % 12, scale = (c.project.scale + 1) % 5;
+        turn(Binding::Kind::Root, root); turn(Binding::Kind::Scale, scale);
+        check(ui.ask == UiState::Ask::None && c.project.root == root && c.project.scale == scale, "a new key, no SCALE frozen: set at once");
+        NoteFxSlot follows = new_note_fx(K::Scale);
+        check(insert_note_fx(t.note_fx, 2, follows), "SCALE on Project");
+        turn(Binding::Kind::Root, root);
+        check(ui.ask == UiState::Ask::None, "the same key again: nothing asked");
+        for (auto kind : {Binding::Kind::Root, Binding::Kind::Scale}) {
+            turn(kind, kind == Binding::Kind::Root ? (root + 1) % 12 : scale + 1);
+            check(ui.ask == UiState::Ask::Unfreeze && ui.ask_target == 6 && c.project.root == root && c.project.scale == scale, "a new key with SCALE frozen: asked first");
+            ui.ask = UiState::Ask::None;
+        }
+        c.unfreeze(6);
+        check(!c.frozen(6), "unfrozen");
+        turn(Binding::Kind::Root, (root + 1) % 12);
+        check(ui.ask == UiState::Ask::None && c.project.root == (root + 1) % 12, "unfrozen: the new key set");
+        c.note_key_tick();
+        check(c.note_key_sent && c.note_key_sent->index == c.project.root, "and told: the track plays, and is printed, in it");
+        take_note_fx(t.note_fx, 2);
+        { // two alike change places: the cursor goes along, no step
+            const auto was = t.note_fx;
+            t.note_fx.slots[1] = t.note_fx.slots[0];
+            const unsigned steps = c.edits.pushes;
+            cursor = 0;
+            c.move_note_fx(0, 1);
+            check(c.edits.pushes == steps && cursor == 1, "two alike moved: no step");
+            t.note_fx = was;
+        }
 
         // A copied track's MIDI FX plug-in: an entry of its own, opened beside the first; a removed one let go, its undo back.
         register_plugin_kind({"TEST", KnobPage::describe, KnobPage::open});

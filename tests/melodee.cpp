@@ -13810,12 +13810,12 @@ void note_fx_jobs() {
         for (const auto& c : list) {
             CHECK(c.type == Command::Type::NoteFx && c.track == 2 && c.index < note_fx_slots);
             auto& s = heard.slots[c.index];
-            if (c.pattern == note_fx_kind) s = new_note_fx(K(c.value));
+            if (c.pattern == note_fx_kind) { s = new_note_fx(K(c.value & 0xff)); s.bypass = c.value & note_fx_off; }
             else if (c.pattern == note_fx_bypass) s.bypass = c.value != 0;
             else s.params[c.pattern] = c.value;
         }
     };
-    // As Context::keep_note_fx() and apply_edit(): the step kept, the chain changed, sent, every cursor within its chain.
+    // As Context::change_note_fx() and apply_edit(): the step kept, the chain changed, sent, every cursor within its chain.
     History edits;
     auto go = [&](const NoteFxChain& next) {
         const auto list = note_fx_commands(2, chain, next);
@@ -13876,6 +13876,35 @@ void note_fx_jobs() {
         list = go(next);
         CHECK(list.size() == 1 && list[0].pattern == note_fx_bypass && list[0].index == 1 && list[0].value == 1);
         CHECK(note_fx_commands(2, chain, chain).empty());
+    }
+
+    { // a frozen track whose print holds SCALE in the project's key or scale: what a new one asks about, the first such
+        auto p = std::make_unique<Project>();
+        std::array<TrackFreeze, track_count> freeze {};
+        for (unsigned n : {3u, 5u}) { load_sound(p->tracks[n], EngineKind::Plugin, 0); p->tracks[n].note_fx.slots[1] = p->tracks[n].note_fx.slots[0] = new_note_fx(K::Scale); }
+        p->tracks[3].note_fx.slots[0] = p->tracks[5].note_fx.slots[0] = new_note_fx(K::Echo);
+        auto& s = p->tracks[3].note_fx.slots[1];
+        CHECK(frozen_in_key(*p, freeze, true) == -1 && frozen_in_key(*p, freeze, false) == -1);
+        freeze[5].state = FreezeState::Frozen;
+        CHECK(frozen_in_key(*p, freeze, true) == 5);
+        freeze[3].state = FreezeState::Deep;
+        CHECK(frozen_in_key(*p, freeze, true) == 3 && frozen_in_key(*p, freeze, false) == 3);
+        s.params[1] = 4; // its own key, the project's scale
+        CHECK(frozen_in_key(*p, freeze, true) == 5 && frozen_in_key(*p, freeze, false) == 3);
+        s.params[1] = 0; s.params[2] = 4;
+        CHECK(frozen_in_key(*p, freeze, true) == 3 && frozen_in_key(*p, freeze, false) == 5);
+        s.params[2] = 0; s.bypass = true;
+        CHECK(frozen_in_key(*p, freeze, true) == 5);
+        s.bypass = false;
+        use_drum_pads(p->tracks[3]); // the Drums layout: SCALE leaves its notes
+        CHECK(frozen_in_key(*p, freeze, true) == 5);
+        p->tracks[5].engine = EngineKind::Sampler; // a kit plays none
+        CHECK(frozen_in_key(*p, freeze, true) == -1);
+        // a print made later is in the project's key as it is then
+        auto clips2 = std::make_unique<PatternBank>();
+        p->root = 7; p->scale = 2;
+        print_project(*p, *clips2, 3, 0);
+        CHECK(p->root == 7 && p->scale == 2 && p->tracks[3].note_fx.slots[1].kind == K::Scale);
     }
 
     { // the undo scope: its name three words at most, and a frozen track's print holds the chain, Pre FX too
@@ -13970,6 +13999,76 @@ void note_fx_jobs() {
         CHECK(track_plugins(*p, 1) == ((1u << 0) | (1u << 1) | (1u << 4)) && track_plugins(*p, 0) == 0);
         t.engine = EngineKind::Midi;
         CHECK(track_plugins(*p, 1) == ((1u << 1) | (1u << 4)));
+    }
+
+    { // A change to a chain that is bypassed whole ends no note, a clip's or one held by hand; nor does its undo or redo.
+        struct Off { int key; uint64_t frame; bool operator==(const Off& o) const { return key == o.key && frame == o.frame; } };
+        auto play = [&](const std::vector<NoteFxChain>& steps) { // each from the one before, 64 blocks apart
+            auto p = std::make_unique<Project>();
+            auto b = std::make_unique<PatternBank>();
+            load_sound(p->tracks[0], EngineKind::Midi, 0);
+            p->tempo = 1200;
+            p->tracks[0].note_fx = steps[0];
+            Event e;
+            e.key = 60; e.length = 1920;
+            b->at[0][0].events.push_back(e);
+            auto host = std::make_unique<EngineHost>();
+            host->load(*p, *b);
+            host->set_audio_format(44100, 384);
+            std::vector<int32_t> out(256);
+            std::vector<Off> offs;
+            auto run = [&](unsigned blocks) {
+                while (blocks--) {
+                    host->render(out.data(), 128, 1.0f);
+                    MidiOutEvent m;
+                    while (host->take_midi(m)) if (m.kind == MidiOutEvent::Kind::NoteOff) offs.push_back({m.a, m.frame});
+                }
+            };
+            host->send({Command::Type::Play});
+            host->send({Command::Type::NoteOn, 0, 0, 64, 100});
+            run(60);
+            for (size_t n = 1; n < steps.size(); ++n) {
+                for (const auto& c : note_fx_commands(0, steps[n - 1], steps[n])) CHECK(host->send(c));
+                run(64);
+            }
+            run(300);
+            host->send({Command::Type::NoteOff, 0, 0, 64, 0});
+            run(8);
+            return offs;
+        };
+        auto fx = [](K kind, bool bypass) { auto s = new_note_fx(kind); s.bypass = bypass; return s; };
+        NoteFxChain two;
+        two.slots[0] = fx(K::Echo, true); two.slots[1] = fx(K::Scale, true);
+        NoteFxChain removed = two, moved = two, copied = two;
+        CHECK(take_note_fx(removed, 0) && swap_note_fx(moved, 0, 1) && insert_note_fx(copied, 1, two.slots[0]));
+        for (const auto& next : {removed, moved, copied}) { // made, undone, done again
+            const auto still = play({two, two, two, two}), changed = play({two, next, two, next});
+            CHECK(still.size() == 2 && still[0].key == 60 && still[0].frame > 60 * 128 + 4 * 64 * 128 && still[1].key == 64);
+            CHECK(changed == still);
+        }
+        // Bypassing the last effect that is on does end them.
+        NoteFxChain on = two, off = two;
+        on.slots[0].bypass = false;
+        const auto ended = play({on, off});
+        CHECK(ended.size() == 2 && ended[0].frame < 64 * 128 && ended[1].frame < 64 * 128);
+    }
+    { // Between any two chains, on the way there: never active where neither end is, never inactive where both are.
+        std::vector<NoteFxChain> all;
+        const std::array<NoteFxSlot, 4> kinds_of {new_note_fx(K::Echo), new_note_fx(K::Scale), [] { auto s = new_note_fx(K::Echo); s.bypass = true; return s; }(),
+                                                  [] { auto s = new_note_fx(K::Scale); s.bypass = true; return s; }()};
+        for (unsigned n = 0, count = 1; n <= note_fx_slots; ++n, count *= 4)
+            for (unsigned way = 0; way < count; ++way) {
+                NoteFxChain c;
+                for (unsigned k = 0, rest = way; k < n; ++k, rest /= 4) c.slots[k] = kinds_of[rest % 4];
+                all.push_back(c);
+            }
+        for (const auto& was : all) for (const auto& next : all) {
+            heard = was;
+            unsigned turns = 0;
+            for (const auto& c : note_fx_commands(2, was, next)) { const bool before = heard.active(); play({c}); turns += heard.active() != before; }
+            CHECK(same_note_fx(heard, next) && turns == unsigned(was.active() != next.active()));
+        }
+        heard = chain;
     }
 
     { // SCALE on Project follows a live key change: the key, the scale and the Drums layout, as Context::note_key_tick() sends them

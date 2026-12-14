@@ -215,14 +215,6 @@ void Context::restore_chain(unsigned n, const Chain& value) {
     sync_chain(n);
 }
 
-void Context::restore_note_fx(unsigned t, const NoteFxChain& value) {
-    auto& chain = project.tracks[t % track_count].note_fx;
-    const auto commands = note_fx_commands(t % track_count, chain, value);
-    chain = value;
-    for (const auto& c : commands) send(c);
-    keep_note_fx_cursors(ui, project);
-}
-
 void Context::restore_effects(const MixEffects& m) {
     auto same_chain = [](const Chain& a, const Chain& b) {
         if (a.size != b.size) return false;

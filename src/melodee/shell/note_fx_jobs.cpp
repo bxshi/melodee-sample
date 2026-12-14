@@ -56,12 +56,14 @@ std::vector<Command> note_fx_commands(unsigned t, const NoteFxChain& was, const 
         if (a.bypass != b.bypass) put(at, note_fx_bypass, b.bypass);
         return out;
     }
-    for (unsigned k = 0; k < note_fx_slots; ++k) {
+    // The slots that end up on go first: the chain comes on with the first of them, or stays on, and is never off in
+    // between. With none, every slot comes in bypassed or empty, and it is never on.
+    for (bool on : {true, false}) for (unsigned k = 0; k < note_fx_slots; ++k) {
         const auto& s = next.slots[k];
-        put(k, note_fx_kind, int(s.kind)); // with its initial values, not bypassed
+        if ((s.used() && !s.bypass) != on) continue;
+        put(k, note_fx_kind, int(s.kind) | (s.bypass ? note_fx_off : 0)); // with its initial values
         const NoteFxSlot fresh = new_note_fx(s.kind);
         for (unsigned q = 0; q < s.params.size(); ++q) if (s.params[q] != fresh.params[q]) put(k, q, s.params[q]);
-        if (s.bypass) put(k, note_fx_bypass, 1);
     }
     return out;
 }
@@ -70,6 +72,16 @@ Command note_key_command(const Project& project) {
     Command c {Type::NoteKey, 0, 0, project.root, int16_t(project.scale)};
     for (unsigned t = 0; t < track_count; ++t) if (drum_pads(project.tracks[t])) c.position |= 1u << t;
     return c;
+}
+
+int frozen_in_key(const Project& project, const std::array<TrackFreeze, track_count>& freeze, bool key) {
+    for (unsigned t = 0; t < track_count; ++t) {
+        const auto& track = project.tracks[t];
+        if (!freeze[t].frozen() || !note_fx_takes(track.engine) || drum_pads(track)) continue; // SCALE leaves the Drums layout as it is
+        for (const auto& s : track.note_fx.slots)
+            if (s.kind == NoteFxKind::Scale && !s.bypass && !s.params[key ? 1 : 2]) return int(t); // 0: Project
+    }
+    return -1;
 }
 
 bool same_note_fx(const NoteFxChain& a, const NoteFxChain& b) {

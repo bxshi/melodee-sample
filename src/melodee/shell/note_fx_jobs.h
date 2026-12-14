@@ -2,8 +2,10 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #pragma once
 #include "melodee/engine/command.h"
+#include "melodee/model/print.h"
 #include "melodee/model/project.h"
 #include "melodee/shell/ui_state.h"
+#include <array>
 #include <string>
 #include <vector>
 
@@ -23,10 +25,14 @@ unsigned note_fx_last(const NoteFxChain& chain);
 void keep_note_fx_cursors(UiState& ui, const Project& project);
 
 // Track `t`'s chain from `was` to `next` for the audio thread. One effect's values or bypass alone: just those, so a
-// turn (and its undo) ends no note. Anything else: every slot again.
+// turn (and its undo) ends no note. Anything else: every slot again, the chain on at no moment when it is on at neither
+// end (so a bypassed one ends no note), and off at none when it is on at both.
 std::vector<Command> note_fx_commands(unsigned t, const NoteFxChain& was, const NoteFxChain& next);
 // The project's key and scale, and the tracks on the Drums layout, for SCALE.
 Command note_key_command(const Project& project);
+
+// The first frozen track whose print holds a SCALE that is on and follows the project's key (`key`) or its scale; -1 none.
+int frozen_in_key(const Project& project, const std::array<TrackFreeze, track_count>& freeze, bool key);
 
 bool same_note_fx(const NoteFxChain& a, const NoteFxChain& b);
 // An effect's name in a notice or an undo step, a plug-in's as one word (notice_name()).
