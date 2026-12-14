@@ -74,6 +74,8 @@ void Context::capture() {
         edit.patterns_after.push_back({uint8_t(t), uint8_t(into), std::move(laid)});
     }
     if (edit.patterns_after.empty()) { notice(ui::Icon::Ban, full ? "No empty clip" : "Nothing played"); return; }
+    for (const auto& p : edit.patterns_after)
+        if (frozen_edit(UndoScope {UndoScope::Kind::Pattern, p.track, p.pattern})) return; // what was played stays for the next press
     for (const auto& p : edit.patterns_after) {
         restore_pattern(p.track, p.pattern, p.value);
         pick(p.track, p.pattern, LaunchAt::NextBar); // and it plays from here (the next bar while playing), kept in the sequence in hand

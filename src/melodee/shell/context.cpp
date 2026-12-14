@@ -2314,7 +2314,7 @@ Edit Context::begin_edit(const char* what, unsigned t, int p, bool song) {
 }
 
 // Keeps what changed since begin_edit(); an edit that changed nothing is dropped.
-void Context::commit_edit(Edit&& edit) {
+bool Context::commit_edit(Edit&& edit) {
     bool changed = false;
     if (edit.pattern_before) {
         const auto& now = patterns.at[edit.track][unsigned(edit.pattern)];
@@ -2339,7 +2339,7 @@ void Context::commit_edit(Edit&& edit) {
         for (const auto& k : was) edit.patterns_after.push_back({k.track, k.pattern, patterns.at[k.track][k.pattern]});
         changed |= !was.empty();
     }
-    if (changed) edits.push(std::move(edit));
+    return !changed || edits.push(std::move(edit));
 }
 
 void Context::restore_song(const Song& value) {

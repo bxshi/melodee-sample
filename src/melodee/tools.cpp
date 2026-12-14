@@ -6343,6 +6343,117 @@ unsigned undo_jobs() {
     return failed;
 }
 
+// A clip a frozen track has no print of, changed every way there is: a deep freeze plays nothing of it, so it asks
+// "Unfreeze track N?" and nothing changes; a normal freeze plays it live, so the change is made.
+unsigned frozen_clip_jobs() {
+    auto owned_host = std::make_unique<EngineHost>(); // large: on the heap, not the stack
+    auto owned_shell = std::make_unique<Shell>(*owned_host);
+    auto& shell = *owned_shell;
+    starter_project(shell.project(), shell.patterns());
+    uint32_t now = 1000;
+    unsigned failed = 0;
+    using B = SurfaceButton;
+    constexpr unsigned t = 2, other = 3, printed = 0, target = 5; // track 3's clip A6: empty, not printed
+    Event note; note.key = 60; note.length = 60;
+    for (const auto state : {FreezeState::Deep, FreezeState::Frozen}) {
+        const bool deep = state == FreezeState::Deep;
+        // `ready` sets the clips up, live; `job` is the change.
+        auto change = [&](const char* what, auto&& ready, auto&& job) {
+            shell.console(now += 5000, [&](Context& c) {
+                auto& ui = c.ui;
+                c.prints.freeze = {};
+                for (unsigned n : {t, other}) {
+                    c.project.tracks[n].engine = EngineKind::Plugin;
+                    c.project.tracks[n].pattern = uint8_t(n == t ? target : printed);
+                    for (auto& clip : c.patterns.at[n]) { clip = Pattern {}; clip.length = c.project.bar_ticks(); clip.free = false; }
+                    c.patterns.at[n][printed].add(note);
+                }
+                c.project.song = Song {};
+                c.edits.clear();
+                c.select_track(t);
+                ready(c);
+                c.close_gesture();
+                c.prints.freeze[t].state = state;
+                c.prints.freeze[t].set(printed, true);
+                ui.ask = UiState::Ask::None;
+                const auto clips = c.patterns.at[t];
+                const auto playing = c.project.tracks[t].pattern;
+                const Song song = c.project.song;
+                job(c);
+                c.close_gesture();
+                const bool asked = ui.ask == UiState::Ask::Unfreeze && ui.ask_target == int(t);
+                const bool same = c.patterns.at[t] == clips && c.project.tracks[t].pattern == playing && std::memcmp(&c.project.song, &song, sizeof(Song)) == 0;
+                if (asked != deep || same != deep) {
+                    std::printf("MOVE_JOBS failed: %s freeze, %s: %s, %s\n", deep ? "deep" : "normal", what, asked ? "asked" : "not asked", same ? "as it was" : "changed");
+                    ++failed;
+                }
+                ui.ask = UiState::Ask::None;
+                ui.recording = false;
+                ui.stop_copying();
+                ui.shift = ui.erase = false;
+            });
+        };
+        auto nothing = [](Context&) {};
+        auto press = [](Context& c, auto&& job) { PageEdit step(c, B::WheelPush, false); job(); step.finish(); };
+        auto add = [&](Context& c) { c.pattern().add(note); c.sync_pattern(t, target); };
+        change("a note on Roll", [](Context& c) { c.open(PageId::Roll); }, [&](Context& c) { press(c, [&] { add(c); }); });
+        change("a note on Step Edit", [](Context& c) { c.open(PageId::StepEdit); }, [&](Context& c) { press(c, [&] { add(c); }); });
+        change("a pad held on Step Edit", [](Context& c) { c.open(PageId::StepEdit); }, [&](Context& c) { c.open_hold(0); add(c); c.close_hold(0); });
+        change("a note while another track records", [](Context& c) { c.open(PageId::Roll); }, [&](Context& c) { c.ui.recording = true; press(c, [&] { add(c); }); });
+        change("a pad held while another track records", [](Context& c) { c.open(PageId::StepEdit); },
+               [&](Context& c) { c.ui.recording = true; c.open_hold(0); add(c); c.close_hold(0); });
+        change("Q turned", nothing, [](Context& c) { Binding b; b.kind = Binding::Kind::Division; b.max = 8; c.apply(b, int(c.pattern().division) ? 0 : 1); });
+        change("a clip copied onto it", nothing, [](Context& c) {
+            c.ui.copying = UiState::Copying::Patterns; c.ui.copy_from = int8_t(printed); c.ui.copy_track = t; c.ui.pattern_bank = 0;
+            pattern_copy_pad(c, target);
+        });
+        change("another track's clip copied onto it", nothing, [](Context& c) {
+            c.ui.copying = UiState::Copying::Patterns; c.ui.copy_from = int8_t(printed); c.ui.copy_track = other; c.ui.pattern_bank = 0;
+            pattern_copy_pad(c, target);
+        });
+        change("a variation into an empty clip", [](Context& c) { c.project.tracks[t].pattern = uint8_t(printed); }, [](Context& c) { c.vary(Variation::Thinner); });
+        change("a Song clip copied from another lane", [](Context& c) {
+            Clip clip; clip.track = other; clip.pattern = printed; clip.bar = 0; clip.bars = 1;
+            c.project.song.place(clip);
+        }, [](Context& c) { song_copy_clip(c, other, 0, t, 4); });
+        change("the song into a clip", [](Context& c) {
+            Clip clip; clip.track = t; clip.pattern = printed; clip.bar = 0; clip.bars = 1;
+            c.project.song.place(clip);
+        }, [](Context& c) { c.song_to_pattern(); });
+        change("a Song clip given its own clip", [](Context& c) {
+            c.project.tracks[t].pattern = uint8_t(printed);
+            Clip clip; clip.track = t; clip.pattern = printed; clip.bar = 0; clip.bars = 1;
+            c.project.song.place(clip);
+            c.ui.song_cursor = 0;
+        }, [](Context& c) { c.ui.shift = true; page_spec(PageId::Song).soft(c, 2); });
+        change("Recall", [](Context& c) { c.project.tracks[t].pattern = uint8_t(printed); }, [](Context& c) {
+            c.capture_ring->clear();
+            c.keep_played(t, 60, 100, true); c.now += 300; c.keep_played(t, 60, 0, false);
+            c.ui.settings.capture_bars = 1;
+            c.capture();
+        });
+        change("a scene copied", [](Context& c) {
+            for (auto& track : c.project.tracks) track.in_scene = {};
+            c.project.tracks[t].in_scene[0] = scene_value(printed);
+        }, [&](Context& c) {
+            c.copy_scene(0, 1);
+            if ((c.project.tracks[t].in_scene[1] != 0) == c.deep(t)) { std::printf("MOVE_JOBS failed: a scene copied without its clips, or the other way\n"); ++failed; }
+        });
+        change("undo of a note taken out", [&](Context& c) {
+            add(c);
+            c.edit_pattern(t, target, "Clear clip", [&] { c.clear_pattern(t, target); });
+        }, [](Context& c) { c.undo(); });
+        change("redo of a note", [&](Context& c) { c.edit_pattern(t, target, "Note", [&] { add(c); }); c.undo(); }, [](Context& c) { c.redo(); });
+        shell.console(now += 5000, [&](Context& c) { // Seq Record asks on either: a frozen track takes no recording
+            c.ui.rec_armed = false;
+            c.seq_record();
+            if (c.ui.ask != UiState::Ask::Unfreeze || c.ui.rec_armed || c.ui.recording) { std::printf("MOVE_JOBS failed: SEQ RECORD on a frozen track\n"); ++failed; }
+            c.ui.ask = UiState::Ask::None;
+        });
+    }
+    return failed;
+}
+
 // MIDI FX jobs through a real Context and rack (shell/note_fx_jobs.h holds the plain part, in tests/melodee.cpp): each
 // one step, undone and done again, no clip touched, a frozen track asked about, a copied track's plug-in its own.
 unsigned midi_fx_jobs() {
@@ -7851,6 +7962,7 @@ int move_jobs() {
     if (layer.jobs_missing()) std::printf("MOVE_JOBS missing: %u, last %s\n", layer.jobs_missing(), layer.last_missing().c_str());
     failed += undo_jobs();
     failed += midi_fx_jobs();
+    failed += frozen_clip_jobs();
     failed += note_fx_presses();
     failed += note_fx_plugins();
     failed += plugin_add_steps();

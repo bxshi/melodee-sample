@@ -553,8 +553,7 @@ bool MoveLayer::key_job(Job job, const Use& u, const Where& w, uint32_t now) {
             const unsigned t = c.ui.track, from = c.track().pattern;
             const int to = empty_pattern(c, t);
             if (to < 0) { c.notice(ui::Icon::Ban, "No empty clip"); return; }
-            c.edit_pattern(t, unsigned(to), "Copy clip", [&] { c.copy_pattern(t, from, unsigned(to)); });
-            c.pick(t, unsigned(to));
+            if (c.edit_pattern(t, unsigned(to), "Copy clip", [&] { c.copy_pattern(t, from, unsigned(to)); })) c.pick(t, unsigned(to));
         });
         return true;
     case J::ToggleSession:

@@ -14425,6 +14425,17 @@ void note_fx_jobs() {
         CHECK(note_fx_name(project, chain.slots[0]) == "ECHO");
     }
 
+    { // a clip without a print: a normal freeze plays it live, a deep one not at all, so a change to it asks there too
+        std::array<TrackFreeze, track_count> freeze {};
+        const UndoScope printed {UndoScope::Kind::Pattern, 2, 0}, not_printed {UndoScope::Kind::Pattern, 2, 5}, other_track {UndoScope::Kind::Pattern, 3, 5};
+        freeze[2].set(0, true);
+        CHECK(!print_covers(freeze, printed) && !print_covers(freeze, not_printed));
+        freeze[2].state = FreezeState::Frozen;
+        CHECK(print_covers(freeze, printed) && !print_covers(freeze, not_printed));
+        freeze[2].state = FreezeState::Deep;
+        CHECK(print_covers(freeze, printed) && print_covers(freeze, not_printed) && !print_covers(freeze, other_track));
+    }
+
     { // load_sound() and note_fx_commands(): a track made a kit has no chain, the audio thread told; a kit's goes on
         Track made = project.tracks[2];
         CHECK(made.note_fx.count() && same_note_fx(heard, made.note_fx));

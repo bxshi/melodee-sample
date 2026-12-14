@@ -171,7 +171,10 @@ clip playing. Cards whose values the print holds are dim with a snowflake.
 
 Changing anything a print is made of (the sound, a pad, the chain, a
 frozen clip's notes) asks **Unfreeze track N?** first: **B3**
-(**UNFREEZE**) or **B1** (**CANCEL**).
+(**UNFREEZE**) or **B1** (**CANCEL**). A deep-frozen track plays nothing
+live, so a change to any of its clips asks, also to one without a print.
+On other frozen tracks you can change a clip without a print: it plays
+live. **SEQ RECORD** asks on every frozen track.
 
 To unfreeze, open the **PRINT** sheet and press **SHIFT** + **B1**
 (**UNFREEZE**), or press **B3** (**UNFREEZE**) with no clip lit. A

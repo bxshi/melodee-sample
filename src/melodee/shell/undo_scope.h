@@ -50,7 +50,7 @@ UndoScope pattern_scope(const Project& project, const UiState& ui);
 // "T1 P3", "Tempo", "T3 MIDI FX".
 std::string scope_name(const Project& project, const UiState& ui, const UndoScope& scope);
 // Freeze plan F2c: whether a change in `scope` changes what a frozen track's prints are made of: its sound, a kit pad,
-// a frozen pattern, its MIDI FX, its chain (Post FX prints) or a kit pad's effects. The mix, the master and the song stay live.
+// a frozen pattern (a deep freeze: any, as none plays live), its MIDI FX, its chain (Post FX prints) or a kit pad's effects. The mix, the master and the song stay live.
 bool print_covers(const std::array<TrackFreeze, track_count>& freeze, const UndoScope& scope);
 // What a card's value is part of for a freeze: binding_scope(), and what no undo keeps that a print holds too: the
 // project's swing, Time Correct's, the track's speed, Stage's sound, a plug-in's values, the arp and chords.
@@ -71,6 +71,7 @@ public:
 private:
     Context& c;
     std::unique_ptr<Edit> edit;
+    UndoScope scope;
     unsigned pushes = 0;
 };
 

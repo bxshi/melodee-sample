@@ -147,7 +147,7 @@ void Context::song_to_pattern() {
     if (edit.column_after.empty()) { notice(ui::Icon::Ban, "No notes"); return; }
     for (const auto& [t, value] : edit.column_after) restore_pattern(t, unsigned(column), value);
     std::string what = edit.what;
-    edits.push(std::move(edit));
+    if (!edits.push(std::move(edit))) return;
     dirty = true;
     const std::string to = pattern_name(unsigned(column)); // "B5 · 128 bars": the song was longer; "notes full": some left out
     notice(ui::Icon::Pattern, cut ? to + " \xc2\xb7 128 bars" : full ? to + " \xc2\xb7 notes full" : what);

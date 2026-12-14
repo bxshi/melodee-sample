@@ -80,12 +80,12 @@ void MoveLayer::edit_steps(uint32_t now, const std::function<void(Context&)>& jo
     if (!deliver) return;
     shell.console(now, [&](Context& c) {
         const UndoScope scope = pattern_scope(c.project, c.ui);
-        if (c.held(scope) || c.ui.recording) { job(c); return; } // the held step's (or a take's) step takes it in
+        if (c.held(scope) || c.take_keeps(scope)) { job(c); return; } // the held step's (or a take's) step takes it in
         c.close_gesture();
         auto step = c.scope_edit(scope, scope_name(c.project, c.ui, scope));
         const unsigned pushes = c.edits.pushes;
         job(c);
-        if (step && c.edits.pushes == pushes && !c.ui.recording && c.finish_scope(*step)) { c.edits.push(std::move(*step)); c.dirty = true; }
+        if (step && c.edits.pushes == pushes && !c.take_keeps(scope) && c.finish_scope(*step)) { c.edits.push(std::move(*step)); c.dirty = true; }
     });
 }
 

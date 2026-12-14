@@ -503,6 +503,7 @@ void own_pattern(Context& c, int index) {
         bool placed = false;
         for (unsigned k = 0; k < song.count; ++k) placed |= song.clips[k].track == clip.track && song.clips[k].pattern == n;
         if (placed || !patterns[n].empty() || n == clip.pattern) continue;
+        if (c.frozen_edit(UndoScope {UndoScope::Kind::Pattern, clip.track, uint16_t(n)})) return;
         c.copy_pattern(clip.track, clip.pattern, n);
         song.clips[size_t(index)].pattern = uint8_t(n);
         c.sync_song();
@@ -662,7 +663,7 @@ bool song_copy_clip(Context& c, unsigned from_track, unsigned from_bar, unsigned
         for (unsigned n = 0; n < pattern_count && into < 0; ++n) if (c.patterns.at[copy.track][n].empty()) into = int(n);
         if (into < 0) { c.notice(ui::Icon::Ban, "No empty clip"); return false; }
         const unsigned tt = copy.track, fp = copy.pattern, tp = unsigned(into);
-        c.edit_pattern(tt, tp, "Copy clip", [&] { c.copy_pattern(tt, fp, tp, int(from)); });
+        if (!c.edit_pattern(tt, tp, "Copy clip", [&] { c.copy_pattern(tt, fp, tp, int(from)); })) return false;
         copy.pattern = uint8_t(into);
     }
     if (!song.place(copy)) { c.notice(ui::Icon::Ban, "Song full"); return false; }

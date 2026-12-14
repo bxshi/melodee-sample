@@ -136,7 +136,7 @@ bool print_covers(const std::array<TrackFreeze, track_count>& freeze, const Undo
     const unsigned t = s.track % track_count;
     switch (s.kind) {
     case S::Sound: case S::Pad: case S::NoteFx: return freeze[t].frozen(); // its notes were printed through its MIDI FX
-    case S::Pattern: return freeze[t].frozen() && freeze[t].plays(s.index);
+    case S::Pattern: return freeze[t].state == FreezeState::Deep || (freeze[t].frozen() && freeze[t].plays(s.index)); // deep: a clip without a print is silent
     case S::Chain:
         if (s.index < track_count) return freeze[s.index].frozen() && freeze[s.index].tap == PrintTap::PostFx; // Pre FX prints hold no chain
         if (s.index >= pad_chain_base) return freeze[(s.index - pad_chain_base) / sampler_pads % track_count].frozen();

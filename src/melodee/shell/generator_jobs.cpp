@@ -47,10 +47,11 @@ void Context::vary(Variation v) {
     place.degree_count = scale_degrees(project.scale, place.degrees);
     Pattern made = vary_pattern(pattern(), v, ui.vary_amount / 100.0, uint64_t(now) * 2654435761ull + unsigned(v), place);
     std::string what = std::string(variation_name(v)) + " into " + pattern_name(into);
-    edit_pattern(ui.track, unsigned(into), what.c_str(), [&] {
+    const bool kept = edit_pattern(ui.track, unsigned(into), what.c_str(), [&] {
         patterns.at[ui.track][unsigned(into)] = made;
         sync_pattern(ui.track, unsigned(into));
     });
+    if (!kept) return;
     pick(ui.track, unsigned(into), LaunchAt::NextBar); // it plays from the next bar (stopped: at once), kept in the sequence in hand
     notice(ui::Icon::Pattern, std::string(variation_name(v)) + " \xc2\xb7 " + pattern_name(unsigned(into))); // "Thinner · B6"
 }

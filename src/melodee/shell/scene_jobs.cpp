@@ -214,7 +214,7 @@ void Context::copy_scene(unsigned from, unsigned to) {
     }
     for (const auto& p : edit.patterns_after) restore_pattern(p.track, p.pattern, p.value);
     edit.scene_after = std::make_unique<SceneState>(scene_state(project, to));
-    edits.push(std::move(edit));
+    if (!edits.push(std::move(edit))) return;
     dirty = true;
     // "To SEQ 3"; tracks with no free pattern share theirs between the two: "2 patterns shared" (N9-A).
     if (shared) notice(ui::Icon::Warn, std::to_string(shared) + (shared == 1 ? " clip shared" : " clips shared"));

@@ -286,9 +286,10 @@ public:
     // Freeze plan F2c: asked before an edit is kept; false: it is not (the owner put back what it changed).
     bool (*gate)(void* owner, Edit& edit) = nullptr;
     void* gate_owner = nullptr;
-    void push(Edit&& edit) {
+    // False: the gate refused it, and what it changed is as it was.
+    bool push(Edit&& edit) {
         ++pushes;
-        if (gate && !gate(gate_owner, edit)) return;
+        if (gate && !gate(gate_owner, edit)) return false;
         edit.at = clock ? *clock : 0;
         edit.bytes = edit_bytes(edit);
         for (const auto& e : redo_) bytes_ -= e.bytes;
@@ -296,6 +297,7 @@ public:
         bytes_ += edit.bytes;
         undo_.push_back(std::move(edit));
         while (undo_.size() > depth || (bytes_ > budget && undo_.size() > 1)) { bytes_ -= undo_.front().bytes; undo_.pop_front(); }
+        return true;
     }
     // The edit to take back (or do again), moved to the other list; nullptr when there is none.
     Edit* undo() { return step(undo_, redo_); }

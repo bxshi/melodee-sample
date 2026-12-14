@@ -90,7 +90,7 @@ void Context::touch_gesture(const Binding& b) {
 
 void Context::touch_scope(const UndoScope& scope, uint32_t key) {
     end_take(); // a Chop take ends with any other edit, one step
-    if (ui.recording) { close_gesture(); return; } // a take keeps its own moves
+    if (take_keeps(scope)) { close_gesture(); return; } // a take keeps its own moves
     if (held(scope)) { close_gesture(); return; }  // the held pad's step takes it in
     if (gesture.edit && gesture.key == key && gesture.scope == scope && now - gesture.last < gesture_quiet_ms) { gesture.last = now; return; }
     close_gesture();
@@ -99,9 +99,9 @@ void Context::touch_scope(const UndoScope& scope, uint32_t key) {
 }
 
 void Context::open_hold(unsigned pad) {
-    if (hold.edit || ui.recording || ui.name.open() || ui.exit_open || ui.ask != UiState::Ask::None) return;
+    if (hold.edit || ui.name.open() || ui.exit_open || ui.ask != UiState::Ask::None) return;
     auto scope = press_scope(project, ui, SurfaceButton::Count, true);
-    if (scope.kind != UndoScope::Kind::Pattern) return;
+    if (scope.kind != UndoScope::Kind::Pattern || take_keeps(scope)) return;
     close_gesture();
     hold.edit = scope_edit(scope, scope_name(project, ui, scope));
     hold.scope = scope; hold.pad = pad; hold.pushes = edits.pushes;
@@ -111,7 +111,7 @@ void Context::close_hold(unsigned pad) {
     if (!hold.edit || hold.pad != pad) return;
     auto edit = std::move(hold.edit);
     // Something kept its own edit meanwhile (Erase + pad, a Shift + pad job) or a take began: that one stands.
-    if (edits.pushes != hold.pushes || ui.recording) return;
+    if (edits.pushes != hold.pushes || take_keeps(hold.scope)) return;
     if (finish_scope(*edit)) { edits.push(std::move(*edit)); dirty = true; }
 }
 
@@ -250,15 +250,15 @@ void Context::restore_chop(const ChopState& c) {
 PageEdit::PageEdit(Context& context, SurfaceButton button, bool pad) : c(context) {
     c.close_gesture(); // a pot's turns end with any press
     if (!(pad && c.ui.page == PageId::Chop)) c.end_take(); // and a Chop take with any but its pads
-    if (c.ui.recording || c.ui.name.open() || c.ui.exit_open || c.ui.ask != UiState::Ask::None) return;
-    auto scope = press_scope(c.project, c.ui, button, pad);
-    if (c.held(scope)) return; // part of the held pad's step
+    if (c.ui.name.open() || c.ui.exit_open || c.ui.ask != UiState::Ask::None) return;
+    scope = press_scope(c.project, c.ui, button, pad);
+    if (c.take_keeps(scope) || c.held(scope)) return; // part of the held pad's step
     edit = c.scope_edit(scope, scope_name(c.project, c.ui, scope));
     pushes = c.edits.pushes;
 }
 
 void PageEdit::finish() {
-    if (!edit || c.edits.pushes != pushes || c.ui.recording) return; // the press kept its own edit (or began a take)
+    if (!edit || c.edits.pushes != pushes || c.take_keeps(scope)) return; // the press kept its own edit (or began a take)
     if (c.finish_scope(*edit)) { c.edits.push(std::move(*edit)); c.dirty = true; }
 }
 

@@ -332,7 +332,7 @@ public:
     // and pattern edits made through edit_pattern() go into the one history.
     History edits;
     Edit begin_edit(const char* what, unsigned t, int p, bool song); // what may change, as it is now
-    void commit_edit(Edit&& edit);                                    // as it is after; kept if anything changed
+    bool commit_edit(Edit&& edit);                                    // as it is after; kept if anything changed. False: refused (edit_gate())
     void apply_edit(const Edit& edit, bool after);
     void swap_plugin(Edit& edit, bool after); // a plug-in replaced, undone or done again (shell/plugin_jobs.cpp)
     // Plug-ins the newest edit let go of, their states kept in it before sync() lets them go (shell/plugin_jobs.cpp);
@@ -405,12 +405,12 @@ public:
     void restore_pad(unsigned track, unsigned kit, const PadState& value);
     void send_trims(unsigned track, unsigned kit); // round 3 "instrument C": the pad's zone trims, afresh
     // Runs `change` on a pattern of a track (and its motion) and keeps it as one edit, if it changed anything.
-    // During a take on that same pattern it is part of the take instead: one undo for both.
-    template <class Change> void edit_pattern(unsigned t, unsigned p, const char* what, Change&& change) {
-        if (in_take(t, p)) { change(); return; }
+    // During a take on that same pattern it is part of the take instead: one undo for both. False: refused (edit_gate()).
+    template <class Change> bool edit_pattern(unsigned t, unsigned p, const char* what, Change&& change) {
+        if (in_take(t, p)) { change(); return true; }
         Edit edit = begin_edit(what, t, int(p), false);
         change();
-        commit_edit(std::move(edit));
+        return commit_edit(std::move(edit));
     }
     // Patterns (their cards: length, Q, swing; Shift: any bars, time signature, click)
     void launch(unsigned track, unsigned pattern, LaunchAt at); // starts on its bar while playing (a chain ends: one tapped)
@@ -717,6 +717,9 @@ public:
     bool edit_covers(const Edit& edit) const;
     unsigned edit_track(const Edit& edit) const; // the frozen track an edit_covers() edit touches (an undo or redo asks too)
     static bool edit_gate(void* context, Edit& edit);
+    // While Seq Record is on, a change of `scope` is the take's and keeps no step of its own; but what a frozen track
+    // holds is in no take: its change goes to edit_gate() as at any time.
+    bool take_keeps(const UndoScope& scope) const { return ui.recording && !print_covers(scope); }
     void ask_unfreeze(unsigned track);
     // Each track's choices at its last freeze (picks, tap, tail; kept through an unfreeze for the next PRINT sheet), and
     // its share of a block as it played live then (0: not known), for what freezing saved.
