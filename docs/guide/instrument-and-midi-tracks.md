@@ -98,7 +98,7 @@ The light on the page's key is lit while an effect in the chain is on.
 | --- | --- | --- | --- | --- |
 | **STRUM** | **TIME**: 0–120 ms between notes | **DIR**: Up, Down or Alternate | **TILT**: velocity change from the first note to the last, −100 to 100 % | None |
 | **ECHO** | **TIME**: 1/32 to 1/1, with triplets and dotted | **REPEATS**: 1–8 | **DECAY**: velocity lost at each repeat, 0–100 % | **K1** **PITCH**: −12 to +12 semitones at each repeat. **K2** **GATE**: longest repeat, 10–100 % of **TIME** |
-| **SCALE** | **FIT**: Nearest, Up, Down or Drop | **KEY**: Project or C to B | **SCALE**: Project or a scale | **K1** **TRANSPOSE**: −24 to +24 semitones, before the fit |
+| **SCALE** | **MODE**: Steps, Convert, Nearest, Up, Down or Drop | **KEY**: Project or C to B | **SCALE**: Project or a scale | **K1** **MOVE**: −14 to +14 steps along the scale, after **MODE**. **K2** **HOME**: the key that plays the root in **Steps** |
 | **RANDOM** | **VELOCITY**: largest change up or down, 0–100 % | **CHANCE**: how often a note plays, 0–100 % | **OCTAVE**: how often a note moves by octaves, 0–100 % | **K1** **RANGE**: the most it moves, 1–3 octaves up or down |
 
 **STRUM** plays the notes of a chord one after another, in order of pitch.
@@ -113,12 +113,30 @@ up to **GATE**. The picture is its full page.
 
 ![ECHO's full page](../images/screens/stagemidifxechopage.png)
 
-**SCALE** moves notes that are not in the scale to one that is. **Nearest**
-moves down when two are as near. **Drop** leaves the note out. **Project** is
-the key and scale set on [Keys](#keys). On the Drums layout **SCALE** does
+**SCALE** plays the track in another key and scale. **KEY** and **SCALE** set
+the one you hear. **Project** is the key and scale set on [Keys](#keys). The
+picture shows which key plays which note.
+
+- **Steps**: each key plays the next note of the scale, black keys too. Use it
+  when the pads or the keyboard play all twelve notes. Twelve keys cover more
+  than an octave: with a scale of seven notes, an octave on the keys is an
+  octave and five notes of the scale. **HOME** is the key that plays the root.
+- **Convert**: for pads and clips that are already in the project's key and
+  scale. Each note becomes the same step of the new key and scale: a melody
+  in C Major plays in C Minor. If the two scales do not have the same number
+  of notes, some keys play the same note.
+- **Nearest**, **Up** and **Down** move only the notes that are not in the
+  scale, to one that is. Two keys can then play the same note. **Nearest**
+  moves down when two are as near. **Drop** leaves the note out.
+
+**MOVE** moves the result along the scale: +2 is a third up in a scale of
+seven notes. A new **SCALE** starts in **Steps** if the project's scale is
+Chromatic, otherwise in **Convert**. On the Drums layout **SCALE** does
 nothing.
 
-![SCALE](../images/screens/stagemidifxscale.png)
+![SCALE in Steps](../images/screens/stagemidifxscale.png)
+
+![SCALE in Convert](../images/screens/stagemidifxconvert.png)
 
 **RANDOM** changes each note of a chord separately.
 
