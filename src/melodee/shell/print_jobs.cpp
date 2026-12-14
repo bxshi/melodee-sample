@@ -121,6 +121,7 @@ void Context::go_live(unsigned track) {
 void Context::print_tick() {
     audio_tick(); // freeze plan F3: audio tracks' regions and takes (shell/audio_jobs.cpp)
     if (!printer) return;
+    printer->set_loading(ui.loading);
     autosample_tick();
     flatten_tick(); // a kit pad's flatten made: its file read onto it (shell/flatten_jobs.cpp)
     // Freeze plan F2b: packs the audio thread is done with, freed on the print thread; prints ready to play, sent to
@@ -199,6 +200,7 @@ void Context::print_tick() {
         job.freeze = true;
         job.deep = f.state == FreezeState::Deep; // freeze plan F2d
         job.serial = freeze_serial[t];
+        job.opening = ui.loading;
         job.added = added_prints[t].adding;
         job.patterns = clips_in_job(project, patterns, t, f, job.added);
         job.project = std::make_unique<Project>(project);
@@ -222,6 +224,7 @@ void Context::print_tick() {
         prints.put(r.record);
         const auto& more = added_prints[r.record.track % track_count];
         if (has_clip(more.adding, r.record.pattern) || has_clip(more.failed, r.record.pattern)) continue; // not the freeze's yet, or no pack came
+        if (!r.made) continue; // the same print, its samples in another place: nothing to save
         dirty = true; // its record goes with the project
     }
 }

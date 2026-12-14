@@ -20,6 +20,8 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 ### Fixed
 
 - **Renaming the open project to a name another project has no longer overwrites that project.** The rename was refused, but the next save, also an automatic one, went into the other project's file. Now the open project keeps its name and its file. A save right after a rename or a move, and two projects saved under one name in quick succession, also keep to their own files.
+- **A frozen track keeps its prints when the project's samples move.** A save copies the samples into the project's folder, and the next load then made every print again. A deep-frozen track with a missing plug-in went silent. This works for prints made from now on.
+- **A print made right after a project opens waits for its samples.** Before, it could be made without those still loading.
 - **A renamed project keeps its own loops and samples.** A rename while the Looper's loops were still being written left some of them under the old name. And a renamed or duplicated project not saved since could open with the samples of another project that has the old name.
 - **A deep-frozen track plays a MIDI FX plug-in's own notes in clips without notes too.** Before, those clips were silent. A project from 0.17.0 gets the missing prints after you open it.
 - **Changing any clip of a deep-frozen track asks Unfreeze track N? first.** Before, notes you added to a clip without a print stayed silent until you froze the track again, and nothing said so.

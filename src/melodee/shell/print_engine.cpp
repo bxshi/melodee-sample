@@ -17,6 +17,7 @@
 #include "melodee/plugin/plugin_rack.h"
 #include "melodee/shell/mpc3_export.h"
 #include "melodee/shell/sample_library.h"
+#include "melodee/shell/sample_sound.h"
 #include "melodee/shell/xpm_write.h"
 #include <algorithm>
 #include <chrono>
@@ -251,6 +252,7 @@ bool PrintEngine::start(PrintJob job) {
     std::lock_guard<std::mutex> held(lock);
     if (running.load() || waiting) return false;
     cancelled.store(false);
+    left_project.store(false);
     running.store(true, std::memory_order_release);
     waiting = std::make_unique<PrintJob>(std::move(job));
     wake.notify_all();
@@ -344,6 +346,8 @@ void PrintEngine::run() {
         }
         empty_trash();
         if (!job) continue;
+        sounds_read.clear();
+        samples_in = !job->opening;
         PrintTable known = job->known; // with each print made or found unchanged, for a freeze's pack
         ClipSet printed {};
         {
@@ -560,7 +564,20 @@ FreezeReady PrintEngine::freeze_pack(const PrintJob& job, const PrintTable& know
     return f;
 }
 
-PrintResult PrintEngine::print_one(const PrintJob& job, unsigned pattern, const std::array<const SampleData*, sample_slots>& samples) {
+// A hash of each sample's audio in `project` (shell/sample_sound.h), each file read once a job; 0 where there is none.
+std::array<uint64_t, sample_slots> PrintEngine::sample_sounds(const Project& project) {
+    std::array<uint64_t, sample_slots> out {};
+    for (unsigned n = 0; n < sample_slots; ++n) {
+        const auto& ref = project.samples[n];
+        if (!ref.used() || ref.instrument()) continue;
+        const auto [at, fresh] = sounds_read.try_emplace(ref.path, 0);
+        if (fresh) at->second = sample_sound(at->first);
+        out[n] = at->second;
+    }
+    return out;
+}
+
+PrintResult PrintEngine::print_one(const PrintJob& job, unsigned pattern, std::array<const SampleData*, sample_slots>& samples) {
     PrintResult r;
     r.project_path = job.project_path;
     r.record.track = uint8_t(job.track % track_count);
@@ -583,11 +600,25 @@ PrintResult PrintEngine::print_one(const PrintJob& job, unsigned pattern, const 
     const fs::path path = fs::path(folder) / r.record.file;
     std::error_code e;
     uint64_t offset = 0, bytes = 0;
-    if (const auto* known = job.known.find(t, pattern); known && known->hash == r.record.hash && known->file == r.record.file &&
-                                                       known->sends == r.record.sends && fs::exists(path, e) &&
-                                                       print_layout(path.string(), r.record.rate, known->channels(), offset, bytes)) {
+    const auto* known = job.known.find(t, pattern);
+    // What its samples sound like is read from their files only where it is needed: the print kept was made with them in
+    // another place (a save copied them into the project's folder), or a new one is made.
+    const bool same = known && known->hash == r.record.hash;
+    if (!same) r.record.sound = print_sound_hash(*project, *bank, job.states, job.tap, job.tail, r.record.rate, sample_sounds(*project));
+    if (known && print_stands(*known, r.record) && fs::exists(path, e) && print_layout(path.string(), r.record.rate, known->channels(), offset, bytes)) {
+        const uint64_t now = r.record.hash;
         r.record = *known; // unchanged: never printed twice
+        r.record.hash = now;
         return r;
+    }
+    if (same) r.record.sound = known->sound ? known->sound : print_sound_hash(*project, *bank, job.states, job.tap, job.tail, r.record.rate, sample_sounds(*project)); // its file is gone
+
+    if (!samples_in && library) { // its project was just opened: made now, the print could be without samples still to come
+        while (project_loading.load() && !cancelled.load() && !left_project.load()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        library->release_samples();
+        samples = library->hold_samples();
+        samples_in = !left_project.load(); // asked after: until then no slot holds another project's
+        if (cancelled.load() || !samples_in) { r.error = "stopped"; return r; }
     }
 
     long rss0 = rss_kb();
