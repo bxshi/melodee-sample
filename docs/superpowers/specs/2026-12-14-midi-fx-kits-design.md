@@ -1,6 +1,6 @@
 # MIDI FX on kits: design
 
-Status: for approval. Nothing is built.
+Status: approved by Kerem on 2026-12-14. Four points were settled while the plan was written; see the end. Nothing is built.
 Extends `2026-12-13-midi-fx-design.md` (MIDI FX on plug-in, keygroup and MIDI tracks, released in 0.17.0). What that
 document says holds here too, unless this one says otherwise.
 
@@ -38,15 +38,18 @@ velocity and chance on every hit.
 1. **A kit without MIDI FX sounds exactly as today.** It takes today's code path. A test compares the output.
 2. **A hit keeps what it carries** through STRUM, ECHO and RANDOM: its pad, pitch, cutoff and slice, and its step's
    sound, reverse and pick. ECHO's repeats have all of it.
-3. **A plug-in sees pad, velocity and time only.** A note it makes plays the pad as it is set. A note it lets through
-   unchanged keeps what it carried, as on other tracks.
+3. **A plug-in sees pad, velocity and time only.** A note it makes plays the pad as it is set. A note it sends on with
+   the same key, on the frame it came in (plus the plug-in's latency), keeps what it carried. So 16 Levels and slices
+   still play right through a drum sequencer.
 4. **Hits after the chain are ordinary hits.** Choke groups, linked pads, layers, pad mutes, warp, Follow, sends and the
    pad's own effects work on them.
-5. **Pads F13 to H16 go past the chain.** MIDI has no notes for them. They play as today, with no effect.
+5. **Pads F13 to H16 go past the chain.** MIDI has no notes for them. They play as today, with no effect. With a plug-in
+   that has latency they come that much earlier than the kit's other pads.
 6. **All playing goes through the chain:** clips, ratchets, pads by hand, NOTE REPEAT, MIDI in, 16 Levels in every type,
-   and slices played on Chop. The sample browser and the note preview do not.
-7. **A pad's hits may overlap.** Today's rule stays: an earlier hit of the same pad and pitch is released when the last
-   one ends. A One Shot plays to its end.
+   and slices played on Chop. The note preview goes through it, as on the other tracks. The sample browser
+   does not.
+7. **A pad's hits may overlap.** Today's rule stays: the end of the newest hit of a pad and pitch releases all of them, and the end of
+   an earlier one does nothing. A One Shot plays to its end.
 8. **SEQ RECORD writes the hits before the chain.** Clips are never changed.
 
 ### How a plug-in's note end works
@@ -78,9 +81,9 @@ people's plug-ins could not play pads.
   `pad_note()` in `model/sampler.h`). The 0 to 127 key stays as the chain's and the plug-ins' key. A note a plug-in
   makes gets the plain pad note of its key.
 - Notes held by hand are found by the full pad note, not by the key. 16 Levels plays one pad at several pitches.
-- `PadNote` (16 Levels, Chop) goes into the chain, and so does its release. A flag on the call keeps previews out.
+- `PadNote` (16 Levels, Chop) goes into the chain, and so does its release.
 - On a kit the chain does not end a sounding note of the same key before it starts the next. Each note ends by its id,
-  and the sampler gets the release when the last note of that pad and pitch ends.
+  and the sampler gets the release when the newest note of that pad and pitch ends. Its MIDI out keeps one note a key.
 - Slides on a kit carry the full pad note.
 - A plug-in's latency delays the kit and is compensated on the other tracks, as for a note track.
 - A hit by hand on a kit with MIDI FX sends its MIDI out up to 3 ms later, as on a MIDI track now.
@@ -91,8 +94,8 @@ people's plug-ins could not play pads.
   FX. Saving there removes the chain.
 - A version 1 chain on a kit is dropped on load. It can only be left over from a track that was changed to a kit, where
   it was never heard.
-- **Changed rule:** a track that becomes a kit now loses its chain, in the same undo step. Before, the chain stayed
-  unused, and it would now start to play.
+- **Changed rule:** a track that becomes a kit now loses its chain. Before, the chain stayed unused, and it would now
+  start to play. A change of track type has no undo today, so this has none either.
 - A kit that becomes another track type keeps its chain.
 - The sound of a frozen kit has the MIDI FX in it.
 - MIDI file, Live Set and MPC exports have the clips' notes without MIDI FX, as now. Kits export as notes and samples,
@@ -102,7 +105,8 @@ people's plug-ins could not play pads.
 
 The Sample Plugin SDK gets a third MIDI FX example, **Drum Euclid** (MIT, CLAP and VST2, with its own screen):
 
-- Three lanes: A01, A02 and A03 at first. Each lane has PAD, STEPS, HITS, TURN, VELOCITY and CHANCE.
+- Three lanes: A01, A02 and A03 at first. K1 STEPS, K2 HITS, K3 TURN; with SHIFT, PAD, VELOCITY and CHANCE. The wheel
+  and Minus / Plus pick the lane.
 - It follows the transport and plays only while Melodee plays. Its random choices come from the step number and a seed,
   so each pass and each print is the same.
 - The screen shows the three lanes as rings with the step that plays lit.
@@ -126,7 +130,7 @@ It is an example for plug-in makers, and works as a small drum sequencer. Melode
 - 16 Levels press and release in every type: no pad left sounding.
 - Pads F13 to H16 with a chain on.
 - Mute, Stop, clip change, freeze and project load with a plug-in that never ends its notes.
-- Projects: version 2 saved and loaded, a version 1 chain on a kit dropped, track type changes with undo.
+- Projects: version 2 saved and loaded, a version 1 chain on a kit dropped, track type changes.
 - On the MPC: processor load with a full kit and a plug-in, dropouts, and playing by hand.
 
 ## Size
@@ -139,3 +143,11 @@ mute and stop; the page and list; the example plug-in; the guide and the MPC che
 - A sampler has 32 voices. ECHO on a busy kit can cut the oldest hits.
 - A motion lock is read when a hit sounds. A late ECHO repeat plays with the values of that moment, not of its step.
 - Purist shares the engine. It has no MIDI FX page and stays off.
+
+## Settled while planning
+
+1. Notes a plug-in only passes on keep their pitch and slice. As first written, 16 Levels lost its pitches behind any
+   plug-in that sends its notes itself.
+2. The note preview goes through the chain, as it does on the other tracks.
+3. Overlapping hits end with the newest hit. That is what the clip player does now.
+4. Changing a track to a kit has no undo today, so the MIDI FX it loses do not come back with undo.
