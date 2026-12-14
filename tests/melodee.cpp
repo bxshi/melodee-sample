@@ -6242,7 +6242,8 @@ void kit_sends() {
     CHECK(got.loaded.count() == 3 && got.loaded[48] && got.loaded[49] && got.loaded[50]);
     got = import_bank(plain, 1, onto, slot);
     CHECK(got.loaded.count() == bank_pads && got.loaded[16] && got.loaded[31]);
-    CHECK(import_kit(*from, 6, onto, slot).loaded.all());
+    onto.note_fx.slots[0] = new_note_fx(NoteFxKind::Echo); // a kit's MIDI FX stay when another kit is loaded on it
+    CHECK(import_kit(*from, 6, onto, slot).loaded.all() && onto.note_fx.count() == 1);
 }
 
 void projects_and_polish() {
@@ -6465,6 +6466,7 @@ void projects_and_polish() {
     CHECK(kit_track(*from) == 6);
     Track into = project.tracks[0]; // a PROPHET
     into.mix.level = 55;
+    into.note_fx.slots[0] = new_note_fx(NoteFxKind::Echo);
     unsigned asked = 0;
     auto result = import_kit(*from, 6, into, [&](const SampleRef& r) {
         ++asked;
@@ -6475,6 +6477,7 @@ void projects_and_polish() {
     CHECK(into.engine == EngineKind::Sampler && into.pads[0].sample == 20 && into.pads[1].sample == 20 && into.pads[2].sample == 21);
     CHECK(into.pads[2].pitch == 7 && into.pad_fx.at[2].slots[0].kind == uint8_t(EffectKind::Drive) && !into.pads[40].used());
     CHECK(into.params[sampler::Filter] == 33 && into.mix.level == 55); // the kit's own values; the track keeps its strip
+    CHECK(!into.note_fx.count()); // a track that becomes a kit loses its MIDI FX
 
     // Bank files: bank C of a kit as a file, every pad value and chain kept, its files listed once.
     kit.pads[32].sample = 5; kit.pads[32].pitch = -3; kit.pads[32].loop = true; kit.pads[32].filter = PadFilter::Bpf2;
@@ -14076,7 +14079,8 @@ void note_fx_picker() {
         list.plugin_slot = 1; CHECK(plugin_place_there(project, list));
         list.plugin_adds = false; CHECK(!plugin_place_there(project, list)); list.plugin_adds = true; // what it would replace is gone
         list.track = 1; load_sound(project.tracks[1], EngineKind::Midi, 0); CHECK(!plugin_place_there(project, list));
-        list.track = 0; project.tracks[0].engine = EngineKind::Sampler; CHECK(!plugin_place_there(project, list)); project.tracks[0].engine = EngineKind::Midi;
+        list.track = 0; project.tracks[0].engine = EngineKind::Sampler; CHECK(plugin_place_there(project, list)); // a kit has a chain, an audio track none
+        project.tracks[0].engine = EngineKind::Audio; CHECK(!plugin_place_there(project, list)); project.tracks[0].engine = EngineKind::Midi;
         // An effect: a track's own chain goes with the track, another's does not.
         list.plugin_target = UiState::PluginTarget::Effect; list.plugin_chain = 0; list.plugin_slot = 0;
         CHECK(plugin_place_there(project, list));
@@ -14277,7 +14281,7 @@ void note_fx_jobs() {
         s.bypass = false;
         use_drum_pads(p->tracks[3]); // the Drums layout: SCALE leaves its notes
         CHECK(asked(true) == 5);
-        p->tracks[5].engine = EngineKind::Sampler; // a kit plays none
+        p->tracks[5].engine = EngineKind::Sampler; // a kit: SCALE does nothing in its chain
         CHECK(asked(true) == -1);
         // a print made later is in the project's key as it is then
         auto clips2 = std::make_unique<PatternBank>();
@@ -14329,6 +14333,19 @@ void note_fx_jobs() {
         freeze[2].state = FreezeState::Frozen; freeze[2].tap = PrintTap::PreFx;
         CHECK(print_covers(freeze, scope));
         CHECK(note_fx_name(project, chain.slots[0]) == "ECHO");
+    }
+
+    { // a track made a kit (Context::load_sound()): no chain, the audio thread told; a kit's goes on
+        Track made = project.tracks[2];
+        CHECK(made.note_fx.count() && same_note_fx(heard, made.note_fx));
+        load_sound(made, EngineKind::Sampler, 0);
+        CHECK(!made.note_fx.count());
+        play(note_fx_commands(2, heard, made.note_fx));
+        CHECK(same_note_fx(heard, made.note_fx));
+        made.note_fx = chain;
+        load_sound(made, EngineKind::Sampler, 0);
+        CHECK(same_note_fx(made.note_fx, chain));
+        play(note_fx_commands(2, heard, chain));
     }
 
     { // a track's copy carries the chain (TrackState), a move its cursor too, and a cleared track has none

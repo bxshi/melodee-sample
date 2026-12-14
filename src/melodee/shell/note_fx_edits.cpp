@@ -32,7 +32,7 @@ void Context::change_note_fx(const NoteFxChain& next, const std::string& what) {
 bool Context::add_note_fx(NoteFxKind kind) {
     const unsigned t = ui.track % track_count;
     if (kind == NoteFxKind::None || kind == NoteFxKind::Plugin || unsigned(kind) >= unsigned(NoteFxKind::Count)) return false; // a plug-in comes with its entry, from its picker
-    if (!note_fx_takes(track().engine)) return false; // a kit and an audio track have none
+    if (!note_fx_takes(track().engine)) return false; // an audio track has none
     if (frozen_edit(UndoScope {UndoScope::Kind::NoteFx, uint8_t(t), 0})) return false;
     NoteFxChain next = track().note_fx;
     if (!insert_note_fx(next, ui.note_fx_cursor[t], start_note_fx(kind, project, t))) { notice(ui::Icon::Ban, "MIDI FX full"); return false; }

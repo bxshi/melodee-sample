@@ -7,6 +7,7 @@
 #include "melodee/shell/app_profile.h"
 #include "melodee/shell/packs.h"
 #include "melodee/shell/motion_points.h"
+#include "melodee/shell/note_fx_jobs.h"
 #include "melodee/shell/note_fx_view.h"
 #include "melodee/shell/levels_keys.h"
 #include "melodee/shell/mod_jobs.h"
@@ -738,6 +739,7 @@ void Context::set_param(unsigned t, int id, int value) {
 
 void Context::load_sound(unsigned t, EngineKind kind, unsigned sound) {
     auto& tr = project.tracks[t % track_count];
+    const NoteFxChain note_fx = tr.note_fx;
     bool engine_changed = tr.engine != kind;
     const auto& info = engine_info(kind);
     const UserSound* own = sound >= info.sound_count ? user_sound(kind, sound - info.sound_count) : nullptr;
@@ -750,6 +752,10 @@ void Context::load_sound(unsigned t, EngineKind kind, unsigned sound) {
         melodee::load_sound(tr, kind, sound);
         if (engine_changed) send({Type::Engine, uint8_t(t), 0, uint16_t(kind), 0});
         send({Type::Sound, uint8_t(t), 0, uint16_t(tr.preset), 0});
+    }
+    if (const NoteFxChain next = tr.note_fx; !same_note_fx(note_fx, next)) { // made a kit: without its MIDI FX, told to the audio thread
+        tr.note_fx = note_fx;
+        restore_note_fx(t, next);
     }
     if (t == ui.track) {
         // Keep it at the top of the recent list.

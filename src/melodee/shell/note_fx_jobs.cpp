@@ -89,7 +89,8 @@ Command note_key_command(const Project& project) {
 int frozen_in_key(const Project& project, const std::array<TrackFreeze, track_count>& freeze, unsigned root, unsigned scale) {
     for (unsigned t = 0; t < track_count; ++t) {
         const auto& track = project.tracks[t];
-        if (!freeze[t].frozen() || !note_fx_takes(track.engine) || drum_pads(track)) continue; // SCALE leaves the Drums layout as it is
+        if (!freeze[t].frozen() || !note_fx_takes(track.engine)) continue;
+        if (track.engine == EngineKind::Sampler || drum_pads(track)) continue; // SCALE leaves a kit and the Drums layout as they are
         for (const auto& s : track.note_fx.slots)
             if (!s.bypass && scale_changes(s, project.root, project.scale, root, scale)) return int(t);
     }
