@@ -158,6 +158,8 @@ nothing, and alone it does not light the page's key.
   **Unfreeze track N?** first (see [Freeze a track](tracks.md#freeze-a-track)).
 - On a track with MIDI FX, a note you play by hand goes out by MIDI up to
   3 ms later.
+- While an effect is on, **STOP** also ends a note you hold by hand, on a kit
+  a Note On pad.
 
 ### MIDI FX on kits
 
@@ -197,6 +199,8 @@ Limits while a kit's MIDI FX are on:
   pitch at a time. In **16 LEVELS** a second pitch ends the first.
 - A plug-in that does not end a note leaves a Note On pad sounding. Press
   **STOP**, mute the track or bypass the plug-in to end it.
+- While a plug-in with latency is on, pads F13 to H16 sound earlier than the
+  rest.
 
 ### FX
 
