@@ -625,8 +625,9 @@ struct ShelfOrder {
 ShelfOrder shelf_order;
 } // namespace
 
-void SampleLibrary::service(Hardware& hardware) {
-    const Platform& platform = hardware.platform;
+void SampleLibrary::service(Hardware& hardware) { service(hardware.platform); }
+
+void SampleLibrary::service(const Platform& platform) {
     take_service(); // Sample Record's take: drained to the card as it comes, or copied out once done
     drain_render(); // a render's frames, as they come, every pass
     keep_recall(); // the ring for Settings' Recall length

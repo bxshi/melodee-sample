@@ -11,6 +11,7 @@
 #include "melodee/engine/take_recorder.h"
 #include "melodee/shell/context.h"
 #include "melodee/shell/looper_jobs.h"
+#include "melodee/shell/project_store.h"
 #include "melodee/shell/sample_library.h"
 #include <algorithm>
 #include <cmath>
@@ -30,6 +31,11 @@ std::string loop_dir(const std::string& project_path) {
     if (project_path.empty()) return {};
     fs::path p(project_path);
     return (p.parent_path() / (p.stem().string() + " Loops")).string();
+}
+// The loops' folder wherever the project of `path` is when asked: a file renamed or moved takes its folder with it.
+std::function<std::string()> loop_dir_now(Context& c, const std::string& path) {
+    if (!c.store) return [path] { return loop_dir(path); };
+    return [project = c.store->where(path)] { return loop_dir(project()); };
 }
 std::string loop_file(const std::string& dir, unsigned loop) { return dir + "/Loop " + std::to_string(loop + 1) + ".wav"; }
 } // namespace
@@ -86,7 +92,7 @@ void save_loop_files(Context& c, const std::string& path) {
     std::error_code error;
     if (!mask && !fs::exists(loop_dir(path), error)) return; // nothing now, nothing before
     SampleLibrary::LoopFiles job;
-    job.save = true; job.dir = loop_dir(path); job.mask = mask; job.loops = lp.loops;
+    job.save = true; job.dir = loop_dir_now(c, path); job.mask = mask; job.loops = lp.loops;
     c.library->loop_files(std::move(job));
 }
 
@@ -97,7 +103,7 @@ void load_loop_files(Context& c, const std::string& path) {
     for (unsigned n = 0; n < loop_tracks; ++n) if (lp.on && lp.loops[n].frames) mask |= uint8_t(1u << n);
     if (!mask || !c.library || path.empty()) return;
     SampleLibrary::LoopFiles job;
-    job.save = false; job.dir = loop_dir(path); job.mask = mask; job.loops = lp.loops;
+    job.save = false; job.dir = loop_dir_now(c, path); job.mask = mask; job.loops = lp.loops;
     c.library->loop_files(std::move(job));
 }
 
@@ -165,10 +171,11 @@ void SampleLibrary::loop_service() {
         loop_job_on = true; loop_at = 0; loop_passes = 0;
     }
     std::error_code error;
+    const std::string dir = loop_job.dir();
     while (loop_at < loop_tracks) {
         unsigned n = loop_at;
         bool wanted = (loop_job.mask >> n) & 1;
-        std::string file = loop_file(loop_job.dir, n);
+        std::string file = loop_file(dir, n);
         if (!loop_job.save) { // read it back: into a buffer of the Looper's own, handed over whole
             if (wanted) {
                 SampleData data;
@@ -208,7 +215,7 @@ void SampleLibrary::loop_service() {
         adopt(data, std::vector<float>(looper.held_left(n), looper.held_left(n) + frames),
               std::vector<float>(looper.held_right(n), looper.held_right(n) + frames), v.rate);
         looper.release(n);
-        fs::create_directories(loop_job.dir, error);
+        fs::create_directories(dir, error);
         auto failed = write_wav(file + ".new", data); // at the loop's own rate
         if (failed.empty()) fs::rename(file + ".new", file, error);
         if (!failed.empty() || error) finish("L" + std::to_string(n + 1) + " not saved");
@@ -217,7 +224,7 @@ void SampleLibrary::loop_service() {
     }
     if (loop_job.save) { // no loops left: no folder either
         bool any = loop_job.mask != 0;
-        if (!any) fs::remove(loop_job.dir, error);
+        if (!any) fs::remove(dir, error);
     }
     loop_job_on = false;
 }

@@ -117,19 +117,23 @@ inline void name_copies(Project& project, const std::vector<CollectedSample>& pl
 
 // A project opened from `project_path`: a sample whose file is not where the project names it, but whose name is in
 // the project's own folder (the project moved or renamed with it, or opened from a copy), played from there. True
-// when one was.
+// when one was. A file not saved since it was renamed or copied names the old folder throughout: its own copies are
+// played then too when another project has that folder now, with a sample of the same name.
 inline bool samples_in_project_now(Project& project, const std::string& project_path) {
     namespace fs = std::filesystem;
     if (project_path.empty()) return false;
     const fs::path folder(project_samples_folder(project_path));
     std::error_code e;
     if (!fs::is_directory(folder, e)) return false;
-    bool moved = false;
+    bool saved_here = !samples_folder_made(folder.string()), moved = false;
+    for (size_t n = 0; n < project.samples.size() && !saved_here; ++n)
+        saved_here = project.samples[n].used() && fs::path(project.samples[n].path).parent_path() == folder;
     for (size_t n = 0; n < project.samples.size(); ++n) {
         const auto& ref = project.samples[n];
         if (!ref.used() || ref.instrument() || ref.path[0] != '/') continue;
         const fs::path path(ref.path);
-        if (path.parent_path() == folder || fs::exists(path, e)) continue;
+        if (path.parent_path() == folder) continue;
+        if (fs::exists(path, e) && (saved_here || !samples_folder_made(path.parent_path().string()))) continue;
         const fs::path here = folder / path.filename();
         if (here.string().size() >= sizeof(SampleRef::path) || !fs::exists(here, e)) continue;
         std::snprintf(project.samples.edit(n).path, sizeof(SampleRef::path), "%s", here.string().c_str());

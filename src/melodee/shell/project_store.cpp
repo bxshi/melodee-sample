@@ -331,12 +331,20 @@ std::vector<ProjectStore::Moved> ProjectStore::take_moves() {
     return out;
 }
 
+std::function<std::string()> ProjectStore::where(const std::string& path) const {
+    return [this, path, seen = moves_seen] {
+        std::string now = path;
+        for (const auto& [number, m] : moves_made) if (number > seen && now == m.from) now = m.to;
+        return now;
+    };
+}
+
 // A save asked for between a rename (or a move) and the shell hearing of it names the old path: it goes to the file
 // where it is now, its samples folder with it, so the old name is not made again beside it.
 void ProjectStore::follow_moves(Request& r) {
-    moves_made.erase(std::remove_if(moves_made.begin(), moves_made.end(), [&](const auto& m) { return m.first <= r.moves_seen; }), moves_made.end());
     if (r.kind != Request::Kind::Save && r.kind != Request::Kind::Opened) return;
     for (const auto& [number, m] : moves_made) {
+        if (number <= r.moves_seen) continue;
         const fs::path before(project_samples_folder(m.from)), after(project_samples_folder(m.to));
         auto follow = [&](std::string& file) {
             if (fs::path(file).parent_path() == before) file = (after / fs::path(file).filename()).string();

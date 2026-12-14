@@ -5826,6 +5826,69 @@ unsigned project_file_jobs() {
         b.settle();
         check(b.tempo(b.at("Tune")) == 100 && b.tempo(b.at("Tune 2")) == 133, "a name a rename is on its way to: the number after it");
     }
+    { // Loops written one a pass, the project renamed in between and again before the shell hears of it: all beside its file.
+        Bench b(platform, root);
+        auto library = std::make_unique<SampleLibrary>(*b.host);
+        b.with([&](Context& c) { c.library = library.get(); c.project.looper.on = true; });
+        b.shell->load_engine(); // the Looper on
+        std::vector<int32_t> out(EngineHost::block * 2);
+        auto passes = [&](unsigned count) {
+            for (unsigned n = 0; n < count; ++n) {
+                b.host->render(out.data(), EngineHost::block, 1.0f);
+                b.host->looper().service();
+                library->service(platform);
+            }
+        };
+        for (unsigned n = 0; n < 2; ++n) {
+            LoopLoad loop;
+            loop.frames = 4410; loop.loop = uint8_t(n); loop.ticks = 96; loop.tempo = 1200; loop.stopped = true;
+            loop.buffer = new LoopBuffer(44100);
+            std::fill(loop.buffer->left.get(), loop.buffer->left.get() + loop.frames, 0.25f);
+            std::fill(loop.buffer->right.get(), loop.buffer->right.get() + loop.frames, 0.25f);
+            if (!b.host->looper().give_load(loop)) delete loop.buffer;
+        }
+        passes(8);
+        check(b.host->looper().view(0).length && b.host->looper().view(1).length, "two loops in the Looper");
+        auto at = [&](const char* folder, unsigned n) { return fs::exists(root / folder / ("Loop " + std::to_string(n) + ".wav"), error); };
+        b.with([](Context& c) { c.save_project(); });
+        for (int n = 0; n < 100 && !at("Mine Loops", 1); ++n) passes(1);
+        check(at("Mine Loops", 1) && !at("Mine Loops", 2), "the first loop written, the second waiting");
+        b.rename(b.at("Mine"), "New");
+        b.card();
+        passes(50);
+        check(at("New Loops", 1) && at("New Loops", 2), "renamed while its loops are written: all of them beside its file");
+        check(!fs::exists(root / "Mine Loops", error), "renamed while its loops are written: none under the old name");
+        fs::remove_all(root / "New Loops", error);
+        b.with([](Context& c) { c.save_project(); }); // the shell has not heard of the rename yet
+        passes(50);
+        check(at("New Loops", 1) && at("New Loops", 2) && !fs::exists(root / "Mine Loops", error), "a save right after a rename: its loops beside its file");
+        b.settle();
+        b.with([](Context& c) { c.save_project(); c.library = nullptr; });
+        passes(50);
+        check(at("New Loops", 2) && !fs::exists(root / "Mine Loops", error), "a later save: its loops beside its file");
+    }
+    { // Renamed and not saved since: its file names its samples where they were. A new project of the old name has a
+      // sample of the same name there; the renamed one opens with its own.
+        Bench b(platform, root);
+        b.rename(b.at("Mine"), "New");
+        b.settle();
+        b.with([&](Context& c) { c.new_project(); });
+        fs::create_directories(root / "Mine Samples", error);
+        std::ofstream(root / "Mine Samples" / samples_folder_mark);
+        std::ofstream(root / "Mine Samples" / "Kick.wav") << "another sound";
+        b.with([&](Context& c) { c.store->load(b.at("New")); });
+        b.settle();
+        check(b.path() == b.at("New") && b.sample() == (root / "New Samples" / "Kick.wav").string(), "a renamed project beside a new one of its old name: its own samples");
+        // A project that names its own folder was saved there: another project's sample in it is meant.
+        Project mixed;
+        std::snprintf(mixed.samples.edit(0).path, sizeof(SampleRef::path), "%s", (root / "New Samples" / "Kick.wav").c_str());
+        std::snprintf(mixed.samples.edit(1).path, sizeof(SampleRef::path), "%s", (root / "Mine Samples" / "Kick.wav").c_str());
+        check(!samples_in_project_now(mixed, b.at("New")), "another project's sample in a project saved since: as named");
+        // Nor is a folder made by hand another project's.
+        fs::remove(root / "Mine Samples" / samples_folder_mark, error);
+        mixed.samples.edit(0) = SampleRef {};
+        check(!samples_in_project_now(mixed, b.at("New")), "a sample in a folder made by hand: as named");
+    }
     if (env_before.empty()) ::unsetenv("MELODEE_PROJECTS"); else ::setenv("MELODEE_PROJECTS", env_before.c_str(), 1);
     fs::remove_all(top, error);
     return failed;
@@ -6449,6 +6512,50 @@ unsigned frozen_clip_jobs() {
             c.seq_record();
             if (c.ui.ask != UiState::Ask::Unfreeze || c.ui.rec_armed || c.ui.recording) { std::printf("MOVE_JOBS failed: SEQ RECORD on a frozen track\n"); ++failed; }
             c.ui.ask = UiState::Ask::None;
+        });
+        // Armed on a live track, then Play on the frozen one: it plays, asks, and no take starts. Armed still, Seq Record lets go.
+        for (const bool on : {false, true}) {
+            shell.console(now += 5000, [&](Context& c) {
+                c.select_track(other);
+                c.seq_record();
+                const bool armed = c.ui.rec_armed;
+                c.select_track(t);
+                if (on) c.play_continue(); else c.play();
+                if (!armed || c.ui.ask != UiState::Ask::Unfreeze || c.ui.ask_target != int(t) || c.ui.rec_armed || c.ui.recording) {
+                    std::printf("MOVE_JOBS failed: PLAY with SEQ RECORD armed, on a frozen track\n"); ++failed;
+                }
+                c.ui.ask = UiState::Ask::None;
+                c.stop();
+                c.select_track(other);
+                c.seq_record();
+                c.select_track(t);
+                c.seq_record();
+                if (c.ui.rec_armed || c.ui.ask != UiState::Ask::None) { std::printf("MOVE_JOBS failed: SEQ RECORD armed, let go on a frozen track\n"); ++failed; }
+                c.select_track(other);
+                c.seq_record();
+                c.play();
+                if (!c.ui.recording) { std::printf("MOVE_JOBS failed: PLAY with SEQ RECORD armed, on a live track\n"); ++failed; }
+                c.stop();
+                c.ui.ask = UiState::Ask::None;
+            });
+        }
+        // Another track copied onto it: a deep freeze prints the clips that came, undo those that were there.
+        shell.console(now += 5000, [&](Context& c) {
+            for (unsigned n : {t, other}) for (auto& clip : c.patterns.at[n]) { clip = Pattern {}; clip.length = c.project.bar_ticks(); clip.free = false; }
+            c.patterns.at[t][printed].add(note);
+            c.patterns.at[other][target].add(note);
+            c.prints.freeze[t] = TrackFreeze {};
+            c.prints.freeze[t].state = state;
+            c.prints.freeze[t].set(printed, true);
+            c.edits.clear();
+            copy_track(c, other, t);
+            const auto& f = c.prints.freeze[t];
+            const bool came = f.state == state && f.plays(target) == deep && f.plays(printed) == !deep;
+            c.undo();
+            if (!came || f.state != state || !f.plays(printed) || f.plays(target)) { std::printf("MOVE_JOBS failed: a track copied onto a frozen one\n"); ++failed; }
+            c.project.tracks[other].engine = EngineKind::Midi; // cannot be frozen
+            copy_track(c, other, t);
+            if (c.frozen(t)) { std::printf("MOVE_JOBS failed: a MIDI track copied onto a frozen one\n"); ++failed; }
         });
     }
     return failed;

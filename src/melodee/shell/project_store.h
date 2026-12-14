@@ -11,6 +11,7 @@
 #include "surface/midi.h"
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -156,6 +157,8 @@ public:
     // writes them to the new one (follow_moves).
     struct Moved { std::string from, to; };
     std::vector<Moved> take_moves(); // MIDI thread
+    // MIDI thread: what the service thread asks for the file of the project now at `path`, wherever it went since.
+    std::function<std::string()> where(const std::string& path) const;
     // A project path in the folder in view for a typed name: the name itself,
     // or with " 2", " 3"... when a project has it already, or a request still waiting is about to make it.
     std::string named_path(const std::string& name) const;
@@ -293,7 +296,7 @@ private:
     std::vector<std::string> making; // under `lock`: what the requests waiting are about to make (Request::makes)
     std::vector<Moved> moves;        // under `lock`: for take_moves()
     unsigned moves_seen = 0;         // MIDI thread: how many it has handed over
-    std::vector<std::pair<unsigned, Moved>> moves_made; // service thread: each with its number, until every request knows it
+    std::vector<std::pair<unsigned, Moved>> moves_made; // service thread: every one, with its number (a rename is rare)
     unsigned move_count = 0;         // service thread
     std::vector<ProjectFound> found; // under `lock`: FIND's list until take_found()
     bool found_ready = false;
