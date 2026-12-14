@@ -14010,7 +14010,8 @@ void note_fx_picker() {
     }
     // The row a Push means is the one that was seen there, wherever it is now.
     {
-        const PluginRowsSeen seen {{files[1].path, files[1].id}, {files[2].path, 0}};
+        PluginRowsSeen seen; // filled so, not from a list: g++ 12 takes a size it knows for an access past the end
+        for (const auto& f : files) if (f.id != 7) seen.emplace_back(f.path, f.id); // Arp, Plate.so
         const std::vector<PluginFile> now {files[0], files[1], files[2]};
         CHECK(seen_row(now, seen, 0, true) == 1 && seen_row(now, seen, 1, true) == 2 && seen_row(now, seen, 2, true) == -1);
         CHECK(seen_row({files[0]}, seen, 1, true) == -1 && seen_row(now, {}, 1, true) == -1); // gone; not seen yet

@@ -406,15 +406,15 @@ void index(const std::string& self, const std::string& clap, const std::string& 
     { // marks that are there and cannot be read are not written over, and the person is told
         const fs::path marks = note_fx_marks_file(card.string());
         fs::remove_all(marks);
-        std::ofstream(marks) << "Melodee/Plugins/Kept.so\n";
-        fs::permissions(marks, fs::perms::none);
+        fs::create_symlink(marks.filename(), marks); // a link to itself: no one can read it, root neither, and a write would replace it
         auto r = rack();
         PluginFile f; f.path = pack.string(); f.format = PluginFormat::Clap;
         r->mark_note_fx(f, true); settle();
         CHECK(r->take_mark_failed() && !r->take_mark_failed());
-        fs::permissions(marks, fs::perms::owner_read | fs::perms::owner_write);
+        CHECK(fs::is_symlink(marks));
+        fs::remove(marks);
+        std::ofstream(marks) << "Melodee/Plugins/Kept.so\n";
         std::string text;
-        CHECK(read_card_text(marks.string(), text) && text == "Melodee/Plugins/Kept.so\n");
         r->mark_note_fx(f, true); settle();
         CHECK(!r->take_mark_failed() && read_card_text(marks.string(), text) && text == "Melodee/Plugins/Kept.so\nMelodee/Plugins/Pack.clap\n");
     }
