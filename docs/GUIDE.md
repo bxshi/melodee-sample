@@ -48,6 +48,7 @@ For the complete control reference, see [MELODEE.md](MELODEE.md).
    - [Plug-in instruments](guide/plug-ins.md#plug-in-instruments)
    - [Drum machine plug-ins](guide/plug-ins.md#drum-machine-plug-ins)
    - [Plug-in effects](guide/plug-ins.md#plug-in-effects)
+   - [MIDI FX plug-ins](guide/plug-ins.md#midi-fx-plug-ins)
    - [A plug-in's own screen](guide/plug-ins.md#a-plug-ins-own-screen)
    - [Neural Amp Modeler](guide/plug-ins.md#neural-amp-modeler)
    - [Plugin Data](guide/plug-ins.md#plugin-data)

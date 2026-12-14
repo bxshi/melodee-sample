@@ -71,12 +71,16 @@ they reach its sound or its MIDI out. Notes pass through the effects from
 left to right, after **CHORD**, **ARP** and **NOTE REPEAT**. Clips, pads and
 MIDI in all play through the chain. Kits have no MIDI FX.
 
+An effect is one of the four built-in ones below or a plug-in (see
+[MIDI FX plug-ins](plug-ins.md#midi-fx-plug-ins)).
+
 The light on the page's key is lit while an effect in the chain is on.
 
 1. Press **B2** until **MIDI FX** shows.
 2. Push the encoder on the **+**.
 3. Turn the encoder to an effect and press **B3** (**ADD**) or push the
-   encoder. **B1** (**BACK**) closes the list.
+   encoder. **Plug-ins** opens the list of MIDI FX plug-ins. **B1**
+   (**BACK**) closes the list.
 4. Set the effect with **K1**–**K3**.
 
 | Control | Action |
@@ -85,7 +89,7 @@ The light on the page's key is lit while an effect in the chain is on.
 | **ERASE** + knob | The value back to its default |
 | **−** / **+** | The effect before or after, and the **+** |
 | Encoder push | The effect's full page. Push again or press **B2** to close it. |
-| **SHIFT** + encoder push | The effect's sheet: **CHANGE**, **BYPASS**, **MOVE LEFT**, **MOVE RIGHT**, **REMOVE** |
+| **SHIFT** + encoder push | The effect's sheet: **CHANGE**, **BYPASS**, **MOVE LEFT**, **MOVE RIGHT**, **REMOVE**. A plug-in also has **TRANSPORT**, and **PRESETS** when it has some. |
 | **MUTE** tap | Effect off or on |
 | **ERASE** tap | Remove the effect |
 | **SHIFT** + **ERASE** | Copy the effect, placed after itself |

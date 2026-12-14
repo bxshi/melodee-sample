@@ -14,6 +14,22 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
   - MIDI FX never change a clip, and **SEQ RECORD** writes the notes before MIDI FX, with those of **ARP** and **NOTE REPEAT**. MIDI file, Live Set and MPC exports write notes without MIDI FX. A plug-in track's prints in a Live Set or MPC export have the sound with MIDI FX. A frozen track has the sound with them.
   - MIDI out sends the result of the chain. On a MIDI track with MIDI FX, a note you play by hand goes out up to 3 ms later.
   - Melodee 0.16.0 and earlier opens such a project without MIDI FX, and saving it there removes them.
+- **MIDI FX plug-ins.** A slot can also hold a CLAP or 64-bit VST2 plug-in that changes notes or plays its own. On **MIDI FX**, push the encoder on the **+** and pick **Plug-ins**. VST3, LV2 and 32-bit VST2 plug-ins do not work there yet.
+  - The list has the plug-ins that say they are MIDI FX. **ALL PLUG-INS** opens the `Plugins` folder, and one you pick there is added to the list with a pin. **ERASE** takes it off the list again and keeps the file.
+  - A plug-in has its own screen under the slots, a full page on push, and **PRESETS** and **TRANSPORT** on its sheet.
+  - A plug-in that sends no notes silences the track. One that is not on the card lets the notes through and keeps its settings.
+  - Plug-in makers: [MIDI FX](https://github.com/keremimo/sample-plugin-sdk/blob/main/docs/midi-fx.md) in the Sample Plugin SDK has two examples.
+
+### Changed
+
+- **The plug-in lists remember what they found.** Melodee opens each plug-in once to see what it is and keeps the result on the card. A plug-in that stops Melodee while a list looks at it says **Stopped Melodee** and is not opened again until you pick it.
+
+### Fixed
+
+- **Replacing a plug-in on a track could crash Melodee.**
+- **Adding a plug-in effect is one undo step.** Before, it could take two.
+- **The plug-in list for an effect closes when you select another track.** Before, it stayed open, and the plug-in went to the track you came from.
+- **The plug-in list shows only the folder you opened.** Before, the old rows stayed until the new ones were read, and a second push acted on them.
 
 ## 0.16.0 (2026-12-13)
 

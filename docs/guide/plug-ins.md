@@ -3,6 +3,7 @@
 Previous: [Kits and sampling](kits-and-sampling.md) · [Contents](../GUIDE.md) · Next: [Instrument and MIDI tracks](instrument-and-midi-tracks.md)
 
 Melodee hosts VST3, LV2, CLAP and VST2 plug-ins, instruments and effects.
+CLAP and 64-bit VST2 plug-ins can also be [MIDI FX](#midi-fx-plug-ins).
 
 ## What runs
 
@@ -99,7 +100,13 @@ open it. **K1** jumps through the list.
 **ERASE** deletes the plug-in or the folder under the cursor from the card.
 Melodee asks first (**B3 DELETE**, **B1 CANCEL**) and undo does not bring it
 back. A plug-in the open project uses is not deleted. To remove a plug-in
-with its data (Surge XT with its patches), delete its folder.
+with its data (Surge XT with its patches), delete its folder. In the MIDI FX
+list, **ERASE** on a row with a pin only takes the plug-in off the list (see
+[MIDI FX plug-ins](#midi-fx-plug-ins)).
+
+**Stopped Melodee** on a row: Melodee stopped while the picker looked at that
+plug-in. The picker does not open it by itself again. Push still loads it. If
+it opens, the row shows as before.
 
 ![A bundle of plug-ins, opened](../images/screens/pluginsbundle.png)
 
@@ -210,6 +217,69 @@ A plug-in effect that draws its own screen draws under the slots instead (see
 
 ![A plug-in effect's sheet](../images/screens/rackpluginsheet.png)
 
+## MIDI FX plug-ins
+
+A plug-in can be one of a track's [MIDI FX](instrument-and-midi-tracks.md#midi-fx).
+It gets the track's notes and sends on the notes to play. It can change them,
+add to them or play notes of its own.
+
+1. On Stage of a plug-in, keygroup or MIDI track, press **B2** until **MIDI
+   FX** shows.
+2. Push the encoder on the **+**.
+3. Turn the encoder to **Plug-ins** and push. The MIDI FX list opens.
+4. Turn the encoder to a plug-in and push to load it. **B1** (**CANCEL**)
+   closes the list.
+
+![The MIDI FX list](../images/screens/pluginsmidifx.png)
+
+The list has the plug-ins in `Melodee/Plugins` that say they are MIDI FX. The
+first time, Melodee opens the card's plug-ins to find them, which takes about
+5 seconds. The rows come in as they are found. Later it opens only new and
+changed ones.
+
+**ALL PLUG-INS**, the last row, opens the `Plugins` folder, for a MIDI FX that
+is not in the list. One you pick there is added to the list, with a pin.
+**ERASE** on a row with a pin takes the plug-in off the list. The file stays on
+the card. **ERASE** on a row without a pin deletes the plug-in from the card,
+and asks first.
+
+CLAP and 64-bit VST2 plug-ins work as MIDI FX. VST3, LV2 and 32-bit VST2
+plug-ins do not yet. **ALL PLUG-INS** shows them dimmed.
+
+![A MIDI FX plug-in's own screen under the slots](../images/screens/stagemidifxplugin.png)
+
+A plug-in that draws its own screen draws it under the slots. Any other shows
+its parameters, three at a time. Turn the encoder for the next three.
+
+| Control | Action |
+| --- | --- |
+| **K1**–**K3** | The three parameters on the screen |
+| Encoder push | The plug-in's full page. Press **B2** to close it. |
+| **SHIFT** + encoder push | The sheet: **CHANGE**, **PRESETS** (when the plug-in has some), **BYPASS**, **TRANSPORT**, **MOVE LEFT**, **MOVE RIGHT**, **REMOVE** |
+| **MUTE** tap | Plug-in off or on |
+| **ERASE** tap | Remove the plug-in from the chain |
+
+On its full page the encoder, its push and **−** / **+** are the plug-in's. A
+page can also take **MUTE** and **ERASE** taps and light the pads. The pads
+still play the track. A plug-in with no screen of its own shows its parameter
+pages there, and push closes the page.
+
+**TRANSPORT** sets whether the plug-in hears Play and Stop, as **SHIFT** +
+**B3** does on a plug-in track.
+
+- A plug-in can play notes of its own, also while Melodee is stopped.
+  **BYPASS**, **REMOVE** or muting the track silences them.
+- A plug-in that sends no notes silences the track. An instrument or an audio
+  effect picked from **ALL PLUG-INS** does this.
+- A plug-in that is not on the card, or does not open, lets the notes through
+  unchanged. The project keeps its settings.
+- A MIDI FX plug-in runs at Melodee's sample rate. An MPC plug-in that counts
+  its own time at 44.1 kHz runs fast at 48 or 96 kHz. Set Settings >
+  AUDIO > **Sample rate** to 44.1 kHz.
+
+Plug-in makers: [MIDI FX](https://github.com/keremimo/sample-plugin-sdk/blob/main/docs/midi-fx.md)
+in the Sample Plugin SDK.
+
 ## A plug-in's own screen
 
 Some plug-ins draw their own page on the MPC Sample. Melodee keeps **B1**–**B3**
@@ -306,7 +376,8 @@ Melodee compensates for plug-in latency: tracks, buses and sequenced MIDI
 out are delayed to line up with the slowest path. MIDI you play goes out at
 once. Settings' **AUDIO** page shows
 the compensation (**PDC**). Open MPC plug-ins run at 44.1 kHz. At 48 or 96
-kHz Melodee converts their audio, so they play in tune at any rate.
+kHz Melodee converts their audio, so they play in tune at any rate. As MIDI FX
+they run at Melodee's own rate (see [MIDI FX plug-ins](#midi-fx-plug-ins)).
 
 ---
 

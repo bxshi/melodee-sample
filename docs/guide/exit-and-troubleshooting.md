@@ -55,7 +55,9 @@ track (the Menu's header shows the CPU and the selected track's load).
 "Windows and Mac builds only". Melodee runs only Linux ARM builds. A
 plug-in that loads but cannot open shows **WON'T OPEN** or **MISSING
 LIBRARY** on Stage's **EDIT** page. If a 32-bit plug-in crashes, its page says
-**STOPPED**: pick it again to reopen it.
+**STOPPED**: pick it again to reopen it. A plug-in with **Stopped Melodee** on
+its row stopped Melodee while the list looked at it (see
+[Plug-in instruments](plug-ins.md#plug-in-instruments)).
 
 **An instrument or a long sample loads slowly.** An instrument's FLAC,
 Ogg, AIFF and SoundFont samples, and long MP3, FLAC, Ogg and AIFF samples,
