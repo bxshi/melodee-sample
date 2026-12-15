@@ -11,6 +11,7 @@
 #include "melodee/shell/input_choices.h"
 #include "melodee/shell/note_pattern.h"
 #include "melodee/shell/pattern_name.h"
+#include "melodee/shell/sample_memory.h"
 #include <string>
 
 namespace melodee {
@@ -36,7 +37,7 @@ void Context::note_take_press() {
     if (state == State::Recording) { send({Type::RecordStop}); return; }
     const unsigned t = ui.track % track_count;
     if (!note_take_track(project.tracks[t])) return;
-    if (state != State::Idle || ui.rec_slot >= 0 || ui.note_state == 1 || ui.note_state == 2) { notice(ui::Icon::Ban, "Busy"); return; } // the last take's notes still to come
+    if (state != State::Idle || ui.rec_slot >= 0 || note_busy()) { notice(ui::Icon::Ban, "Busy"); return; }
     if (frozen_edit(t)) return;
     if (!take_source_free(t)) return;
     const auto& in = ui.settings.input;
@@ -57,18 +58,10 @@ void Context::note_take_press() {
     if (double(length) * tick_seconds(tempo) > longest_seconds) { notice(ui::Icon::Ban, "60 s max"); return; }
 
     const bool cued = follows >= 0 && host.playing();
-    note_take_drop(); // the last take's knobs and sound
-    note_target.on = true;
-    note_target.track = uint8_t(t);
-    note_target.pattern = uint8_t(clip);
-    note_target.engine = project.tracks[t].engine;
-    note_target.plugin = project.tracks[t].plugin;
+    aim_notes(t, unsigned(clip));
     note_target.length = uint32_t(length);
     note_target.from_first = !cued;
-    note_target.tempo = tempo;
     ui.note_state = 1;
-    ui.note_track = uint8_t(t);
-    ui.note_clip = uint8_t(clip);
     rec_armed_at = now;
     send_take_source();
     Command arm {Type::RecordArm, uint8_t(in.source), uint8_t(follows >= 0 ? 255 : seq ? 1 : in.length == rec_free ? 0 : rec_bars(in.length)),
@@ -79,12 +72,40 @@ void Context::note_take_press() {
     notice(ui::Icon::Rec, (cued ? "Next loop \xc2\xb7 " : in.at_once() ? "To " : "Waiting \xc2\xb7 ") + name);
 }
 
+void Context::aim_notes(unsigned t, unsigned clip) {
+    note_take_drop(); // the last take's knobs and sound
+    note_target.on = true;
+    note_target.track = ui.note_track = uint8_t(t);
+    note_target.pattern = ui.note_clip = uint8_t(clip);
+    note_target.engine = project.tracks[t].engine;
+    note_target.plugin = project.tracks[t].plugin;
+    note_target.tempo = tempo_now();
+}
+
+void Context::note_recall() {
+    const unsigned t = ui.track % track_count;
+    if (note_busy()) { notice(ui::Icon::Ban, "Busy"); return; }
+    if (host.recall().filled() < host.recall().rate() / 100) { notice(ui::Icon::Ban, "Nothing to recall"); return; }
+    if (frozen_edit(t)) return;
+    const int clip = note_clip(t);
+    if (clip < 0) { notice(ui::Icon::Ban, "No empty clip"); return; }
+    // Both sides of the ring, then the part kept as one.
+    const uint64_t frames = host.recall().filled(), kept = std::min<uint64_t>(frames, uint64_t(longest_seconds) * host.recall().rate());
+    if (!memory_for((frames * 2 + kept) * sizeof(float))) { notice(ui::Icon::Ban, "Memory full"); return; }
+    aim_notes(t, unsigned(clip));
+    ui.note_recalled = true;
+    ui.note_state = 2;
+    note_job.start(host.recall(), recall_options(), ui.settings.input.notes);
+    if (ui.page != PageId::Record) open(PageId::Record); // its knobs change the notes there
+}
+
 void Context::note_take_drop() {
     note_job.clear();
     note_target = NoteTarget {};
     note_heard.reset();
     note_picture.reset();
     ui.note_state = ui.note_knobs = 0;
+    ui.note_recalled = false;
 }
 
 void Context::note_take_tick() {
@@ -103,6 +124,7 @@ void Context::note_take_tick() {
     std::shared_ptr<const HeardNotes> heard;
     if (ui.note_state < 2 || !note_job.take(heard)) return;
     if (ui.note_state == 3) { rewrite_notes(std::move(heard)); return; }
+    if (note_job.lost()) { notice(ui::Icon::Warn, "Recall failed"); note_take_drop(); return; }
     if (!write_notes(*heard) || !in_view) { note_take_drop(); return; }
     note_heard = std::move(heard);
     ui.note_state = 3;

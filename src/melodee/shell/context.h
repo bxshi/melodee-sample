@@ -938,6 +938,10 @@ public:
     void send_take_source();                              // before RecordArm: when a Free take ends by itself, and the source
     // Record to notes (shell/note_take.cpp): Sample Record on a plug-in, keygroup or MIDI track.
     void note_take_press();                               // Push on Record there: arm, start now, stop
+    void note_recall();                                   // Audio Recall there: the ring's last phrase becomes notes
+    bool note_busy() const { return ui.note_state == 1 || ui.note_state == 2; } // the last take's notes still to come
+    void aim_notes(unsigned track, unsigned clip);        // where the next ones go: the target, whole bars from the first note
+    RecallOptions recall_options() const;                 // what the Settings page has it keep
     void note_take_tick();                                // often: a take that ended is heard, its notes become a clip
     void note_take_drop();                                // the take and its sound let go
     bool write_notes(const HeardNotes& heard);            // into the clip the take was made for; false: nothing written

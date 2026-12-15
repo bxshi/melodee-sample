@@ -329,6 +329,55 @@ void knobs(Rig& r) {
     r.check(r.clip(0, into) == had && !had.empty(), "no notes found the second time: the clip stays");
 }
 
+void recall(Rig& r) {
+    auto recall = [&] { r.press(SurfaceButton::SampleRecord, true); };
+    auto samples = [&] { return r.look([](Context& c) { unsigned n = 0; for (unsigned k = 0; k < sample_slots; ++k) n += c.project.samples[k].used(); return n; }); };
+    auto& ring = r.host->recall();
+    r.look([](Context& c) { c.select_track(0); c.open(PageId::Stage); });
+    ring.restart();
+    recall();
+    r.check(std::string(r.ui().notice) == "Nothing to recall", "nothing played: " + std::string(r.ui().notice));
+    app_profile().record_notes = false; // Ableton Move
+    r.run(0.5);
+    recall();
+    r.check(std::string(r.ui().notice) == "Kit tracks only", "an app without it: as before");
+    app_profile().record_notes = true;
+
+    r.run(1.5, two); r.run(0.3);
+    const unsigned had = samples();
+    recall();
+    r.check(r.ui().page == PageId::Record && r.ui().note_state == 2, "the last phrase: Record opens, its notes being found");
+    r.check(r.settle() && r.ui().note_state == 3 && r.ui().note_knobs == 2, "then the knobs after a take");
+    const Pattern made = r.clip(0, 0);
+    r.check(made.events.size() == 2 && made.events[0].key == 45 && made.events[0].tick == 0 && made.events[1].key == 52, "the phrase played, from its first note");
+    r.check(samples() == had && r.ui().rec_slot < 0 && r.take() == State::Idle, "no sample, no pad");
+    recall();
+    r.settle();
+    r.check(r.clip(0, 1).events.size() == 2 && r.clip(0, 0) == made, "again: the next empty clip");
+    r.look([](Context& c) { c.undo(); });
+    r.check(r.clip(0, 1).empty(), "one undo");
+
+    // Longer than a take may be: its last 60 s. 20 s of a low note over and over, then 70 s of a higher one.
+    r.look([](Context& c) { c.open(PageId::Stage); });
+    r.check(ring.make(240), "a ring of 4 minutes");
+    const double rate = ring.rate();
+    std::vector<float> block(1024);
+    for (uint64_t f = 0; f < uint64_t(90 * rate); f += block.size()) {
+        for (size_t n = 0; n < block.size(); ++n) { const double t = double(f + n) / rate; block[n] = float(pluck(std::fmod(t, 0.5), 0, t < 20 ? 40 : 57)); }
+        ring.write(block.data(), block.data(), unsigned(block.size()));
+    }
+    recall();
+    r.check(r.settle(), "a long phrase settles");
+    const Pattern last = r.clip(0, r.picked(0));
+    bool low = false;
+    for (const auto& e : last.events) low |= e.key == 40;
+    r.check(last.length == 30 * 3840 && last.events.size() >= 110 && !low, "its last 60 s: " + std::to_string(last.length / 3840) + " bars, " + std::to_string(last.events.size()) + " notes");
+
+    r.look([](Context& c) { c.select_track(4); for (auto& p : c.patterns.at[4]) { Event e; e.key = 60; p.add(e); } });
+    recall();
+    r.check(std::string(r.ui().notice) == "No empty clip", "every clip full: " + std::string(r.ui().notice));
+}
+
 void the_pads(Rig& r) {
     onto(r, 5);
     auto context = [&] { return r.look([](Context& c) { return c.record_keys(); }); };
@@ -346,7 +395,7 @@ void the_pads(Rig& r) {
 
 int record_notes_check() {
     unsigned failed = 0;
-    for (auto* part : {pages, the_take, refused, lengths, meanwhile, knobs, the_pads}) { auto rig = std::make_unique<Rig>(); part(*rig); failed += rig->failed; }
+    for (auto* part : {pages, the_take, refused, lengths, meanwhile, knobs, recall, the_pads}) { auto rig = std::make_unique<Rig>(); part(*rig); failed += rig->failed; }
     std::printf(failed ? "RECORD_NOTES failed=%u\n" : "record notes ok\n", failed);
     return failed ? 1 : 0;
 }

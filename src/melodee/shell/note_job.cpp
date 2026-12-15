@@ -39,6 +39,8 @@ void NoteJob::drop() {
     ++serial;
     status.stop.store(true);
     if (from) { from->release(); from = nullptr; }
+    ring_from = nullptr;
+    ring_lost = false;
     waiting = false;
     result.reset();
 }
@@ -69,9 +71,34 @@ void NoteJob::start(TakeRecorder& recorder, const NoteTake& take) {
     wake(take);
 }
 
+void NoteJob::start(const RecallRing& ring, const RecallOptions& options, const NoteTake& take) {
+    std::lock_guard<std::mutex> guard(lock);
+    drop();
+    sound.reset();
+    sound_levels.reset();
+    ring_from = &ring;
+    ring_options = options;
+    wake(take);
+}
+
+// Both sides' mean of the part Audio Recall keeps; null when the ring was written over meanwhile or memory ran out.
+std::shared_ptr<const std::vector<float>> NoteJob::read_ring(const RecallRing& ring, const RecallOptions& options) try {
+    const uint32_t rate = ring.rate(), frames = ring.filled(), most = 60 * rate;
+    std::vector<float> left(frames), right(frames);
+    bool read = false;
+    for (int tries = 0; tries < 3 && !read; ++tries) read = ring.copy_last(frames, left.data(), right.data()); // this thread may be held up
+    if (!read) return nullptr;
+    uint32_t first = 0, end = 0;
+    if (!recall_bounds(left.data(), right.data(), frames, rate, options, first, end)) first = end = 0; // only quiet: no notes
+    if (end - first > most) first = end - most;
+    auto mono = std::make_shared<std::vector<float>>(end - first);
+    for (uint32_t n = first; n < end; ++n) (*mono)[n - first] = (left[n] + right[n]) * 0.5f;
+    return mono;
+} catch (const std::bad_alloc&) { return nullptr; }
+
 void NoteJob::again(const NoteTake& take) {
     std::lock_guard<std::mutex> guard(lock);
-    if (from || copying) { wanted = take; return; } // not begun: it takes the new settings
+    if (from || ring_from || copying) { wanted = take; return; } // not begun: it takes the new settings
     if (!sound) return;
     drop();
     wake(take);
@@ -93,6 +120,11 @@ bool NoteJob::busy() const {
 bool NoteJob::reading() const {
     std::lock_guard<std::mutex> guard(lock);
     return from || copying;
+}
+
+bool NoteJob::lost() const {
+    std::lock_guard<std::mutex> guard(lock);
+    return ring_lost;
 }
 
 bool NoteJob::held() const {
@@ -140,6 +172,20 @@ void NoteJob::run() {
             guard.lock();
             copying = false;
             if (mine == serial) { sound = std::move(mono); sound_rate = rate; }
+        }
+        if (const RecallRing* ring = ring_from) {
+            ring_from = nullptr;
+            const RecallOptions options = ring_options;
+            copying = true;
+            guard.unlock();
+            auto mono = read_ring(*ring, options);
+            const float rate = float(ring->rate());
+            guard.lock();
+            copying = false;
+            if (mine == serial) {
+                if (mono) { sound = std::move(mono); sound_rate = rate; }
+                else { ring_lost = true; result = std::make_shared<const HeardNotes>(); }
+            }
         }
         if (mine == serial && sound) {
             const auto kept = sound;

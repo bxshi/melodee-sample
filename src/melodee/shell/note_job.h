@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #pragma once
 #include "melodee/engine/audio_notes.h"
+#include "melodee/engine/recall_ring.h"
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -25,12 +26,14 @@ public:
     // Each drops what runs or waits, and its result.
     void start(std::vector<float> mono, float rate, const NoteTake& take);
     void start(TakeRecorder& recorder, const NoteTake& take); // a take Done there: read on the thread, then released
+    void start(const RecallRing& ring, const RecallOptions& options, const NoteTake& take); // what Audio Recall takes of it, up to the last 60 s
     void again(const NoteTake& take);                         // the sound kept; nothing without one
     bool take(std::shared_ptr<const HeardNotes>& out);        // once, when it is done
     bool busy() const;                                        // waiting, running, or done and not taken
     bool reading() const;                                     // it has the recorder still
     std::shared_ptr<const std::vector<uint8_t>> levels() const; // of the sound kept, 100 a second, 255 its loudest
     float progress() const { return status.done.load(std::memory_order_relaxed); }
+    bool lost() const;                                        // the ring could not be read
     bool held() const;                                        // a sound is kept
     void clear();                                             // the work called off, the sound let go
 
@@ -46,7 +49,11 @@ private:
     std::shared_ptr<const std::vector<uint8_t>> sound_levels;
     float sound_rate = 0;
     NoteTake wanted;
+    std::shared_ptr<const std::vector<float>> read_ring(const RecallRing& ring, const RecallOptions& options);
     TakeRecorder* from = nullptr; // to read before anything else
+    const RecallRing* ring_from = nullptr; // or this
+    RecallOptions ring_options;
+    bool ring_lost = false;
     bool copying = false, waiting = false, running = false, quit = false;
     uint32_t serial = 0;          // of the job wanted: one that ends under another is dropped
     std::shared_ptr<const HeardNotes> result;

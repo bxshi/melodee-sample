@@ -255,15 +255,7 @@ void Context::record_button() {
     open(PageId::Trim);
 }
 
-void Context::audio_recall() {
-    auto& t = track();
-    if (t.engine != EngineKind::Sampler) { notice(ui::Icon::Ban, "Kit tracks only"); return; }
-    if (!library) return;
-    if (host.recall().filled() < host.recall().rate() / 100) { notice(ui::Icon::Ban, "Nothing to recall"); return; }
-    int kit = next_empty_pad(stock_record() ? sampler_pads - 1 : t.last_pad); // the stock app: the first empty pad from A01
-    if (kit < 0) { notice(ui::Icon::Pads, "No empty pad"); return; }
-    int slot = hold_file("RECALL", ui.track, kit, 1);
-    if (slot < 0) { notice(ui::Icon::Wav, "Samples full"); return; }
+RecallOptions Context::recall_options() const {
     const auto& sp = ui.settings.sampling;
     RecallOptions options;
     options.grab = uint8_t(sp.grab);
@@ -271,7 +263,20 @@ void Context::audio_recall() {
     options.trim_end = sp.trim_end;
     options.silence = sp.silence_level();
     if (stock_record()) { options.grab = uint8_t(RecallGrab::Whole); options.trim_end = false; } // the stock app's: 25 s, untouched
-    if (!library->recall(unsigned(slot), options)) { drop_file(slot); notice(ui::Icon::Ban, "Busy"); return; }
+    return options;
+}
+
+void Context::audio_recall() {
+    auto& t = track();
+    if (note_take_track(t)) { note_recall(); return; }
+    if (t.engine != EngineKind::Sampler) { notice(ui::Icon::Ban, "Kit tracks only"); return; }
+    if (!library) return;
+    if (host.recall().filled() < host.recall().rate() / 100) { notice(ui::Icon::Ban, "Nothing to recall"); return; }
+    int kit = next_empty_pad(stock_record() ? sampler_pads - 1 : t.last_pad); // the stock app: the first empty pad from A01
+    if (kit < 0) { notice(ui::Icon::Pads, "No empty pad"); return; }
+    int slot = hold_file("RECALL", ui.track, kit, 1);
+    if (slot < 0) { notice(ui::Icon::Wav, "Samples full"); return; }
+    if (!library->recall(unsigned(slot), recall_options())) { drop_file(slot); notice(ui::Icon::Ban, "Busy"); return; }
     if (stock_record()) notice(ui::Icon::Rec, pad_text("Recalled into", unsigned(kit))); // its pop-up's words
     // Melodee's: the header's job pill shows it while it runs (Context::job_tick)
 }

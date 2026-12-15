@@ -179,7 +179,7 @@ void draw(Paint& p, const Snapshot& s) {
     Header h = header_of(s);
     h.recording = state == State::Recording;
     const bool notes = note_take_track(s.track()) && s.ui.note_state && s.ui.note_track == s.ui.track; // a take heard as notes
-    bool taking = notes || (s.ui.rec_pad >= 0 && s.ui.rec_track == s.ui.track);
+    bool taking = (notes && !s.ui.note_recalled) || (s.ui.rec_pad >= 0 && s.ui.rec_track == s.ui.track);
     char label[4];
     if (taking && !notes) { pad_label(unsigned(s.ui.rec_pad), label); h.left.push_back(pill(Icon::Pads, juce::String(label), c)); }
     const bool takes_notes = note_take_track(s.track()), note_view = takes_notes && s.ui.note_knobs == 1;
