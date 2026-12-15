@@ -442,8 +442,8 @@ closes the sheet without saving.
 
 A bank from a file replaces all 16 pads of the bank it goes into.
 
-On a kit with no sounds yet, **LOAD KIT** does not open: the file or MPC kit
-loads at once as **WHOLE KIT** would, and **UNDO** takes it back.
+On a kit with no sounds yet, **LOAD KIT** opens on **WHOLE KIT**: push again to
+load all of it, or pick banks. An MPC kit with one filled bank loads at once.
 
 ![Bank files in the browser](../images/screens/banks.png)
 

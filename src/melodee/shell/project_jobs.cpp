@@ -58,11 +58,18 @@ void Context::load_kit_file(const std::string& path, const std::string&, bool as
 }
 
 namespace {
-// A kit with no pad filled: LOAD KIT has nothing there to replace, so it skips its sheet (D10-B).
+// A kit with no pad filled: LOAD KIT has nothing there to replace, so its sheet opens on WHOLE KIT, and not at all for a
+// kit of one filled bank (D10-B; issue 181).
 bool kit_empty(const Track& t) {
     for (auto n : kit_bank_pads(t)) if (n) return false;
     return true;
 }
+unsigned filled_banks(const Track& t) {
+    unsigned count = 0;
+    for (auto n : kit_bank_pads(t)) count += n > 0;
+    return count;
+}
+constexpr uint8_t whole_kit_card = 1; // LOAD KIT's cards: LOAD, WHOLE KIT, then the banks (pages/samples_page.cpp)
 // Every pad of the kit on `track`.
 KitEffects whole_kit_effects(const Project& from, unsigned track) { return kit_effects(from, track, KitPads {}.set()); }
 KitPads bank_mask(unsigned bank) {
@@ -112,7 +119,7 @@ void Context::load_kit(const Project& from, const std::string& name, bool effect
     int k = kit_track(from);
     if (k < 0) { notice(ui::Icon::Ban, "No kit \xc2\xb7 " + notice_name(name)); return; }
     if (ui.recording) { notice(ui::Icon::Ban, "Not in take"); return; }
-    if (kit_ask && track().engine == EngineKind::Sampler && kit_empty(track())) kit_ask = false; // an empty kit: as WHOLE KIT
+    if (kit_ask && track().engine == EngineKind::Sampler && kit_empty(track()) && filled_banks(from.tracks[unsigned(k)]) < 2) kit_ask = false; // one bank onto an empty kit: as WHOLE KIT
     if (kit_ask && track().engine == EngineKind::Sampler) { // the LOAD KIT sheet: its filled banks, the bank in view gets the first
         kit_ask = false;
         kit_held = std::make_unique<Project>(from);
@@ -125,7 +132,7 @@ void Context::load_kit(const Project& from, const std::string& name, bool effect
             if (sheet.pads[b]) { sheet.into[track().bank % sampler_banks] = int8_t(b); break; }
         sheet.carries = whole_kit_effects(from, unsigned(k)).any();
         ui.sheet_open = true;
-        ui.sheet_row = 0; // LOAD
+        ui.sheet_row = kit_empty(track()) ? whole_kit_card : 0; // else LOAD
         return;
     }
     kit_ask = false;
@@ -214,7 +221,7 @@ void Context::load_bank_file(const std::string& path, const std::string&) {
 }
 
 // A bank file of several banks (Save Bank's SAVE with banks picked): the LOAD KIT sheet, each of its banks going into
-// the bank it was saved from, as WHOLE KIT would put them. On an empty kit no sheet: loaded so at once (D10-B).
+// the bank it was saved from, as WHOLE KIT would put them. On an empty kit it opens on WHOLE KIT (issue 181).
 void Context::load_bank_set(std::unique_ptr<BankSet> set, const std::string& name) {
     if (track().engine != EngineKind::Sampler) { notice(ui::Icon::Ban, "Kit tracks only"); return; }
     if (ui.recording) { notice(ui::Icon::Ban, "Not in take"); return; }
@@ -226,9 +233,8 @@ void Context::load_bank_set(std::unique_ptr<BankSet> set, const std::string& nam
     for (unsigned b = 0; b < sampler_banks; ++b) if (sheet.pads[b]) sheet.into[b] = int8_t(b);
     for (const auto& e : set->banks) sheet.carries |= e.bank.effects.any();
     banks_held = std::move(set);
-    if (kit_empty(track())) { load_kit_banks(true); return; }
     ui.sheet_open = true;
-    ui.sheet_row = 0; // LOAD
+    ui.sheet_row = kit_empty(track()) ? whole_kit_card : 0; // else LOAD
 }
 
 void Context::load_bank(const BankFile& bank, const std::string& name, unsigned into, unsigned missing) {

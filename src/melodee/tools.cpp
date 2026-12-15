@@ -5367,7 +5367,20 @@ unsigned move_navigation() {
         edit([&](Context& c) { c.load_kit(*kit, "TOMS", false); }); // SEND FX off: the pads' sends go to the project's own buses
         *p = project();
         check(bus_with(*p, 91) < 0 && p->tracks[10].pads[0].sends[0] == 60, "SEND FX off leaves the buses alone");
-        edit([&](Context& c) { c.undo(); c.ui.track = was; c.project.samples.edit(sample_slots - 1) = SampleRef {}; });
+        edit([&](Context& c) { c.undo(); });
+        // Issue 181, from the Samples browser onto an empty kit: a kit of one filled bank loads at once, one of two opens
+        // LOAD KIT on WHOLE KIT; onto a kit with sounds it opens on LOAD, as before.
+        edit([&](Context& c) { load_sound(c.project.tracks[10], EngineKind::Sampler, 0); c.kit_ask = true; c.load_kit(*kit, "TOMS"); });
+        check(!ui().sheet_open && project().tracks[10].pads[0].used(), "a kit of one bank onto an empty kit loads at once");
+        edit([&](Context& c) { c.undo(); kit->tracks[0].pads[16].sample = 0; c.kit_ask = true; c.load_kit(*kit, "TOMS"); });
+        check(ui().sheet_open && ui().sheet_row == 1 && !project().tracks[10].pads[0].used(), "a kit of two banks onto an empty kit asks, on WHOLE KIT");
+        edit([&](Context& c) { c.ui.kit_sheet.into.fill(-1); c.ui.kit_sheet.into[2] = 1; c.load_kit_banks(); });
+        *p = project();
+        check(p->tracks[10].pads[32].used() && !p->tracks[10].pads[0].used() && !p->tracks[10].pads[16].used(), "its bank B into bank C alone");
+        edit([&](Context& c) { c.kit_ask = true; c.load_kit(*kit, "TOMS"); });
+        check(ui().sheet_open && ui().sheet_row == 0, "onto a kit with sounds LOAD KIT opens on LOAD");
+        edit([&](Context& c) { c.ui.sheet_open = false; c.kit_held.reset(); c.undo(); c.project.tracks[10] = before->tracks[10];
+                               c.ui.track = was; c.project.samples.edit(sample_slots - 1) = SampleRef {}; });
     }
 
     // Session: stopped, a pad launches its pattern and the transport starts with it.
