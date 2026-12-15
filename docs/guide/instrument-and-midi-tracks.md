@@ -609,8 +609,24 @@ one. They are not quantized. One **UNDO** takes them out again. A take can be
 | **SHIFT** + **K3** (**RANGE**) | How far **Bend** reaches: 2, 3, 4 or 12 semitones. Set it to the pitch bend range of the synth. A keygroup's is always 2. |
 
 Chords are a draft. Expect some notes to be missing or wrong, and correct them on
-[Roll](sequencing.md#the-clip-editors). Single lines come out closer. In **Poly**,
-**Bend** writes a bend only while one note sounds alone.
+[Roll](sequencing.md#the-clip-editors). **Guitar** gets the most chord notes
+right, and single lines come out closer than chords. In **Poly**, **Bend** writes a
+bend only while one note sounds alone.
+
+### Guitar takes longer
+
+With **SOUND** on **Guitar**, a network trained on guitar finds the notes. It runs
+on the MPC itself and sends nothing anywhere.
+
+- A take needs about its own length to be read, up to twice that in a busy
+  project. The top line shows the percentage. The other sounds need a few seconds.
+- You can leave Record and go on working. The notes go into the clip when they are
+  ready.
+- Push the encoder to call it off. The take is then gone.
+- If the message says **basic**, as in **A1 · 12 basic**, the network did not run, and the notes were
+  found the way the other sounds' are. The project leaves too little memory free
+  (about 600 MB is needed), or the `notes` folder is missing from
+  `autorun/melodee` on the card.
 
 ### After the take
 

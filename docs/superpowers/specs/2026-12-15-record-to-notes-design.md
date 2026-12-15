@@ -22,8 +22,9 @@ a Melodee track as notes: one note at a time or chords, recorded or live.
 
 ## Not in this version
 
-- Trained models of any kind, and learning the player's own instrument. Kerem
-  ruled out both.
+- Learning the player's own instrument. Kerem ruled it out. He ruled out trained
+  models too, until the test below: on 2026-12-15 he approved one, for Guitar only
+  (`docs/superpowers/plans/2026-12-15-guitar-network.md`).
 - Live chords.
 - Bends on one string while others ring (a track has one pitch bend).
 - Converting a sample file directly. An existing recording is played in, with
@@ -44,6 +45,9 @@ guitarists and half of the singing clips. The scores are from the others.
 | Guitar, single lines (GuitarSet, 90 files), Mono | 80 % | 90 % | 0.84 | 0.65 |
 | Singing (vocadito, 20 clips) | 73 % | 77 % | 0.74 | 0.63 |
 | Guitar, chords (GuitarSet, 90 files) | 73 % | 67 % | 0.68 | 0.41 |
+
+With the guitar network (the plan above), on the same guitar files: chords 0.89, single
+lines 0.91 in Mono, with note ends 0.61 and 0.70.
 
 - Two people who marked the same singing clips score 0.72 against each other.
 - The score with note ends also needs the end within 50 ms or a fifth of the

@@ -113,4 +113,6 @@ under the AGPLv3 and embeds the Rubik typeface and the other screen fonts
 under the SIL Open Font License 1.1; see licenses/. Stems runs a separate
 program, stems/melodee-stems, built on SpleeterRT (GPL 3.0) and OpenBLAS
 (BSD), with Deezer's Spleeter model (MIT) beside it; see licenses/stems/.
+Record to notes on Guitar runs notes/melodee-notes on ONNX Runtime (MIT), with
+Xavier Riley's guitar network (MIT) beside it; see licenses/notes/.
 Not affiliated with or endorsed by inMusic or Akai Professional.

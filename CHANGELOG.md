@@ -12,6 +12,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
   - **BENDS**: **Off**, **Steps** (each semitone a bend holds is its own note) or **Bend** (one note, with the bend in the clip's pitch bend lane).
   - **SHIFT** + **SAMPLE RECORD** (Audio Recall) does the same with the last phrase you played.
   - Chords in **Poly** are a draft: expect to correct some notes on Roll.
+  - With **Guitar**, a network trained on guitar finds the notes, on the MPC itself. It gets more chord notes right and takes about as long as the take. You can go on working meanwhile, and push the encoder to stop it.
 
 ### Changed
 
