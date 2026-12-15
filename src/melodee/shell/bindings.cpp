@@ -1449,7 +1449,7 @@ std::array<Binding, 3> base_bindings(const Project& project, const UiState& ui, 
                     Binding {Kind::JamTo, 0, 1, std::max<int>(ui.jam_pick_bars, 2), ui.jam_to}, Binding {}};
         int clip = project.song.clip_at(ui.track, ui.song_cursor);
         const Binding zoom {Kind::SongZoom, 0, 0, int(sizeof(song_zooms) / sizeof(song_zooms[0])) - 1, ui.song_zoom};
-        if (clip < 0 && ui.copying == UiState::Copying::Bars) return {zoom, Binding {}, Binding {}}; // Push places what is in hand, not the next clip
+        if ((clip < 0 || ui.moving) && ui.copying == UiState::Copying::Bars) return {zoom, Binding {}, Binding {}}; // Push places what is in hand, not the next clip
         int pattern_value = clip >= 0 ? project.song.clips[size_t(clip)].pattern : ui.song_pattern;
         int length_value = clip >= 0 ? project.song.clips[size_t(clip)].bars : ui.song_length;
         const auto list = song_pattern_list(ui.song_used, unsigned(pattern_value)); // issue 60: the patterns that hold notes, and the next empty

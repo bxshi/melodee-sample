@@ -68,6 +68,12 @@ juce::String clock_of(const Song& song, unsigned bar, unsigned tempo_tenths, uns
     return text;
 }
 bool in_hand(const UiState& ui) { return ui.copying == UiState::Copying::Bars; } // a section to place (issues 60, 129)
+bool clip_in_hand(const UiState& ui) { return in_hand(ui) && ui.moving; } // MOVE CLIP (issue 121)
+int moving_clip(const Song& song, const UiState& ui) { // that clip where it still is; -1 none (undone meanwhile)
+    if (!clip_in_hand(ui) || ui.copy_from < 0) return -1;
+    const int n = song.clip_at(ui.copy_track, unsigned(ui.copy_from));
+    return n >= 0 && song.clips[size_t(n)].bar == ui.copy_from ? n : -1;
+}
 // `name`, then `rest`, the name shortened where both are wider than `room` (shell/short_name.h).
 juce::String name_in(Paint& p, const char* name, const juce::String& rest, const Paint::Text& style, float room) {
     auto whole = [&](const std::string& t) { return juce::String::fromUTF8(t.c_str()) + rest; };
@@ -263,7 +269,8 @@ void draw(Paint& p, const Snapshot& s) {
     auto c = colour_of(s);
     unsigned zoom = zoom_of(s.ui), view = view_of(s.ui), cursor = s.ui.song_cursor;
     float bw = (x1 - x0) / zoom;
-    int selected_clip = song.clip_at(s.ui.track, cursor);
+    const int moved = moving_clip(song, s.ui);
+    int selected_clip = clip_in_hand(s.ui) ? -1 : song.clip_at(s.ui.track, cursor);
     Header h = header_of(s);
     h.left.push_back(pill("BAR " + juce::String(cursor + 1) + juce::String::fromUTF8(" \xc2\xb7 ") + clock_of(song, cursor, s.project.tempo, s.project.bar_ticks())));
     if (zoom == song_zooms[0]) h.left.push_back(pill("SNAP 1 BAR"));
@@ -274,7 +281,7 @@ void draw(Paint& p, const Snapshot& s) {
     if (in_hand(s.ui) && !s.ui.lesson) { // issue 129: what PLACE puts down, always in view: the row shows two, the first (a state, else BAR) and this
         h.left.resize(1);
         const juce::String bars = juce::String::fromUTF8(" \xc2\xb7 ") + juce::String(s.ui.song_hand_bars) + (s.ui.song_hand_bars == 1 ? " BAR" : " BARS");
-        const char* name = s.ui.song_hand[0] ? s.ui.song_hand : "COPY";
+        const char* name = s.ui.song_hand[0] ? s.ui.song_hand : s.ui.moving ? "MOVE" : "COPY";
         auto hand = pill(juce::String::fromUTF8(name) + bars, c);
         hand.shorter = name_in(p, name, bars, caps_text(c), header_room(p, h));
         h.left.push_back(hand);
@@ -402,6 +409,15 @@ void draw(Paint& p, const Snapshot& s) {
         p.text(juce::String(int(std::lround(here / 10))), zone::pad, sy, 26, sh, plain(colour::amber, type::small, Weight::SemiBold),
                juce::Justification::centred);
     }
+    // MOVE CLIP (issue 121): the clip dim where it is, and at the cursor as it would land; a red ring where it does not fit.
+    Clip landing;
+    const bool fits = moved >= 0 && song_clip_fits(song, unsigned(moved), cursor);
+    if (moved >= 0) { landing = song.clips[size_t(moved)]; landing.bar = uint16_t(cursor); }
+    auto left_behind = [&](unsigned n) { Clip clip = song.clips[n]; clip.muted |= int(n) == moved; return clip; };
+    auto no_room = [&](float y, float h) {
+        const float from = x0 + (float(cursor) - float(view)) * bw, to = std::min(from + landing.bars * bw, x1);
+        if (to > from + 1) p.ring(from + 0.5f, y, to - from - 1, h, colour::rec, std::min(2.5f, h / 2));
+    };
     // All tracks (issue 60): the sixteen lanes in the room of the six, the selected one's mark in its colour.
     if (s.ui.song_all) {
         const float room = shown * (lane_h + lane_gap), row_h = room / track_count, h = std::max(2.0f, row_h - 1);
@@ -410,7 +426,8 @@ void draw(Paint& p, const Snapshot& s) {
             const bool selected = t == s.ui.track;
             p.fill(zone::pad, y, selected ? 22 : 6, h, selected ? track_colour(t) : s.project.tracks[t].used() ? track_colour(t).withAlpha(0.5f) : colour::quiet, 1);
             for (unsigned n = 0; n < song.count; ++n)
-                if (song.clips[n].track == t) draw_thin_clip(p, song.clips[n], y, h, view, bw, selected && int(n) == selected_clip);
+                if (song.clips[n].track == t) draw_thin_clip(p, left_behind(n), y, h, view, bw, selected && int(n) == selected_clip);
+            if (moved >= 0 && landing.track == t) { if (fits) draw_thin_clip(p, landing, y, h, view, bw, true); else no_room(y, h); }
         }
     }
     // Lanes: six tracks in view (five under the tempo lane), the selected one among them.
@@ -424,7 +441,8 @@ void draw(Paint& p, const Snapshot& s) {
         p.text(juce::String(t + 1), zone::pad, y, 22, lane_h, plain(selected ? colour::bg : s.project.tracks[t].used() ? tc : colour::dim, type::small, Weight::Bold),
                juce::Justification::centred);
         for (unsigned n = 0; n < song.count; ++n)
-            if (song.clips[n].track == t) draw_clip(p, s, song.clips[n], y, view, bw, int(n) == selected_clip);
+            if (song.clips[n].track == t) draw_clip(p, s, left_behind(n), y, view, bw, int(n) == selected_clip);
+        if (moved >= 0 && landing.track == t) { if (fits) draw_clip(p, s, landing, y, view, bw, true); else no_room(y, lane_h); }
     }
     float bottom = tracks_top + shown * (lane_h + lane_gap);
     p.fill(x0 - 1, lane_top - 2, 0.5f, bottom - lane_top + 2, colour::line);
@@ -523,6 +541,7 @@ void open_clip(Context& c, int index, bool motion) {
 
 void pad(Context& c, unsigned pad, uint8_t, bool down) {
     if (!down || c.ui.jam_sheet) return; // JAMS: no lanes to pick
+    if (clip_in_hand(c.ui) && pad % track_count != c.ui.copy_track) { copy_off_notice(c); c.ui.stop_copying(); } // a clip moves on its own lane
     c.select_track(pad); // pads pick the lane
     offer_new_track(c);  // an empty one: its doors, then back here
 }
@@ -562,10 +581,29 @@ void paste(Context& c) {
     c.notice(ui::Icon::Copy, std::to_string(section.bars) + (section.bars == 1 ? " bar" : " bars"));
 }
 
+// The clip in hand at the cursor (issue 121), on free bars alone: nothing else moves. Placed, it is put down.
+void move_here(Context& c) {
+    auto& ui = c.ui;
+    auto& song = c.project.song;
+    const int index = moving_clip(song, ui);
+    if (index < 0) { c.notice(ui::Icon::Ban, "No clip there"); ui.stop_copying(); return; }
+    if (!song_clip_fits(song, unsigned(index), ui.song_cursor)) { c.notice(ui::Icon::Ban, "Bars not free"); return; } // still in hand
+    if (song.clips[size_t(index)].bar != ui.song_cursor) {
+        Edit edit = c.begin_edit("Song", ui.track, -1, true); // its own step, as a section's
+        song.clips[size_t(index)].bar = ui.song_cursor;
+        c.sync_song();
+        if (!ui.recording) c.commit_edit(std::move(edit));
+        c.dirty = true;
+    }
+    ui.stop_copying();
+    c.notice(ui::Icon::Swap, "To bar " + std::to_string(ui.song_cursor + 1));
+}
+void place_hand(Context& c) { if (c.ui.moving) move_here(c); else paste(c); }
+
 void push(Context& c) {
     if (c.ui.jam_sheet) { c.take_jam(); return; } // JAMS: as B3
     if (c.ui.song_export) return;
-    if (in_hand(c.ui)) { paste(c); return; }
+    if (in_hand(c.ui)) { place_hand(c); return; }
     int index = clip_index(c);
     if (index >= 0) open_clip(c, index, false);
     else place(c);
@@ -589,7 +627,7 @@ void soft(Context& c, int key) {
     }
     if (in_hand(c.ui)) { // B1 CANCEL, as Erase; B3 PLACE, as Push
         if (key == 0) { copy_off_notice(c); c.ui.stop_copying(); }
-        if (key == 2) paste(c);
+        if (key == 2) place_hand(c);
         return;
     }
     if (key == 0) c.ui.song_export = true; // Export, as on the MPC (Patterns is on Seq)
@@ -752,6 +790,24 @@ void song_copy_part(Context& c) {
     if (section.empty()) { c.notice(ui::Icon::Ban, "Nothing to copy"); return; }
     section.name = part.name;
     take_in_hand(c, std::move(section));
+}
+
+// MOVE CLIP (issue 121): the clip at the cursor in hand, the cursor on its first bar.
+void song_move_clip(Context& c) {
+    auto& ui = c.ui;
+    const int index = clip_index(c);
+    if (index < 0) { c.notice(ui::Icon::Ban, "Not in clip"); return; }
+    const Clip clip = c.project.song.clips[size_t(index)];
+    ui.stop_copying();
+    ui.song_hand[0] = '\0';
+    ui.song_hand_bars = clip.bars;
+    ui.copying = UiState::Copying::Bars;
+    ui.moving = true;
+    ui.copy_track = clip.track;
+    ui.copy_from = int16_t(clip.bar);
+    ui.song_cursor = clip.bar;
+    ui.song_view = uint16_t(view_of(ui));
+    c.notice(ui::Icon::Swap, "Pick a bar");
 }
 
 void song_view_all(Context& c) {

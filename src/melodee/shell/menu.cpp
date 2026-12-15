@@ -111,6 +111,7 @@ void run(Context& c, MenuJob job) {
     case J::Flatten: c.flatten_pad(); break;
     case J::SequenceToSong: song_insert_sequence(c, scene); break; // the sequence in hand, to place on Song (issue 129)
     case J::SongCopyPart: song_copy_part(c); break;
+    case J::SongMoveClip: song_move_clip(c); break;
     case J::RollTrig: ui.trig_cards = !ui.trig_cards; break; // as B2 again on Roll
     case J::ModAdd: mod_add(c); break;
     case J::Chords: levels_chords_on_now(c); break; // as 16 Levels held + B2

@@ -1197,7 +1197,10 @@ hold to steer, Shift + Seq to zoom in**.
   **Push** pastes them at the cursor as an insert (what is there on moves
   on, a clip across the cursor cut there; again for the next copy), and
   **Erase** takes the range's bars out and closes the gap (with ALL the
-  markers and tempo points move too); each one undo. K2 CLIP steps
+  markers and tempo points move too); each one undo. **MOVE CLIP** (issue
+  121, the Menu on a clip) takes that clip in hand (`Copying::Bars` with
+  `moving`): Push or B3 places it on free bars of its lane
+  (`song_clip_fits`), one undo. K2 CLIP steps
   through the track's clips that hold notes and the next empty one,
   named A1-H16 as on the pads (clips too). A clip keeps a length past 128
   bars when the project is opened again.

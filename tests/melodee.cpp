@@ -2267,13 +2267,24 @@ void button_remap() {
         app_profile().stock_song = true; // the stock app's Song is a list of sequences already
         CHECK(menu_here(*project, m, items) == 6 && items[0].job == MenuJob::SequenceCapture);
         app_profile() = AppProfile {};
-        // Song (issue 129): COPY PART alone, with a clip to copy, on the timeline only.
+        // Song (issue 129): COPY PART with a clip to copy, on the timeline only.
         {
             auto sung = std::make_unique<Project>();
             m.page = PageId::Song;
             CHECK(std::string(menu_page_name(PageId::Song)) == "SONG" && menu_here(*sung, m, items) == 0);
             CHECK(sung->song.place({0, 0, 0, 4, false}));
-            CHECK(menu_here(*sung, m, items) == 1 && items[0].job == MenuJob::SongCopyPart);
+            CHECK(menu_here(*sung, m, items) == 2 && items[0].job == MenuJob::SongCopyPart);
+            CHECK(items[1].job == MenuJob::SongMoveClip && std::string(items[1].name) == "MOVE CLIP"); // issue 121: the clip at the cursor
+            m.song_cursor = 4; CHECK(menu_here(*sung, m, items) == 1); m.song_cursor = 0; // on empty time: none
+            {
+                Song& song = sung->song;
+                CHECK(song.place({0, 0, 8, 4, false}) && song.place({1, 0, 4, 4, false}));
+                const unsigned first = unsigned(song.clip_at(0, 0));
+                CHECK(song_clip_fits(song, first, 0) && song_clip_fits(song, first, 2) && song_clip_fits(song, first, 4));
+                CHECK(!song_clip_fits(song, first, 5) && !song_clip_fits(song, first, 11) && song_clip_fits(song, first, 12));
+                CHECK(song_clip_fits(song, first, song_bars - 4) && !song_clip_fits(song, first, song_bars - 3));
+                CHECK(!song_clip_fits(song, song.count, 0));
+            }
             CHECK(std::string(items[0].name) == "COPY PART" && !items[0].key[0] && !items[0].danger);
             m.song_export = true; CHECK(menu_here(*sung, m, items) == 0); m.song_export = false;
             m.jam_sheet = true; CHECK(menu_here(*sung, m, items) == 0); m.jam_sheet = false;

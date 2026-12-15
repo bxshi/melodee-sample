@@ -25,7 +25,7 @@ cursor's bar and time, and the loop.
 | **SHIFT** + **B3** (**OWN CLIP**) | Give the clip its own copy of its source clip. |
 | **SHIFT** + **B1** (**JAMS**) | The jams you played outside Song, to put after the end of the song (see [Jam capture](#jam-capture)). |
 | Encoder push | Open the clip's notes: Roll, or Step Edit on a kit. On empty time, place a clip, as **B3** does. With a part in hand: place it at the cursor. |
-| Encoder held | The Menu, with **COPY PART** (see [Sections](#sections)). |
+| Encoder held | The Menu, with **COPY PART** (see [Sections](#sections)) and, on a clip, **MOVE CLIP** (see [Move a clip](#move-a-clip)). |
 | **CHOP** | Split the clip at the cursor. |
 | **ERASE** | Delete the clip. With a loop range: take its bars out (see [Sections](#sections)). |
 | **SHIFT** + **ERASE** | Copy the clip, placed after itself. With a loop range: copy its bars. |
@@ -54,6 +54,22 @@ pressing a scene that has its own tempo changes it.
 With points, the lane shows over the tracks with the tempo at the cursor.
 
 ![The tempo lane](../images/screens/songtempo.png)
+
+## Move a clip
+
+1. Put the cursor on the clip.
+2. Hold the encoder to open the Menu and choose **MOVE CLIP**. The cursor
+   goes to the clip's first bar and the header shows **MOVE** and its bars.
+3. Turn the encoder to the new first bar. **−** and **+** jump between
+   markers. The clip shows where it would land.
+4. Push the encoder or press **B3** (**PLACE**).
+
+![A clip in hand on Song](../images/screens/songmove.png)
+
+A clip moves on its own track and nothing else shifts. It lands only on free
+bars: over another clip it has a red outline, and placing it says **Bars not
+free**. **B1** (**CANCEL**) or **ERASE** leaves the clip where it was, and so
+does the pad of another track. The move is one undo step.
 
 ## Insert a scene
 

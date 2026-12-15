@@ -19,6 +19,17 @@ constexpr uint16_t song_all_lanes = 0xffff;
 inline uint16_t song_lanes(bool all, unsigned track) { return all ? song_all_lanes : uint16_t(1u << (track % track_count)); }
 inline bool song_lane_in(uint16_t lanes, unsigned track) { return (lanes >> (track % track_count)) & 1; }
 
+// MOVE CLIP (issue 121): whether clip `index` fits at bar `to` of its own lane: on free bars, or on those it leaves.
+inline bool song_clip_fits(const Song& song, unsigned index, unsigned to) {
+    if (index >= song.count) return false;
+    const Clip& clip = song.clips[index];
+    const unsigned end = to + clip.bars;
+    if (end > song_bars) return false;
+    for (unsigned n = 0; n < song.count; ++n)
+        if (n != index && song.clips[n].track == clip.track && song.clips[n].bar < end && song.clips[n].end() > to) return false;
+    return true;
+}
+
 // A section to place: its clips, markers and tempo points, each bar from the section's start, how many bars it is, and
 // what it is called (a sequence's or a part's name; empty for a copied loop range).
 struct SongSection {

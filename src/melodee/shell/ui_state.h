@@ -402,6 +402,7 @@ struct UiState {
     int16_t song_loop_in = -1;
     // In hand on Song while `copying` is Bars (issue 129, Context::song_section): its name, empty for a loop range or a
     // part with no marker, and its bars, as the header shows them.
+    // With `moving` too (issue 121, MOVE CLIP): the clip that starts at bar `copy_from` of `copy_track`, where it still is.
     char song_hand[12] {};
     uint16_t song_hand_bars = 0;
     std::array<uint64_t, 2> song_used {}; // the selected track's patterns that hold notes, a bit each (K2's list, refreshed on Song)
@@ -652,7 +653,7 @@ struct UiState {
     Copying copying = Copying::Off;
     int16_t copy_from = -1;   // the kit pad, pattern, track, key, step or sequence picked first, -1 until then
     uint8_t copy_track = 0;   // Patterns and kit pads: the track the pattern or pad is copied from
-    bool moving = false;      // Tracks: a move (B2 MOVE: the two trade places) instead of a copy (shell/track_swap.h)
+    bool moving = false;      // Tracks: a move (B2 MOVE: the two trade places) instead of a copy (shell/track_swap.h); Bars: MOVE CLIP (issue 121)
     void stop_copying() { copying = Copying::Off; copy_from = -1; moving = false; }
     // A question over the page that B1 (Cancel) or B3 (Do it) answers, as the
     // MPC asks before erasing: Erase + pad on Step Edit (`ask_target` the

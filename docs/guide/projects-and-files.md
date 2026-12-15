@@ -126,6 +126,8 @@ The first two rows of `Melodee/Projects`, and of the card's top folder, after
 **SD card access**, are **STARRED** and **RECENT**. Each shows how many
 projects it holds. Push opens one like a folder; **B1** goes back.
 
+![STARRED and RECENT at the top of the list](../images/screens/projectlisttop.png)
+
 - **STARRED**: the projects you starred. **SHIFT** + **B3** (**STAR**) stars
   the project under the cursor, or takes its star off. The key's light is lit
   on a starred project, and a starred project shows a star in every folder.

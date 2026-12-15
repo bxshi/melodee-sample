@@ -503,6 +503,16 @@ void preview_project_lists(Snapshot& s) {
     s.ui.project_rows = uint16_t(project_rows(v.entries.size()));
 }
 
+// Song with track 3's clip on bars 25-28 in hand (MOVE CLIP, issue 121), the cursor on `bar`.
+void song_move_scene(Snapshot& s, unsigned bar) {
+    auto& ui = s.ui;
+    ui.page = PageId::Song; ui.track = 2; ui.song_cursor = uint16_t(bar); ui.song_view = uint16_t(bar < 24 ? 4 : 20); ui.song_zoom = 2;
+    auto& song = s.project.song;
+    song.cut(2, 0, 64);
+    song.place({2, 1, 8, 8, false}); song.place({2, 2, 24, 4, false});
+    ui.copying = UiState::Copying::Bars; ui.moving = true; ui.song_hand_bars = 4; ui.copy_track = 2; ui.copy_from = 24;
+}
+
 // Sequence links for the sequence pages (model/scene_links.h): SEQ 1 keeps P1 on every used track, SEQ 2 the same
 // with track 3 on P2, SEQ 3 P3; SEQ 6 keeps every track off (a break); the rest keep nothing.
 void preview_links(Snapshot& s) {
@@ -2120,6 +2130,10 @@ const Preview previews[] {
          s.ui.copying = UiState::Copying::Bars; s.ui.song_hand_bars = 4;
          std::snprintf(s.ui.song_hand, sizeof(s.ui.song_hand), "VERSE");
      }},
+    // Issue 121: MOVE CLIP, the clip in hand over free bars, and over another clip.
+    {"songmove", [](Shell&, Snapshot& s) { song_move_scene(s, 32); }},
+    {"songmovetaken", [](Shell&, Snapshot& s) { song_move_scene(s, 10); }},
+    {"songmoveall", [](Shell&, Snapshot& s) { song_move_scene(s, 32); s.ui.song_all = true; }},
     {"songinsertlong", [](Shell&, Snapshot& s) { // the widest name and length beside EXT CLOCK, every track shown
          s.ui.page = PageId::Song; s.ui.track = 2; s.ui.song_cursor = 32; s.ui.song_view = 17; s.ui.song_zoom = 2; s.ui.song_all = true;
          s.following = true; s.tempo = 1284; s.ui.settings.midi.sync_in = MidiSync::Clock;

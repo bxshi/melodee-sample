@@ -96,7 +96,7 @@ inline unsigned menu_tile_turn(const UiState& ui, unsigned tile, int delta) {
 enum class MenuJob : uint8_t {
     None, SequenceCapture, SequenceName, SequenceFollowAll, SequenceLaunch, SequenceClear,
     PatternDouble, PatternHalf, PatternClear, TrackMove, TrackCopy, TrackClear, Looper, Freeze, ModAdd, Chords, ChordFile, Stems,
-    TrackName, TrackColour, SequenceColour, Flatten, SequenceToSong, SongCopyPart, RollTrig,
+    TrackName, TrackColour, SequenceColour, Flatten, SequenceToSong, SongCopyPart, SongMoveClip, RollTrig,
 };
 struct MenuItem {
     MenuJob job = MenuJob::None;
@@ -158,8 +158,10 @@ inline unsigned menu_here(const Project& project, const UiState& ui, std::array<
     case PageId::ModPage: // MOD and MACRO: the lane last turned onto the modulator or macro in hand
         add(J::ModAdd, "ADD TARGET", "SHIFT + B3");
         break;
-    case PageId::Song: // issue 129: the part at the cursor in hand, to place again
-        if (project.song.count && !ui.song_export && !ui.jam_sheet && !stock_song()) add(J::SongCopyPart, "COPY PART", "");
+    case PageId::Song: // issue 129: the part at the cursor in hand, to place again; issue 121: the clip there, to place elsewhere
+        if (!project.song.count || ui.song_export || ui.jam_sheet || stock_song()) break;
+        add(J::SongCopyPart, "COPY PART", "");
+        if (project.song.clip_at(ui.track % track_count, ui.song_cursor) >= 0) add(J::SongMoveClip, "MOVE CLIP", "");
         break;
     case PageId::Mixer: case PageId::Rack: case PageId::Bus: case PageId::Master: case PageId::PadFx: case PageId::Stage:
         if (ui.page == PageId::Stage && levels_keys(track).key[0] != LevelsKey::None) { // the pads as chords (shell/levels_keys.h), and their file

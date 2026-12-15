@@ -624,6 +624,43 @@ unsigned song_script() {
     expect(ui.jam_sheet && !hand(), "JAMS puts it down");
     tap(B::TopLeft);
 
+    { // MOVE CLIP (issue 121), from inside track 1's clip on bars 5-8
+        const Song kept = song;
+        song = Song {};
+        song.place({0, 0, 4, 4, false}); song.place({0, 0, 12, 4, false}); song.place({1, 0, 4, 4, false});
+        c.sync_song();
+        auto take_clip = [&](unsigned bar) {
+            c.open(PageId::Song);
+            c.select_track(0);
+            ui.song_cursor = uint16_t(bar);
+            open_menu();
+            ui.menu_row = 1;
+            tap(B::WheelPush);
+            expect(hand() && ui.moving && ui.song_cursor == 4 && ui.song_hand_bars == 4, "MOVE CLIP: in hand, the cursor on its first bar");
+        };
+        take_clip(6);
+        ui.song_cursor = 10; tap(B::WheelPush);
+        expect(hand() && song.count == 3 && song.clip_at(0, 4) >= 0 && said("Bars not free"), "over another clip: not placed, still in hand");
+        ui.song_cursor = 6; tap(B::TopRight);
+        expect(!hand() && song.count == 3 && song.clip_at(0, 5) < 0 && song.clip_at(0, 9) >= 0 && song.clip_at(1, 4) >= 0, "onto its own bars and free ones: that clip alone moves");
+        undo();
+        expect(song.clip_at(0, 4) >= 0 && song.clip_at(0, 9) < 0, "undo takes it back");
+        redo();
+        expect(song.clip_at(0, 4) < 0 && song.clip_at(0, 9) >= 0, "redo moves it");
+        undo();
+        take_clip(4);
+        ui.song_cursor = 20; tap(B::TopLeft);
+        expect(!hand() && song.clip_at(0, 4) >= 0 && song.clip_at(0, 20) < 0 && said("Move off"), "CANCEL: where it was");
+        take_clip(4);
+        ui.song_cursor = song_bars - 2; tap(B::WheelPush);
+        expect(hand() && said("Bars not free"), "past the last bar: not placed");
+        pad(1, true); pad(1, false);
+        expect(!hand() && ui.track == 1 && song.clip_at(0, 4) >= 0, "another lane's pad puts it down");
+        c.select_track(0);
+        song = kept;
+        c.sync_song();
+    }
+
     song.loop_start = 0; song.loop_end = 1;
     with_shift(B::Erase);
     expect(hand() && !ui.song_hand[0] && said("Places 1 bar"), "LOOP's copy in hand");
