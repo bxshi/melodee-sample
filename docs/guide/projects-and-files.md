@@ -37,6 +37,8 @@ saves the project in it. **B1** (**CANCEL**) there saves nothing.
 
 When a project in that folder already has the name, Melodee asks:
 
+![SAVE AS asks before it replaces a project](../images/screens/askreplace.png)
+
 - **B1** (**CANCEL**): back to the name, to change it. Nothing is saved.
 - **B2** (**KEEP BOTH**): saves with a number after the name (**Song 2**).
 - **B3** (**REPLACE**): saves over the other project. Its own samples and
@@ -120,6 +122,13 @@ In the list:
   **ERASE** duplicates it. In **STARRED** or **RECENT**, **ERASE** takes
   the project off the list and keeps its file.
 
+![A project's sheet](../images/screens/filesheetscroll.png)
+
+![Delete asks first](../images/screens/askdelete.png)
+
+While a project loads, a Loading sheet shows its progress. The audio fades
+out and back in.
+
 ### Starred and recent projects
 
 The first two rows of `Melodee/Projects`, and of the card's top folder, after
@@ -136,14 +145,6 @@ projects it holds. Push opens one like a folder; **B1** goes back.
 A project in another folder shows that folder's name. A project you rename or
 move stays on the lists. Melodee keeps them in `Melodee/StarredProjects.txt`
 and `Melodee/RecentProjects.txt`.
-
-![A project's sheet](../images/screens/filesheetscroll.png)
-
-![Delete asks first](../images/screens/askdelete.png)
-
-A project opens on the track it was saved on.
-While a project loads, a Loading sheet shows its progress. The audio fades
-out and back in.
 
 ### Find a project
 
