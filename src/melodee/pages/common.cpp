@@ -958,9 +958,9 @@ void describe_card(const Snapshot& s, const Binding& b, ui::KnobCard& c) {
         c.value = sounding_track(s.project.tracks[t]) ? engine_word(s.project.tracks[t].engine) : juce::String("Silent");
         break;
     }
-    case Kind::NoteSound: { static const char* const names[] {"Voice", "Guitar", "Bass", "Other"}; c.label = "SOUND"; c.value = names[unsigned(b.value) % 4]; break; }
+    case Kind::NoteSound: { static const char* const names[] {"Voice", "Guitar", "Bass", "Piano", "Other"}; c.label = "SOUND"; c.value = names[unsigned(b.value) % 5]; break; }
     case Kind::NotePlay: c.label = "PLAY"; c.value = b.value ? "Poly" : "Mono"; c.quiet = s.ui.settings.input.notes.sound == NoteSound::Voice; break; // always Mono
-    case Kind::NoteBends: { static const char* const names[] {"Off", "Steps", "Bend"}; c.label = "BENDS"; c.value = names[unsigned(b.value) % 3]; break; }
+    case Kind::NoteBends: { static const char* const names[] {"Off", "Steps", "Bend"}; c.label = "BENDS"; c.value = names[unsigned(b.value) % 3]; c.quiet = s.ui.settings.input.notes.sound == NoteSound::Piano; break; } // always Off
     case Kind::NoteRange: c.label = "RANGE"; c.value = juce::String(note_ranges[unsigned(b.value) % note_ranges.size()]); c.unit = "st"; break;
     case Kind::NoteSensitivity: c.label = "SENSITIVITY"; c.value = juce::String(b.value); c.unit = "%"; break;
     case Kind::RecTap: c.label = "TAP"; c.value = b.value ? "Post FX" : "Pre FX"; break;

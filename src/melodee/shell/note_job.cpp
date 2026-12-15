@@ -106,7 +106,7 @@ void NoteJob::again(const NoteTake& take) {
     std::lock_guard<std::mutex> guard(lock);
     if (from || ring_from || copying) { wanted = take; return; } // not begun: it takes the new settings
     if (!sound) return;
-    if (asking == serial && take.sound == NoteSound::Guitar) { wanted = take; return; } // its starts serve any PLAY
+    if (asking == serial && take.sound == asking_for) { wanted = take; return; } // its starts serve any PLAY
     drop();
     wake(take);
 }
@@ -164,8 +164,7 @@ void NoteJob::clear() {
     drop();
     sound.reset();
     sound_levels.reset();
-    starts_of.reset();
-    starts.reset();
+    found = {};
 }
 
 void NoteJob::run() {
@@ -216,23 +215,24 @@ void NoteJob::run() {
             const float rate = sound_rate;
             NoteTake take = wanted;
             auto drawn = sound_levels;
-            const bool known = starts_of == kept;
-            auto begun = known ? starts : nullptr;
+            const size_t which = size_t(take.sound);
+            const bool known = found[which].of == kept;
+            auto begun = known ? found[which].starts : nullptr;
             NoteProgram where;
             where.card_top = card_top;
-            if (take.sound == NoteSound::Guitar && !known) asking = mine;
+            where.network = note_network(take.sound);
+            if (where.network && !known) { asking = mine; asking_for = take.sound; }
             guard.unlock();
             if (!drawn) drawn = std::make_shared<const std::vector<uint8_t>>(levels_of(*kept, rate));
-            const bool guitar = take.sound == NoteSound::Guitar;
             bool tried = false;
-            if (guitar && !known) {
+            if (where.network && !known) {
                 try {
                     if (!only_hum(kept->data(), uint32_t(kept->size()), rate)) {
-                        std::vector<NoteStart> found;
+                        std::vector<NoteStart> heard_starts;
                         in_program.store(true);
-                        const auto end = run_note_program(where, sound_16k(kept->data(), uint32_t(kept->size()), rate), found, &status);
+                        const auto end = run_note_program(where, sound_16k(kept->data(), uint32_t(kept->size()), rate), heard_starts, &status);
                         tried = end != NoteProgramEnd::Stopped;
-                        if (end == NoteProgramEnd::Done) { begun = std::make_shared<const std::vector<NoteStart>>(std::move(found)); before.store(program_share); }
+                        if (end == NoteProgramEnd::Done) { begun = std::make_shared<const std::vector<NoteStart>>(std::move(heard_starts)); before.store(program_share); }
                     }
                 } catch (const std::exception&) { tried = true; } // the card or the memory: the notes are found here
                 status.done.store(0);
@@ -243,14 +243,14 @@ void NoteJob::run() {
                 guard.unlock();
             }
             const uint32_t frames = uint32_t(kept->size());
-            auto heard = std::make_shared<const HeardNotes>(guitar && begun ? hear_notes(kept->data(), frames, rate, take.sound, take.chords(), *begun, &status)
-                                                                            : hear_notes(kept->data(), frames, rate, take.sound, take.chords(), &status));
+            auto heard = std::make_shared<const HeardNotes>(begun ? hear_notes(kept->data(), frames, rate, take.sound, take.chords(), *begun, &status)
+                                                                  : hear_notes(kept->data(), frames, rate, take.sound, take.chords(), &status));
             guard.lock();
             if (sound == kept) {
                 sound_levels = std::move(drawn);
-                if (tried) { starts_of = kept; starts = begun; }
+                if (tried) found[which] = {kept, begun};
             }
-            if (mine == serial) { was_basic = guitar && !begun; result = std::move(heard); }
+            if (mine == serial) { was_basic = where.network && !begun; result = std::move(heard); }
         }
         running = false;
     }

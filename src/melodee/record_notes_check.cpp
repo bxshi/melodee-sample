@@ -503,7 +503,7 @@ struct Script {
     std::filesystem::path work = folder / "work";
     Script() {
         std::filesystem::create_directories(folder);
-        std::ofstream(folder / "guitar.onnx") << "no weights";
+        for (const char* name : {"guitar.onnx", "piano.onnx"}) std::ofstream(folder / name) << "no weights";
         setenv("MELODEE_NOTES_PROGRAM", program().c_str(), 1);
         setenv("MELODEE_NOTES_WORK", work.c_str(), 1);
     }
@@ -514,10 +514,11 @@ struct Script {
     }
     std::string program() const { return (folder / "melodee-notes").string(); }
     void does(const std::string& lines) const {
-        std::ofstream(folder / "melodee-notes") << "#!/bin/sh\necho run >> '" << (folder / "runs").string() << "'\nwc -c < \"$2\" > '" << (folder / "bytes").string() << "'\n" << lines << "\n";
+        std::ofstream(folder / "melodee-notes") << "#!/bin/sh\necho run >> '" << (folder / "runs").string() << "'\nbasename \"$1\" > '" << (folder / "model").string() << "'\nwc -c < \"$2\" > '" << (folder / "bytes").string() << "'\n" << lines << "\n";
     }
     unsigned runs() const { std::ifstream in(folder / "runs"); unsigned n = 0; for (std::string line; std::getline(in, line);) ++n; return n; }
     long bytes() const { std::ifstream in(folder / "bytes"); long n = 0; in >> n; return n; }
+    std::string model() const { std::ifstream in(folder / "model"); std::string name; in >> name; return name; }
     bool clean() const { return !std::filesystem::exists(work); }
 };
 const char* const finds = "echo 'progress 0'; echo 'start 0.25 47 2'; echo 'start 0.75 54 2'; echo 'start 0.75 59 0.6'; echo 'progress 100'; echo done";
@@ -598,9 +599,21 @@ void network(Rig& r) {
     for (NoteSound sound : {NoteSound::Voice, NoteSound::Bass, NoteSound::Other}) { set(K::NoteSound, int(sound)); r.settle(); }
     r.check(keys() == "45 52 " && script.runs() == 1, "Voice, Bass and Other never use it: " + keys());
     set(K::NoteSound, int(NoteSound::Guitar)); r.settle();
-    r.check(keys() == "47 54 " && script.runs() == 1, "Guitar again: its starts were kept");
+    r.check(keys() == "47 54 " && script.runs() == 1 && script.model() == "guitar.onnx", "Guitar again: its starts were kept");
+    script.does("echo 'start 0.25 24 2'; echo 'start 0.75 100 2'; echo done");
+    set(K::NoteSound, int(NoteSound::Piano)); r.settle();
+    r.check(keys() == "24 100 " && script.runs() == 2 && script.model() == "piano.onnx", "Piano: its own network, all its keys: " + keys() + script.model());
+    r.check(said().find("basic") == std::string::npos, "and no word of basic notes: " + said());
+    set(K::NoteBends, int(NoteBends::Bend));
+    r.check(r.look([](Context& c) { return c.ui.settings.input.notes.bends; }) == NoteBends::Off, "BENDS stays as it was: a piano has none");
+    for (NoteSound sound : {NoteSound::Guitar, NoteSound::Piano}) {
+        set(K::NoteSound, int(sound)); r.settle();
+        r.check(keys() == (sound == NoteSound::Piano ? "24 100 " : "47 54 ") && script.runs() == 2, "back and forth: each network's starts were kept: " + keys());
+    }
+    set(K::NoteSound, int(NoteSound::Guitar)); r.settle();
     undo();
-    r.check(record() && script.runs() == 2, "another take runs it again");
+    script.does(finds);
+    r.check(record() && script.runs() == 3, "another take runs it again");
     undo();
 
     for (const char* lines : {"exit 1", "kill -9 $$", "echo 'start x y z'; echo done"}) {
@@ -612,6 +625,13 @@ void network(Rig& r) {
         set(K::NotePlay, 1); r.settle();
         undo();
     }
+    script.does(finds);
+    std::filesystem::remove(script.folder / "piano.onnx");
+    set(K::NoteSound, int(NoteSound::Piano));
+    r.check(record() && keys() == "45 52 " && said().find("2 basic") != std::string::npos, "no piano network on the card: found without it, and said so: " + keys() + said());
+    set(K::NoteSound, int(NoteSound::Guitar)); r.settle();
+    r.check(keys() == "47 54 ", "Guitar has its own still: " + keys());
+    undo();
     std::filesystem::remove(script.program());
     r.check(record() && keys() == "45 52 " && said().find("2 basic") != std::string::npos, "no program on the card: the same");
     undo();

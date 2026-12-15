@@ -2809,6 +2809,7 @@ const Preview previews[] {
     {"record_notes_shift", [](Shell&, Snapshot& s) { note_take_scene(s, 0); s.ui.shift = true; }}, // NOTES, KNOB FX, GAIN
     {"record_notes_settings", [](Shell&, Snapshot& s) { note_take_scene(s, 1); s.ui.turning = 0; s.ui.turned_at = s.now; }}, // Shift + B1
     {"record_notes_voice", [](Shell&, Snapshot& s) { note_take_scene(s, 1); s.ui.settings.input.notes.sound = NoteSound::Voice; }}, // always Mono
+    {"record_notes_piano", [](Shell&, Snapshot& s) { note_take_scene(s, 1); s.ui.settings.input.notes.sound = NoteSound::Piano; }}, // BENDS always Off
     {"record_notes_take", [](Shell&, Snapshot& s) { // a take running
          note_take_scene(s, 0);
          s.ui.note_state = 1; s.playing = true;

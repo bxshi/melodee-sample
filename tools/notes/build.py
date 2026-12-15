@@ -6,12 +6,13 @@
   melodee-notes         tools/notes/notes_engine.cpp and core's engine/note_sections.cpp, Melodee's own
   libonnxruntime.so.1   Microsoft's ONNX Runtime (MIT), its ready-made library. This version has no telemetry in it;
                         later ones have, switched on
-  guitar.onnx           the network, as tools/notes/convert_model.py writes it
+  guitar.onnx           the networks, as tools/notes/convert_model.py writes them
+  piano.onnx
   licenses/             their licence texts and where their sources are (the release zip carries them)
 
 Run by the Makefile (`make notes`) inside Melodee's build image:
     python3 tools/notes/build.py build/notes
-The runtime comes from build/deps/onnxruntime and the model from build/deps/notes-model, which
+The runtime comes from build/deps/onnxruntime and the models from build/deps/notes-model, which
 src/melodee/dependencies.py checks. All are files of their own in the release (autorun/melodee/notes/).
 """
 from pathlib import Path
@@ -22,16 +23,17 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "build/deps/onnxruntime"
-MODEL = ROOT / "build/deps/notes-model/guitar.onnx"
+MODELS = [ROOT / f"build/deps/notes-model/{name}.onnx" for name in ("guitar", "piano")]
 CORE = ROOT / "core/src"
 SOURCES = [ROOT / "tools/notes/notes_engine.cpp", CORE / "melodee/engine/note_sections.cpp"]
 
 MODEL_LICENCE = """MIT License
 
-The network is guitar-fl.pth by Xavier Riley, published under the MIT licence at
+The networks are guitar-fl.pth (guitar.onnx) and the piano checkpoint (piano.onnx) that Xavier Riley publishes under
+the MIT licence at
   https://huggingface.co/xavriley/midi-transcription-models
-in the form of piano_transcription by Qiuqiang Kong and others (MIT), changed here to 8-bit numbers and to the part
-that finds where notes begin.
+Both have the form of piano_transcription by Qiuqiang Kong and others (MIT), whose piano network the second is
+(https://arxiv.org/abs/2010.01815). They are changed here to 8-bit numbers and to the part that finds where notes begin.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -86,23 +88,25 @@ def licenses(out):
     folder.mkdir(parents=True)
     shutil.copyfile(RUNTIME / "LICENSE", folder / "ONNX-Runtime-LICENSE.txt")
     shutil.copyfile(RUNTIME / "ThirdPartyNotices.txt", folder / "ONNX-Runtime-ThirdPartyNotices.txt")
-    (folder / "Guitar-model-MIT.txt").write_text(MODEL_LICENCE)
+    (folder / "Models-MIT.txt").write_text(MODEL_LICENCE)
     (folder / "README.txt").write_text(
-        "Record to notes on GUITAR runs a program of its own, melodee-notes, with the model guitar.onnx. It runs on the\n"
-        "sampler itself and opens no connection.\n\n"
+        "Record to notes on GUITAR and PIANO runs a program of its own, melodee-notes, with the models guitar.onnx and\n"
+        "piano.onnx. It runs on the sampler itself and opens no connection.\n\n"
         "The program is tools/notes/notes_engine.cpp and core/src/melodee/engine/note_sections.cpp, Melodee's own\n"
-        "(AGPL 3.0 and MIT). ONNX Runtime, by Microsoft, under the MIT licence, runs the network:\n"
+        "(AGPL 3.0 and MIT). ONNX Runtime, by Microsoft, under the MIT licence, runs the networks:\n"
         f"  https://github.com/microsoft/onnxruntime/releases/tag/v{(RUNTIME / 'VERSION_NUMBER').read_text().strip()}\n"
-        "The network's source and licence are in Guitar-model-MIT.txt.\n")
+        "The networks' source and licence are in Models-MIT.txt.\n")
 
 
 def main():
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "build/notes").resolve()
     out.mkdir(parents=True, exist_ok=True)
-    if not MODEL.is_file():
-        raise SystemExit(f"no {MODEL.relative_to(ROOT)}: run python3 tools/dependencies.py")
+    for model in MODELS:
+        if not model.is_file():
+            raise SystemExit(f"no {model.relative_to(ROOT)}: run python3 tools/dependencies.py")
     binary = program(out)
-    shutil.copyfile(MODEL, out / "guitar.onnx")
+    for model in MODELS:
+        shutil.copyfile(model, out / model.name)
     licenses(out)
     print(f"{binary}: {binary.stat().st_size // 1024} KiB")
 

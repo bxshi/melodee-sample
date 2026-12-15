@@ -1208,6 +1208,12 @@ void note_cards() { // Record to notes: what K1 to K3 are on Record
     ui.settings.input.notes.sound = NoteSound::Bass;
     play = page_bindings(p, ui, none)[1];
     CHECK(play.bound() && play.value == 1);
+    // A piano's keys do not bend: BENDS stays at Off there.
+    ui.settings.input.notes.bends = NoteBends::Steps;
+    CHECK(page_bindings(p, ui, none)[2].value == int(NoteBends::Steps));
+    ui.settings.input.notes.sound = NoteSound::Piano;
+    CHECK(page_bindings(p, ui, none)[2].bound() && page_bindings(p, ui, none)[2].value == int(NoteBends::Off) && page_bindings(p, ui, none)[1].value == 1);
+    ui.settings.input.notes.sound = NoteSound::Bass; ui.settings.input.notes.bends = NoteBends::Off;
     // Shift + B1 is NOTES there, and nothing of the sort on a kit; the track itself is no source.
     CHECK(button_has_shift_job(p, ui, SurfaceButton::TopLeft, false, true));
     const auto own = input_choices(p, 0, ui.settings.input), other = input_choices(p, 1, ui.settings.input);

@@ -1500,11 +1500,11 @@ std::array<Binding, 3> base_bindings(const Project& project, const UiState& ui, 
                     Binding {Kind::RecLength, 0, 0, int(rec_seq), in.length == rec_seq ? int(rec_seq) : int(rec_free)},
                     Binding {Kind::RecThreshold, 0, InputConfig::threshold_min, 0, in.threshold}};
         }
-        if (ui.page == PageId::Record && ui.note_knobs && note_take_track(track)) { // Voice is always Mono
+        if (ui.page == PageId::Record && ui.note_knobs && note_take_track(track)) { // Voice is always Mono, a Piano never bends
             const auto& n = in.notes;
             return {ui.note_knobs == 1 ? Binding {Kind::NoteSound, 0, 0, int(NoteSound::Count) - 1, int(n.sound)} : Binding {Kind::NoteSensitivity, 0, 0, 100, n.sensitivity},
                     Binding {Kind::NotePlay, 0, 0, 1, int(n.chords())},
-                    Binding {Kind::NoteBends, 0, 0, int(NoteBends::Count) - 1, int(n.bends)}};
+                    Binding {Kind::NoteBends, 0, 0, int(NoteBends::Count) - 1, int(n.bending())}};
         }
         auto choices = input_choices(project, ui.track, in);
         return {Binding {Kind::RecSource, 0, 0, int(choices.count) - 1, int(choices.index_of(input_code(in)))},

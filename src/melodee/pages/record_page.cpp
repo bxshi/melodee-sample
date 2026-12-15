@@ -115,16 +115,19 @@ void draw_take(Paint& p, const Snapshot& s, juce::Colour c, State state, bool ta
 
 // NOTES before a take: what plays, the one chosen glowing, as the sockets are; the input level under it.
 void draw_sounds(Paint& p, const Snapshot& s, juce::Colour c) {
-    static const char* const names[] {"VOICE", "GUITAR", "BASS", "OTHER"};
-    const unsigned chosen = unsigned(s.ui.settings.input.notes.sound) % 4;
-    const float top = zone::picture_y + 12, step = (zone::width - 2 * zone::pad) / 4.0f;
-    for (unsigned n = 0; n < 4; ++n) {
+    static const char* const names[] {"VOICE", "GUITAR", "BASS", "PIANO", "OTHER"};
+    constexpr unsigned count = unsigned(NoteSound::Count);
+    static_assert(sizeof names / sizeof *names == count);
+    const unsigned chosen = unsigned(s.ui.settings.input.notes.sound) % count;
+    const float top = zone::picture_y + 12, step = (zone::width - 2 * zone::pad) / float(count);
+    for (unsigned n = 0; n < count; ++n) {
         const float cx = zone::pad + step * (n + 0.5f);
         const bool on = n == chosen;
         const auto tone = on ? c : colour::sec;
         if (on) p.circle(cx, top + 11, 18, c.withAlpha(0.2f));
         if (n == unsigned(NoteSound::Voice)) icon(p, Icon::Mic, cx - 11, top, 22, tone, 1.4f);
-        else if (n == unsigned(NoteSound::Other)) icon(p, Icon::Keyboard, cx - 11, top, 22, tone, 1.4f);
+        else if (n == unsigned(NoteSound::Piano)) icon(p, Icon::Keyboard, cx - 11, top, 22, tone, 1.4f);
+        else if (n == unsigned(NoteSound::Other)) icon(p, Icon::Note, cx - 11, top, 22, tone, 1.4f);
         else { // its strings: six, or four thicker
             const bool bass = n == unsigned(NoteSound::Bass);
             const int strings = bass ? 4 : 6;

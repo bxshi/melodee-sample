@@ -603,20 +603,20 @@ one. They are not quantized. One **UNDO** takes them out again. A take can be
 
 | **NOTES** | Values |
 | --- | --- |
-| **K1** (**SOUND**) | **Voice**, **Guitar**, **Bass**, or **Other** for a piano, a flute and the rest. |
+| **K1** (**SOUND**) | **Voice**, **Guitar**, **Bass**, **Piano**, or **Other** for a flute, a trumpet and the rest. |
 | **K2** (**PLAY**) | **Mono**: one note at a time. **Poly**: chords. Voice is always Mono. |
-| **K3** (**BENDS**) | **Off**: a bent string is one note, at the pitch it starts on. **Steps**: each semitone a bend holds is a note of its own. **Bend**: one note, with the bend in the clip's pitch bend lane. |
+| **K3** (**BENDS**) | **Off**: a bent string is one note, at the pitch it starts on. **Steps**: each semitone a bend holds is a note of its own. **Bend**: one note, with the bend in the clip's pitch bend lane. Piano is always Off. |
 | **SHIFT** + **K3** (**RANGE**) | How far **Bend** reaches: 2, 3, 4 or 12 semitones. Set it to the pitch bend range of the synth. A keygroup's is always 2. |
 
 Chords are a draft. Expect some notes to be missing or wrong, and correct them on
-[Roll](sequencing.md#the-clip-editors). **Guitar** gets the most chord notes
-right, and single lines come out closer than chords. In **Poly**, **Bend** writes a
+[Roll](sequencing.md#the-clip-editors). **Piano** and **Guitar** get the
+most chord notes right, and single lines come out closer than chords. In **Poly**, **Bend** writes a
 bend only while one note sounds alone.
 
-### Guitar takes longer
+### Guitar and Piano take longer
 
-With **SOUND** on **Guitar**, a network trained on guitar finds the notes. It runs
-on the MPC itself and sends nothing anywhere.
+With **SOUND** on **Guitar** or **Piano**, a network trained on that instrument
+finds the notes. It runs on the MPC itself and sends nothing anywhere.
 
 - A take needs about its own length to be read, up to twice that in a busy
   project. The top line shows the percentage. The other sounds need a few seconds.

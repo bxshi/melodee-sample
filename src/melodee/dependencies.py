@@ -9,7 +9,7 @@ The build embeds build/deps/rubik/Rubik-VF.ttf and build/deps/fonts/*/ in the bi
 The CLAP host (src/melodee/plugin/clap_instance.cpp) includes
 build/deps/clap/include. tools/stems/build.py builds the stem separator from
 build/deps/spleeterrt, build/deps/openblas and build/deps/spleeter-4stems.
-The note program's runtime and network (tools/notes/build.py) are in build/deps/onnxruntime and build/deps/notes-model.
+The note program's runtime and networks (tools/notes/build.py) are in build/deps/onnxruntime and build/deps/notes-model.
 """
 from pathlib import Path
 import hashlib
@@ -87,7 +87,8 @@ SPLEETER_MODEL_FILES = ("model.index", "model.data-00000-of-00001")
 ONNXRUNTIME = "onnxruntime-linux-aarch64-1.20.1"
 ONNXRUNTIME_URL = f"https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/{ONNXRUNTIME}.tgz"
 ONNXRUNTIME_SHA256 = "ae4fedbdc8c18d688c01306b4b50c63de3445cdf2dbd720e01a2fa3810b8106a"
-NOTES_MODEL_SHA256 = "47cb1aea53b9b56b876b4436c4fa16a32b41f48cd791f5bfc220dccf8494a5ea"
+NOTES_MODEL_SHA256 = {"guitar": "47cb1aea53b9b56b876b4436c4fa16a32b41f48cd791f5bfc220dccf8494a5ea",
+                      "piano": "58cacd2b291cd98a915225cdce8d969ca7813f53b59ddcec5137ddeccf7404f2"}
 
 
 def file_digest(path):
@@ -163,9 +164,10 @@ def prepare_notes(root):
                     shutil.copyfileobj(tar.extractfile(member), file)
         archive.unlink()
         marker.write_text(ONNXRUNTIME_SHA256 + "\n")
-    model = Path(root) / "build/deps/notes-model/guitar.onnx"
-    if not model.is_file() or file_digest(model) != NOTES_MODEL_SHA256:
-        raise RuntimeError("no guitar network at build/deps/notes-model/guitar.onnx: tools/notes/convert_model.py makes it")
+    for name, digest in NOTES_MODEL_SHA256.items():
+        model = Path(root) / f"build/deps/notes-model/{name}.onnx"
+        if not model.is_file() or file_digest(model) != digest:
+            raise RuntimeError(f"no {name} network at build/deps/notes-model/{name}.onnx: tools/notes/convert_model.py makes it")
 
 
 def prepare(root):

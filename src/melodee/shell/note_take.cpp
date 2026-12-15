@@ -153,7 +153,7 @@ void Context::note_set(Binding::Kind kind, int value) {
     switch (kind) {
     case Kind::NoteSound: take.sound = NoteSound(value); break;
     case Kind::NotePlay: if (take.sound != NoteSound::Voice) take.poly = value != 0; break;
-    case Kind::NoteBends: take.bends = NoteBends(value); break;
+    case Kind::NoteBends: if (take.sound != NoteSound::Piano) take.bends = NoteBends(value); break;
     case Kind::NoteRange: take.range = uint8_t(value); break;
     case Kind::NoteSensitivity: take.sensitivity = uint8_t(value); break;
     default: return;

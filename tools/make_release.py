@@ -86,7 +86,7 @@ def readme(version, commit):
     return text.replace("{version}", version).replace("{commit}", commit).replace("{source}", SOURCE_URL).encode()
 
 
-NOTES_FILES = ("melodee-notes", "libonnxruntime.so.1", "guitar.onnx")
+NOTES_FILES = ("melodee-notes", "libonnxruntime.so.1", "guitar.onnx", "piano.onnx")
 
 
 def collect(binary, version, commit, stems=ROOT / "build/stems", notes=ROOT / "build/notes"):
@@ -137,7 +137,7 @@ def collect(binary, version, commit, stems=ROOT / "build/stems", notes=ROOT / "b
     files[f"{PACKAGE}/stems/spleeter-4stems.f16"] = (stems / "spleeter-4stems.f16").read_bytes()
     for path in sorted((stems / "licenses").glob("*")):
         files[f"{licenses}/stems/{path.name}"] = path.read_bytes()
-    # Record to notes on GUITAR (src/melodee/shell/note_program.h): the same way.
+    # Record to notes on GUITAR and PIANO (src/melodee/shell/note_program.h): the same way.
     for name in NOTES_FILES:
         files[f"{PACKAGE}/notes/{name}"] = (notes / name).read_bytes()
     for path in sorted((notes / "licenses").glob("*")):

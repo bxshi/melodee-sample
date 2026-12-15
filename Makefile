@@ -140,11 +140,11 @@ stems: $(STEMS)
 $(STEMS): tools/stems/build.py tools/stems/stems_engine.c tools/stems/convert_model.py
 	python3 tools/stems/build.py build/stems
 
-# Record to notes on GUITAR (src/melodee/shell/note_program.h): the program that runs the note network, its runtime and
-# the network, files of their own in the release too (tools/notes/build.py).
+# Record to notes on GUITAR and PIANO (src/melodee/shell/note_program.h): the program that runs the note networks, its runtime
+# and the networks, files of their own in the release too (tools/notes/build.py).
 NOTES := build/notes/melodee-notes
 .PHONY: notes
 notes: $(NOTES)
 $(NOTES): tools/notes/build.py tools/notes/notes_engine.cpp $(CORE)/src/melodee/engine/note_sections.cpp $(CORE)/src/melodee/engine/note_sections.h \
-        $(CORE)/src/melodee/engine/audio_notes.h $(CORE)/src/melodee/engine/sound_rate.h $(CORE)/src/melodee/engine/fft.h build/deps/notes-model/guitar.onnx
+        $(CORE)/src/melodee/engine/audio_notes.h $(CORE)/src/melodee/engine/sound_rate.h $(CORE)/src/melodee/engine/fft.h build/deps/notes-model/guitar.onnx build/deps/notes-model/piano.onnx
 	python3 tools/notes/build.py build/notes

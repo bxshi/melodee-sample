@@ -2221,23 +2221,26 @@ the file holds, to the bit.
   writes the clip's bend lane (`motion_bend`, on a MIDI track its own Bend),
   a point every 10 ms at most, back at the centre before the next note. Audio
   Recall on these tracks reads the last 60 s of the ring the same way.
-  With SOUND on Guitar the starts of the notes come from a trained network
-  (`shell/note_program.h`), `hear_notes()` giving them their ends, velocity
-  and bends. `melodee-notes` (`tools/notes/notes_engine.cpp`, ONNX Runtime
-  1.20.1) and its library are copied from `autorun/melodee/notes/` to
-  `/run/melodee-notes` and run there under `SCHED_IDLE` on any core, with
-  three threads; `guitar.onnx` is read from the card. It takes the sound at
-  16 kHz in sections of 5 s that share a second with the next, and prints
-  `progress N`, `start SECONDS KEY STRENGTH` and `done`. On the MPC, nothing
-  playing: 28 s for a 30 s take, 52 s for 60 s (one core: 52 s for 30 s),
-  325 MB. It runs once for a take: PLAY (also turned while it runs) and
-  SENSITIVITY use its starts again, and so does Guitar after another SOUND. Push calls it off. Without the program, with
-  less than 350 MB free beyond `memory_headroom`, or after an error or 60 s of
-  silence from it, `hear_notes()` finds the starts too and the notice says
-  `basic` for `notes`. `$MELODEE_NOTES_PROGRAM` and `$MELODEE_NOTES_WORK` name another
-  program and folder. Scores on GuitarSet's players 03 to 05 (a note right: its
-  key, within 50 ms): chords F 0.89 (without the network 0.68), single lines in
-  Mono 0.91 (0.84).
+  With SOUND on Guitar or Piano the starts of the notes come from a trained
+  network (`shell/note_program.h`), `hear_notes()` giving them their ends,
+  velocity and bends. `melodee-notes` (`tools/notes/notes_engine.cpp`, ONNX
+  Runtime 1.20.1) and its library are copied from `autorun/melodee/notes/` to
+  `/run/melodee-notes` and run there under `SCHED_IDLE` on any core, with three
+  threads; `guitar.onnx` or `piano.onnx` is read from the card. It takes the
+  sound at 16 kHz in sections of 5 s that share a second with the next, and
+  prints `progress N`, `start SECONDS KEY STRENGTH` and `done`. On the MPC,
+  nothing playing: 28 s for a 30 s take, 52 s for 60 s (one core: 52 s for 30
+  s), 325 MB. It runs once for a take and network: PLAY (also turned while it
+  runs) and SENSITIVITY use its starts again, and so does Guitar or Piano after
+  another SOUND. A Piano has 88 keys (21 to 108; Guitar 28 to 96) and no bends.
+  Push calls it off. Without the program, with less than 350 MB free beyond
+  `memory_headroom`, or after an error or 60 s of silence from it,
+  `hear_notes()` finds the starts too and the notice says `basic` for `notes`.
+  `$MELODEE_NOTES_PROGRAM` and `$MELODEE_NOTES_WORK` name another program and
+  folder. Scores on GuitarSet's players 03 to 05 (a note right: its key, within
+  50 ms): chords F 0.89 (without the network 0.68), single lines in Mono 0.91
+  (0.84). Piano, 20 pieces of the Saarland Music Data in Poly: 0.96 (0.57 as
+  Other); its notes' ends are no better than without.
 - **Audio Recall** (Shift + Sample Record): the source always fills a
   ring of Settings' Recall length (25 s, 1, 2 or 4 min; a longer one is made
   by the service thread at the device's rate, `RecallRing::make()`, taken by

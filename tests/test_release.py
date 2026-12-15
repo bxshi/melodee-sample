@@ -32,6 +32,7 @@ class ReleaseTests(unittest.TestCase):
             (notes / "melodee-notes").write_bytes(b"\x7fELF of notes")
             (notes / "libonnxruntime.so.1").write_bytes(b"\x7fELF of the runtime")
             (notes / "guitar.onnx").write_bytes(b"no weights here")
+            (notes / "piano.onnx").write_bytes(b"nor here")
             (notes / "licenses/README.txt").write_text("where the network is from\n")
             return make_release.collect(binary, "v0.1.0-alpha.1", "0123456789ab", stems, notes)
 
@@ -72,6 +73,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(files["autorun/melodee/notes/melodee-notes"], b"\x7fELF of notes") # where Melodee looks for it
         self.assertEqual(files["autorun/melodee/notes/libonnxruntime.so.1"], b"\x7fELF of the runtime") # beside it, where it looks
         self.assertEqual(files["autorun/melodee/notes/guitar.onnx"], b"no weights here")
+        self.assertEqual(files["autorun/melodee/notes/piano.onnx"], b"nor here")
         self.assertIn("autorun/melodee/licenses/notes/README.txt", files)
         self.assertNotIn("melodee-notes", files["autorun/melodee/SHA256SUMS"].decode())
 

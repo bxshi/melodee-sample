@@ -124,10 +124,14 @@ NoteProgramEnd run_copy(const std::string& program, const std::string& model, co
 }
 } // namespace
 
+const char* note_network(NoteSound sound) {
+    return sound == NoteSound::Guitar ? "guitar.onnx" : sound == NoteSound::Piano ? "piano.onnx" : nullptr;
+}
+
 NoteProgramEnd run_note_program(const NoteProgram& where, const std::vector<float>& sound16k, std::vector<NoteStart>& out, HearStatus* status) {
     out.clear();
     std::error_code error;
-    const fs::path program = find_program(where.card_top), model = program.parent_path() / "guitar.onnx";
+    const fs::path program = find_program(where.card_top), model = program.parent_path() / (where.network ? where.network : "");
     if (program.empty() || !fs::is_regular_file(program, error) || !fs::is_regular_file(model, error)) return NoteProgramEnd::NotThere;
     if (!where.room(note_program_memory)) return NoteProgramEnd::NoMemory;
     const fs::path work = named("MELODEE_NOTES_WORK", "/run/melodee-notes");

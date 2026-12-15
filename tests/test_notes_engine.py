@@ -16,6 +16,7 @@ import build as notes_build  # noqa: E402
 
 RUNTIME = ROOT / ("build/deps/onnxruntime" if sys.platform == "linux" else "build/deps/onnxruntime-host")
 MODEL = ROOT / "build/deps/notes-model/guitar.onnx"
+PIANO = ROOT / "build/deps/notes-model/piano.onnx"
 RATE = 16000
 
 
@@ -65,8 +66,20 @@ class NotesEngineTests(unittest.TestCase):
         for start, key in sure: # made-up strings ring so evenly that a partial can pass for a key of its own: no other extra
             self.assertTrue(any(key - k in (0, 12, 19, 24) and abs(start - at) < 0.03 for at, k in wanted), (start, key, heard))
 
+    @unittest.skipUnless(PIANO.is_file(), "no piano network")
+    def test_the_piano_network_hears_its_lowest_and_highest_octaves(self):
+        sound = [0.0] * (4 * RATE)
+        struck = [(0.5, 28), (1.5, 60), (2.5, 98)]
+        for at, key in struck:
+            pluck(sound, key, at)
+        heard = self.starts(self.run_on(sound, PIANO))
+        for at, key in struck:
+            self.assertEqual(sum(k == key and abs(s - at) < 0.04 for s, k, v in heard if v >= 0.5), 1, (at, key, heard))
+
     def test_silence_has_no_notes(self):
         self.assertEqual(self.starts(self.run_on([0.0] * (2 * RATE))), [])
+        if PIANO.is_file():
+            self.assertEqual(self.starts(self.run_on([0.0] * (2 * RATE), PIANO)), [])
         self.assertEqual(self.starts(self.run_on([0.0] * 10)), [])
 
     def test_what_cannot_be_read_is_an_error(self):

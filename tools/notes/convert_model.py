@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Kerem Kilic (Ellic Studio)
-"""The guitar note network as the note program reads it (tools/notes/notes_engine.cpp): the part that finds where notes
+"""A note network as the note program reads it (tools/notes/notes_engine.cpp): the part that finds where notes
 begin, for sections of 501 frames, its numbers in 8 bits.
 
     uv run --no-project --python 3.11 --with torch,librosa,torchlibrosa,matplotlib,mido,onnx,onnxruntime,onnxscript \\
         python3 tools/notes/convert_model.py guitar-fl.pth piano_transcription_inference RECORDINGS guitar.onnx
 
-Run by hand: it needs PyTorch, which the build image has not. The release uses the one file it made
-(src/melodee/dependencies.py has its SHA-256).
+Run by hand: it needs PyTorch, which the build image has not. The release uses the two files it made
+(src/melodee/dependencies.py has their SHA-256): guitar.onnx, and piano.onnx from piano.pth of the same place.
 
   guitar-fl.pth                  https://huggingface.co/xavriley/midi-transcription-models (MIT)
   piano_transcription_inference  a checkout of https://github.com/xavriley/piano_transcription_inference, commit
@@ -16,7 +16,9 @@ Run by hand: it needs PyTorch, which the build image has not. The release uses t
   RECORDINGS                     a folder of guitar recordings as WAV, 8 s or longer. The 8-bit steps are set to the
                                  levels they cause in the network; nothing of them is in the file. The release's were 12
                                  of GuitarSet's: players 00 to 02, BN1-129-Eb_comp, Funk1-97-C_solo, Jazz2-187-F#_comp
-                                 and Rock3-117-Bb_solo
+                                 and Rock3-117-Bb_solo; piano.onnx's were 30 s,
+                                 from 10 s in, of four of the Saarland Music Data's piano pieces: Bach's BWV 849,
+                                 871, 875 and 888, the first movement of each
 
 On GuitarSet's players 03 to 05 (180 recordings) its starts score F 0.89 for chords and 0.92 for single lines, the whole
 network in 32 bits 0.90 and 0.92.
