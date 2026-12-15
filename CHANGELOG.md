@@ -13,6 +13,9 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
   - **SHIFT** + **SAMPLE RECORD** (Audio Recall) does the same with the last phrase you played.
   - Chords in **Poly** are a draft: expect to correct some notes on Roll.
   - With **Guitar** and **Piano**, a network trained on that instrument finds the notes, on the MPC itself. It gets more chord notes right and takes about as long as the take. You can go on working meanwhile, and push the encoder to stop it.
+- **Two more loops for kit pads.** **LOOP** now goes through On, Ping-pong, Quantum and Off.
+  - **Ping-pong** plays to the end, back to the loop point and up again (issue 167).
+  - **Quantum** holds the tail of the sound at its level, so a bass note, a chord or a cymbal sustains for as long as the pad plays. **END** sets where it is held.
 
 ### Changed
 

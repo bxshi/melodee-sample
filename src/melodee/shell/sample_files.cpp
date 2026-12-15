@@ -240,6 +240,7 @@ void Context::load_file(const std::string& path, const std::string& name, bool n
     if (keep) { // the pad's settings stay; what belonged to the old file starts again
         sound.start = sound.end = sound.loop_start = 0;
         sound.loop_lock = true;
+        sound.tail = {};
         sound.gain = 0; sound.own_tempo = 0; sound.beats = 0;
     } else sound = empty_pad(ui.track, unsigned(kit)); // Melodee's new pad; an MPC project's: what its instrument holds
     if (sound.sample != uint16_t(slot)) edit.pad_after.trims.clear(); // round 3: another file's zones are not these

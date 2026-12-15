@@ -1990,6 +1990,15 @@ the file holds, to the bit.
     with nothing there, just after the turn out of what follows the end;
     with neither (the whole file looping), a dip to nothing and back over
     that time. Off by default, so a loop already seamless stays as it was.
+    The Loop key goes Off, On, Ping-pong, Quantum (`LoopWay`). Ping-pong
+    (issue 167) is a loop twice as long whose second half is read back
+    (`Voice::fold`), each turn's frame once; on a long sample its stream
+    turns round at each end. Quantum holds the tail: the shell finds a loop
+    in the last sound before End on a library thread (`find_quantum`,
+    `pad_tails_tick`), and the engine plays those numbers live, its fade
+    made up and its seam crossfaded; the sample stays as it is. No tail, a
+    reversed pad and a cloud play once. Project files keep them in PPNG and
+    PQNT (kits BPNG, BQNT); older builds play a plain loop.
   - Filter (Off, Classic, LPF2/4, HPF2/4, BPF2/4) and Filt Env (up to seven
     octaves; Shift + K2 decay from).
   - Melodee's Follow (the kit keeps the project's tempo: Beats, Tones or

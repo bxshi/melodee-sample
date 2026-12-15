@@ -282,16 +282,22 @@ void levels_nudge(Context& c, int way) {
     c.notice(ui::Icon::Keyboard, std::string("Octave ") + (octave > 0 ? "+" : "") + std::to_string(octave));
 }
 
-// Loop: the last pad plays on from its loop point after its end; on, Loop Lock
-// starts it on (the loop point on the start), as on the MPC.
+// Loop, for the last pad: off, on, ping-pong, Quantum and off again. On, it plays on from its loop point after its end,
+// Loop Lock starting on (the loop point on the start), as on the MPC; ping-pong goes back and forth between the two;
+// on Quantum its tail is held instead (shell/pad_tails.cpp). The stock app's Sample mode has off and on.
 void Context::toggle_loop() {
     auto* pad = kit_pad(*this);
     if (!pad) return;
-    pad->loop = !pad->loop;
-    if (pad->loop) pad->loop_lock = true;
+    const LoopWay was = pad->loop_way();
+    const LoopWay next = was == LoopWay::Off ? LoopWay::On : stock_sample_mode() || was == LoopWay::Quantum ? LoopWay::Off
+                       : was == LoopWay::On ? LoopWay::PingPong : LoopWay::Quantum;
+    pad->set_loop(next);
+    if (next == LoopWay::On) pad->loop_lock = true;
     send_pad(ui.track, track().last_pad);
     dirty = true;
-    notice(ui::Icon::Loop, pad->loop ? "Loop on" : "Loop off", pad->loop ? "Loop on" : "Loop off");
+    if (next == LoopWay::PingPong) notice(ui::Icon::Swap, "Ping-pong loop", "Ping-pong loop");
+    else if (next == LoopWay::Quantum) notice(ui::Icon::Endless, "Quantum loop", "Quantum loop");
+    else notice(ui::Icon::Loop, pad->loop ? "Loop on" : "Loop off", pad->loop ? "Loop on" : "Loop off");
 }
 
 void Context::toggle_note_on() {
@@ -307,6 +313,7 @@ void Context::toggle_note_on() {
 void Context::toggle_loop_lock() {
     auto* pad = kit_pad(*this);
     if (!pad) return;
+    if (pad->loop && pad->quantum) { notice(ui::Icon::Loop, "Loop is Quantum"); return; } // its loop point is found, not set
     if (pad->loop_lock) pad->loop_start = pad->start; // free, from where it was
     pad->loop_lock = !pad->loop_lock;
     send_pad(ui.track, track().last_pad);

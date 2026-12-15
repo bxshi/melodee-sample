@@ -1023,6 +1023,9 @@ public:
     // hand, and those 16 Levels and the KEYGROUP tracks play by.
     void part_notes_tick(uint32_t now);
     struct PartWanted { uint16_t slot = no_sample; uint32_t start = 0, end = 0, since = 0; bool asked = false; } part_wanted;
+    void pad_tails_tick(uint32_t now); // the tails Quantum pads hold (shell/pad_tails.cpp)
+    PartWanted tail_wanted;
+    uint32_t tails_looked = 0;
     int next_empty_pad(unsigned after) const;            // the kit's next pad without a sample after `after`, -1 none
     // The browser (Samples): the file under the cursor heard when B3 is on;
     // a new listing puts the cursor on the folder it came out of; a preview

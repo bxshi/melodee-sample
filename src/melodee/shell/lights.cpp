@@ -248,6 +248,7 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
         if (ui_.page == PageId::Chop && !ui_.slices.count) context_.rechop();
     }
     context_.part_notes_tick(now); // the notes of the parts pads play
+    context_.pad_tails_tick(now);  // the tails Quantum pads hold
     // A KEYGROUP track of one sample plays from that sample's note once it is found, and again when its file changes.
     for (unsigned t = 0; t < track_count; ++t) {
         const auto root = int16_t(keyed_root(*project_, project_->tracks[t]));
@@ -514,7 +515,8 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
             pad_gain.store(pad.gain, std::memory_order_relaxed);
             unsigned layers = 0;
             for (unsigned n = 0; n < pad_layers; ++n) layers += pad.layer(n).used();
-            p3_bits.store(layers | uint32_t(pad.layer_play) << 4 | uint32_t(pad.loop_xfade) << 8, std::memory_order_relaxed); // roadmap P3
+            p3_bits.store(layers | uint32_t(pad.layer_play) << 4 | uint32_t(pad.loop_xfade) << 8
+                           | uint32_t(pad.quantum) << 16 | uint32_t(pad.tail_held()) << 17 | uint32_t(pad.pong) << 18, std::memory_order_relaxed); // roadmap P3
         }
         pad_frames.store(pad.used() ? project_->samples[pad.sample % sample_slots].frames : 0, std::memory_order_relaxed);
         { // phase 6: Input Config, the take, renders

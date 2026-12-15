@@ -544,8 +544,9 @@ void wave_picture(Paint& p, const Snapshot& s, const StagePage& page) {
         float gx = px, gy = bottom - 14;
         auto glyph = [&](Icon i, bool on) { icon(p, i, gx, gy, 12, on ? c : colour::dim, 1.6f); gx += 18; };
         glyph(pad.play == PadPlay::Gate ? Icon::Fader : Icon::OneShot, true);
-        glyph(Icon::Loop, pad.loop);
-        if (pad.loop && pad.loop_lock) glyph(Icon::Lock, true);
+        const LoopWay loops = pad.loop_way();
+        glyph(loops == LoopWay::PingPong ? Icon::Swap : loops == LoopWay::Quantum ? Icon::Endless : Icon::Loop, pad.loop);
+        if (pad.loop && pad.loop_lock && !pad.quantum) glyph(Icon::Lock, true);
         glyph(Icon::Reverse, pad.reverse);
         if (page.kind == StageKind::Trim && s.ui.trim_zoom) {
             double times = zoom_factor(s.sample.frames, s.ui.trim_zoom);
@@ -637,7 +638,14 @@ void wave_picture(Paint& p, const Snapshot& s, const StagePage& page) {
     if (page.kind == StageKind::Trim) { // start, end and loop, each in the colour of its card (the flags over the wave)
         p.fill(sx, wy, 1.5f, wh, knob_shade(s.ui.track, 0));
         p.fill(ex - 1.5f, wy, 1.5f, wh, knob_shade(s.ui.track, 1));
-        if (!pad.loop_lock || pad.loop) { // the loop point: dashed
+        if (pad.loop && pad.quantum) { // Quantum: the stretch of the tail that is held, as a band
+            if (pad.tail_held()) {
+                loop_x = x_of(float(pad.tail.start) / frames);
+                const float to_x = x_of(float(pad.tail.end) / frames);
+                p.fill(loop_x, wy, std::max(2.0f, to_x - loop_x), wh, knob_shade(s.ui.track, 2).withAlpha(0.22f + 0.2f * float(wrap)));
+                for (float d = wy; d < wy + wh; d += 6) p.fill(loop_x, d, 1.4f, 3, knob_shade(s.ui.track, 2));
+            }
+        } else if (!pad.loop_lock || pad.loop) { // the loop point: dashed
             loop_x = x_of(float(std::clamp(pad.loop_point(), start, end)) / frames);
             auto lc = pad.loop ? knob_shade(s.ui.track, 2) : knob_shade(s.ui.track, 2).withAlpha(0.5f);
             for (float d = wy; d < wy + wh; d += 6) p.fill(loop_x, d, 1.4f, 3, lc);

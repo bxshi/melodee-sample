@@ -721,7 +721,8 @@ std::array<Binding, 3> pad_page_bindings(const Project& project, const Track& tr
         uint32_t last = h.end > h.start ? h.end - 1 : h.start;
         const bool together = stock_sample_mode() && pad.loop_lock; // the stock app's Loop Lock: Loop moves Start with it, both ways
         return {handle_card(Kind::PadStart, 0, h.start, 0, last, view), handle_card(Kind::PadEnd, 0, h.end, h.start + 1, h.frames, view),
-                handle_card(Kind::PadLoopPoint, 0, std::min(h.loop, last), together ? 0 : h.start, std::max(h.start + 1, last), view)};
+                pad.loop && pad.quantum ? Binding {} // Quantum finds its own loop point
+                : handle_card(Kind::PadLoopPoint, 0, std::min(h.loop, last), together ? 0 : h.start, std::max(h.start + 1, last), view)};
     }
     if (!track.sampled()) return {};
     switch (page) { // Melodee's kit-wide pages, with or without a pad
@@ -789,7 +790,8 @@ std::array<Binding, 3> pad_page_shift(const Project& project, const Track& track
     case PageId::PlayPage: // Shift + K2 Pad Link (row 1), Shift + K3 the loop's seam crossfade (roadmap P3)
         if (!pad.used()) return {};
         return {Binding {}, row2 ? Binding {} : Binding {Kind::PadLink, 0, 0, 16, pad.link},
-                Binding {Kind::PadLoopXfade, 0, 0, int(max_loop_xfade), pad.loop_xfade}};
+                pad.loop && (pad.quantum || pad.pong) ? Binding {} // Quantum's crossfade is its own, ping-pong needs none
+                                        : Binding {Kind::PadLoopXfade, 0, 0, int(max_loop_xfade), pad.loop_xfade}};
     case PageId::LayersPage: { // Shift + K1 how a hit picks (past RANDOM HOLD: CC 1-127, issue 66); Shift + K2 / K3 the layer's tune and level (layer 1's are the pad's)
         if (!pad.used()) return {};
         unsigned n = ui.pad_layer % pad_layers;

@@ -968,11 +968,35 @@ it, with the pad's **TUNE**. In Zones, an instrument plays at its real pitch.
 
 These act on the last pad from any page:
 
-- **LOOP**: loop the pad on or off.
+- **LOOP**: the pad's loop. Each press goes to the next: **On**,
+  **Ping-pong**, **Quantum**, **Off**.
 - **SHIFT** + **LOOP**: reverse the pad.
 - **SHIFT** + **CHOP**: switch between Note On (plays while held) and One
   Shot.
 - **SHIFT** + **Pad 15** (Warp): Time stretch or Pitch for the kit.
+
+**On** plays to **END** and goes round again from the loop point.
+
+**Ping-pong** plays to **END**, back to the loop point, and up again. Its
+turns need no crossfade, so **SHIFT** + **K3** on **PLAY** is empty.
+
+**Quantum** holds the end of the sound. The attack and the decay play as
+recorded, then the tail goes on at the level it had, for as long as the pad
+plays: until you let go in Note On mode, until you hit the pad again as a One
+Shot. Use it to turn a bass note, a chord or a cymbal into a sustained sound.
+
+- **END** on **TRIM** sets where the tail is held. Move it earlier for a
+  louder, brighter tail.
+- Melodee finds the loop by itself, and again when you move **START** or
+  **END**. **TRIM** shows the part that is held as a band. The sample's file
+  does not change.
+- A sound with no tail to hold, such as a short hit, shows **No loop** and
+  plays once. So does a reversed pad and one with **CLOUD** on.
+- On a pad with layers, only layer 1 is held.
+
+**TRIM** shows the pad's loop at the bottom left: a ring for **On**, two
+arrows for **Ping-pong**, **∞** for **Quantum**. An MPC 3 project exported
+from Song has both as plain loops.
 
 ---
 

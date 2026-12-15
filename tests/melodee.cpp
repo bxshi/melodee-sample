@@ -12919,6 +12919,11 @@ void loop_seams() {
     std::string text(file.begin(), file.end());
     file[text.find("PXFD")] = 'X';
     CHECK(load_project(file, *loaded, *loaded_bank).empty() && loaded->tracks[2].pads[5].loop_xfade == 0);
+    // On Quantum a pad's crossfade is its own: no XFADE to set.
+    project->tracks[2].pads[5].set_loop(LoopWay::Quantum);
+    CHECK(!shift_bindings(*project, ui, none)[2].bound());
+    project->tracks[2].pads[5].set_loop(LoopWay::On);
+    CHECK(shift_bindings(*project, ui, none)[2].bound());
 }
 
 // A SoundFont made here: one preset, its instrument two sounds panned apart (a stereo pair), looped.

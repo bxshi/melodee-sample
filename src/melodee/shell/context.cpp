@@ -1103,7 +1103,7 @@ void Context::apply(const Binding& b, int value) {
         trim_moved(was);
         break;
     }
-    case Kind::PadLoop: pad().loop = value != 0; send_pad(ui.track, t.last_pad); break;
+    case Kind::PadLoop: if (pad().loop != (value != 0)) pad().set_loop(value ? LoopWay::On : LoopWay::Off); send_pad(ui.track, t.last_pad); break;
     case Kind::PadMono: pad().mono = value != 0; send_pad(ui.track, t.last_pad); break;
     case Kind::PadLink: pad().link = uint8_t(value); send_pad(ui.track, t.last_pad); break;
     case Kind::PadDecayFrom: pad().decay_from_start = value == 0; send_pad(ui.track, t.last_pad); break;

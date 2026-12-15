@@ -1568,7 +1568,7 @@ std::string Shell::p3_summary() const {
     uint64_t mask = voice_slots.load(std::memory_order_relaxed);
     for (unsigned n = 0; n < 64; ++n) if ((mask >> n) & 1) slots += (slots.empty() ? "" : ",") + std::to_string(n);
     return " melodee_pad_layers=" + std::to_string(p & 15) + " melodee_layer_play=" + plays[((p >> 4) & 15) % 3] +
-           " melodee_pad_xfade=" + std::to_string((p >> 8) & 0xff) + " melodee_voices=" + std::to_string(voices_now.load(std::memory_order_relaxed)) +
+           " melodee_pad_xfade=" + std::to_string((p >> 8) & 0xff) + " melodee_pad_pong=" + std::to_string((p >> 18) & 1) + " melodee_pad_quantum=" + ((p >> 17) & 1 ? "held" : (p >> 16) & 1 ? "on" : "off") + " melodee_voices=" + std::to_string(voices_now.load(std::memory_order_relaxed)) +
            " melodee_voice_slots=" + (slots.empty() ? "-" : slots);
 }
 

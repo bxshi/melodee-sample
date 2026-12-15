@@ -140,6 +140,7 @@ Shape make(Icon icon) {
     case Icon::Cloud: s = "M7 18 A4.5 4.5 0 0 1 7.5 9 A5.5 5.5 0 0 1 18 10.5 A3.8 3.8 0 0 1 17.5 18 Z"; break;
     case Icon::Tape: s = box(3, 6, 18, 12, 2) + circle(8.5f, 12, 2) + circle(15.5f, 12, 2); break;
     case Icon::Clock: s = circle(12, 12, 8.5f) + "M12 7 V12 L15.5 14"; break;
+    case Icon::Endless: s = "M12 12 C9 6.8 3 6.8 3 12 C3 17.2 9 17.2 12 12 C15 6.8 21 6.8 21 12 C21 17.2 15 17.2 12 12 Z"; break;
     case Icon::Swap: s = "M4 8 H18 M14 4 L18 8 L14 12 M20 16 H6 M10 12 L6 16 L10 20"; break;
     case Icon::Route: s = "M3 12 H9 C14 12 12 6 21 6 M9 12 C14 12 12 18 21 18"; break;
     case Icon::Bars: s = "M6 20 V10 M12 20 V4 M18 20 V13"; break;

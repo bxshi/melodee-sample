@@ -26,6 +26,7 @@ struct PlayHead {
     float wrap = 0;         // 1 as its loop goes round, falling to 0 over HeadTrail::wrap_ms: the ghost at the place it left
     uint32_t pass = 0;      // times its loop went round
     uint8_t flags = 0;      // tap::Flag
+    bool pong = false;      // its loop is ping-pong
     bool cut = false;       // a mute group, a mono pad or a steal cut it: `level` fades over HeadTrail::cut_ms
     bool shown() const { return pad >= 0 && wake > 0; }
     bool reverse() const { return step < 0; }
@@ -153,7 +154,8 @@ public:
             e.head.serial = t.serial; e.head.pad = t.pad; e.head.slot = t.slot;
             e.head.at = h.at; e.head.pass = h.pass;
             e.head.from = t.from; e.head.to = t.to; e.head.loop_at = t.loop_at;
-            e.head.step = t.step; e.head.flags = t.flags;
+            e.head.step = !t.pong ? t.step : h.back ? -std::fabs(t.step) : std::fabs(t.step);
+            e.head.pong = t.pong != 0; e.head.flags = t.flags;
             e.last = t; e.stamp = taps.stamp;
             if (t.flags & tap::Choked) { if (!e.head.cut && fresh) e.open = t.level; cut(e, now_ms); }
             else if (!e.head.cut) e.open = t.level;
@@ -288,8 +290,9 @@ inline PadVoices pad_voices(const std::array<PlayHead, HeadTrail::size>& heads, 
 }
 // How strong a voice's head draws: the newest at its envelope, older ones at half.
 inline float voice_strength(const PlayHead& h, bool newest) { return std::clamp(h.level, 0.0f, 1.0f) * (newest ? 1.0f : 0.5f); }
-// Where a loop's ghost stands as it goes round: the place the head left (the end, or reversed the loop point).
-inline uint32_t wrap_left(const PlayHead& h) { return h.reverse() ? h.loop_at : h.to; }
+// Where a loop's ghost stands as it goes round: the place the head left (the end, or reversed the loop point), or
+// where a ping-pong loop turned.
+inline uint32_t wrap_left(const PlayHead& h) { return h.reverse() != h.pong ? h.loop_at : h.to; }
 
 // The Pads page (mock 4): a line along the foot of each sounding pad of the
 // bank in view, as long as the pad's newest voice has played through its

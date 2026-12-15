@@ -29,6 +29,7 @@ enum class Icon : uint8_t {
     PlayBack, // Play the other way: a track playing its steps backward (REV)
     // Notices (N9-A): what cannot be done now, a redo, a job that runs (the header's job pill).
     Ban, Redo, Progress,
+    Endless,  // LOOP at Quantum: the tail held
     Count
 };
 

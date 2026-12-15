@@ -153,7 +153,7 @@ inline TrimHandles trim_handles(const Project& project, const UiState& ui) {
     h.frames = project.samples[pad.sample % sample_slots].frames;
     h.end = pad.end && pad.end < h.frames ? pad.end : h.frames;
     h.start = std::min(pad.start, h.end);
-    h.loop = std::clamp(pad.loop_point(), h.start, h.end);
+    h.loop = std::clamp(pad.loop && pad.quantum ? (pad.tail_held() ? uint32_t(pad.tail.start) : h.start) : pad.loop_point(), h.start, h.end);
     return h;
 }
 inline uint32_t trim_key(const UiState& ui, const Project& project) {

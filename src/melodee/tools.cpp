@@ -2665,6 +2665,20 @@ const Preview previews[] {
          PlayHead& h = stage_voice(s, 0, 7, 84300, 1.0f);
          h.pass = 2; h.wrap = 0.8f;
      }},
+    {"trimpong", [](Shell&, Snapshot& s) { // TRIM, LOOP at ping-pong, on its way back from the End
+         on_stage(s, 3, 0, 0); s.playing = true; s.sample = break_sample();
+         auto& pad = s.project.tracks[3].pads[8]; pad.start = 18000; pad.end = 150000; pad.set_loop(LoopWay::PingPong);
+         pad.loop_lock = false; pad.loop_start = 70000;
+         PlayHead& h = stage_voice(s, 0, 7, 128000, 1.0f);
+         h.pong = true; h.step = -1; h.pass = 1; h.wrap = 0.6f;
+     }},
+    {"trimquantum", [](Shell&, Snapshot& s) { // TRIM, LOOP at Quantum: the stretch of the tail that is held
+         on_stage(s, 3, 0, 0); s.playing = true; s.sample = break_sample();
+         auto& pad = s.project.tracks[3].pads[8]; pad.start = 18000; pad.end = 150000; pad.set_loop(LoopWay::Quantum);
+         pad.tail.is = QuantumLoop::Is::Found; pad.tail.sample = pad.sample; pad.tail.from = pad.start; pad.tail.to = pad.end;
+         pad.tail.start = 118000; pad.tail.end = 141000;
+         stage_voice(s, 0, 7, 124000, 1.0f).pass = 2;
+     }},
     {"trimreverse", [](Shell&, Snapshot& s) { // TRIM, reversed: the head runs right to left, its wake to its right
          on_stage(s, 3, 0, 0); s.playing = true; s.sample = break_sample();
          auto& pad = s.project.tracks[3].pads[8]; pad.start = 18000; pad.end = 150000; pad.reverse = true;
@@ -5460,6 +5474,17 @@ unsigned move_navigation() {
     auto project = [&] { Project o; shell.console(now, [&](Context& c) { o = c.project; }); return o; };
     auto undo_steps = [&] { return shell.console(now, [](Context& c) { return c.edits.size(); }); };
     auto stop = [&] { shell.console(now, [](Context& c) { c.stop(); }); block(); block(); };
+
+    { // LOOP on a kit pad: off, on, ping-pong, Quantum, off
+        auto with = [&](auto&& what) { return shell.console(now, what); };
+        const uint8_t was = with([](Context& c) { const uint8_t t = c.ui.track; c.ui.track = 5; c.pad().set_loop(LoopWay::Off); return t; });
+        auto state = [&] { return with([](Context& c) { return c.pad().loop_way(); }); };
+        for (LoopWay expected : {LoopWay::On, LoopWay::PingPong, LoopWay::Quantum, LoopWay::Off, LoopWay::On}) {
+            with([](Context& c) { c.toggle_loop(); return 0; });
+            check(state() == expected, "LOOP goes off, on, ping-pong, Quantum, off");
+        }
+        with([&](Context& c) { c.pad().set_loop(LoopWay::Off); c.ui.track = was; return 0; });
+    }
 
     // Load Kit with the buses its pads use (issue 109): one undo takes the kit and the bus back, redo brings both again.
     {
