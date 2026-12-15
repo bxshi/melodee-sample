@@ -2,6 +2,22 @@
 
 Changes in Melodee for the Akai MPC Sample. Install and update steps, and the notes of earlier versions, are on the [releases page](https://github.com/keremimo/melodee-sample/releases).
 
+## Unreleased
+
+### Added
+
+- **Pad colours: Normal or Vivid.** In Settings, under **PADS**. **Vivid** takes the white out of the pads' colours, so they are stronger and easier to tell apart. Grey, and the colours an MPC kit brings, stay as they are (issue 145).
+- **6 dB marks in the mixer.** Every meter has a mark each 6 dB, and a track's and a submix's fader has one at 0 dB (issue 112).
+
+### Changed
+
+- **LOAD KIT opens on an empty kit too.** It opens on **WHOLE KIT**: push again to load all banks, or pick the banks you want. An MPC kit with one filled bank still loads at once (issue 181).
+- **A project opens on the track it was saved on.** Before, it always opened on track 1 (issue 187).
+
+### Fixed
+
+- **The scene's highlight follows a follow action when another track is empty.** Before, it stayed on the scene before (issue 186).
+
 ## 0.17.1 (2026-12-14)
 
 ### Added

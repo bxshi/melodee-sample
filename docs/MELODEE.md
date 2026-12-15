@@ -265,6 +265,8 @@ grammar (`shell/pad_light.h`):
 | Name sheet | Keys white Dim, delete red, 123 full while on, the key just typed bright for 0.6 s; pads 4 and 8 dark |
 | A question, Exit | The pad the question is about flashing red, the rest dark; Exit all dark |
 
+Pad colours at Vivid (issue 145, `pad_light.h` `vivid`) takes the white out of the track, loop and
+submix colours; Grey and an MPC kit's own colours stay.
 The Pad lights setting (Colour, White, Off) comes last. `status` reports each
 lit pad's hue and rung (`melodee_pads=2:t4,9:r1`: pad 2 the track's colour
 Full, pad 9 red Faint; hues t track, l loop, w white, r red, o orange).
@@ -1902,8 +1904,8 @@ the file holds, to the bit.
   into the bank it was saved from; LOAD puts the banks picked in as Load Bank
   does, WHOLE KIT each into its own bank with the kit's other banks emptied
   (shell/project_kits.h `import_banks`), one undo; the pads play the bank loaded last.
-  On a kit with no pad filled neither sheet opens: the program or file loads as WHOLE KIT
-  (D10-B, `project_jobs.cpp` `kit_empty`).
+  On a kit with no pad filled the sheet opens on WHOLE KIT, and a program with one filled bank
+  loads without it (D10-B, issue 181; `project_jobs.cpp` `kit_empty`, `filled_banks`).
 - **A kit's send effects** (issue 109, `model/kit_effects.h`): Load Kit, LOAD KIT's banks and bank files
   bring the buses and submixes the loaded pads use (and the buses those submixes send to), without
   plug-ins. `kit_effects()` collects them, `place_kit_effects()` finds the same one in the project or a
@@ -2615,7 +2617,7 @@ while following.
   rate, Audio buffer and Screen Mirror's rows wait until K1 has rested half a
   second, shown in amber till then, so the device reopens once). **PADS**: pad response (soft,
   medium, hard, full level), pad pressure on / off, Double Seq. **LIGHTS**:
-  Pad lights, Pad fade (60, 100, 150, 250 ms; 100 by default: how fast a
+  Pad lights, Pad colours (Normal, Vivid), Pad fade (60, 100, 150, 250 ms; 100 by default: how fast a
   pad's flare fades after its sound stops or it is let go), Tap Tempo light
   (On, Off: its flash on the beat while playing).
   **KNOBS**: Knob / Knob FX / Fader takeover (Pickup, Scaled, Instant;
