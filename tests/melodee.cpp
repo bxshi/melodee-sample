@@ -17,6 +17,7 @@
 #include "melodee/shell/stock_edit_name.h"
 #include "melodee/model/jam_log.h"
 #include "melodee/engine/macros.h"
+#include <set>
 #include <sstream>
 #include <deque>
 #include <fstream>
@@ -160,6 +161,7 @@
 #include "melodee/shell/stream_holds.h"
 #include "melodee/engine/stream_pager.h"
 #include "melodee/shell/sequences.h"
+#include "melodee/shell/selected_track.h"
 #include "melodee/shell/free_length.h"
 #include "melodee/shell/note_preview.h"
 #include "melodee/shell/pad_job.h"
@@ -15198,6 +15200,32 @@ void pad_colours() {
     CHECK(pad_light::led(0xFF7A5C) == 0xFF3A21 && pad_light::led(0x46D9B0) == 0x1BFFA8 && pad_light::led(0xFFFFFF) == 0xFFFFFF);
     CHECK(pad_light::led(0xFF0000) == 0xFF0000 && pad_light::led(0) == 0);
     CHECK(pad_light::pad_led(ui::track_shades[0][0]) == 0xFF3A21 && pad_light::pad_led(0x7F3F00) == 0x7F3F00);
+    { // Issue 145, Pad colours at Vivid: no white left in the sixteen, each still its own; Grey as it was.
+        std::set<uint32_t> strong;
+        for (unsigned n = 0; n < ui::track_shades.size(); ++n) {
+            const uint32_t was = pad_light::led(ui::track_shades[n][0]), now = pad_light::vivid(was);
+            const uint32_t r = now >> 16 & 255, g = now >> 8 & 255, l = now & 255;
+            CHECK(std::max({r, g, l}) == 255 && (n == 15 ? now == was : std::min({r, g, l}) == 0));
+            strong.insert(now);
+        }
+        CHECK(strong.size() == ui::track_shades.size() && pad_light::vivid(0xFFFFFF) == 0xFFFFFF && pad_light::vivid(0) == 0 && pad_light::vivid(0xFF0000) == 0xFF0000);
+        pad_light::vivid_lights().store(true);
+        CHECK(pad_light::colour_slot(0, 1).colour == 0xFF1D00 && pad_light::pad_led(ui::track_shades[0][0]) == 0xFF1D00 && pad_light::pad_led(0x7F3F00) == 0x7F3F00);
+        pad_light::vivid_lights().store(false);
+        CHECK(pad_light::colour_slot(0, 1).colour == 0xFF3A21);
+        Settings s; CHECK(!s.pad_vivid && s.value_text(Settings::PadColours) == "Normal");
+        s.step(Settings::PadColours, 1); Settings back; back.read(s.text());
+        CHECK(back.pad_vivid && back.value_text(Settings::PadColours) == "Vivid" && back.choice(Settings::PadColours) == 1);
+    }
+    { // Issue 187: the track a project was saved on, in a section older builds skip.
+        auto saved = std::make_unique<Project>(), again = std::make_unique<Project>();
+        auto clips = std::make_unique<PatternBank>();
+        auto file = save_project(*saved, *clips);
+        CHECK(read_selected_track(file) == 0); // a file without it
+        write_selected_track(file, 9);
+        CHECK(read_selected_track(file) == 9 && load_project(file, *again, *clips).empty());
+        file.pop_back(); CHECK(read_selected_track(file) == 0 && read_selected_track({}) == 0); // cut short
+    }
     CHECK(pad_light::track(0, pad_light::full).rgb.g == 29 && pad_light::track(2, pad_light::full).rgb.g == 127);
 
     auto project = std::make_unique<Project>();

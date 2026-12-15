@@ -295,8 +295,9 @@ The pads show what a press does on the page:
   playing clip.
 - A blink means the pad waits for its launch to start.
 
-Change the pad lights to white or off, and how fast a pad fades after its
-sound stops, in [Settings](settings.md) (**PADS**).
+Change the pad lights to white or off, make their colours stronger (**Pad
+colours** at Vivid), and set how fast a pad fades after its sound stops, in
+[Settings](settings.md) (**PADS**).
 
 ## Light show
 

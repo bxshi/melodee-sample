@@ -613,6 +613,7 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
             auto job = context_.printer->progress();
             if (job.busy && job.freeze && job.track == ui.print_sheet.track) { scene.printed = job.done; scene.printing = job.pattern; }
         }
+        pad_light::vivid_lights().store(ui.settings.pad_vivid, std::memory_order_relaxed);
         std::array<pad_light::Look, 16> looks;
         pad_looks(scene, looks);
         uint64_t rungs = 0, hues = 0;

@@ -3,6 +3,7 @@
 #pragma once
 #include "melodee/ui/shades.h"
 #include "surface/led_colours.h"
+#include <atomic>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -53,16 +54,30 @@ constexpr uint32_t led(uint32_t screen) {
     auto up = [most](uint32_t c) { return (c * c * 255 + most * most / 2) / (most * most); };
     return up(r) << 16 | up(g) << 8 | up(b);
 }
-// A kit pad's own colour (PadSound::colour) as the LEDs take it: one of the sixteen (Stage's COLOUR) as led()
+// Settings > PADS > Pad colours at Vivid (issue 145): the white in an LED colour (what its three channels share) taken
+// out and the brightest at full still, so the hue stays and only its strength grows: Teal 1BFFA8 drives 00FF99. One
+// that is mostly white (Grey) stays as it is.
+constexpr uint32_t vivid(uint32_t drive) {
+    const uint32_t r = (drive >> 16) & 255, g = (drive >> 8) & 255, b = drive & 255;
+    const uint32_t most = r > g ? (r > b ? r : b) : (g > b ? g : b), least = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    if (least * 2 > most || most == least) return drive;
+    auto out = [most, least](uint32_t c) { return ((c - least) * most + (most - least) / 2) / (most - least); };
+    return out(r) << 16 | out(g) << 8 | out(b);
+}
+// Whether the setting is at Vivid: the shell sets it before the pads light (shell/lights.cpp). Any thread.
+inline std::atomic<bool>& vivid_lights() { static std::atomic<bool> on {false}; return on; }
+// A screen colour as the pads light it now.
+inline uint32_t shown(uint32_t screen) { return vivid_lights().load(std::memory_order_relaxed) ? vivid(led(screen)) : led(screen); }
+// A kit pad's own colour (PadSound::colour) as the LEDs take it: one of the sixteen (Stage's COLOUR) as shown()
 // makes it; an MPC kit's as it came.
-constexpr uint32_t pad_led(uint32_t colour) {
-    for (const auto& shades : ui::track_shades) if (shades[0] == colour) return led(colour);
+inline uint32_t pad_led(uint32_t colour) {
+    for (const auto& shades : ui::track_shades) if (shades[0] == colour) return shown(colour);
     return colour;
 }
-inline Look colour_slot(unsigned slot, float level) { return of(led(ui::track_shades[slot % 16][0]), Hue::Track, level); } // the nth of the sixteen
+inline Look colour_slot(unsigned slot, float level) { return of(shown(ui::track_shades[slot % 16][0]), Hue::Track, level); } // the nth of the sixteen
 inline Look track(unsigned t, float level) { return colour_slot(ui::track_slot(t), level); } // the one track t shows (issue 69)
-inline Look loop(unsigned l, float level) { return of(led(ui::loop_shades[l % 4][0]), Hue::Loop, level); }
-inline Look sub(unsigned n, float level) { return of(led(ui::sub_shades[n % 8][0]), Hue::Sub, level); }
+inline Look loop(unsigned l, float level) { return of(shown(ui::loop_shades[l % 4][0]), Hue::Loop, level); }
+inline Look sub(unsigned n, float level) { return of(shown(ui::sub_shades[n % 8][0]), Hue::Sub, level); }
 inline Look white(float level) { return of(0xFFFFFF, Hue::White, level); }
 inline Look red(float level) { return of(0xFF0000, Hue::Red, level); }
 inline Look orange(float level) { return of(0xFF7300, Hue::Orange, level); } // the Looper's overdub
