@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/tools.h"
 #include "melodee/plugin/clap_instance.h"
+#include "melodee/shell/note_pattern.h"
 #include "melodee/shell/stems.h"
 #include "melodee/shell/app_profile.h"
 #include <sample_host/companion_host.h>
@@ -753,6 +754,29 @@ void note_take_scene(Snapshot& s, unsigned knobs) {
     while (rec_bars(in.length) != 4) ++in.length;
     in.notes.poly = true; in.notes.bends = NoteBends::Bend; in.notes.sensitivity = 62;
     s.ui.note_knobs = uint8_t(knobs); s.ui.note_clip = 4;
+}
+// After a take, laid from a pitch line as the product does it (shell/note_pattern.h).
+void note_bend_scene(Snapshot& s, NoteBends bends) {
+    note_take_scene(s, 2);
+    auto& take = s.ui.settings.input.notes;
+    take.poly = false; take.bends = bends;
+    HeardNotes heard;
+    heard.rate = 44100; heard.line_step = 512;
+    auto note = [](double from, double to, int key) { return AudioNote {uint32_t(from * 44100), uint32_t(to * 44100), uint8_t(key), 100, 2}; };
+    heard.notes = {note(0, 0.45, 59), note(0.5, 0.95, 62), note(1, 2.45, 64), note(2.5, 3.5, 67), note(3.55, 3.97, 64)};
+    for (double t = 0; t < 4; t += 512 / 44100.0) {
+        const double up = std::clamp(std::min((t - 1.4) / 0.17, (2.2 - t) / 0.17), 0.0, 1.0);
+        heard.line.push_back(float(t < 0.48 ? 59 : t < 0.98 ? 62 : t < 2.48 ? 64 + 2 * up : t < 3.52 ? 67 + (t > 2.8 ? 0.42 * std::sin((t - 2.8) * 36) : 0) : 64));
+    }
+    NoteLay lay;
+    lay.ticks_per_frame = 1920 / 44100.0; lay.bar_ticks = 3840; lay.most = 16 * 3840; lay.bend_lane = int(motion_bend);
+    auto drawn = std::make_shared<NotePicture>();
+    lay_notes(heard, take, lay, drawn->clip);
+    drawn->bend_lane = lay.bend_lane;
+    for (unsigned c = 0; c < 128; ++c) drawn->wave[c] = uint8_t(255 * std::exp(-double(c % 16) / 9));
+    s.note_picture = drawn;
+    s.ui.note_state = 3;
+    s.ui.turning = 2; s.ui.turned_at = s.now;
 }
 void on_stage(Snapshot& s, unsigned track, unsigned group, unsigned sub) {
     s.ui.page = PageId::Stage; s.ui.track = uint8_t(track);
@@ -2804,6 +2828,9 @@ const Preview previews[] {
          s.note_picture = drawn;
          s.ui.turning = 0; s.ui.turned_at = s.now;
      }},
+    {"record_notes_off", [](Shell&, Snapshot& s) { note_bend_scene(s, NoteBends::Off); }}, // one phrase, its third note bent up and back,
+    {"record_notes_steps", [](Shell&, Snapshot& s) { note_bend_scene(s, NoteBends::Steps); }}, // its fourth with vibrato
+    {"record_notes_bend", [](Shell&, Snapshot& s) { note_bend_scene(s, NoteBends::Bend); }},
     {"recordtrack", [](Shell&, Snapshot& s) { // sampling track 1's PROPHET after its effects: the pads play it, the take ends on its own
          s.ui.page = PageId::Record; s.ui.track = 3;
          auto& in = s.ui.settings.input;

@@ -6,6 +6,7 @@
 #include "melodee/engine/engine_host.h"
 #include "melodee/shell/app_profile.h"
 #include "melodee/engine/engine_info.h"
+#include "melodee/model/limits.h"
 #include "melodee/shell/input_choices.h"
 #include "melodee/shell/shell.h"
 #include "melodee/shell/track_copy.h"
@@ -329,6 +330,48 @@ void knobs(Rig& r) {
     r.check(r.clip(0, into) == had && !had.empty(), "no notes found the second time: the clip stays");
 }
 
+// E4 bent up two semitones and back.
+double bent(double t) {
+    static double phase = 0, before = 0;
+    if (t < before) phase = 0;
+    const double d = t - 0.2, up = std::clamp(std::min((d - 0.2) / 0.2, (0.9 - d) / 0.2), 0.0, 1.0);
+    phase += 440 * std::pow(2.0, (64 + 2 * up - 69) / 12) * (t - before);
+    before = t;
+    if (d < 0 || d > 1.2) return 0;
+    double v = 0;
+    for (int h = 1; h <= 8; ++h) v += std::sin(2 * M_PI * h * phase) / h;
+    return 0.2 * v * std::exp(-1.5 * d) * std::min(1.0, d * 500);
+}
+
+void bend_lanes(Rig& r) {
+    using K = Binding::Kind;
+    struct Lane { unsigned track; int param, high, centre; };
+    for (const Lane& lane : {Lane {0, int(motion_bend), 63, 0}, Lane {1, int(motion_bend), 63, 0}, Lane {2, int(midi_track::Bend), 127, 64}}) {
+        const std::string who = "track " + std::to_string(lane.track + 1) + ": ";
+        r.look([](Context& c) { c.ui.settings.input.notes.bends = NoteBends::Bend; c.ui.settings.input.notes.range = 0; });
+        onto(r, lane.track);
+        const unsigned p = r.picked(lane.track);
+        const Pattern before = r.clip(lane.track, p);
+        auto values = [&] { std::vector<int> v; for (const auto& m : r.clip(lane.track, p).motion) if (int(m.param) == lane.param) v.push_back(m.value); return v; };
+        auto most = [&] { int top = -999; for (int v : values()) top = std::max(top, v); return top; };
+        r.press(SurfaceButton::WheelPush); r.run(1.8, bent); r.press(SurfaceButton::WheelPush);
+        r.check(r.settle() && r.ui().note_state == 3 && r.clip(lane.track, p).events.size() == 1, who + "one note, " + std::to_string(r.clip(lane.track, p).events.size()));
+        r.check(most() == lane.high && !values().empty() && values().back() == lane.centre, who + "its lane up and back, " + std::to_string(most()));
+        r.look([](Context& c) { c.note_set(K::NoteRange, 3); }); // 12 semitones; a keygroup's stays 2
+        const int far = lane.track == 1 ? lane.high : lane.centre + 11;
+        r.check(std::abs(most() - far) <= 1, who + "its range, " + std::to_string(most()));
+        r.look([](Context& c) { c.note_set(K::NoteBends, int(NoteBends::Steps)); });
+        const auto steps = r.clip(lane.track, p);
+        r.check(steps.events.size() == 3 && steps.events[1].key == 66 && values().empty(), who + "Steps: three notes, no lane");
+        r.look([](Context& c) { c.note_set(K::NoteBends, int(NoteBends::Off)); });
+        r.check(r.clip(lane.track, p).events.size() == 1 && values().empty(), who + "Off: one note, no lane");
+        r.look([](Context& c) { c.note_set(K::NoteBends, int(NoteBends::Bend)); });
+        r.check(!values().empty(), who + "Bend again");
+        r.look([](Context& c) { c.undo(); });
+        r.check(r.clip(lane.track, p) == before, who + "one undo takes notes and lane");
+    }
+}
+
 void recall(Rig& r) {
     auto recall = [&] { r.press(SurfaceButton::SampleRecord, true); };
     auto samples = [&] { return r.look([](Context& c) { unsigned n = 0; for (unsigned k = 0; k < sample_slots; ++k) n += c.project.samples[k].used(); return n; }); };
@@ -395,7 +438,7 @@ void the_pads(Rig& r) {
 
 int record_notes_check() {
     unsigned failed = 0;
-    for (auto* part : {pages, the_take, refused, lengths, meanwhile, knobs, recall, the_pads}) { auto rig = std::make_unique<Rig>(); part(*rig); failed += rig->failed; }
+    for (auto* part : {pages, the_take, refused, lengths, meanwhile, knobs, bend_lanes, recall, the_pads}) { auto rig = std::make_unique<Rig>(); part(*rig); failed += rig->failed; }
     std::printf(failed ? "RECORD_NOTES failed=%u\n" : "record notes ok\n", failed);
     return failed ? 1 : 0;
 }

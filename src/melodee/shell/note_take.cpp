@@ -188,12 +188,17 @@ bool Context::lay_take(const HeardNotes& heard, Pattern& clip) {
     lay.length = std::min(uint32_t(written_ticks(note_target.length, tr.speed)), lay.most);
     lay.from_first = note_target.from_first;
     lay.semitones = note_bend_range(tr, ui.settings.input.notes);
+    if (tr.engine == EngineKind::Midi) { // its own bend, 0..127
+        lay.bend_lane = midi_track::Bend;
+        lay.bend_low = 0; lay.bend_high = 127; lay.bend_centre = 64;
+    } else lay.bend_lane = int(motion_bend);
     NoteRest rest;
     if (!lay_notes(heard, ui.settings.input.notes, lay, clip, &rest)) return false;
     auto drawn = std::make_shared<NotePicture>();
     drawn->clip = clip;
     drawn->left_out = std::move(rest.left_out);
     drawn->bar_ticks = lay.bar_ticks;
+    drawn->bend_lane = lay.bend_lane; drawn->bend_centre = lay.bend_centre; drawn->semitones = lay.semitones;
     if (const auto levels = note_job.levels()) { // 100 a second
         const double per_tick = 100 / (lay.ticks_per_frame * heard.rate), first = 100.0 * rest.origin / heard.rate;
         const double wide = clip.length * per_tick / double(drawn->wave.size());

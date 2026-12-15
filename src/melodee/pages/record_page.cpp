@@ -165,6 +165,27 @@ void draw_notes(Paint& p, const NotePicture& n, juce::Colour c) {
     auto place = [&](const Event& e) { return juce::Rectangle<float>(x + w * float(e.tick) / span, at(e.key) + (row - tall) / 2, std::max(2.0f, w * float(e.length) / span - 1), tall); };
     for (const auto& e : n.left_out) { const auto r = place(e); p.ring(r.getX(), r.getY(), std::max(4.0f, r.getWidth()), r.getHeight(), colour::mid, 1.5f, 1.0f); }
     for (const auto& e : n.clip.events) { const auto r = place(e); p.fill(r.getX(), r.getY(), r.getWidth(), r.getHeight(), c, 1.5f); }
+    // Its bends over the notes, where the pitch went.
+    std::vector<const MotionPoint*> bends;
+    for (const auto& m : n.clip.motion) if (int(m.param) == n.bend_lane) bends.push_back(&m);
+    if (!bends.empty())
+        for (const auto& e : n.clip.events) {
+            auto from = std::lower_bound(bends.begin(), bends.end(), e.tick, [](const MotionPoint* m, uint32_t tick) { return m->tick < tick; });
+            if (from == bends.end() || (*from)->tick >= e.tick + e.length) continue;
+            auto rise = [&](int value) { return y + h - (float(e.key - low) + 0.5f + float(value - n.bend_centre) / 64 * float(n.semitones)) * row; };
+            juce::Path curve;
+            curve.startNewSubPath(x + w * float(e.tick) / span, rise(n.bend_centre));
+            float before = rise(n.bend_centre);
+            for (; from != bends.end() && (*from)->tick < e.tick + e.length; ++from) {
+                const float px = x + w * float((*from)->tick) / span;
+                curve.lineTo(px, before);
+                before = std::clamp(rise((*from)->value), y, y + h);
+                curve.lineTo(px, before);
+            }
+            curve.lineTo(x + w * float(e.tick + e.length) / span, before);
+            p.g.setColour(colour::text);
+            p.g.strokePath(curve, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
     const float cw = w / float(n.wave.size()), middle = y + h + 14;
     for (size_t k = 0; k < n.wave.size(); ++k) {
         const float half = std::max(0.4f, n.wave[k] / 255.0f * 10);
