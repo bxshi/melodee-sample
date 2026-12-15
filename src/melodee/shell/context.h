@@ -961,6 +961,7 @@ public:
     };
     NoteTarget note_target;
     NoteJob note_job;
+    uint32_t note_finding_at = 0; // when the notes of the last take began to be looked for
     std::shared_ptr<const HeardNotes> note_heard;         // what the clip was written from, until Record is left
     std::shared_ptr<const NotePicture> note_picture;      // and as drawn, shared with the screen
     bool lay_take(const HeardNotes& heard, Pattern& clip); // into `clip`, and the picture; false: no notes

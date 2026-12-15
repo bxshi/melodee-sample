@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/shell/note_job.h"
+#include "melodee/engine/note_sections.h"
 #include "melodee/engine/take_recorder.h"
+#include "melodee/shell/note_program.h"
 #include <algorithm>
 #include <cmath>
 #if defined(__linux__)
@@ -14,6 +16,8 @@
 namespace melodee {
 
 namespace {
+constexpr float program_share = 0.95f; // of the bar: the rest is the notes' ends
+
 std::vector<uint8_t> levels_of(const std::vector<float>& sound, float rate) {
     const size_t step = std::max<size_t>(size_t(rate / 100), 1);
     std::vector<float> peaks((sound.size() + step - 1) / step);
@@ -48,6 +52,8 @@ void NoteJob::drop() {
 void NoteJob::wake(const NoteTake& take) { // under the lock
     wanted = take;
     waiting = true;
+    before.store(0);
+    in_program.store(false);
     status.done.store(0);
     if (!worker.joinable()) worker = std::thread([this] { run(); });
     woken.notify_all();
@@ -127,6 +133,21 @@ bool NoteJob::lost() const {
     return ring_lost;
 }
 
+float NoteJob::progress() const {
+    const float done = status.done.load(std::memory_order_relaxed), from = before.load(std::memory_order_relaxed);
+    return in_program.load(std::memory_order_relaxed) ? done * program_share : from + (1 - from) * done;
+}
+
+bool NoteJob::basic() const {
+    std::lock_guard<std::mutex> guard(lock);
+    return was_basic;
+}
+
+void NoteJob::set_card(std::string top) {
+    std::lock_guard<std::mutex> guard(lock);
+    card_top = std::move(top);
+}
+
 bool NoteJob::held() const {
     std::lock_guard<std::mutex> guard(lock);
     return bool(sound);
@@ -142,6 +163,8 @@ void NoteJob::clear() {
     drop();
     sound.reset();
     sound_levels.reset();
+    starts_of.reset();
+    starts.reset();
 }
 
 void NoteJob::run() {
@@ -192,12 +215,32 @@ void NoteJob::run() {
             const float rate = sound_rate;
             const NoteTake take = wanted;
             auto drawn = sound_levels;
+            const bool known = starts_of == kept;
+            auto begun = known ? starts : nullptr;
+            NoteProgram where;
+            where.card_top = card_top;
             guard.unlock();
             if (!drawn) drawn = std::make_shared<const std::vector<uint8_t>>(levels_of(*kept, rate));
-            auto heard = std::make_shared<const HeardNotes>(hear_notes(kept->data(), uint32_t(kept->size()), rate, take.sound, take.chords(), &status));
+            const bool guitar = take.sound == NoteSound::Guitar;
+            bool tried = false;
+            if (guitar && !known && !only_hum(kept->data(), uint32_t(kept->size()), rate)) {
+                std::vector<NoteStart> found;
+                in_program.store(true);
+                const auto end = run_note_program(where, sound_16k(kept->data(), uint32_t(kept->size()), rate), found, &status);
+                tried = end != NoteProgramEnd::Stopped;
+                if (end == NoteProgramEnd::Done) { begun = std::make_shared<const std::vector<NoteStart>>(std::move(found)); before.store(program_share); }
+                status.done.store(0);
+                in_program.store(false);
+            }
+            const uint32_t frames = uint32_t(kept->size());
+            auto heard = std::make_shared<const HeardNotes>(guitar && begun ? hear_notes(kept->data(), frames, rate, take.sound, take.chords(), *begun, &status)
+                                                                            : hear_notes(kept->data(), frames, rate, take.sound, take.chords(), &status));
             guard.lock();
-            if (sound == kept) sound_levels = std::move(drawn);
-            if (mine == serial) result = std::move(heard);
+            if (sound == kept) {
+                sound_levels = std::move(drawn);
+                if (tried) { starts_of = kept; starts = begun; }
+            }
+            if (mine == serial) { was_basic = guitar && !begun; result = std::move(heard); }
         }
         running = false;
     }

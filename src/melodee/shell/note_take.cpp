@@ -11,6 +11,7 @@
 #include "melodee/shell/input_choices.h"
 #include "melodee/shell/note_pattern.h"
 #include "melodee/shell/pattern_name.h"
+#include "melodee/shell/sample_library.h"
 #include "melodee/shell/sample_memory.h"
 #include <string>
 
@@ -37,6 +38,11 @@ void Context::note_take_press() {
     if (state == State::Recording) { send({Type::RecordStop}); return; }
     const unsigned t = ui.track % track_count;
     if (!note_take_track(project.tracks[t])) return;
+    if (ui.note_state == 2 && now - note_finding_at > 1500) { // the notes are long in coming: called off, but not by a Push too many
+        note_take_drop();
+        notice(ui::Icon::Ban, "Stopped");
+        return;
+    }
     if (state != State::Idle || ui.rec_slot >= 0 || note_busy()) { notice(ui::Icon::Ban, "Busy"); return; }
     if (frozen_edit(t)) return;
     if (!take_source_free(t)) return;
@@ -79,6 +85,7 @@ void Context::aim_notes(unsigned t, unsigned clip) {
     note_target.engine = project.tracks[t].engine;
     note_target.plugin = project.tracks[t].plugin;
     note_target.tempo = tempo_now();
+    note_job.set_card(library ? library->card() : std::string());
 }
 
 void Context::note_recall() {
@@ -94,6 +101,7 @@ void Context::note_recall() {
     aim_notes(t, unsigned(clip));
     ui.note_recalled = true;
     ui.note_state = 2;
+    note_finding_at = now;
     note_job.start(host.recall(), recall_options(), ui.settings.input.notes);
     if (ui.page != PageId::Record) open(PageId::Record); // its knobs change the notes there
 }
@@ -114,6 +122,7 @@ void Context::note_take_tick() {
             note_target.from_first = !recorder.from_loop();
             note_job.start(recorder, ui.settings.input.notes);
             ui.note_state = 2;
+            note_finding_at = now;
         } else recorder.release(); // another project was opened meanwhile: nobody waits for it
     }
     // Let go before it recorded.
@@ -259,7 +268,7 @@ bool Context::write_notes(const HeardNotes& heard) {
     if (p != was) { edit.pattern_was = int16_t(was); pick(t, p, LaunchAt::NextBar); }
     const size_t count = clip.events.size();
     edits.push(std::move(edit));
-    undo_notice(ui::Icon::Pattern, pattern_name(p) + " \xc2\xb7 " + std::to_string(count) + (count == 1 ? " note" : " notes"), UiState::NoticeUndo::Changed);
+    undo_notice(ui::Icon::Pattern, pattern_name(p) + " \xc2\xb7 " + std::to_string(count) + (note_job.basic() ? " basic" : "") + (count == 1 ? " note" : " notes"), UiState::NoticeUndo::Changed);
     return true;
 }
 

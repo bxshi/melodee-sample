@@ -8,6 +8,7 @@
 #include "melodee/engine/engine_info.h"
 #include "melodee/model/limits.h"
 #include "melodee/shell/input_choices.h"
+#include "melodee/shell/note_program.h"
 #include "melodee/shell/shell.h"
 #include "melodee/shell/track_copy.h"
 #include "surface/leds.h"
@@ -16,9 +17,12 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
+#include <unistd.h>
 
 namespace melodee {
 namespace {
@@ -492,9 +496,149 @@ void the_pads(Rig& r) {
 }
 } // namespace
 
+// The guitar note network (shell/note_program.h), a script in its place: the notes it names, two semitones over those
+// played, so it is seen whose they are.
+struct Script {
+    std::filesystem::path folder = std::filesystem::temp_directory_path() / ("melodee-notes-check-" + std::to_string(::getpid()));
+    std::filesystem::path work = folder / "work";
+    Script() {
+        std::filesystem::create_directories(folder);
+        std::ofstream(folder / "guitar.onnx") << "no weights";
+        setenv("MELODEE_NOTES_PROGRAM", program().c_str(), 1);
+        setenv("MELODEE_NOTES_WORK", work.c_str(), 1);
+    }
+    ~Script() {
+        unsetenv("MELODEE_NOTES_PROGRAM"); unsetenv("MELODEE_NOTES_WORK");
+        std::error_code error;
+        std::filesystem::remove_all(folder, error);
+    }
+    std::string program() const { return (folder / "melodee-notes").string(); }
+    void does(const std::string& lines) const {
+        std::ofstream(folder / "melodee-notes") << "#!/bin/sh\necho run >> '" << (folder / "runs").string() << "'\nwc -c < \"$2\" > '" << (folder / "bytes").string() << "'\n" << lines << "\n";
+    }
+    unsigned runs() const { std::ifstream in(folder / "runs"); unsigned n = 0; for (std::string line; std::getline(in, line);) ++n; return n; }
+    long bytes() const { std::ifstream in(folder / "bytes"); long n = 0; in >> n; return n; }
+    bool clean() const { return !std::filesystem::exists(work); }
+};
+const char* const finds = "echo 'progress 0'; echo 'start 0.25 47 2'; echo 'start 0.75 54 2'; echo 'start 0.75 59 0.6'; echo 'progress 100'; echo done";
+
+void program(Rig& r) {
+    Script script;
+    std::vector<float> sound(16000);
+    auto run = [&](const std::string& lines, double patience = 5, bool room = true) {
+        script.does(lines);
+        std::vector<NoteStart> out {{9, 9, 9}};
+        NoteProgram where;
+        where.patience = patience;
+        where.room = room ? [](uint64_t) { return true; } : [](uint64_t) { return false; };
+        HearStatus status;
+        const auto end = run_note_program(where, sound, out, &status);
+        r.check(script.clean(), "nothing left in RAM after: " + lines);
+        if (end != NoteProgramEnd::Done) r.check(out.empty(), "no starts from: " + lines);
+        else r.check(status.done == 1 && out.size() == 3 && out[0].key == 47 && std::fabs(out[1].seconds - 0.75) < 1e-6 && std::fabs(out[2].strength - 0.6f) < 1e-6f, "its starts, all of them");
+        return end;
+    };
+    using End = NoteProgramEnd;
+    r.check(run(finds) == End::Done && script.bytes() == 64000, "the program is given the sound and its starts are read");
+    r.check(run(std::string(finds) + "; exit 1") == End::Failed, "an error at its end");
+    r.check(run("echo 'start 0.25 47 2'") == End::Failed, "ended without done");
+    r.check(run("echo 'start 0.25 47 2'; kill -9 $$") == End::Failed, "killed");
+    for (const char* line : {"start x y z", "start 1 2", "start 1 200 1", "start -1 50 1", "start nan 50 1", "start 1 50 -2", "start 700 50 1"})
+        r.check(run(std::string("echo '") + line + "'; echo done") == End::Failed, std::string("rubbish: ") + line);
+    r.check(run("exec sleep 20", 0.3) == End::Failed, "one that says nothing is ended");
+    const unsigned had = script.runs();
+    r.check(run(finds, 5, false) == End::NoMemory && script.runs() == had, "not started without the memory");
+    std::filesystem::remove(script.folder / "guitar.onnx");
+    r.check(run(finds) == End::NotThere && script.runs() == had, "no network beside it");
+    std::filesystem::remove(script.program());
+    std::vector<NoteStart> out;
+    r.check(run_note_program(NoteProgram {}, sound, out, nullptr) == End::NotThere, "no program");
+    script.does("exec sleep 20");
+    std::ofstream(script.folder / "guitar.onnx") << "again";
+    HearStatus status;
+    std::thread stopper([&] { std::this_thread::sleep_for(std::chrono::milliseconds(200)); status.stop = true; });
+    const auto began = std::chrono::steady_clock::now();
+    r.check(run_note_program(NoteProgram {}, sound, out, &status) == End::Stopped && std::chrono::steady_clock::now() - began < std::chrono::seconds(2), "called off: ended at once");
+    stopper.join();
+    r.check(script.clean(), "and nothing left in RAM");
+}
+
+void network(Rig& r) {
+    using K = Binding::Kind;
+    Script script;
+    auto set = [&](K kind, int value) { r.look([&](Context& c) { c.note_set(kind, value); }); };
+    auto record = [&] { r.press(SurfaceButton::WheelPush); r.run(1.5, two); r.press(SurfaceButton::WheelPush); return r.settle(); };
+    auto into = [&] { return r.look([](Context& c) { return unsigned(c.note_target.pattern); }); };
+    auto keys = [&] { std::string words; for (const auto& e : r.clip(0, into()).events) words += std::to_string(e.key) + " "; return words; };
+    auto undo = [&] { r.look([](Context& c) { c.undo(); }); r.press(SurfaceButton::SampleRecord); onto(r, 0); };
+    auto said = [&] { return std::string(r.ui().notice); };
+    onto(r, 0);
+    set(K::NoteSound, int(NoteSound::Guitar)); set(K::NotePlay, 0);
+    script.does(finds);
+    r.check(record() && keys() == "47 54 ", "Guitar: the network's notes, not " + keys());
+    r.check(said().find("basic") == std::string::npos, "and no word of basic notes: " + said());
+    set(K::NotePlay, 1); r.settle();
+    r.check(keys() == "47 54 " && script.runs() == 1, "Poly: heard again without the program");
+    set(K::NoteSensitivity, 100);
+    r.check(keys() == "47 54 59 " && script.runs() == 1, "SENSITIVITY brings the faint one in: " + keys());
+    set(K::NoteSensitivity, 50);
+    for (NoteSound sound : {NoteSound::Voice, NoteSound::Bass, NoteSound::Other}) { set(K::NoteSound, int(sound)); r.settle(); }
+    r.check(keys() == "45 52 " && script.runs() == 1, "Voice, Bass and Other never use it: " + keys());
+    set(K::NoteSound, int(NoteSound::Guitar)); r.settle();
+    r.check(keys() == "47 54 " && script.runs() == 1, "Guitar again: its starts were kept");
+    undo();
+    r.check(record() && script.runs() == 2, "another take runs it again");
+    undo();
+
+    for (const char* lines : {"exit 1", "kill -9 $$", "echo 'start x y z'; echo done"}) {
+        script.does(lines);
+        const unsigned had = script.runs();
+        r.check(record() && keys() == "45 52 " && said().find("2 basic notes") != std::string::npos, std::string(lines) + ": the notes found without it, and said so: " + keys() + said());
+        set(K::NotePlay, 0); r.settle();
+        r.check(script.runs() == had + 1, "it is not tried again on the same take");
+        set(K::NotePlay, 1); r.settle();
+        undo();
+    }
+    std::filesystem::remove(script.program());
+    r.check(record() && keys() == "45 52 " && said().find("2 basic notes") != std::string::npos, "no program on the card: the same");
+    undo();
+
+    script.does("echo 'progress 40'; exec sleep 20");
+    auto begin = [&] { // a take whose notes are being found
+        r.press(SurfaceButton::WheelPush); r.run(1.5, two); r.press(SurfaceButton::WheelPush);
+        for (unsigned n = 0; n < 200 && !r.look([](Context& c) { return c.ui.note_state == 2 && c.note_job.progress() > 0.3f; }); ++n) { r.run(0.003); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+        return r.ui().note_state == 2;
+    };
+    const size_t steps = r.look([](Context& c) { return size_t(c.edits.size()); });
+    r.check(begin(), "it runs");
+    const float shown = r.look([](Context& c) { return c.note_job.progress(); });
+    r.check(shown > 0.3f && shown < 0.5f, "the bar shows how far it is: " + std::to_string(shown));
+    r.look([](Context& c) { c.note_finding_at = c.now; });
+    r.press(SurfaceButton::WheelPush);
+    r.check(r.ui().note_state == 2 && said() == "Busy", "a second Push by mistake calls nothing off: " + said());
+    r.run(2);
+    r.press(SurfaceButton::WheelPush);
+    r.check(r.ui().note_state == 0 && said() == "Stopped", "Push calls it off: " + said());
+    script.does(finds);
+    r.check(record() && keys() == "47 54 ", "the next take is heard, nothing of the last one: " + keys());
+    undo();
+    r.check(r.look([](Context& c) { return size_t(c.edits.size()); }) == steps, "nothing else was written");
+    script.does("exec sleep 20");
+    r.check(begin() || r.ui().note_state == 2, "it runs again");
+    r.look([](Context& c) { const Project p = c.project; c.switch_to(p, PatternBank(c.patterns), {}); });
+    for (unsigned n = 0; n < 200 && !script.clean(); ++n) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    r.check(script.clean() && r.ui().note_state == 0, "another project: it is ended");
+
+    script.does(finds); // a take of hum is not worth the wait
+    const unsigned had = script.runs();
+    onto(r, 0);
+    r.press(SurfaceButton::WheelPush); r.run(1.5, hum); r.press(SurfaceButton::WheelPush); r.settle();
+    r.check(script.runs() == had && said() == "No notes found", "nothing but hum: not started: " + said());
+}
+
 int record_notes_check() {
     unsigned failed = 0;
-    for (auto* part : {pages, the_take, refused, lengths, meanwhile, faint, knobs, bend_lanes, recall, the_pads}) { auto rig = std::make_unique<Rig>(); part(*rig); failed += rig->failed; }
+    for (auto* part : {pages, the_take, refused, lengths, meanwhile, faint, knobs, bend_lanes, recall, the_pads, program, network}) { auto rig = std::make_unique<Rig>(); part(*rig); failed += rig->failed; }
     std::printf(failed ? "RECORD_NOTES failed=%u\n" : "record notes ok\n", failed);
     return failed ? 1 : 0;
 }

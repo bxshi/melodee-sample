@@ -11,7 +11,9 @@
 
 // Record to notes (shell/note_take.cpp): the thread that finds the notes in a take (engine/audio_notes.h), at the lowest
 // priority, started by the first one. It keeps the take's sound, so the same take can be heard again as another SOUND or
-// PLAY; nothing of it is written to the card. All calls from one thread (the shell's).
+// PLAY; nothing of it is written to the card. With SOUND on Guitar a program with a trained network finds where the notes
+// begin (shell/note_program.h), once for a take; without it they are found here too. All calls from one thread (the
+// shell's).
 namespace melodee {
 
 class TakeRecorder;
@@ -32,7 +34,9 @@ public:
     bool busy() const;                                        // waiting, running, or done and not taken
     bool reading() const;                                     // it has the recorder still
     std::shared_ptr<const std::vector<uint8_t>> levels() const; // of the sound kept, 100 a second, 255 its loudest
-    float progress() const { return status.done.load(std::memory_order_relaxed); }
+    float progress() const;                                   // 0..1
+    bool basic() const;                                       // the last result is Guitar's, found without the program
+    void set_card(std::string top);                           // where the program is looked for
     bool lost() const;                                        // the ring could not be read
     bool held() const;                                        // a sound is kept
     void clear();                                             // the work called off, the sound let go
@@ -55,6 +59,13 @@ private:
     RecallOptions ring_options;
     bool ring_lost = false;
     bool copying = false, waiting = false, running = false, quit = false;
+    std::string card_top;
+    // What the program found in `starts_of`, or that it could not.
+    std::shared_ptr<const std::vector<float>> starts_of;
+    std::shared_ptr<const std::vector<NoteStart>> starts;
+    std::atomic<bool> in_program {false};
+    std::atomic<float> before {0};  // the share of the bar done when the rest of it began
+    bool was_basic = false;
     uint32_t serial = 0;          // of the job wanted: one that ends under another is dropped
     std::shared_ptr<const HeardNotes> result;
 };

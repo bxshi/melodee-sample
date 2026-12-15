@@ -10,7 +10,8 @@
 // prints "progress N" (0 to 100) as it goes, then "start SECONDS KEY STRENGTH" for each note (a strength of 1 is a
 // note, less a faint one) and "done". What goes wrong is one line on stderr, and it ends with 1.
 //
-// It takes only what nothing else wants (SCHED_IDLE), and opens no connection: the runtime it ships with has nothing
+// It takes only what nothing else wants (SCHED_IDLE), of any core: Melodee keeps its own threads on the first, where one
+// it starts would stay. It ends with Melodee, and first when memory runs out. It opens no connection: the runtime it ships with has nothing
 // in it that could.
 #include "melodee/engine/note_sections.h"
 #include <onnxruntime_cxx_api.h>
@@ -21,7 +22,9 @@
 #include <fstream>
 #include <stdexcept>
 #if defined(__linux__)
+#include <csignal>
 #include <sched.h>
+#include <sys/prctl.h>
 #endif
 
 namespace {
@@ -76,6 +79,12 @@ int main(int count, char** words) {
 #if defined(__linux__)
     sched_param idle {};
     sched_setscheduler(0, SCHED_IDLE, &idle); // before the runtime starts its threads, which take it over
+    cpu_set_t any;
+    CPU_ZERO(&any);
+    for (int n = 0; n < 8; ++n) CPU_SET(n, &any);
+    sched_setaffinity(0, sizeof any, &any);
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+    if (FILE* first = std::fopen("/proc/self/oom_score_adj", "w")) { std::fputs("1000", first); std::fclose(first); }
 #endif
     try {
         run(words[1], words[2], std::atoi(words[3]));
