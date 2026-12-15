@@ -2550,6 +2550,12 @@ while following.
   name is asked next (`NameTarget::ProjectFolder`). It starts on the list's
   folder, or before the list was opened on the open project's. The list
   then shows the project saved.
+- **A taken name** (issue 183): SAVE AS asks (`Ask::ReplaceProject`,
+  `Context::save_named`). CANCEL goes back to the Name sheet, KEEP BOTH
+  numbers the name, REPLACE saves over the project. The save then copies every
+  sample whatever the time of the one there (`Request::replace`), so none of
+  the replaced project's plays in its place. A samples folder made by hand is
+  left alone, and the project names its samples where they are.
 - **FIND** (issue 94; `shell/project_find.h`, `.cpp`): Shift + B2 on the list.
   The store reads the names and dates of every project on the drive in view
   (`ProjectStore::find_all`: five folders deep, 4000 at most, no file opened);

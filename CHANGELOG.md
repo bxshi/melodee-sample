@@ -11,6 +11,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 
 ### Changed
 
+- **SAVE AS asks when a project already has the name.** **B3** (**REPLACE**) saves over it, **B2** (**KEEP BOTH**) puts a number after the name as before, and **B1** (**CANCEL**) goes back to the name (issue 183).
 - **LOAD KIT opens on an empty kit too.** It opens on **WHOLE KIT**: push again to load all banks, or pick the banks you want. An MPC kit with one filled bank still loads at once (issue 181).
 - **A project opens on the track it was saved on.** Before, it always opened on track 1 (issue 187).
 

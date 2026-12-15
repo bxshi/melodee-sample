@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+#include "melodee/shell/ask.h"
 #include "melodee/shell/selected_track.h"
 #include "melodee/shell/note_jobs.h"
 #include "melodee/shell/stems.h"
@@ -99,7 +100,7 @@ void Context::send(const Command& command) {
     }
 }
 
-void Context::save_project_to(const std::string& path) {
+void Context::save_project_to(const std::string& path, bool replace) {
     if (!store || path.empty()) return;
     const int new_pad = project_path.empty() ? ui.overview_new : -1; // the Set Overview's empty pad, at its first save
     if (project_path.empty()) ui.overview_new = -1;
@@ -136,7 +137,7 @@ void Context::save_project_to(const std::string& path) {
         name_copies(project, plan, true); // the open project plays on from the files it has
         write_jams(collected, jams);
         write_selected_track(collected, ui.track);
-        store->save_collected(path, std::move(collected), std::move(bytes), std::move(plan), std::move(chops), from);
+        store->save_collected(path, std::move(collected), std::move(bytes), std::move(plan), std::move(chops), from, replace);
     }
     if (new_pad >= 0) store->claim_pad(path, new_pad);
     if (project_path.empty() && !audio_staging_from.empty()) audio_sent_path = path; // its takes play on from where they are
@@ -1548,12 +1549,30 @@ void Context::name_project(bool as_new) {
 }
 
 // A project saved under a typed name in `folder` of the projects' ("" their own), which the list then shows, on it.
-void Context::save_project_in(const std::string& folder, const std::string& name) {
+void Context::save_named(const NamedSave& to, NameTaken answer) {
     if (!store) return;
-    save_project_to(store->path_in(folder, name));
-    project_folder = folder;
-    project_row_path = project_path;
-    project_list_opened = true;
+    namespace fs = std::filesystem;
+    std::string path = to.in_folder ? store->path_in(to.folder, to.name) : store->named_path(to.name); // numbered when taken
+    const std::string typed = path.empty() ? std::string() : (fs::path(path).parent_path() / (to.name + fs::path(path).extension().string())).string();
+    std::error_code error;
+    bool replace = false;
+    if (answer != NameTaken::KeepBoth && path != typed && fs::exists(typed, error)) { // a project has it (not one only on its way there)
+        const bool own = !project_path.empty() && fs::equivalent(typed, project_path, error);
+        if (answer == NameTaken::Ask) {
+            save_asked = to;
+            std::snprintf(ui.ask_name.data(), ui.ask_name.size(), "%s", to.name.c_str());
+            ask(*this, UiState::Ask::ReplaceProject, own);
+            return;
+        }
+        path = own ? project_path : typed;
+        replace = !own;
+    }
+    save_project_to(path, replace);
+    if (to.in_folder) {
+        project_folder = to.folder;
+        project_row_path = project_path;
+        project_list_opened = true;
+    }
     store->list(project_folder);
 }
 
@@ -1699,13 +1718,13 @@ void Context::finish_name() {
             for (unsigned n = 1; ready.empty() && n < 1000; ++n)
                 if (std::find(names.begin(), names.end(), "Folder " + std::to_string(n)) == names.end()) ready = "Folder " + std::to_string(n);
             open_name(NameTarget::ProjectFolder, ready, NameEntry::capacity - 1, false);
-        } else if (store && e.picks_folder()) save_project_in(save_folders.picked(e), text);
-        else if (store) { save_project_to(store->named_path(text)); store->list(project_folder); }
+        } else if (store && e.picks_folder()) save_named({save_folders.picked(e), text, true, target});
+        else if (store) save_named({{}, text, false, target});
         break;
     case NameTarget::ProjectFolder: {
         const std::string folder = folder_name(text);
         if (folder.empty()) { notice(ui::Icon::Ban, "No name"); break; }
-        save_project_in(folder, name_project_text);
+        save_named({folder, name_project_text, true, target});
         break;
     }
     case NameTarget::ProjectFind: break; // above

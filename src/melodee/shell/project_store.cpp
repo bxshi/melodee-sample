@@ -363,11 +363,12 @@ void ProjectStore::save_copy(const std::string& path, std::vector<uint8_t> bytes
     push(new Request {Request::Kind::SaveCopy, path, std::move(bytes)});
 }
 void ProjectStore::save_collected(const std::string& path, std::vector<uint8_t> bytes, std::vector<uint8_t> linked, std::vector<CollectedSample> collect,
-                                  std::vector<std::pair<std::string, SampleChop>> chops, const std::string& from) {
+                                  std::vector<std::pair<std::string, SampleChop>> chops, const std::string& from, bool replace) {
     auto* r = new Request {Request::Kind::Save, path, std::move(bytes), from};
     r->linked = std::move(linked);
     r->collect = std::move(collect);
     r->chops = std::move(chops);
+    r->replace = replace;
     push(r);
 }
 void ProjectStore::load(const std::string& path) {
@@ -968,11 +969,15 @@ bool ProjectStore::collect_samples(const Request& r) {
     if (error) { publish_message("Could not copy the samples"); return false; }
     if (made) std::ofstream(folder / samples_folder_mark); // Melodee's own: files no slot names may go
     unsigned failed = 0;
+    const bool ours = samples_folder_made(folder.string());
     for (const auto& c : r.collect) {
         if (c.from == c.to) continue;
         std::error_code e;
-        const bool there = fs::exists(c.to, e);
-        if (there) { // its copy is as new as it: stays
+        bool there = fs::exists(c.to, e);
+        if (there && r.replace) { // the replaced project's, whatever its time: never played as this one's
+            if (!ours) { ++failed; continue; } // in a folder made by hand: left alone
+            if (!fs::exists(c.from, e)) { fs::remove(c.to, e); there = false; }
+        } else if (there) { // its copy is as new as it: stays
             std::error_code a, b;
             const auto source = fs::last_write_time(c.from, a), copy = fs::last_write_time(c.to, b);
             if (!a && !b && source <= copy) continue;
@@ -1122,7 +1127,9 @@ void ProjectStore::run(Request& r) {
         // Write beside it, then put it in place, so a pulled card never leaves half a project.
         fs::create_directories(fs::path(r.path).parent_path(), error);
         // Issue 90: its samples copied in first; one that cannot be: the project names the files where they are.
-        const bool collected = r.collect.empty() || collect_samples(r);
+        // One with none of its own over another project (issue 183): that one's samples go.
+        const bool clears = r.replace && samples_folder_made(project_samples_folder(r.path));
+        const bool collected = (r.collect.empty() && !clears) || collect_samples(r);
         const auto& bytes = collected || r.linked.empty() ? r.bytes : r.linked;
         if (!write_whole(r.path, bytes.data(), bytes.size(), true)) { publish_message("Could not save"); return; }
         error.clear();

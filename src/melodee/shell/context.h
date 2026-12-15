@@ -189,7 +189,17 @@ public:
     std::string name_path;                                  // Rename: the file being renamed
     std::string name_project_text;                          // SAVE AS into a new folder: the project's name, while the folder's is typed
     SaveFolders save_folders;                               // what its K3 picks from (ui.name.folder)
-    void save_project_in(const std::string& folder, const std::string& name); // a typed name, in a folder of the projects' (issue 168)
+    // Issue 183: a project's typed name, in a folder of the projects' (issue 168; `in_folder`) or the one in view. One a
+    // project has already asks (UiState::Ask::ReplaceProject): CANCEL goes back to the Name sheet (`sheet`), KEEP BOTH
+    // puts a number after the name, REPLACE saves over that project.
+    struct NamedSave {
+        std::string folder, name;
+        bool in_folder = false;
+        NameTarget sheet = NameTarget::None;
+    };
+    NamedSave save_asked; // while it asks
+    enum class NameTaken : uint8_t { Ask, KeepBoth, Replace };
+    void save_named(const NamedSave& to, NameTaken taken = NameTaken::Ask);
     // FIND in the project list (shell/project_find.cpp).
     void open_find();
     void find_tick();          // the text changed, or the card's projects are read: what is found
@@ -781,7 +791,7 @@ public:
     // under the shell's lock.
     uint64_t heavy_serial = 1;
     bool import_unsaved = false;      // an MPC project just opened, with no file of its own: saved by hand (SAVE AS), never in the background
-    void save_project_to(const std::string& path);
+    void save_project_to(const std::string& path, bool replace = false); // `replace`: over another project there (issue 183)
     bool autosave(); // background save (shell/autosave.h): false with no card
     void autosave_temp(); // stock_projects: the background save into the stock app's temp project (shell/project_store.h)
     uint32_t temp_serial = 0; // stock_projects: the store's opening this project came from (LoadedProject::serial); 0 none

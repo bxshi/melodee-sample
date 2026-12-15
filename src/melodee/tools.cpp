@@ -2885,6 +2885,18 @@ const Preview previews[] {
          std::snprintf(s.ui.ask_name.data(), s.ui.ask_name.size(), "%s", "Project 2");
          s.ui.ask = UiState::Ask::DeleteProject;
      }},
+    {"askreplace", [](Shell&, Snapshot& s) { // issue 183: SAVE AS under a name another project has
+         s.ui.page = PageId::Project;
+         preview_projects(s);
+         std::snprintf(s.ui.ask_name.data(), s.ui.ask_name.size(), "%s", "Project 2");
+         s.ui.ask = UiState::Ask::ReplaceProject;
+     }},
+    {"asksaveover", [](Shell&, Snapshot& s) { // the open project's own name
+         s.ui.page = PageId::Project;
+         preview_projects(s);
+         std::snprintf(s.ui.ask_name.data(), s.ui.ask_name.size(), "%s", "Project 1");
+         s.ui.ask = UiState::Ask::ReplaceProject; s.ui.ask_target = 1;
+     }},
     // Issue 18: Settings > SEQ > Autosave Off. B1 SAVE to the project's file; its sheet's REVERT asking first;
     // another project's LOAD saying the changes are lost, and asking; Exit leaving them behind.
     {"projectshift", [](Shell&, Snapshot& s) { // Shift held: B1 SAVE AS, B2 AUTOSAVE on or off
@@ -5715,6 +5727,9 @@ struct ProjectFileBench {
     void rename(const std::string& path, const char* name) {
         with([&](Context& c) { c.rename_project(path, "x"); c.ui.name.set(name); c.finish_name(); });
     }
+    void save_as(const char* name) { with([&](Context& c) { c.name_project(true); c.ui.name.set(name); c.finish_name(); }); settle(); }
+    bool asks() { return with([](Context& c) { return c.ui.ask == UiState::Ask::ReplaceProject; }); }
+    void answer(SurfaceButton key) { with([&](Context& c) { ask_button(c, key); }); settle(); }
     void move(const std::string& path, const char* folder) { with([&](Context& c) { c.store->move(path, folder); c.store->list(""); }); }
     void edit(unsigned bpm) { with([&](Context& c) { c.project.tempo = uint16_t(bpm * 10); c.dirty = true; }); }
     std::string path() { return with([](Context& c) { return c.project_path; }); }
@@ -5838,9 +5853,11 @@ unsigned project_file_jobs() {
     }
     { // Saved under a name that is taken: on the card, by a save still waiting for it, and by a rename still waiting.
         Bench b(platform, root);
-        b.with([](Context& c) { c.project.tempo = 1300; c.name_project(true); c.ui.name.set("Other"); c.finish_name(); });
-        b.settle();
-        check(b.tempo(b.at("Other")) == 100 && b.path() == b.at("Other 2") && b.tempo(b.at("Other 2")) == 130, "Save As a name another has: the number after it");
+        b.with([](Context& c) { c.project.tempo = 1300; });
+        b.save_as("Other");
+        check(b.asks() && b.path() == b.at("Mine"), "Save As a name another has: asks");
+        b.answer(SurfaceButton::TopMiddle);
+        check(b.tempo(b.at("Other")) == 100 && b.path() == b.at("Other 2") && b.tempo(b.at("Other 2")) == 130, "Save As a name another has, KEEP BOTH: the number after it");
         b.with([&](Context& c) { c.project.tempo = 1310; c.save_project_to(c.store->named_path("Song")); c.new_project(); });
         b.with([&](Context& c) { c.project.tempo = 1320; c.save_project_to(c.store->path_in("", "Song")); });
         b.settle();
@@ -5849,6 +5866,52 @@ unsigned project_file_jobs() {
         b.with([&](Context& c) { c.new_project(); c.project.tempo = 1330; c.save_project_to(c.store->named_path("Tune")); });
         b.settle();
         check(b.tempo(b.at("Tune")) == 100 && b.tempo(b.at("Tune 2")) == 133, "a name a rename is on its way to: the number after it");
+    }
+    { // Issue 183: over another project. Its samples go; one of the same name, newer, is not taken for this one's.
+        Bench b(platform, root);
+        const fs::path samples = root / "Other Samples";
+        auto words = [&](const fs::path& file) { std::ifstream in(file); return std::string(std::istreambuf_iterator<char>(in), {}); };
+        fs::create_directories(samples, error);
+        std::ofstream(samples / samples_folder_mark);
+        std::ofstream(samples / "Kick.wav") << "another sound";
+        std::ofstream(samples / "Snare.wav") << "its snare";
+        fs::last_write_time(samples / "Kick.wav", fs::last_write_time(root / "Mine Samples" / "Kick.wav", error) + std::chrono::hours(1), error);
+        b.with([](Context& c) { c.project.tempo = 1300; });
+        b.save_as("Other");
+        b.answer(SurfaceButton::TopLeft);
+        check(b.with([](Context& c) { return c.ui.name.open() && std::string(c.ui.name.text) == "Other"; }), "over another project, CANCEL: the name again");
+        check(b.path() == b.at("Mine") && b.tempo(b.at("Other")) == 100 && words(samples / "Kick.wav") == "another sound", "over another project, CANCEL: nothing saved");
+        b.with([](Context& c) { c.finish_name(); });
+        check(b.asks(), "over another project: asks again");
+        b.answer(SurfaceButton::TopRight);
+        check(b.path() == b.at("Other") && b.name() == "Other" && b.tempo(b.at("Other")) == 130, "over another project, REPLACE: its file");
+        check(!fs::exists(b.at("Other 2"), error) && b.tempo(b.at("Mine")) == 120, "over another project, REPLACE: no second file, the old one as saved");
+        check(words(samples / "Kick.wav") == "a sound", "over another project, REPLACE: its own sample, not the one there");
+        check(!fs::exists(samples / "Snare.wav", error), "over another project, REPLACE: the samples there gone");
+        b.edit(140);
+        b.save_as("Other"); // its own name
+        check(b.asks() && b.with([](Context& c) { return c.ui.ask_target; }) == 1, "its own name: asks");
+        b.answer(SurfaceButton::TopRight);
+        check(b.path() == b.at("Other") && b.tempo(b.at("Other")) == 140 && !fs::exists(b.at("Other 2"), error), "its own name, SAVE: its own file");
+        check(words(samples / "Kick.wav") == "a sound", "its own name, SAVE: its sample kept");
+    }
+    { // Issue 183: a project with no samples over one that has some; one whose samples folder was made by hand.
+        Bench b(platform, root);
+        b.with([](Context& c) { c.new_project(); c.project.tempo = 900; });
+        b.save_as("Mine");
+        b.answer(SurfaceButton::TopRight);
+        check(b.path() == b.at("Mine") && b.tempo(b.at("Mine")) == 90 && !fs::exists(root / "Mine Samples" / "Kick.wav", error), "a project with no samples over another: the samples there gone");
+        Bench h(platform, root);
+        fs::create_directories(root / "Other Samples", error);
+        fs::remove(root / "Other Samples" / samples_folder_mark, error);
+        std::ofstream(root / "Other Samples" / "Kick.wav") << "by hand";
+        h.save_as("Other");
+        h.answer(SurfaceButton::TopRight);
+        std::ifstream in(root / "Other Samples" / "Kick.wav");
+        check(std::string(std::istreambuf_iterator<char>(in), {}) == "by hand", "over a project whose samples folder was made by hand: its files kept");
+        h.with([&](Context& c) { c.store->load(h.at("Other")); });
+        h.settle();
+        check(h.sample() == (root / "Mine Samples" / "Kick.wav").string(), "over a project whose samples folder was made by hand: samples named where they are");
     }
     { // Loops written one a pass, the project renamed in between and again before the shell hears of it: all beside its file.
         Bench b(platform, root);

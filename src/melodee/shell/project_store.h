@@ -105,9 +105,10 @@ public:
     void save_copy(const std::string& path, std::vector<uint8_t> bytes);
     // Issue 90: a save that copies the samples in `collect` into the project's own folder (shell/project_samples.h)
     // first, `bytes` naming the copies. A copy that cannot be made: `linked` (the project naming the files where they
-    // are) is written instead. `chops`: slices to write into a copy once made (Chop's, written this save).
+    // are) is written instead. `chops`: slices to write into a copy once made (Chop's, written this save). `replace`:
+    // another project is there (SAVE AS's REPLACE, issue 183): no sample of its own is taken for a copy.
     void save_collected(const std::string& path, std::vector<uint8_t> bytes, std::vector<uint8_t> linked, std::vector<CollectedSample> collect,
-                        std::vector<std::pair<std::string, SampleChop>> chops, const std::string& from = "");
+                        std::vector<std::pair<std::string, SampleChop>> chops, const std::string& from = "", bool replace = false);
     void load(const std::string& path);
     void new_stock(); // stock_projects: the MPC's blank project, unsaved (shell/app_profile.h)
     // stock_projects: the open project as it is now (save_project's bytes) into the stock app's temp project
@@ -230,6 +231,7 @@ private:
         std::vector<uint8_t> linked = {};
         std::vector<std::pair<std::string, SampleChop>> chops = {};
         std::vector<std::string> missing = {}; // Relink: the files looked for
+        bool replace = false;    // Save: over another project (issue 183), whose samples are not this one's
         std::string makes = {};  // Save, Rename, Move: the project file it is about to make (taken())
         unsigned moves_seen = 0; // the moves take_moves() had handed over when it was asked
     };

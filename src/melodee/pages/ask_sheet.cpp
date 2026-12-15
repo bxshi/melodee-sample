@@ -240,6 +240,21 @@ bool ask_words(const Snapshot& s, AskWords& words) {
         verb = "LOAD"; verb_glyph = Icon::Folder;
         break;
     }
+    case Ask::ReplaceProject: // issue 183: SAVE AS under a name a project has
+        sheet.icon = Icon::Save;
+        sheet.title = (s.ui.ask_target ? "Save over " : "Replace ") + juce::String::fromUTF8(s.ui.ask_name.data()) + "?";
+        if (s.ui.ask_target) { // its own file: nothing lost, no red
+            sheet.lines = {"It is the open project.", ""};
+            verb = "SAVE"; accent = colour::text; sheet.accent = colour::text;
+        } else {
+            sheet.lines = {"The project with that name goes.", "Undo can't bring it back."};
+            verb = "REPLACE";
+        }
+        verb_glyph = Icon::Save;
+        sheet.chip = juce::String::fromUTF8(s.ui.ask_name.data()).toUpperCase();
+        sheet.chip_colour = colour::sec;
+        middle = "KEEP BOTH";
+        break;
     case Ask::Flatten: { // app_profile stock_sample_mode: the stock app's Resample Pad, its tail on the wheel
         char label[4];
         pad_label(t.last_pad, label);

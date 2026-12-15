@@ -33,6 +33,16 @@ open the list, it starts on the open project's own folder.
 With **New folder**, **B3** (**SAVE**) asks for the folder's name next, and
 saves the project in it. **B1** (**CANCEL**) there saves nothing.
 
+### A name that is taken
+
+When a project in that folder already has the name, Melodee asks:
+
+- **B1** (**CANCEL**): back to the name, to change it. Nothing is saved.
+- **B2** (**KEEP BOTH**): saves with a number after the name (**Song 2**).
+- **B3** (**REPLACE**): saves over the other project. Its own samples and
+  loops go too, and undo can't bring them back. For the open project's own
+  name the key reads **SAVE**.
+
 ### Saving
 
 Melodee saves the project in the background, as the stock app does. Three
