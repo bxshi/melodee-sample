@@ -141,6 +141,7 @@ and `Melodee/RecentProjects.txt`.
 
 ![Delete asks first](../images/screens/askdelete.png)
 
+A project opens on the track it was saved on.
 While a project loads, a Loading sheet shows its progress. The audio fades
 out and back in.
 

@@ -2,7 +2,7 @@
 
 Changes in Melodee for the Akai MPC Sample. Install and update steps, and the notes of earlier versions, are on the [releases page](https://github.com/keremimo/melodee-sample/releases).
 
-## Unreleased
+## 0.18.0 (2026-12-15)
 
 ### Added
 
