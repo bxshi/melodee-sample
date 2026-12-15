@@ -36,7 +36,14 @@ Ends with `core ok`.
 python3 build/midi-fx/host.py "$PWD" build/midi-fx/host
 ```
 
-Ends with `melodee ok`. A new `.cpp` goes into the source lists of `core/core.mk` and `tests/test_melodee.py` as its neighbours are. Check each changed page with `c++ -fsyntax-only` as memory `no-docker-rebuilds.md` says.
+Ends with `melodee ok`. It has the model, the engine and `bindings.cpp`, but not `Context` or the pages. `Context` is tested on a real `Shell`, as `--melodee-move-jobs` does, by a new check (Task 5) in the tool built on the Mac:
+
+```bash
+python3 build/rename-guard/app/app.py && bash build/rename-guard/app/link.sh
+(ulimit -s 65520; build/rename-guard/app/tool --melodee-record-notes)
+```
+
+Ends with `record notes ok`, exit 0. Called **the shell check** below. The builds pick up new `.cpp` files by themselves; those the host tests need also go into `SOURCES` in `tests/test_melodee.py`.
 
 The reference for Tasks 1 and 2 is the ignored folder `build/audio-to-notes`: `strum.py`, `chord.py`, `chord2.py`, `mono.cpp`, settings in `best3-4096.json`.
 
@@ -60,6 +67,7 @@ The reference for Tasks 1 and 2 is the ignored folder `build/audio-to-notes`: `s
 | `src/melodee/shell/note_job.h`, `.cpp` (new) | The converting thread and the take it keeps |
 | `src/melodee/shell/note_take.cpp` (new) | `Context`: arm, write, rewrite, recall |
 | `src/melodee/pages/record_page.cpp` | Keys and picture on these tracks |
+| `src/melodee/record_notes_check.cpp` (new) | The shell check, run by `build.sh` too |
 
 ---
 
@@ -192,9 +200,9 @@ bool lay_notes(const HeardNotes&, const NoteTake&, const NoteLay&, Pattern& out)
 ### Task 5: SAMPLE RECORD makes a clip
 
 **Files:**
-- Create: `src/melodee/shell/note_job.h`, `src/melodee/shell/note_job.cpp`, `src/melodee/shell/note_take.cpp`
-- Modify: `shell/app_profile.h`, `shell/settings.h` (beside `rec_gain`), `shell/shell.cpp:656-667`, `shell/context.h`, `shell/sample_record.cpp`, `shell/sample_library.cpp` (`take_service`), `shell/job_pill.cpp`, `shell/button_jobs.cpp:37`, `shell/ui_state.h`, `pages/record_page.cpp`, the Move layer's start
-- Test: `tests/melodee.cpp`, `record_to_notes()`
+- Create: `src/melodee/shell/note_job.h`, `src/melodee/shell/note_job.cpp`, `src/melodee/shell/note_take.cpp`, `src/melodee/record_notes_check.cpp`
+- Modify: `shell/app_profile.h`, `shell/settings.h` (beside `rec_gain`), `shell/shell.cpp:656-667`, `shell/context.h`, `shell/sample_record.cpp`, `shell/sample_library.cpp` (`take_service`), `shell/job_pill.cpp`, `shell/button_jobs.cpp:37`, `shell/ui_state.h`, `pages/record_page.cpp`, the Move layer's start, `src/melodee/tools.cpp` (the argument), `build.sh:20`
+- Test: `record_notes_check.cpp`, `takes()`; settings in `tests/melodee.cpp`, `note_settings()`
 
 **Interfaces, produced:**
 
@@ -220,7 +228,7 @@ NoteTarget note_target;
 
 Words: "No empty clip", "No notes found", "60 s max", "Same track", pill "Finding notes 40%", undo "Record notes".
 
-- [ ] **Step 1: Write the failing test** `record_to_notes()`:
+- [ ] **Step 1: Write the failing tests.** `note_settings()` has the last line below, `takes()` the rest. `takes()` feeds sound by calling `EngineHost::render()` with an input block, and waits on `NoteJob::busy()`:
   - SAMPLE RECORD on a Plugin, Keygroup and Midi track opens Record. With `record_notes` false it opens Print. Kit and audio tracks as before.
   - On Record there, SAMPLE RECORD ends a waiting or running take, and otherwise goes back. B3 opens Print on Plugin and Keygroup and is blank on Midi.
   - The push arms with `TakeRecorder::note_slot`; again it starts at once; again it stops.
@@ -232,13 +240,13 @@ Words: "No empty clip", "No notes found", "60 s max", "Same track", pill "Findin
   - A take of silence: "No notes found", no edit kept.
   - Pads play the track; with SOURCE Track during a take they play the source.
   - Settings text keeps all five values and clamps ones out of range.
-- [ ] **Step 2: Run the host tests.** Expected: does not compile.
+- [ ] **Step 2: Run the host tests and the shell check.** Expected: neither compiles.
 - [ ] **Step 3: Implement.**
   - Empty clip: no notes, Motion, punches or euclids; the selected one first, then `next_empty_pattern()`.
   - `take_service()` opens no file for `note_slot`. When Done it hands the two sides' mean to `NoteJob` and releases the recorder.
   - The take's tempo is the one at its start. `record_keys()` takes these tracks too.
   - Leaving Record lets a running conversion finish. Loading a project clears the job and the target.
-- [ ] **Step 4: Run the host tests** and check `record_page.cpp` and the Move layer's changed file with `-fsyntax-only`. Expected: `melodee ok`.
+- [ ] **Step 4: Run the host tests, the shell check and `--melodee-move-jobs`.** Expected: `melodee ok`, `record notes ok`, and the Move check as before the change.
 - [ ] **Step 5: Commit:** `feat(record): a take on a plug-in, keygroup or MIDI track becomes notes`
 
 ### Task 6: NOTES, the picture and the knobs after a take
@@ -246,11 +254,11 @@ Words: "No empty clip", "No notes found", "60 s max", "Same track", pill "Findin
 **Files:**
 - Modify: `shell/bindings.h`, `shell/bindings.cpp` (Record's two cases), `shell/context.cpp` (the `Rec*` cases), `shell/undo_scope.cpp:116`, `shell/note_take.cpp`, `shell/ui_state.h`, `pages/common.cpp` (cards), `pages/record_page.cpp`, the snapshot
 - Modify: `src/melodee/tools.cpp`: previews `record_notes_ready`, `record_notes_settings`, `record_notes_poly`
-- Test: `tests/melodee.cpp`, `note_knobs()`
+- Test: cards in `tests/melodee.cpp`, `note_cards()`; the rest in `record_notes_check.cpp`, `knobs()`
 
 **Interfaces, produced:** `Binding::Kind::{NoteSound, NotePlay, NoteBends, NoteRange, NoteSensitivity}`; `UiState::note_knobs` (0 the input's, 1 NOTES, 2 after a take); `void Context::note_set(Binding::Kind, int)`; `std::shared_ptr<const HeardNotes>` in `Context` and the snapshot.
 
-- [ ] **Step 1: Write the failing test** `note_knobs()`:
+- [ ] **Step 1: Write the failing tests.** The first two lines in `note_cards()`, the rest in `knobs()`:
   - NOTES off: RecSource, RecLength, RecThreshold, **SHIFT** + K3 RecGain. **SHIFT** + B1: NoteSound, NotePlay, NoteBends. **SHIFT** + K3 is NoteRange whenever K3 is NoteBends; on a Keygroup there is no card and the range is 2.
   - Voice: NotePlay is dimmed and shows Mono.
   - A clip written: NoteSensitivity, NotePlay, NoteBends. **SHIFT** + B1 steps after-take, NOTES, input, after-take.
@@ -258,28 +266,28 @@ Words: "No empty clip", "No notes found", "60 s max", "Same track", pill "Findin
   - PLAY or SOUND calls `again()`; the clip is rewritten when it is done, and it is still one undo. With no notes found, the clip keeps what it had.
   - A note moved by hand, or undo pressed, then K1 turned: the clip is not touched and the knobs are the input's.
   - Another track, leaving Record or a new take: the knobs are the input's, and the job's sound is let go.
-- [ ] **Step 2: Run the host tests.** Expected: does not compile.
+- [ ] **Step 2: Run the host tests and the shell check.** Expected: neither compiles.
 - [ ] **Step 3: Implement.** A rewrite replaces `pattern_after` of the last `Edit`, and only if that edit is the take's and the clip still equals it. Draw the approved screens 1 to 5: the sockets before a take, `draw_take` during it, and after it a roll over the take with left-out notes as outlines. The roll spans the notes' keys plus two either side, so no outline is cut off.
-- [ ] **Step 4: Run the host tests, then draw the three previews on the Mac** (memory `mac-juce-host-render.md`) and compare with the screens on the artifact page. Expected: `melodee ok`, 0 text issues, 0 control breaks.
+- [ ] **Step 4: Run the host tests and the shell check, then draw the three previews** (`tool --melodee-preview DIR NAME...`) and compare with the screens on the artifact page. Expected: `melodee ok`, `record notes ok`, 0 text issues, 0 control breaks.
 - [ ] **Step 5: Commit:** `feat(record): note settings, the notes drawn, and knobs that change them after a take`
 
 ### Task 7: Audio Recall
 
 **Files:**
 - Modify: `shell/sample_record.cpp` (`audio_recall`), `shell/note_take.cpp`, `shell/sample_library.*` (the recall job), `shell/button_jobs.cpp:85`
-- Test: `tests/melodee.cpp`, `recall_to_notes()`
+- Test: `record_notes_check.cpp`, `recall()`
 
-- [ ] **Step 1: Write the failing test** `recall_to_notes()`: a phrase in the ring, then **SHIFT** + SAMPLE RECORD on a Plugin track: its notes in the next empty clip, tick 0 at the first one, no pad and no sample slot used, no file written. Empty ring: "Nothing to recall". No empty clip: "No empty clip". A 4-minute ring in which the last phrase is longer than 60 s: its last 60 s. On a kit: as before. Move and the stock profile: "Kit tracks only", as before.
-- [ ] **Step 2: Run the host tests.** Expected: FAIL, "Kit tracks only" on the Plugin track.
+- [ ] **Step 1: Write the failing test** `recall()`: a phrase in the ring, then **SHIFT** + SAMPLE RECORD on a Plugin track: its notes in the next empty clip, tick 0 at the first one, no pad and no sample slot used, no file written. Empty ring: "Nothing to recall". No empty clip: "No empty clip". A 4-minute ring in which the last phrase is longer than 60 s: its last 60 s. On a kit: as before. Move and the stock profile: "Kit tracks only", as before.
+- [ ] **Step 2: Run the shell check.** Expected: FAIL, "Kit tracks only" on the Plugin track.
 - [ ] **Step 3: Implement.** The same grab and trim options as kits; the sound goes to `NoteJob::start()` in place of a slot. Record opens on the result, so the knobs after a take work.
-- [ ] **Step 4: Run the host tests.** Expected: `melodee ok`.
+- [ ] **Step 4: Run the shell check.** Expected: `record notes ok`.
 - [ ] **Step 5: Commit:** `feat(record): Audio Recall turns the last phrase into notes`
 
 ### Task 8: Steps and Bend
 
 **Files:**
 - Modify: `core/src/melodee/shell/note_pattern.cpp`, `src/melodee/shell/note_take.cpp` (the lane a track has), `pages/record_page.cpp` (the curve over the note)
-- Test: `core/tests/core_tests.cpp`, `notes_with_bends()`; `tests/melodee.cpp`, `bend_lanes()`
+- Test: `core/tests/core_tests.cpp`, `notes_with_bends()`; `record_notes_check.cpp`, `bend_lanes()`
 
 - [ ] **Step 1: Write the failing tests.** `notes_with_bends()`, a note of key 64 whose line goes to 66 over 200 ms, holds 300 ms and returns:
   - Off: one event, key 64, no Motion.
@@ -291,9 +299,9 @@ Words: "No empty clip", "No notes found", "60 s max", "Same track", pill "Findin
   - 60 s of vibrato: no more than 8192 points, and the last is the centre.
 
   `bend_lanes()`: Plugin and Keygroup use `motion_bend`, Midi `midi_track::Bend`. A Keygroup's range is 2 whatever the setting. BENDS back to Off removes the lane. An undo removes notes and lane together.
-- [ ] **Step 2: Run both test programs.** Expected: FAIL on Steps, one event instead of three.
+- [ ] **Step 2: Run the core tests and the shell check.** Expected: FAIL on Steps, one event instead of three.
 - [ ] **Step 3: Implement.** The line is smoothed over three values and read against the note's key, so a singer 20 cents flat gets a steady lane at 0: the offset is taken from the note's first 60 ms. Steps needs a new semitone held for 80 ms. Bend writes a point when the value changed, at most one each 10 ms, as steps and not ramps; over 8192 points the spacing doubles. Other Motion in the clip is kept.
-- [ ] **Step 4: Run both test programs and draw screens 6 to 8.** Expected: `core ok`, `melodee ok`.
+- [ ] **Step 4: Run both again and draw screens 6 to 8.** Expected: `core ok`, `record notes ok`.
 - [ ] **Step 5: Commit** in `core/`: `feat(shell): bends as steps or a lane`; here: `feat(record): guitar bends as notes or a bend lane`
 
 ### Task 9: On the MPC, and the docs
