@@ -32,7 +32,7 @@ inline void set_device_places(const DevicePlaces& places) { device_places() = pl
 // The profile on this device: Ableton Move, the one with Ableton's libraries, has no drawing of the MIDI FX page
 // (move_screens/). Called once, as the app starts (MelodeeApp): before the input and screen threads. The plug-in
 // rack's and the print engine's run already; neither reads midi_fx.
-inline void fit_profile(AppProfile& profile) { if (device_places().kits()) profile.midi_fx = false; }
+inline void fit_profile(AppProfile& profile) { if (device_places().kits()) profile.midi_fx = profile.record_notes = false; }
 
 // `path` is `folder` or lies in it.
 inline bool path_within(const std::string& path, const std::string& folder) {

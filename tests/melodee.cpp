@@ -1162,6 +1162,18 @@ void progressions() {
     CHECK(b.layout == PadLayout::Prog && b.prog == t.prog && b.prog_shift == -2 && b.prog_voicing == 3);
     CHECK(back->tracks[1].prog.empty());
 }
+void note_settings() { // Record to notes: kept with the input settings
+    Settings a;
+    CHECK(a.input.notes.sound == NoteSound::Guitar && !a.input.notes.poly && a.input.notes.bends == NoteBends::Off && a.input.notes.range == 0 && a.input.notes.sensitivity == 50);
+    a.input.notes.sound = NoteSound::Bass; a.input.notes.poly = true; a.input.notes.bends = NoteBends::Steps; a.input.notes.range = 3; a.input.notes.sensitivity = 71;
+    Settings b;
+    b.read(a.text());
+    CHECK(b.input.notes.sound == NoteSound::Bass && b.input.notes.poly && b.input.notes.bends == NoteBends::Steps && b.input.notes.range == 3 && b.input.notes.sensitivity == 71);
+    b.read("note_sound=99\nnote_poly=7\nnote_bends=99\nnote_range=99\nnote_sensitivity=900\n");
+    CHECK(b.input.notes.sound == NoteSound::Other && b.input.notes.poly && b.input.notes.bends == NoteBends::Bend && b.input.notes.range == 3 && b.input.notes.sensitivity == 100);
+    b.read("note_sound=-4\nnote_bends=-1\nnote_range=-9\nnote_sensitivity=-5\n");
+    CHECK(b.input.notes.sound == NoteSound::Voice && b.input.notes.bends == NoteBends::Off && b.input.notes.range == 0 && b.input.notes.sensitivity == 0);
+}
 void settings() {
     // Settings survive their text, ignore what they do not know and keep values in range.
     Settings a;
@@ -18007,6 +18019,7 @@ int main() {
     history();
     names();
     settings();
+    note_settings();
     sampler_kit();
     bindings();
     mpc_chop_hits();

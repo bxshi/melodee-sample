@@ -1145,6 +1145,7 @@ void SampleLibrary::take_service() {
         take_seen = false;
         return;
     }
+    if (recorder.slot() == TakeRecorder::note_slot) return; // heard as notes out of the buffer, no file (shell/note_job.h)
     if (state == TakeRecorder::State::Recording && !take_seen) { // its file, once, as it begins
         take_seen = true;
         take_failed = false;

@@ -1396,8 +1396,8 @@ juce::String input_name(const Snapshot& s, bool with_tap) {
 
 bool record_keys_shown(const Snapshot& s) {
     auto state = TakeRecorder::State(s.take.state);
-    return s.ui.page == PageId::Record && internal_source(s.ui.settings.input.source) && s.ui.rec_slot >= 0
-        && s.ui.rec_track == s.ui.track
+    return s.ui.page == PageId::Record && internal_source(s.ui.settings.input.source)
+        && ((s.ui.rec_slot >= 0 && s.ui.rec_track == s.ui.track) || (s.ui.note_state == 1 && s.ui.note_track == s.ui.track))
         && (state == TakeRecorder::State::Armed || state == TakeRecorder::State::Cued || state == TakeRecorder::State::Recording);
 }
 } // namespace melodee

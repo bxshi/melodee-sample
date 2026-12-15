@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/shell/button_jobs.h"
+#include "melodee/shell/input_choices.h"
 #include "melodee/shell/app_profile.h"
 #include "melodee/shell/features.h"
 #include "melodee/shell/erase_copy.h"
@@ -34,7 +35,7 @@ bool button_has_job(const Project& project, const UiState& ui, SurfaceButton but
     switch (button) {
     case B::Chop: return kit && track.pads[track.last_pad % sampler_pads].used(); // the last pad's sample
     case B::Loop: return true;         // the last pad's loop (a kit); held, the loop grid; with 16 Levels, the Looper
-    case B::SampleRecord: return kit;  // Record; elsewhere it only says it wants a kit
+    case B::SampleRecord: return kit || note_take_track(track); // Record
     case B::Erase: // pads or keys that clear, patterns with Seq held, a pot with a parameter, the fader's lane, the thing
                    // in focus (shell/erase_copy.h), or Copy
         return kit_pads || key_pads || erase_pots || ui.seq_held || ui.pad_bank || erase_tap_page(ui) || ui.page == PageId::Motion

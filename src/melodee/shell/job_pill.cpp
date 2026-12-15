@@ -75,6 +75,8 @@ void Context::job_tick() {
                || (audio_tracks && audio_tracks->writing() && host.audio_take_track() < 0)) {
         words = "Writing take";
         own = PageId::Record;
+    } else if (ui.note_state == 2) {
+        words = "Finding notes " + std::to_string(unsigned(note_job.progress() * 100 + 0.5f)) + "%";
     } else if (!kit_from.empty()) {
         words = "Loading kit";
     } else if (!bank_from.empty()) {

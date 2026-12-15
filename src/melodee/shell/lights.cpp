@@ -258,6 +258,7 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
     context_.files_landed();  // Trim Sample, Extract, Save Sample, takes, Recall, Resample: done on the service thread
     context_.sync_chops();    // the chops slice hits play, as Chop and the project hold them now (issue 24)
     context_.record_tick(now); // Input Config's route and monitor, settings kept, renders followed
+    context_.note_take_tick(); // a take on a plug-in, keygroup or MIDI track becomes notes
     context_.browser_tick();  // the browser's listings and previews
     // The device's rate changed: the project again, worked out at the new rate.
     if (unsigned changes = host.format_changes(); changes != format_seen && context_.reformat()) format_seen = changes;

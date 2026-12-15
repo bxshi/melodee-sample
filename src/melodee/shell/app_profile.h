@@ -156,6 +156,9 @@ struct AppProfile {
     // shell/device_places.h) and for an app without it: passed over, and nothing of it drawn. A project's MIDI FX play
     // all the same.
     bool midi_fx = true;
+    // Sample Record on a plug-in, keygroup or MIDI track records the input and makes a clip of the notes heard in it
+    // (shell/note_take.cpp). Off on Ableton Move (fit_profile()) and for the stock app's Record (stock_record): PRINT.
+    bool record_notes = true;
 };
 
 

@@ -524,6 +524,8 @@ struct UiState {
     // Sample Record (parity phase 6; Input Config itself is in settings.input).
     int16_t rec_slot = -1, rec_pad = -1; // where the take in progress will land (a kit pad, 0..127)
     uint8_t rec_track = 0;               // on that track
+    // Record to notes (shell/note_take.cpp): 0 none, 1 a take waits or runs, 2 its notes being found, 3 written; its track.
+    uint8_t note_state = 0, note_track = 0;
     // Pads tapped during the take: each cuts it there and gets the part from there on.
     static constexpr unsigned rec_chop_capacity = 15;
     std::array<uint8_t, rec_chop_capacity> rec_chop_pad {};

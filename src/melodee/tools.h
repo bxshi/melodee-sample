@@ -36,6 +36,8 @@
 //   --instrument-read FILE           reads an .sfz, .xpm, .xty or .exs as the sample library does
 //   --mpc-track PROGRAM.xpm FILE.xty writes MPC 3's track file of a keygroup program in "<name>_[TrackData]" beside it
 //                                    and prints its zones, their samples found
+//   --melodee-record-notes           Sample Record on a plug-in, keygroup or MIDI track on a real shell: sound in,
+//                                    a clip of notes out (src/melodee/record_notes_check.cpp)
 //   --melodee-monkey [SEED COUNT MOVES]  random presses, holds and releases of every control
 //                                    (src/melodee/monkey.cpp); fails when a layer, a note, a
 //                                    held step or pattern outlives the hand that held it
@@ -43,6 +45,7 @@
 namespace melodee {
 std::optional<int> run_tool(int argc, char** argv);
 int monkey(unsigned first, unsigned seeds, unsigned moves); // --melodee-monkey: seeds first.., the failures' moves printed
+int record_notes_check(); // --melodee-record-notes (src/melodee/record_notes_check.cpp)
 int dsp_bench(int argc, char** argv); // --melodee-dsp-bench
 int print_spike(int argc, char** argv); // --melodee-print-spike
 }

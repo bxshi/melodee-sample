@@ -611,6 +611,8 @@ struct Settings {
             << "\nresponse_before=" << int(response_before) << "\npressure=" << int(pressure) << "\nrepeat_pressure=" << int(repeat_pressure) << "\nseq_follow=" << int(seq_follow) << "\nnote_preview=" << int(note_preview) << "\nnote_mutes=" << int(note_mutes) << "\nmute_quantize=" << int(mute_quantize) << "\nlaunch_end=" << int(launch_at_end) << "\nsequences=" << int(sequences) << "\nstick_gesture=" << int(stick_gesture) << "\nkey_repeat=" << int(key_repeat) << "\nhint_bar=" << int(hint_bar) << "\nseq_pads=" << int(seq_pads_sequences) << "\nplugin_skins=" << int(plugin_skins)
             << "\ninput_source=" << int(input.source) << "\nmonitor=" << int(input.monitor) << "\nmonitor_before_mic=" << int(input.before_mic) << "\nthreshold=" << int(input.threshold)
             << "\nrec_length=" << int(input.length) << "\nrec_fx=" << int(input.fx) << "\nrec_gain=" << int(input.gain)
+            << "\nnote_sound=" << int(input.notes.sound) << "\nnote_poly=" << int(input.notes.poly) << "\nnote_bends=" << int(input.notes.bends)
+            << "\nnote_range=" << int(input.notes.range) << "\nnote_sensitivity=" << int(input.notes.sensitivity)
             << "\ninput_track=" << int(input.track) << "\ninput_tap=" << int(input.post)
             << "\nrecall_length=" << int(sampling.length) << "\nrecall_grab=" << int(sampling.grab) << "\nrecall_gap=" << int(sampling.gap) << "\nrecall_trim=" << int(sampling.trim_end)
             << "\nauto_end=" << int(sampling.auto_end) << "\nauto_end_after=" << int(sampling.end_after)
@@ -710,6 +712,11 @@ struct Settings {
             else if (key == "rec_length") input.length = uint8_t(std::clamp(value, 0, int(rec_lengths) - 1));
             else if (key == "rec_fx") input.fx = value != 0;
             else if (key == "rec_gain") input.gain = int8_t(std::clamp(value, -12, 24));
+            else if (key == "note_sound") input.notes.sound = NoteSound(std::clamp(value, 0, int(NoteSound::Count) - 1));
+            else if (key == "note_poly") input.notes.poly = value != 0;
+            else if (key == "note_bends") input.notes.bends = NoteBends(std::clamp(value, 0, int(NoteBends::Count) - 1));
+            else if (key == "note_range") input.notes.range = uint8_t(std::clamp(value, 0, int(note_ranges.size()) - 1));
+            else if (key == "note_sensitivity") input.notes.sensitivity = uint8_t(std::clamp(value, 0, 100));
             else if (key == "input_track") input.track = uint8_t(std::clamp(value, 0, 15));
             else if (key == "input_tap") input.post = value != 0;
             else if (key == "recall_length") sampling.length = uint8_t(std::clamp(value, 0, int(SamplingPrefs::length_count) - 1));

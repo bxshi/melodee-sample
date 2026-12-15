@@ -6,6 +6,7 @@
 // for a loss or a recording; Faint, Dim, Mid and Full for how much; a blink
 // for a wait, a flare for a sound, a pulse for the count.
 #include "melodee/shell/pad_lights.h"
+#include "melodee/shell/input_choices.h"
 #include "melodee/shell/bindings.h"
 #include "melodee/shell/chain_notes.h"
 #include "melodee/shell/empty_pad.h"
@@ -943,7 +944,7 @@ void pad_looks(const PadScene& s, std::array<Look, 16>& out) {
             case PageId::Roll: look = roll_look(s, snd, roll, keys, pad); break;
             case PageId::Motion: look = motion_look(s, snd, moving, hand, pad); break;
             case PageId::Chop: look = chop_look(s, slices, pad); break;
-            case PageId::Record: look = record_look(s, pad); break;
+            case PageId::Record: look = note_take_track(selected(s)) ? play_look(s, snd, pad) : record_look(s, pad); break; // its pads play there
             case PageId::Print: look = print_look(s, pad); break; // freeze plan F2c
             case PageId::Compressor: look = compressor_look(s, snd, pad); break;
             case PageId::KnobFx: look = knob_fx_look(s, pad); break;

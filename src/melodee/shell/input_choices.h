@@ -3,6 +3,7 @@
 #pragma once
 #include "melodee/model/input_config.h"
 #include "melodee/model/project.h"
+#include "melodee/shell/app_profile.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -20,6 +21,12 @@ inline unsigned input_code(const InputConfig& in) {
     return in.source == InputSource::Track ? input_track_code + in.track % track_count : unsigned(in.source);
 }
 inline bool sounding_track(const Track& t) { return t.engine != EngineKind::None && t.engine != EngineKind::Midi; }
+
+// Sample Record there makes a clip of the notes heard (shell/note_take.cpp), not a sample.
+inline bool note_take_track(const Track& t) {
+    return app_profile().record_notes && !stock_record()
+        && (t.engine == EngineKind::Plugin || t.engine == EngineKind::Keygroup || t.engine == EngineKind::Midi);
+}
 
 // Record's KNOB FX (Shift + B2) lit: Knob FX is put on the input and Knob FX itself is on, so it is heard there.
 inline bool rec_fx_heard(const InputConfig& in, const KnobFx& k) { return in.fx && k.active(); }

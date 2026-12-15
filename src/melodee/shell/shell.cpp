@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/shell/app_profile.h"
+#include "melodee/shell/input_choices.h"
 #include "melodee/shell/shell.h"
 #include "melodee/shell/fader_job.h"
 #include "melodee/shell/screen_view.h"
@@ -661,7 +662,7 @@ void Shell::press(Button b, bool pressed) {
             if (ui.page != PageId::Stage) context_.open(PageId::Stage);
             break;
         }
-        if (context_.track().engine != EngineKind::Sampler) { context_.open_print_sheet(); break; } // freeze plan F2c: PRINT
+        if (context_.track().engine != EngineKind::Sampler && !note_take_track(context_.track())) { context_.open_print_sheet(); break; } // freeze plan F2c: PRINT
         if (ui.page != PageId::Record) context_.open(PageId::Record);
         else context_.record_button();
         break;

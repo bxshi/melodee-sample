@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+#pragma once
+#include "melodee/engine/audio_notes.h"
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+// Record to notes (shell/note_take.cpp): the thread that finds the notes in a take (engine/audio_notes.h), at the lowest
+// priority, started by the first one. It keeps the take's sound, so the same take can be heard again as another SOUND or
+// PLAY; nothing of it is written to the card. All calls from one thread (the shell's).
+namespace melodee {
+
+class TakeRecorder;
+
+class NoteJob {
+public:
+    NoteJob() = default;
+    ~NoteJob();
+    NoteJob(const NoteJob&) = delete;
+    NoteJob& operator=(const NoteJob&) = delete;
+
+    // Each drops what runs or waits, and its result.
+    void start(std::vector<float> mono, float rate, const NoteTake& take);
+    void start(TakeRecorder& recorder, const NoteTake& take); // a take Done there: read on the thread, then released
+    void again(const NoteTake& take);                         // the sound kept; nothing without one
+    bool take(std::shared_ptr<const HeardNotes>& out);        // once, when it is done
+    bool busy() const;                                        // waiting, running, or done and not taken
+    bool reading() const;                                     // it has the recorder still
+    float progress() const { return status.done.load(std::memory_order_relaxed); }
+    bool held() const;                                        // a sound is kept
+    void clear();                                             // the work called off, the sound let go
+
+private:
+    void drop();  // under the lock
+    void wake(const NoteTake& take);
+    void run();
+    mutable std::mutex lock;
+    std::condition_variable woken;
+    std::thread worker;
+    HearStatus status;
+    std::shared_ptr<const std::vector<float>> sound;
+    float sound_rate = 0;
+    NoteTake wanted;
+    TakeRecorder* from = nullptr; // to read before anything else
+    bool copying = false, waiting = false, running = false, quit = false;
+    uint32_t serial = 0;          // of the job wanted: one that ends under another is dropped
+    std::shared_ptr<const HeardNotes> result;
+};
+
+} // namespace melodee

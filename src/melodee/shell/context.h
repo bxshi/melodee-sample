@@ -20,6 +20,7 @@
 #include "melodee/shell/capture_ring.h"
 #include "melodee/shell/chain_notes.h"
 #include "melodee/shell/history.h"
+#include "melodee/shell/note_job.h"
 #include "melodee/shell/note_preview.h"
 #include "melodee/shell/notice.h"
 #include "melodee/shell/page_stack.h"
@@ -932,6 +933,24 @@ public:
     void record_pad(unsigned kit);                        // a pad on Record: record onto it; during a take, cut it there
     void record_press();                                  // Push on Record: arm onto the next empty pad, start now, stop
     void record_button();                                 // Sample Record on Record: a take ends; back to the pad's page
+    bool take_source_free(unsigned track);                // false, with a notice: the source cannot be recorded onto `track`
+    void send_take_source();                              // before RecordArm: when a Free take ends by itself, and the source
+    // Record to notes (shell/note_take.cpp): Sample Record on a plug-in, keygroup or MIDI track.
+    void note_take_press();                               // Push on Record there: arm, start now, stop
+    void note_take_tick();                                // often: a take that ended is heard, its notes become a clip
+    void note_take_drop();                                // the take and its sound let go
+    bool write_notes(const HeardNotes& heard);            // into the clip the take was made for; false: nothing written
+    int note_clip(unsigned track) const;                  // the clip a take goes into: the one in hand if it holds nothing, the next; -1 none
+    struct NoteTarget {
+        bool on = false;
+        uint8_t track = 0, pattern = 0, plugin = 0;
+        EngineKind engine = EngineKind::None;             // the track's and its plug-in: another there since, and nothing is written
+        uint32_t length = 0;                              // ticks as played; 0: the whole bars that hold the notes
+        bool from_first = true;                           // tick 0 is the first note; false: where the loop came round
+        unsigned tempo = 1200;                            // as it was taken
+    };
+    NoteTarget note_target;
+    NoteJob note_job;
     void audio_recall();                                  // Shift + Sample Record: the ring's last stretch (Recall length) onto the next empty pad
     void record_tick(uint32_t at);                        // often (ms): monitor and route wishes, settings kept, renders followed
     bool input_free(InputSource source);                  // false, with a notice, while a loop or MIDI track has its ADC side

@@ -64,29 +64,17 @@ Command source_command(const InputConfig& in) {
 bool arm_take(Context& c, unsigned kit) {
     auto& t = c.track();
     if (t.engine != EngineKind::Sampler) { c.notice(ui::Icon::Ban, "Kit tracks only"); return false; }
-    if (c.autosample_track >= 0 && c.autosample_outside) { c.notice(ui::Icon::Ban, "Auto sample busy"); return false; } // it has the input
+    if (!c.take_source_free(c.ui.track)) return false;
     const auto& in = c.ui.settings.input;
-    unsigned source = in.track % track_count;
-    if (in.source == InputSource::Track) { // a track records onto a kit pad: another track, with a sound
-        if (source == c.ui.track) { c.notice(ui::Icon::Ban, "Same track"); return false; } // the source: another track
-        if (!sounding_track(c.project.tracks[source])) { c.notice(ui::Icon::Ban, "T" + std::to_string(source + 1) + " no sound"); return false; }
-    }
-    if (!c.input_free(in.source)) return false;
     kit %= sampler_pads;
     int slot = c.hold_file("TAKE", c.ui.track, int(kit), 2);
     if (slot < 0) { c.notice(ui::Icon::Wav, "Samples full"); return false; }
     c.ui.rec_slot = int16_t(slot); c.ui.rec_pad = int16_t(kit); c.ui.rec_track = c.ui.track; c.ui.rec_chops = 0;
     c.rec_armed_at = c.now;
     t.last_pad = uint8_t(kit);
-    // Free: the take ends on its own after a quiet stretch, where the Settings page says so for this source.
-    const auto& sp = c.ui.settings.sampling;
-    Command quiet {Type::RecordAutoEnd, 0, 0, 0, int16_t(sp.silence_db())};
-    if (in.length == rec_free && sp.auto_ends(in.source) && !stock_record()) // the stock app's take runs until stopped
-        quiet.position = uint32_t(SamplingPrefs::end_seconds[sp.end_after % SamplingPrefs::end_count] * float(dsp::model_rate));
-    c.send(quiet);
-    c.send(source_command(in));
+    c.send_take_source();
     Command arm {Type::RecordArm, uint8_t(in.source), length_code(in), uint16_t(slot), int16_t(in.threshold)};
-    arm.position = in.source == InputSource::Track ? source : c.ui.track; // Seq: the source track's pattern
+    arm.position = in.source == InputSource::Track ? in.track % track_count : c.ui.track; // Seq: the source track's pattern
     c.send(arm);
     bool cued = in.length == rec_seq && c.host.playing();
     c.ui.rec_cued = cued;
@@ -97,6 +85,28 @@ bool arm_take(Context& c, unsigned kit) {
     return true;
 }
 } // namespace
+
+bool Context::take_source_free(unsigned t) {
+    if (autosample_track >= 0 && autosample_outside) { notice(ui::Icon::Ban, "Auto sample busy"); return false; } // it has the input
+    const auto& in = ui.settings.input;
+    const unsigned source = in.track % track_count;
+    if (in.source == InputSource::Track) { // another track, with a sound
+        if (source == t % track_count) { notice(ui::Icon::Ban, "Same track"); return false; }
+        if (!sounding_track(project.tracks[source])) { notice(ui::Icon::Ban, "T" + std::to_string(source + 1) + " no sound"); return false; }
+    }
+    return input_free(in.source);
+}
+
+void Context::send_take_source() {
+    const auto& in = ui.settings.input;
+    // Free: the take ends on its own after a quiet stretch, where the Settings page says so for this source.
+    const auto& sp = ui.settings.sampling;
+    Command quiet {Type::RecordAutoEnd, 0, 0, 0, int16_t(sp.silence_db())};
+    if (in.length == rec_free && sp.auto_ends(in.source) && !stock_record()) // the stock app's take runs until stopped
+        quiet.position = uint32_t(SamplingPrefs::end_seconds[sp.end_after % SamplingPrefs::end_count] * float(dsp::model_rate));
+    send(quiet);
+    send(source_command(in));
+}
 
 void Context::set_input_source(InputSource source, unsigned track) {
     if (host_recording()) { notice(ui::Icon::Ban, "Recording"); return; } // the source stays while it records
@@ -122,7 +132,8 @@ bool Context::record_keys() const {
     if (stock_record()) return false; // the stock app's pads cut the take and end it, whatever the source
     const auto& in = ui.settings.input;
     if (ui.page != PageId::Record || !internal_source(in.source)) return false;
-    if (ui.rec_slot < 0 || ui.rec_track != ui.track) return false;
+    const bool notes = ui.note_state == 1 && ui.note_track == ui.track;
+    if (!notes && (ui.rec_slot < 0 || ui.rec_track != ui.track)) return false;
     auto state = host.recorder().state();
     return state == State::Armed || state == State::Cued || state == State::Recording;
 }
@@ -238,6 +249,7 @@ void Context::record_button() {
     auto state = host.recorder().state();
     int kit = ui.rec_pad >= 0 && ui.rec_track == ui.track ? ui.rec_pad : track().last_pad;
     if (state == State::Armed || state == State::Cued || state == State::Recording) send({Type::RecordStop});
+    if (note_take_track(track())) { if (state == State::Idle || state == State::Done) back(); return; } // no pad to go to: where Record was opened
     if (track().engine != EngineKind::Sampler) return;
     track().last_pad = uint8_t(kit % int(sampler_pads));
     open(PageId::Trim);

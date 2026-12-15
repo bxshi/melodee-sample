@@ -3,6 +3,7 @@
 // The MENU's jobs on the MIDI thread (shell/menu.h has its rules): opening it, its keys, the wheel and the pads,
 // the sixteen places of GO and the cards of HERE. Every job calls what its printed key or shortcut calls.
 #include "melodee/shell/menu.h"
+#include "melodee/shell/input_choices.h"
 #include "melodee/pages/pages.h"
 #include "melodee/shell/ask.h"
 #include "melodee/shell/card_access.h"
@@ -45,7 +46,7 @@ void go(Context& c, unsigned tile) {
     }
     case 2: // Sample Record: a kit's Record page, an audio track's INPUT, any other track's PRINT sheet
         if (track.is_audio()) { stage_go(ui, 1, 0); if (ui.page != PageId::Stage) c.open(PageId::Stage); }
-        else if (track.engine != EngineKind::Sampler) c.open_print_sheet();
+        else if (track.engine != EngineKind::Sampler && !note_take_track(track)) c.open_print_sheet();
         else if (ui.page != PageId::Record) c.open(PageId::Record);
         break;
     case 3: if (ui.page != PageId::Chop) chop_button(c); break; // Chop on the last pad's sample (it says why not)

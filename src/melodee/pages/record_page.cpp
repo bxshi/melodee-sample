@@ -40,7 +40,7 @@ constexpr uint32_t source_look_ms = 1500; // as a card shows itself turning (pag
 bool sockets_shown(const Snapshot& s, State state, bool taking) {
     if (stock_record()) return false;
     if (s.ui.turning == 0 && s.ui.last_pot_page == PageId::Record && s.now - s.ui.turned_at < source_look_ms) return true;
-    return s.track().engine != EngineKind::Sampler || (state == State::Idle && !taking);
+    return (s.track().engine != EngineKind::Sampler && !note_take_track(s.track())) || (state == State::Idle && !taking);
 }
 
 // The take in its frame, the state and time at the corner, the input meter under it.
@@ -114,9 +114,10 @@ void draw(Paint& p, const Snapshot& s) {
     const auto& in = s.ui.settings.input;
     Header h = header_of(s);
     h.recording = state == State::Recording;
-    bool taking = s.ui.rec_pad >= 0 && s.ui.rec_track == s.ui.track;
+    const bool notes = note_take_track(s.track()) && s.ui.note_state && s.ui.note_track == s.ui.track; // a take heard as notes
+    bool taking = notes || (s.ui.rec_pad >= 0 && s.ui.rec_track == s.ui.track);
     char label[4];
-    if (taking) { pad_label(unsigned(s.ui.rec_pad), label); h.left.push_back(pill(Icon::Pads, juce::String(label), c)); }
+    if (taking && !notes) { pad_label(unsigned(s.ui.rec_pad), label); h.left.push_back(pill(Icon::Pads, juce::String(label), c)); }
     if (stock_record()) // the stock app's: the source in the header too (Melodee's: K1's SOURCE card and the picture say it)
         h.left.push_back(pill(source_icon(in.source), juce::String(in.source == InputSource::Track ? "T" + juce::String(in.track % track_count + 1)
                                                                                                  : juce::String(input_source_name(in.source))).toUpperCase()));
@@ -124,9 +125,10 @@ void draw(Paint& p, const Snapshot& s) {
     else if (s.speaker_quieted) h.left.push_back(pill(Icon::SpeakerOff, "", colour::amber));
     h.right.push_back(tag_of(s, s.ui.track));
     bool kit = s.track().engine == EngineKind::Sampler;
+    const bool prints = kit || (note_take_track(s.track()) && s.track().engine != EngineKind::Midi); // a MIDI track has no sound to print
     const bool merged = !stock_record(); // B2 FX here, or (the stock app's) INPUT opening Input Config
-    SoftKeys keys {{"MONITOR", merged ? "FX" : "INPUT", kit ? "PRINT" : ""}, -1, c}; // B3 PRINT (freeze plan F2c): the kit's PRINT sheet
-    if (kit) keys.glyphs[2] = Icon::Snow;
+    SoftKeys keys {{"MONITOR", merged ? "FX" : "INPUT", prints ? "PRINT" : ""}, -1, c}; // B3 PRINT (freeze plan F2c): the track's PRINT sheet
+    if (prints) keys.glyphs[2] = Icon::Snow;
     keys.toggles = merged ? 1 | 2 : 1;
     keys.lit = uint8_t((in.monitor != Monitor::Off ? 1 : 0) | (merged && s.project.input_fx.count() ? 2 : 0));
     keys.leds[0] = in.monitor == Monitor::Auto ? colour::amber : colour::play;
@@ -176,9 +178,14 @@ void soft(Context& c, int key) {
     if (key == 1 && stock_record()) c.open(PageId::InputConfig);
     else if (key == 1 && c.ui.shift) c.toggle_rec_fx(); // R8-A: Input Config's B2
     else if (key == 1) c.open_input_chain(true);
-    if (key == 2 && c.track().engine == EngineKind::Sampler && !c.host_recording()) c.open_print_sheet(); // freeze plan F2c
+    const auto& t = c.track();
+    const bool prints = t.engine == EngineKind::Sampler || (note_take_track(t) && t.engine != EngineKind::Midi);
+    if (key == 2 && prints && !c.host_recording()) c.open_print_sheet(); // freeze plan F2c
 }
-void push(Context& c) { if (c.track().engine == EngineKind::Sampler && !c.frozen_edit(c.ui.track)) c.record_press(); }
+void push(Context& c) {
+    if (note_take_track(c.track())) { c.note_take_press(); return; }
+    if (c.track().engine == EngineKind::Sampler && !c.frozen_edit(c.ui.track)) c.record_press();
+}
 } // namespace
 
 const PageSpec record_page {draw, pad, no_wheel, push, soft, [](Context&, int) {}};

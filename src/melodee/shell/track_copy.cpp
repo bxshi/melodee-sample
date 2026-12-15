@@ -89,6 +89,7 @@ void trade_tracks(Context& c, unsigned a, unsigned b) {
         records.erase(std::remove_if(records.begin(), records.end(), [&](const PrintRecord& r) { return r.track == a || r.track == b; }),
                       records.end());
     }
+    for (auto* t : {&c.note_target.track, &c.ui.note_track}) *t = uint8_t(swapped(*t, a, b)); // a take's notes go with its track
     std::swap(c.chain_queued[a], c.chain_queued[b]);
     std::swap(c.chain_queued_start[a], c.chain_queued_start[b]);
     c.free_retired();

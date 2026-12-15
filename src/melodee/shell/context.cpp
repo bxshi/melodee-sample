@@ -243,6 +243,8 @@ void Context::switch_to(const Project& next, const PatternBank& bank, const std:
     chain_lead = -1;                          // and its chain of sequences
     take_edit.reset(); take_track = -1;
     free_take = {}; // a Free pattern growing in the project before
+    if (host_recording() && host.recorder().slot() == TakeRecorder::note_slot) send({Type::RecordStop});
+    note_take_drop(); // a take's notes would go into the project before
     audio_free_edit.reset(); loop_take = {}; // and an audio take or a loop's commit on its way to it (D13)
     for (auto& h : held_notes) h.key = -1;
     ui.lead_pattern = project.tracks[0].pattern; // as the audio thread starts it
