@@ -26,6 +26,7 @@ const ProjectEntry* overview_entry(const ProjectStore::View& v, int pad) {
 }
 
 void overview_open(Context& c) {
+    if (project_list_folder(c.project_folder)) c.project_folder.clear(); // STARRED and RECENT have no pads
     if (c.store) { c.store->use_overview(); c.store->list(c.project_folder); } // its pads kept from now on
     const auto v = view_of(c);
     c.ui.overview_asks = -1;
@@ -99,15 +100,9 @@ void overview_options(Context& c) {
     const auto* e = overview_entry(v, picked(c));
     if (!e) { c.notice(ui::Icon::Ban, "Empty pad"); return; }
     if (e->kind == ProjectEntry::Kind::Folder) { overview_enter(c); return; }
-    // The entry's row in the Project list's order (Settings::project_sort, as pages/project_page.cpp sorts it): folders
-    // first, then projects newest first or by name.
-    auto rows = v.entries;
-    const unsigned by_name = c.ui.settings.project_sort;
-    std::stable_sort(rows.begin(), rows.end(), [&](const ProjectEntry& a, const ProjectEntry& b) {
-        if (a.kind != b.kind) return a.kind == ProjectEntry::Kind::Folder;
-        if (by_name || a.kind == ProjectEntry::Kind::Folder) return a.name < b.name;
-        return a.modified > b.modified;
-    });
+    auto sorted = v; // the entry's row in the Project list's order
+    sort_projects(sorted, c.ui.settings.project_sort);
+    const auto& rows = sorted.entries;
     unsigned index = 0;
     while (index < rows.size() && rows[index].path != e->path) ++index;
     c.open(PageId::Project);

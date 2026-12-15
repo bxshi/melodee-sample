@@ -49,6 +49,7 @@ ActionList actions_for(const Project& project, const UiState& ui, const std::arr
         add(Kind::Soft, 2, "STAR", "", false, true);
         if (t.engine == EngineKind::Sampler) add(Kind::ShiftPad, 0, "ONTO NEXT EMPTY PAD", "", false, true);
     }
+    if (ui.page == PageId::Project && ui.project_list && !ui.sheet_open && !ui.move_open && !sheet) add(Kind::Soft, 2, "STAR", "", false, true);
     if (ui.page == PageId::Patterns && !ui.sheet_open && !sheet) {
         add(Kind::Soft, 0, "SCENE", "", false, true);
         add(Kind::Soft, 1, "FOLLOW", "", false, true);

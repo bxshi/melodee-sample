@@ -117,7 +117,23 @@ In the list:
   **B3** (**DELETE**) deletes the file, **B1** cancels. Undo can't bring
   it back.
 - **ERASE** on a project asks to delete it, as Delete does. **SHIFT** +
-  **ERASE** duplicates it.
+  **ERASE** duplicates it. In **STARRED** or **RECENT**, **ERASE** takes
+  the project off the list and keeps its file.
+
+### Starred and recent projects
+
+The first two rows of `Melodee/Projects`, and of the card's top folder, after
+**SD card access**, are **STARRED** and **RECENT**. Each shows how many
+projects it holds. Push opens one like a folder; **B1** goes back.
+
+- **STARRED**: the projects you starred. **SHIFT** + **B3** (**STAR**) stars
+  the project under the cursor, or takes its star off. The key's light is lit
+  on a starred project, and a starred project shows a star in every folder.
+- **RECENT**: the last 16 projects you opened or saved, newest first.
+
+A project in another folder shows that folder's name. A project you rename or
+move stays on the lists. Melodee keeps them in `Melodee/StarredProjects.txt`
+and `Melodee/RecentProjects.txt`.
 
 ![A project's sheet](../images/screens/filesheetscroll.png)
 

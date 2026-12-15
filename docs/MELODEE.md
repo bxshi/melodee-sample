@@ -2556,6 +2556,11 @@ while following.
   sample whatever the time of the one there (`Request::replace`), so none of
   the replaced project's plays in its place. A samples folder made by hand is
   left alone, and the project names its samples where they are.
+- **STARRED and RECENT** (issue 182): rows at the top of the projects' own
+  folder and of the card's top (`ProjectEntry::list`), opened as the folders
+  `:starred` and `:recent`. Shift + B3 stars; a project joins RECENT in
+  `ProjectStore::remember`. The text files keep card paths from the card's
+  top (`shell/sample_lists.h`). Not with `stock_projects`.
 - **FIND** (issue 94; `shell/project_find.h`, `.cpp`): Shift + B2 on the list.
   The store reads the names and dates of every project on the drive in view
   (`ProjectStore::find_all`: five folders deep, 4000 at most, no file opened);

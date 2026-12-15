@@ -6,6 +6,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 
 ### Added
 
+- **STARRED and RECENT in the project list.** **SHIFT** + **B3** (**STAR**) stars a project, and **RECENT** has the last 16 you opened or saved. They lead `Melodee/Projects` and the card's top folder. **ERASE** in them takes a project off the list and keeps its file (issue 182).
 - **Pad colours: Normal or Vivid.** In Settings, under **PADS**. **Vivid** takes the white out of the pads' colours, so they are stronger and easier to tell apart. Grey, and the colours an MPC kit brings, stay as they are (issue 145).
 - **6 dB marks in the mixer.** Every meter has a mark each 6 dB, and a track's and a submix's fader has one at 0 dB (issue 112).
 

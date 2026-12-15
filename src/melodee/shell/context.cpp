@@ -1540,7 +1540,7 @@ void Context::name_project(bool as_new) {
     ProjectStore::View v;
     store->view(v);
     if (v.root.empty()) return;
-    std::string here = project_list_opened ? project_folder : std::string();
+    std::string here = project_list_opened && !project_list_folder(project_folder) ? project_folder : std::string();
     if (!project_list_opened && project_path.rfind(v.root + "/", 0) == 0) {
         const std::string dir = std::filesystem::path(project_path).parent_path().string();
         if (dir.size() > v.root.size()) here = dir.substr(v.root.size() + 1);

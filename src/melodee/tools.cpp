@@ -490,6 +490,19 @@ void preview_projects(Snapshot& s) {
     s.ui.project_rows = uint16_t(project_rows(v.entries.size())); // as the shell copies it in
 }
 
+// The same with STARRED and RECENT (issue 182).
+void preview_project_lists(Snapshot& s) {
+    preview_projects(s);
+    auto& v = s.projects;
+    v.entries[3].starred = v.entries[5].starred = true;
+    ProjectEntry stars, recent;
+    stars.kind = recent.kind = ProjectEntry::Kind::Folder;
+    stars.name = "STARRED"; stars.path = starred_projects; stars.list = 1; stars.projects = 2;
+    recent.name = "RECENT"; recent.path = recent_projects; recent.list = 2; recent.projects = 5;
+    v.entries.insert(v.entries.begin(), {stars, recent});
+    s.ui.project_rows = uint16_t(project_rows(v.entries.size()));
+}
+
 // Sequence links for the sequence pages (model/scene_links.h): SEQ 1 keeps P1 on every used track, SEQ 2 the same
 // with track 3 on P2, SEQ 3 P3; SEQ 6 keeps every track off (a break); the rest keep nothing.
 void preview_links(Snapshot& s) {
@@ -2827,6 +2840,23 @@ const Preview previews[] {
     {"projectlistshift", [](Shell&, Snapshot& s) { // Shift held on the list: B2 FIND (issue 94)
          s.ui.page = PageId::Project; s.playing = true; s.ui.project_list = true; s.ui.project_cursor = 3; s.ui.shift = true; s.ui.shift_used = true;
          preview_projects(s);
+     }},
+    {"projectlisttop", [](Shell&, Snapshot& s) { // issue 182: STARRED and RECENT lead, two projects starred
+         s.ui.page = PageId::Project; s.playing = true; s.ui.project_list = true; s.ui.project_cursor = 1;
+         preview_project_lists(s);
+     }},
+    {"projectstar", [](Shell&, Snapshot& s) { // Shift held on a starred project: B3 STAR, lit
+         s.ui.page = PageId::Project; s.playing = true; s.ui.project_list = true; s.ui.project_cursor = 6; s.ui.shift = true; s.ui.shift_used = true;
+         preview_project_lists(s);
+     }},
+    {"projectrecent", [](Shell&, Snapshot& s) { // RECENT opened: newest first, each with its folder
+         s.ui.page = PageId::Project; s.playing = true; s.ui.project_list = true; s.ui.project_cursor = 2;
+         preview_project_lists(s);
+         auto& v = s.projects;
+         s.project_folder = v.folder = recent_projects;
+         v.entries.erase(v.entries.begin(), v.entries.begin() + 4);
+         v.entries.insert(v.entries.begin() + 1, {ProjectEntry::Kind::Project, "Night Drive", v.root + "/Songs/Night Drive.mldp", 9, 1180, 0, 9});
+         s.ui.project_rows = uint16_t(project_rows(v.entries.size()));
      }},
     {"projectfind", [](Shell&, Snapshot& s) { // FIND, "DR" typed: what is found beside the pads
          s.ui.page = PageId::Project; s.ui.project_list = true; s.ui.project_cursor = 3;
@@ -5839,6 +5869,66 @@ unsigned project_file_jobs() {
         b.move(b.at("Mine"), "Set");
         b.settle();
         check(b.path() == b.at("Mine") && b.message() == "Could not move", "not moved: as it was, and said");
+    }
+    { // Issue 182: STARRED and RECENT.
+        Bench b(platform, root);
+        fs::remove(top / "StarredProjects.txt", error);
+        fs::remove(top / "RecentProjects.txt", error);
+        b.store = std::make_unique<ProjectStore>(); // a start without the lists' files
+        b.with([&](Context& c) { c.store = b.store.get(); });
+        b.shell->set_store(b.store.get());
+        b.settle();
+        auto rows = [&] { ProjectStore::View v; b.store->view(v); sort_projects(v, false); return v.entries; };
+        auto names = [&] { std::string all; for (const auto& e : rows()) all += (all.empty() ? "" : ",") + e.name; return all; };
+        auto show = [&](const std::string& folder) { b.with([&](Context& c) { c.ui.page = PageId::Project; c.ui.project_list = c.project_list_opened = true; c.ui.sheet_open = false; c.project_folder = folder; c.store->list(folder); }); b.settle(); };
+        auto hand = [&](const std::string& name) { b.with([&](Context& c) { const auto r = rows(); for (size_t n = 0; n < r.size(); ++n) if (r[n].name == name) c.ui.project_cursor = uint16_t(n + 1); }); };
+        auto key = [&](int k, bool shift) { b.with([&](Context& c) { c.ui.shift = shift; project_page.soft(c, k); c.ui.shift = false; }); b.settle(); };
+        show("");
+        check(rows().size() > 2 && rows()[0].list == 1 && rows()[1].list == 2 && rows()[2].name == "Set", "STARRED and RECENT lead the list, then folders");
+        check(rows()[1].projects == 1, "RECENT without its file: the project last open");
+        show("Set");
+        check(rows().empty(), "no lists in a folder of the projects'");
+        show("");
+        hand("Other");
+        key(2, true);
+        check(rows()[0].projects == 1, "Shift + B3: one starred");
+        hand("STARRED");
+        key(2, false);
+        check(names() == "Other" && b.with([](Context& c) { return c.project_folder; }) == starred_projects, "STARRED opened: its project");
+        b.move(b.at("Other"), "Set");
+        b.with([&](Context& c) { c.store->rename(b.at("Set/Other"), "Song"); });
+        show(starred_projects);
+        check(names() == "Song" && rows()[0].path == b.at("Set/Song"), "a starred project moved and renamed: still there");
+        hand("Song");
+        b.with([&](Context& c) { c.store->duplicate(rows()[0].path); });
+        b.settle();
+        check(fs::exists(b.at("Set/Song copy"), error) && !fs::exists(b.at("Song copy"), error), "duplicated from STARRED: beside it");
+        b.with([&](Context& c) { c.store->load(b.at("Set/Song")); });
+        b.settle(); b.settle();
+        show(recent_projects);
+        check(names() == "Song,Mine", "RECENT: the last opened first");
+        hand("Song");
+        b.with([](Context& c) { project_erase(c); });
+        b.settle();
+        check(names() == "Mine" && fs::exists(b.at("Set/Song"), error), "Erase on RECENT: off it, the file kept");
+        b.with([&](Context& c) { c.project_list_from.clear(); project_folder_up(c); });
+        b.settle();
+        check(b.with([](Context& c) { return c.project_folder.empty() && c.ui.project_cursor == 2; }), "BACK from RECENT: on its row");
+        b.with([&](Context& c) { c.store->remove(b.at("Set/Song")); });
+        b.settle();
+        show(starred_projects);
+        check(rows().empty(), "a starred project deleted: off the list");
+        show(recent_projects);
+        b.with([](Context& c) { c.name_project(true); c.ui.name.set("New one"); c.finish_name(); });
+        b.settle();
+        check(fs::exists(b.at("New one"), error), "SAVE AS with RECENT open: into the projects' own folder");
+        auto again = std::make_unique<ProjectStore>(); // the next start
+        for (int n = 0; n < 8; ++n) again->service(platform);
+        again->list(recent_projects);
+        for (int n = 0; n < 8; ++n) again->service(platform);
+        ProjectStore::View v;
+        again->view(v);
+        check(v.entries.size() == 2 && v.entries[0].name == "New one" && v.entries[1].name == "Mine", "the next start: RECENT as it was");
     }
     { // Issue 187: opened on the track it was saved on; one saved on track 1 on that.
         Bench b(platform, root);

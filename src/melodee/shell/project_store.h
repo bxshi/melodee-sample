@@ -40,6 +40,8 @@ struct ProjectEntry {
     // Its pad in the Set Overview (shell/set_overview.h): page * 32 + pad, kept in the folder's `.move-pads` as a
     // Set keeps its slot (Ableton Move's); a file new to the folder takes the first free one. -1 none yet.
     int pad = -1;
+    uint8_t list = 0;     // issue 182: the row that opens STARRED (1) or RECENT (2), `path` that list's folder name, `projects` how many it holds
+    bool starred = false; // on STARRED
     bool mpc() const { return kind == Kind::Project && path.size() > 4 && !path.compare(path.size() - 4, 4, ".xpj"); } // the MPC's own (shell/mpc_project.h)
 };
 
@@ -52,6 +54,13 @@ inline bool on_internal(const std::string& folder) { return folder.compare(0, 9,
 // from there, are the list's top and its MPC Sample folder.
 constexpr const char* card_folder = ":card";
 inline bool on_card_top(const std::string& folder) { return folder.compare(0, 5, card_folder) == 0 && (folder.size() == 5 || folder[5] == '/'); }
+// Issue 182: the project list's two lists, as the sample browser's (shell/sample_lists.h): STARRED (Shift + B3) and
+// RECENT, the projects last opened or saved, newest first. Rows at the top of Melodee/Projects and of the card; opened
+// as folders. Kept on the card as text, Melodee/StarredProjects.txt and Melodee/RecentProjects.txt.
+constexpr const char* starred_projects = ":starred";
+constexpr const char* recent_projects = ":recent";
+inline bool project_list_folder(const std::string& folder) { return folder == starred_projects || folder == recent_projects; }
+inline bool has_project_lists(const std::string& folder) { return folder.empty() || folder == card_folder; }
 // A folder on the card ("" the list's top) as the list names it: under Melodee/Projects relative, the stock
 // projects as "MPC Sample...", anything else ":card/...". `card` is the card's path, `root` Melodee/Projects.
 std::string card_folder_of(const std::string& card, const std::string& root, const std::string& dir);
@@ -120,6 +129,8 @@ public:
     // (shell/card_warm.h), so a project's plug-ins and samples never meet folders that have gone from memory.
     unsigned loads_asked() const { return load_count.load(std::memory_order_acquire); }
     void duplicate(const std::string& path, int pad = -1); // `pad`: the copy's in the Set Overview (-1 the first free)
+    void star(const std::string& path);                             // issue 182: on STARRED, or off it
+    void unlist(const std::string& list, const std::string& path);  // off STARRED or RECENT (`list`); the file stays
     void claim_pad(const std::string& path, int pad);      // a project's pad in its folder's Set Overview, if free
     // The Set Overview in use (opened, a pad claimed, a copy put on a pad): only then are its pads kept in a folder's
     // `.move-pads` (written, renamed, let go); before it nothing is written there and an existing file is left alone,
@@ -219,7 +230,7 @@ public:
 
 private:
     struct Request {
-        enum class Kind : uint8_t { List, Find, Save, SaveCopy, Pad, Load, Duplicate, Remove, NewFolder, OpenAtStart, Opened, Settings, Rename, SaveSound, Move, ExportMpc3, Usage, ExportLive, NewStock, SaveTemp, Settle, Relink } kind;
+        enum class Kind : uint8_t { List, Find, Save, SaveCopy, Pad, Load, Duplicate, Remove, NewFolder, OpenAtStart, Opened, Settings, Rename, SaveSound, Move, ExportMpc3, Usage, ExportLive, NewStock, SaveTemp, Settle, Relink, Star, Unlist } kind;
         std::string path;
         std::vector<uint8_t> bytes;
         std::string from = {}; // Save: the project's file before (Save As), whose prints come along; ExportMpc3, ExportLive: its file
@@ -285,6 +296,11 @@ private:
     std::string last;                           // service thread: the project last opened or saved
     void remember(const std::string& path);     // service thread: `last`, written to the card when it changes
     void write_settings(std::error_code& error);
+    // Issue 182, service thread: STARRED and RECENT, read as the card is found.
+    std::vector<std::string> starred, recent;
+    void lists_read();
+    void list_write(const char* name, const std::vector<std::string>& paths);
+    void lists_moved(const std::string& from, const std::string& to); // a project's file has another path; "" gone
     void scan_sounds();
     bool started = false;
     std::atomic<bool> start_waiting {true};
@@ -316,5 +332,8 @@ std::string mpc_data_folder(const std::string& project);
 // The Project list's rows, the one count its list, K1's range and the shell agree on: SD card access at the
 // top of every folder, then the folder's entries (New project and Save are tiles before the list).
 inline unsigned project_rows(size_t entries) { return unsigned(entries) + 1; }
+// The list's order: STARRED and RECENT, folders by name, then projects newest first or by name (Settings::project_sort).
+// RECENT keeps its own.
+void sort_projects(ProjectStore::View& v, bool by_name);
 
 } // namespace melodee

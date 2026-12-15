@@ -15,6 +15,7 @@
 #include "melodee/shell/app_profile.h"
 #include "melodee/shell/xpj_document.h"
 #include "melodee/engine/sample_data.h"
+#include "melodee/shell/sample_lists.h"
 #include "melodee/shell/settings.h"
 #include "melodee/shell/stock_settings.h"
 #include "melodee/shell/stock_vst2.h"
@@ -70,7 +71,7 @@ std::string folder_dir(const std::string& root, const std::string& folder) {
         for (const auto& extra : internal_extras) if (first == extra.name) return extra.path + tail;
         return internal_projects() + rest;
     }
-    if (root.empty()) return {};
+    if (root.empty() || project_list_folder(folder)) return {};
     if (in_stock(folder)) return stock_projects(root) + folder.substr(std::strlen(stock_folder));
     return root + (folder.empty() ? "" : "/" + folder);
 }
@@ -256,7 +257,7 @@ double stock_new_sequence_bpm() {
 
 // Where a project or folder made while `folder` is in view goes: nothing is written to the stock app's folders.
 std::string write_dir(const std::string& root, const std::string& folder) {
-    return folder.empty() || in_stock(folder) || on_internal(folder) || on_card_top(folder) ? root : root + "/" + folder;
+    return folder.empty() || in_stock(folder) || on_internal(folder) || on_card_top(folder) || project_list_folder(folder) ? root : root + "/" + folder;
 }
 
 std::vector<uint8_t> read_file(const std::string& path) {
@@ -469,6 +470,8 @@ void ProjectStore::duplicate(const std::string& path, int pad) {
     if (pad >= 0) use_overview();
     push(new Request {Request::Kind::Duplicate, path, {}, {}, pad});
 }
+void ProjectStore::star(const std::string& path) { push(new Request {Request::Kind::Star, path, {}}); }
+void ProjectStore::unlist(const std::string& list, const std::string& path) { push(new Request {Request::Kind::Unlist, path, {}, list}); }
 void ProjectStore::claim_pad(const std::string& path, int pad) {
     use_overview();
     push(new Request {Request::Kind::Pad, path, {}, {}, pad});
@@ -648,6 +651,16 @@ ProjectStore::SettingsFile ProjectStore::read_settings_file(const std::string& r
     return out;
 }
 
+void sort_projects(ProjectStore::View& v, bool by_name) {
+    if (v.folder == recent_projects) return;
+    std::stable_sort(v.entries.begin(), v.entries.end(), [&](const ProjectEntry& a, const ProjectEntry& b) {
+        if (a.list || b.list) return a.list && (!b.list || a.list < b.list);
+        if (a.kind != b.kind) return a.kind == ProjectEntry::Kind::Folder;
+        if (by_name || a.kind == ProjectEntry::Kind::Folder) return a.name < b.name;
+        return a.modified > b.modified;
+    });
+}
+
 void ProjectStore::service(Hardware& hardware) { service(hardware.platform); }
 
 void ProjectStore::service(const Platform& platform) {
@@ -680,6 +693,7 @@ void ProjectStore::service(const Platform& platform) {
                 known.settings = settings; known.settings_read = !root.empty();
             }
             scan_sounds();
+            lists_read();
             scan();
             const auto& resume = !start.empty() && fs::exists(start, error) ? start : last;
             bool handed = false; // a start project waits in `loaded` for take_loaded()
@@ -1199,10 +1213,24 @@ void ProjectStore::run(Request& r) {
     case Request::Kind::Duplicate: {
         auto base = fs::path(r.path).stem().string();
         auto target = free_path(base);
+        if (project_list_folder(folder) && fs::path(r.path).string().rfind(root + "/", 0) == 0) { // from STARRED or RECENT: beside it
+            for (unsigned n = 1; n < 1000; ++n) {
+                target = (fs::path(r.path).parent_path() / (base + " copy" + (n == 1 ? std::string() : " " + std::to_string(n)) + extension)).string();
+                if (!taken(target)) break;
+            }
+        }
         if (!target.empty()) { fs::copy_file(r.path, target, error); carry_loops(r.path, target, true); }
         if (!target.empty() && r.pad >= 0) keep_pad(target, r.pad, true); // onto the pad asked for, if free
         break;
     }
+    case Request::Kind::Star:
+        star_toggle(starred, r.path);
+        list_write("StarredProjects.txt", starred);
+        break;
+    case Request::Kind::Unlist:
+        if (r.from == starred_projects) { list_remove(starred, r.path); list_write("StarredProjects.txt", starred); }
+        else { list_remove(recent, r.path); list_write("RecentProjects.txt", recent); }
+        break;
     case Request::Kind::Pad:
         keep_pad(r.path, r.pad, true);
         break;
@@ -1211,6 +1239,7 @@ void ProjectStore::run(Request& r) {
         fs::remove(r.path, error);
         for (const char* tail : project_folders) // a samples folder only when Melodee made it (shell/project_samples.h)
             if (std::strcmp(tail, " Samples") || samples_folder_made(folder_of(r.path, tail).string())) fs::remove_all(folder_of(r.path, tail), error);
+        lists_moved(r.path, {});
         break;
     case Request::Kind::Find:
         find_all(r.serial != 0);
@@ -1245,6 +1274,7 @@ void ProjectStore::run(Request& r) {
             keep_pad(target, pad, true);
         }
         carry_loops(r.path, target, false);
+        lists_moved(r.path, target.string());
         if (start == r.path) { start = target.string(); write_settings(error); }
         if (last == r.path) remember(target.string());
         moved(r.path, target.string());
@@ -1263,6 +1293,7 @@ void ProjectStore::run(Request& r) {
         if (error) { publish_message("Could not move"); return; }
         if (overview_in_use()) keep_pad(r.path, -1); // the folder it went to gives it a pad as it is listed
         carry_loops(r.path, target, false);
+        lists_moved(r.path, target.string());
         if (start == r.path) { start = target.string(); write_settings(error); }
         if (last == r.path) remember(target.string());
         moved(r.path, target.string());
@@ -1298,6 +1329,10 @@ void ProjectStore::run(Request& r) {
 void ProjectStore::remember(const std::string& path) {
     if (path == last) return;
     last = path;
+    if (!path.empty() && !app_profile().stock_projects) { // issue 182: opened, or saved under a name of its own
+        recent_add(recent, path);
+        list_write("RecentProjects.txt", recent);
+    }
     std::error_code error;
     write_settings(error);
 }
@@ -1347,6 +1382,35 @@ void ProjectStore::save_temp(std::vector<uint8_t> bytes, uint32_t serial) {
     auto* request = new Request {Request::Kind::SaveTemp, {}, std::move(bytes)};
     request->serial = serial;
     push(request);
+}
+
+void ProjectStore::lists_read() {
+    starred.clear(); recent.clear();
+    if (own.empty() || app_profile().stock_projects) return;
+    auto read = [&](const char* name, size_t most) {
+        const auto bytes = read_file((fs::path(own) / name).string());
+        return list_read(std::string(bytes.begin(), bytes.end()), card_of(root), most);
+    };
+    starred = read("StarredProjects.txt", starred_max);
+    recent = read("RecentProjects.txt", recent_max);
+    if (recent.empty() && !last.empty()) recent.push_back(last); // a card from before the list: the project last open
+}
+
+void ProjectStore::list_write(const char* name, const std::vector<std::string>& paths) {
+    if (own.empty()) return;
+    std::error_code error;
+    fs::create_directories(own, error);
+    const std::string text = list_text(paths, card_of(root));
+    if (!write_whole((fs::path(own) / name).string(), text.data(), text.size(), true)) publish_message("Could not save the list");
+}
+
+void ProjectStore::lists_moved(const std::string& from, const std::string& to) {
+    for (auto* list : {&starred, &recent}) {
+        if (std::find(list->begin(), list->end(), from) == list->end()) continue;
+        if (to.empty()) list_remove(*list, from);
+        else { list_remove(*list, to); std::replace(list->begin(), list->end(), from, to); }
+        list_write(list == &starred ? "StarredProjects.txt" : "RecentProjects.txt", *list);
+    }
 }
 
 void ProjectStore::write_settings(std::error_code& error) {
@@ -1404,8 +1468,42 @@ void ProjectStore::find_all(bool internal) {
 void ProjectStore::scan() {
     std::vector<ProjectEntry> entries;
     std::error_code error;
+    // A project's row, its file at `e.path`; false for any other file.
+    auto file_entry = [&](ProjectEntry& e) {
+        const fs::path file(e.path);
+        e.name = file.stem().string();
+        e.starred = std::find(starred.begin(), starred.end(), e.path) != starred.end();
+        if (file.extension() == extension) {
+            e.modified = int64_t(fs::last_write_time(file, error).time_since_epoch().count());
+            // Its size in tracks and its tempo, read from the file itself: once while its time and size stand,
+            // not again for every save, setting or usage line written beside it.
+            const uint64_t bytes = uint64_t(fs::file_size(file, error));
+            auto& known_file = scanned[e.path];
+            if (!known_file.ok || known_file.modified != e.modified || known_file.bytes != bytes) {
+                known_file = {e.modified, bytes, 0, 0, false};
+                auto project = std::make_unique<Project>();
+                auto patterns = std::make_unique<PatternBank>();
+                if (load_project(read_file(e.path), *project, *patterns).empty()) {
+                    known_file.tracks = project->used_tracks(); known_file.tempo = project->tempo; known_file.ok = true;
+                }
+            }
+            if (known_file.ok) { e.tracks = known_file.tracks; e.tempo = known_file.tempo; }
+            return true;
+        }
+        if (!is_mpc_project(e.path)) return false;
+        e.modified = int64_t(fs::last_write_time(file, error).time_since_epoch().count()); // read only when opened: 10 MB of JSON
+        return true;
+    };
     auto dir = folder_dir(root, folder);
-    if (!dir.empty() && fs::is_directory(dir, error)) {
+    if (project_list_folder(folder)) { // issue 182: the files there are of STARRED or RECENT, in its order
+        for (const auto& path : folder == starred_projects ? starred : recent) {
+            std::error_code e;
+            if (!fs::is_regular_file(path, e)) continue;
+            ProjectEntry entry;
+            entry.path = path;
+            if (file_entry(entry)) entries.push_back(std::move(entry));
+        }
+    } else if (!dir.empty() && fs::is_directory(dir, error)) {
         for (const auto& item : fs::directory_iterator(dir, error)) {
             if (dot_name(item.path())) continue;
             ProjectEntry e;
@@ -1417,24 +1515,7 @@ void ProjectStore::scan() {
                 if (melodee_own_folder(item.path(), app_profile().card_folder)) continue; // Melodee/Cache, Melodee/Crashes
                 e.kind = ProjectEntry::Kind::Folder;
                 e.projects = projects_in(item.path(), extension);
-            } else if (item.path().extension() == extension) {
-                e.modified = int64_t(fs::last_write_time(item.path(), error).time_since_epoch().count());
-                // Its size in tracks and its tempo, read from the file itself: once while its time and size stand,
-                // not again for every save, setting or usage line written beside it.
-                const uint64_t bytes = uint64_t(item.file_size(error));
-                auto& known_file = scanned[e.path];
-                if (!known_file.ok || known_file.modified != e.modified || known_file.bytes != bytes) {
-                    known_file = {e.modified, bytes, 0, 0, false};
-                    auto project = std::make_unique<Project>();
-                    auto patterns = std::make_unique<PatternBank>();
-                    if (load_project(read_file(e.path), *project, *patterns).empty()) {
-                        known_file.tracks = project->used_tracks(); known_file.tempo = project->tempo; known_file.ok = true;
-                    }
-                }
-                if (known_file.ok) { e.tracks = known_file.tracks; e.tempo = known_file.tempo; }
-            } else if (is_mpc_project(e.path)) {
-                e.modified = int64_t(fs::last_write_time(item.path(), error).time_since_epoch().count()); // read only when opened: 10 MB of JSON
-            } else {
+            } else if (!file_entry(e)) {
                 continue;
             }
             entries.push_back(std::move(e));
@@ -1480,6 +1561,13 @@ void ProjectStore::scan() {
             changed = true;
         }
         if (changed && overview_in_use() && !in_stock(folder) && !on_internal(folder) && !on_card_top(folder)) write_pads(dir, pads);
+    }
+    if (has_project_lists(folder) && !root.empty() && !app_profile().stock_projects) { // issue 182: after the pads, which they take none of
+        ProjectEntry stars, last_open;
+        stars.kind = last_open.kind = ProjectEntry::Kind::Folder;
+        stars.name = "STARRED"; stars.path = starred_projects; stars.list = 1; stars.projects = unsigned(starred.size());
+        last_open.name = "RECENT"; last_open.path = recent_projects; last_open.list = 2; last_open.projects = unsigned(recent.size());
+        entries.insert(entries.begin(), {stars, last_open});
     }
     // Every folder under the root, for Move to folder (four deep at most).
     std::vector<std::string> folders;

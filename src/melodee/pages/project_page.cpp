@@ -18,7 +18,8 @@
 // Load kit (its pads and samples onto the selected track, no patterns) and
 // the same. Delete asks once more. Save as new and Rename open the Name
 // sheet; Move to folder opens a picker of every folder (the wheel picks,
-// Push or B3 moves, B1 backs out). K1 jumps, K2 sorts. B2 picks the drive:
+// Push or B3 moves, B1 backs out). K1 jumps, K2 sorts. Shift + B3 stars a project; STARRED and RECENT lead the
+// projects' own folder and the card's top (issue 182). B2 picks the drive:
 // the card, or the internal one (the stock app's projects, its Autosave and
 // the factory Demos and Kits, read only: Load and Load kit).
 #include "melodee/shell/app_profile.h"
@@ -28,8 +29,10 @@
 #include "melodee/shell/ask.h"
 #include "melodee/shell/key_pick.h"
 #include "melodee/shell/project_store.h"
+#include "melodee/shell/sample_lists.h"
 #include "melodee/ui/app_look.h"
 #include "melodee/ui/widgets.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -45,12 +48,14 @@ enum Action { Load, Save, SaveAsNew, Rename, Duplicate, MoveTo, NewFolder, OpenA
 
 // The sheet's rows for an entry: the open project's, or another's with Load first. REVERT (issue 18) on the open
 // one while it has a file and changes since it was saved: the file opened again, the changes left behind.
-unsigned actions(bool open, std::array<Action, 9>& out, bool mpc = false, bool revert = false) {
+// In STARRED and RECENT (`listed`) there is no folder to make a new one in.
+unsigned actions(bool open, std::array<Action, 9>& out, bool mpc, bool revert, bool listed) {
     if (mpc) { out[0] = Load; out[1] = LoadKit; return 2; } // the MPC's own file is only ever read
-    if (open && revert) { out = {Save, Revert, SaveAsNew, Rename, Duplicate, MoveTo, NewFolder, OpenAtStart, Delete}; return 9; }
-    if (open) { out = {Save, SaveAsNew, Rename, Duplicate, MoveTo, NewFolder, OpenAtStart, Delete}; return 8; }
-    out = {Load, LoadKit, Duplicate, Rename, MoveTo, NewFolder, OpenAtStart, Delete};
-    return 8;
+    unsigned n = 8;
+    if (open && revert) { out = {Save, Revert, SaveAsNew, Rename, Duplicate, MoveTo, NewFolder, OpenAtStart, Delete}; n = 9; }
+    else if (open) out = {Save, SaveAsNew, Rename, Duplicate, MoveTo, NewFolder, OpenAtStart, Delete};
+    else out = {Load, LoadKit, Duplicate, Rename, MoveTo, NewFolder, OpenAtStart, Delete};
+    return listed ? unsigned(std::remove(out.begin(), out.begin() + n, NewFolder) - out.begin()) : n;
 }
 // Whether the open project can go back to its file (REVERT on its sheet).
 bool can_revert(bool dirty, const std::string& path) { return dirty && !path.empty(); }
@@ -60,6 +65,7 @@ std::string card_dir(const ProjectStore::View& v) { return v.root.empty() ? std:
 
 // The list's rows: SD card access at the top of every folder, then the folder's entries.
 constexpr unsigned first_entry = 1;
+unsigned first_row(const std::string& folder) { return first_entry + (has_project_lists(folder) ? 2 : 0); } // under STARRED and RECENT (issue 182)
 const ProjectEntry* entry_at(const ProjectStore::View& v, unsigned row) {
     return row >= first_entry && row - first_entry < v.entries.size() ? &v.entries[row - first_entry] : nullptr;
 }
@@ -83,14 +89,6 @@ juce::String free_text(uint64_t bytes) {
     return text;
 }
 
-// Folders first, then projects newest first or by name, as K3 says.
-void sort_view(ProjectStore::View& v, unsigned by_name) {
-    std::stable_sort(v.entries.begin(), v.entries.end(), [&](const ProjectEntry& a, const ProjectEntry& b) {
-        if (a.kind != b.kind) return a.kind == ProjectEntry::Kind::Folder;
-        if (by_name || a.kind == ProjectEntry::Kind::Folder) return a.name < b.name;
-        return a.modified > b.modified;
-    });
-}
 juce::String count_text(unsigned n, const char* one, const char* many) { return juce::String(n) + " " + (n == 1 ? one : many); }
 
 // The three jobs as tiles under the keys.
@@ -142,7 +140,7 @@ void draw_row(Paint& p, const Snapshot& s, const ProjectStore::View& v, unsigned
     if (!e) return;
     bool open = e->kind == ProjectEntry::Kind::Project && e->path == s.project_path;
     if (e->kind == ProjectEntry::Kind::Folder) {
-        icon(p, Icon::Folder, x + 10, cy - 6, 12, glyph_c, 1.4f);
+        icon(p, e->list == 1 ? Icon::Star : e->list == 2 ? Icon::Clock : Icon::Folder, x + 10, cy - 6, 12, glyph_c, 1.4f);
         icon(p, Icon::ChevronRight, right - 10, cy - 5, 10, colour::dim, 1.6f);
         juce::String count(e->projects);
         float cw = p.width(count, facts);
@@ -159,12 +157,15 @@ void draw_row(Paint& p, const Snapshot& s, const ProjectStore::View& v, unsigned
             if (s.dirty) { right -= 9; p.circle(right + 2, cy, 2.5f, amber); }
             right -= 6;
         } else {
-            juce::String meta = e->mpc() ? juce::String("MPC")
+            const bool listed = project_list_folder(v.folder); // there: the folder it is in, when not the projects' own
+            const std::string in = listed && std::filesystem::path(e->path).parent_path() != std::filesystem::path(v.root) ? list_where(e->path) : std::string();
+            juce::String meta = !in.empty() ? juce::String::fromUTF8(in.c_str()) : e->mpc() ? juce::String("MPC")
                               : count_text(e->tracks, "track", "tracks") + juce::String::fromUTF8(" \xc2\xb7 ") + juce::String(e->tempo / 10) + " BPM";
             float mw = p.width(meta, facts);
             p.text(meta, right - mw, y, mw + 1, list_row_h, facts);
             right -= mw + 8;
         }
+        if (e->starred && v.folder != starred_projects) { star(p, right - 5.5f, cy, 5.5f, current ? colour::text : colour::mid); right -= 19; } // on STARRED every row is
     }
     auto name = plain(current || open ? colour::text : colour::sec, type::list, current ? Weight::Medium : Weight::Regular);
     p.text(e->name, tx, y, right - tx, list_row_h, p.fit(e->name, name, right - tx, type::floor));
@@ -172,12 +173,13 @@ void draw_row(Paint& p, const Snapshot& s, const ProjectStore::View& v, unsigned
 
 void draw(Paint& p, const Snapshot& s) {
     auto v = s.projects;
-    sort_view(v, s.ui.settings.project_sort);
+    sort_projects(v, s.ui.settings.project_sort);
     if (!s.ui.project_list) { draw_tiles(p, s, v); return; }
     Header h = header_of(s);
     const bool inside = on_internal(s.project_folder);
     juce::String where = inside ? "INTERNAL" + juce::String(s.project_folder.substr(std::strlen(internal_folder))).replace("/", " / ")
                        : v.root.empty() ? juce::String("NO CARD")
+                       : s.project_folder == starred_projects ? juce::String("STARRED") : s.project_folder == recent_projects ? juce::String("RECENT")
                        : on_card_top(s.project_folder) ? "SD" + juce::String(s.project_folder.substr(std::strlen(card_folder))).replace("/", " / ")
                        : s.project_folder.rfind("MPC Sample", 0) == 0 ? "SD / MPC PROJECTS" + juce::String(s.project_folder.substr(10)).replace("/", " / ")
                        : "SD / PROJECTS" + (s.project_folder.empty() ? juce::String() : " / " + juce::String(s.project_folder));
@@ -192,8 +194,10 @@ void draw(Paint& p, const Snapshot& s) {
         SoftKeys keys {{"BACK", inside ? "CARD" : "INTERNAL", "OPEN"}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}};
         keys.bright = 4;
         keys.glyphs[1] = Icon::ArrowRight; // the other drive
-        SoftKeys shift {{"BACK", "FIND", "OPEN"}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}}; // issue 94
-        shift.bright = 4;
+        const bool lists = !app_profile().stock_projects, stars = lists && in_hand && in_hand->kind == ProjectEntry::Kind::Project; // issue 182: its LED says whether it is starred
+        SoftKeys shift {{"BACK", "FIND", stars ? "STAR" : lists ? "" : "OPEN"}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, lists ? KeyIcon::None : KeyIcon::Check}}; // issue 94
+        if (!lists) shift.bright = 4;
+        if (stars) { shift.bright = 4; shift.glyphs[2] = Icon::Star; shift.toggles = 4; shift.lit = in_hand->starred ? 4 : 0; }
         frame(p, s, key_rows(s, std::move(keys), std::move(shift)), h);
     }
 
@@ -244,7 +248,7 @@ void draw(Paint& p, const Snapshot& s) {
 ProjectStore::View view_of(Context& c) {
     ProjectStore::View v;
     if (c.store) c.store->view(v);
-    sort_view(v, c.ui.settings.project_sort);
+    sort_projects(v, c.ui.settings.project_sort);
     c.ui.project_rows = uint16_t(project_rows(v.entries.size()));
     return v;
 }
@@ -292,7 +296,7 @@ void act(Context& c) {
     if (!e) return;
     bool open = e->path == c.project_path;
     std::array<Action, 9> list {};
-    unsigned n = actions(open, list, e->mpc(), can_revert(c.dirty, c.project_path));
+    unsigned n = actions(open, list, e->mpc(), can_revert(c.dirty, c.project_path), project_list_folder(v.folder));
     act(c, list[c.ui.sheet_row % n]);
 }
 
@@ -335,7 +339,7 @@ void wheel(Context& c, int delta) {
         auto v = view_of(c);
         const auto* e = entry_at(v, c.ui.project_cursor);
         std::array<Action, 9> list {};
-        unsigned n = actions(e && e->path == c.project_path, list, e && e->mpc(), can_revert(c.dirty, c.project_path));
+        unsigned n = actions(e && e->path == c.project_path, list, e && e->mpc(), can_revert(c.dirty, c.project_path), project_list_folder(v.folder));
         c.ui.sheet_row = uint8_t(std::clamp<int>(c.ui.sheet_row + delta, 0, int(n) - 1));
         return;
     }
@@ -348,11 +352,18 @@ void open_row(Context& c) {
     if (on_card(c.ui.project_cursor)) { c.card_access(); return; }
     const auto* e = entry_at(v, c.ui.project_cursor);
     if (!e) return;
+    if (e->list) { // STARRED, RECENT (issue 182)
+        c.project_list_from = c.project_folder;
+        c.project_folder = e->path;
+        c.ui.project_cursor = first_entry;
+        if (c.store) c.store->list(c.project_folder);
+        return;
+    }
     if (e->kind == ProjectEntry::Kind::Folder) {
         if (on_card_top(c.project_folder)) // Melodee/Projects and MPC-Sample/Projects are the list's own folders
             c.project_folder = card_folder_of(card_dir(v), v.root, card_dir(v) + c.project_folder.substr(std::strlen(card_folder)) + "/" + e->name);
         else c.project_folder = c.project_folder.empty() ? e->name : c.project_folder + "/" + e->name;
-        c.ui.project_cursor = first_entry; // on its first entry, not SD card access: a second Push must not lend the card
+        c.ui.project_cursor = uint16_t(first_row(c.project_folder)); // on its first entry, not SD card access: a second Push must not lend the card
         if (c.store) c.store->list(c.project_folder);
         return;
     }
@@ -389,6 +400,14 @@ void soft(Context& c, int key) {
         if (key == 0) close_sheet(c);
         return;
     }
+    if (key == 2 && c.ui.shift && !app_profile().stock_projects) { // STAR (issue 182), as the sample browser's
+        c.ui.shift_used = true;
+        auto v = view_of(c);
+        const auto* e = entry_at(v, c.ui.project_cursor);
+        if (!e || e->kind != ProjectEntry::Kind::Project) c.notice(ui::Icon::Ban, "Projects only");
+        else if (c.store) c.store->star(e->path);
+        return;
+    }
     if (key == 2) { open_row(c); return; }
     if (key == 1 && c.ui.shift) { c.ui.shift_used = true; c.open_find(); return; } // FIND (shell/project_find.cpp)
     if (key == 1) { // the other drive: the card, or the internal one (as Samples' B2), where it was left
@@ -396,7 +415,7 @@ void soft(Context& c, int key) {
         c.project_places[inside ? 1 : 0] = {c.project_folder, c.ui.project_cursor, true};
         const auto& back = c.project_places[inside ? 0 : 1];
         c.project_folder = back.set ? back.folder : std::string(inside ? card_folder : internal_folder); // the card: its top
-        c.ui.project_cursor = back.set ? back.row : first_entry;
+        c.ui.project_cursor = uint16_t(back.set ? back.row : first_row(c.project_folder));
         c.project_row_path.clear();
         if (c.store) c.store->list(c.project_folder);
         return;
@@ -413,7 +432,10 @@ bool project_folder_up(Context& c) {
     auto v = view_of(c);
     if (v.root.empty() && !on_internal(f)) return false;
     std::string up, from;
-    if (f.empty() || f == "MPC Sample") { // the list's top and the MPC Sample folder: up into the card's own folders
+    if (project_list_folder(f)) { // STARRED, RECENT: where it was opened from, on its row
+        up = c.project_list_from;
+        from = f;
+    } else if (f.empty() || f == "MPC Sample") { // the list's top and the MPC Sample folder: up into the card's own folders
         const std::string card = card_dir(v);
         auto dir = std::filesystem::path(f.empty() ? v.root : card + "/MPC-Sample/Projects");
         up = card_folder_of(card, "", dir.parent_path().string());
@@ -425,15 +447,17 @@ bool project_folder_up(Context& c) {
     }
     c.project_row_path = from; // on the folder it came out of
     f = up;
-    c.ui.project_cursor = first_entry; // until project_listed() finds the folder it came out of
+    c.ui.project_cursor = uint16_t(first_row(up)); // until project_listed() finds the folder it came out of
     if (c.store) c.store->list(f);
     return true;
 }
 
 void project_listed(Context& c) {
-    if (c.project_row_path.empty() || !c.store) return;
+    if (!c.store) return;
     auto v = view_of(c);
     if (v.folder != c.project_folder) return; // the folder asked for has not listed yet
+    if (const unsigned rows = project_rows(v.entries.size()); rows > first_entry && c.ui.project_cursor >= rows) c.ui.project_cursor = uint16_t(rows - 1);
+    if (c.project_row_path.empty()) return;
     for (size_t n = 0; n < v.entries.size(); ++n)
         if (v.entries[n].path == c.project_row_path || (v.entries[n].kind == ProjectEntry::Kind::Folder && v.entries[n].name == c.project_row_path)) {
             c.ui.project_cursor = uint16_t(first_entry + n);
@@ -450,9 +474,15 @@ bool project_erase(Context& c) {
     if (!c.ui.project_list || c.ui.move_open) return false;
     auto v = view_of(c);
     const auto* e = entry_at(v, c.ui.project_cursor);
-    if (!e || e->kind != ProjectEntry::Kind::Project || e->mpc()) return false;
+    if (!e || e->kind != ProjectEntry::Kind::Project) return false;
+    if (project_list_folder(v.folder) && !c.ui.sheet_open) { // issue 182: off the list, the file kept
+        if (c.store) c.store->unlist(v.folder, e->path);
+        c.notice(ui::Icon::Minus, "Off the list");
+        return true;
+    }
+    if (e->mpc()) return false;
     std::array<Action, 9> list {};
-    unsigned n = actions(e->path == c.project_path, list, e->mpc(), can_revert(c.dirty, c.project_path)), row = n;
+    unsigned n = actions(e->path == c.project_path, list, e->mpc(), can_revert(c.dirty, c.project_path), project_list_folder(v.folder)), row = n;
     for (unsigned k = 0; k < n; ++k) if (list[k] == Delete) row = k;
     if (row == n) return false;
     c.ui.sheet_open = true; c.ui.sheet_row = uint8_t(row); // CANCEL comes back to it
@@ -496,7 +526,7 @@ const PageSpec project_page {draw, play_pad, wheel, push, soft, wheel}; // Minus
 
 ProjectStore::View sorted_projects(const Snapshot& s) {
     auto v = s.projects;
-    sort_view(v, s.ui.settings.project_sort);
+    sort_projects(v, s.ui.settings.project_sort);
     return v;
 }
 
@@ -508,7 +538,7 @@ bool project_sheet(const Snapshot& s, ui::CardSheet& m) {
     if (!s.ui.sheet_open || !e || e->kind != ProjectEntry::Kind::Project) return false;
     const bool open_one = e->path == s.project_path, mpc = e->mpc();
     std::array<Action, 9> list {};
-    unsigned n = actions(open_one, list, mpc, can_revert(s.dirty, s.project_path));
+    unsigned n = actions(open_one, list, mpc, can_revert(s.dirty, s.project_path), project_list_folder(v.folder));
     m.chip = open_one ? "OPEN" : "PROJECT"; m.title = e->name;
     if (open_one && s.dirty) { m.detail = "UNSAVED"; m.detail_colour = amber; }
     else if (mpc && !app_profile().stock_projects) { m.detail = "OPENS AS A COPY"; m.detail_colour = colour::mid; } // an .xpj as itself: no copy

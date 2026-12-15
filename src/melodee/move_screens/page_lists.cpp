@@ -150,7 +150,7 @@ void draw_projects(Screen& s, const Snapshot& snap) {
         else if (e.mpc()) r.right = "MPC";
         rows.push_back(r);
     }
-    title(s, v.folder.empty() ? "Projects" : v.folder);
+    title(s, v.folder.empty() ? "Projects" : v.folder == starred_projects ? "Starred" : v.folder == recent_projects ? "Recent" : v.folder);
     list(s, body_x, 10, body_w, 45, rows, std::min<int>(snap.ui.project_cursor, int(rows.size()) - 1));
 }
 

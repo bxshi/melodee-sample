@@ -777,6 +777,7 @@ public:
     std::array<BrowserPlace, 2> project_places {};
     int files_row_wanted = -1;        // Samples: the row to land on once the folder asked for lists
     bool project_sheet_due = false;   // ... and its sheet opened there (FIND)
+    std::string project_list_from;    // Project: the folder STARRED or RECENT was opened from, which BACK goes to (issue 182)
     std::string project_row_path;     // Project: the entry to land on once the folder lists (the open project, at first)
     std::string delete_path;          // Erase in a browser (shell/delete_jobs.h): what the question on screen would delete
     unsigned removals_seen = 0;       // the library's deletions the plug-in picker has listed again for

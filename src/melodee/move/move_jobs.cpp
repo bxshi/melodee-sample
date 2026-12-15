@@ -455,7 +455,14 @@ bool MoveLayer::wheel_job(Job job, const Use& u, const Where& w, uint32_t now) {
         wheel(u.delta, now);
         if (!shift_down) button(int(B::Shift), false, now);
         return true;
-    case J::BrowsePush: case J::ListPush: case J::ToPadsPlace: case J::KnobFxLoad: case J::LaunchScene: case J::SongPush:
+    case J::ListPush:
+        if (shift_down && shell.console(now, [](Context& c) { return c.ui.page == PageId::Project && c.ui.project_list && !c.ui.sheet_open && !c.ui.move_open; })) {
+            tap(int(B::TopRight), now); // the project list: STAR (issue 182), the MPC's Shift + B3
+            return true;
+        }
+        tap_unshifted(int(B::WheelPush), now);
+        return true;
+    case J::BrowsePush: case J::ToPadsPlace: case J::KnobFxLoad: case J::LaunchScene: case J::SongPush:
         tap_unshifted(int(B::WheelPush), now);
         return true;
     case J::StarFile: // the MPC's Shift + B3 on Samples
