@@ -51,6 +51,9 @@ with its number, a stereo meter, its fader and **M** or **S** when on. The
 selected channel's strip is lit. Its name shows in its colour next to
 **SELECT**.
 
+The marks left of a meter are 6 dB apart, from 0 dB at the top to -48 dB. The
+mark right of a track's or a submix's fader is 0 dB.
+
 Hold **+** to open the selected channel's card. Hold **−** to go back to the
 strips. The mixer stays on the view you left it on until Melodee restarts.
 

@@ -43,6 +43,16 @@ void segments(Paint& p, float x, float y, float w, float h, float fill, juce::Co
     }
 }
 
+// Issue 112: 6 dB marks beside a meter, from `x` on: a short one each 6 dB under 0 dB, its top edge (meter_fraction).
+void meter_marks(Paint& p, float x, float y, float h, float w) {
+    for (unsigned n = 0; n <= 8; ++n) p.fill(x, y + h * float(n) / 8 - (n == 8 ? 1.0f : 0.0f), w, 1, n ? colour::dim : colour::text);
+}
+// And where a track's or a submix's fader is at 0 dB, beside it: level 100 of 127 (engine/engine_host.cpp level_gain).
+// Past it the fader goes up to +4 dB.
+void unity_mark(Paint& p, ChannelKind kind, float x, float y, float h, float w) {
+    if (kind == ChannelKind::Track || kind == ChannelKind::Submix) p.fill(x, y + h * (1 - 100 / 127.0f), w, 1, colour::text);
+}
+
 // A level's fader: the groove and the cap where the level sits (0..1 of its travel).
 void fader(Paint& p, float x, float y, float h, float level, juce::Colour c) {
     p.fill(x, y, 2, h, colour::line, 1);
@@ -122,10 +132,12 @@ void strip(Paint& p, const Snapshot& s, const Channel& ch, float x) {
     if (!ch.used) return;
     const auto& m = s.strips[ch.n];
     const float my = top + head_h + 4, mh = bottom - my - 4;
+    meter_marks(p, x + 1.5f, my, mh, 2.5f);
     segments(p, x + 5, my, 4, mh, ch.mute ? 0 : meter_fraction(m.left), ch.colour);
     segments(p, x + 10, my, 4, mh, ch.mute ? 0 : meter_fraction(m.right), ch.colour);
     const float at = my + mh * (1 - std::clamp(ch.level, 0.0f, 1.0f));
     p.fill(x + 17, my, 1, mh, colour::line);
+    unity_mark(p, ch.kind, x + 19, my, mh, 3);
     p.fill(x + 15, at - 1.5f, 6, 3, colour::text, 1);
 }
 
@@ -149,11 +161,13 @@ void lane(Paint& p, const Snapshot& s, const Channel& ch, float x, float w, bool
     }
     const auto& m = s.strips[ch.n];
     const float my = top + head_h + 4, mh = bottom - my - 16, mw = w >= 20 ? 4.0f : 3.0f;
+    meter_marks(p, x + 0.5f, my, mh, 2);
     segments(p, x + 3, my, mw, mh, ch.mute ? 0 : meter_fraction(m.left), ch.colour);
     segments(p, x + 4 + mw, my, mw, mh, ch.mute ? 0 : meter_fraction(m.right), ch.colour);
     // The fader at the right edge, or where the card has it on a wider strip (the second row in Basic, a slide).
     const float fx = x + std::min(w - 4, 19.0f), at = my + mh * (1 - std::clamp(ch.level, 0.0f, 1.0f));
     p.fill(fx, my, 1, mh, colour::line);
+    unity_mark(p, ch.kind, fx + 2, my, mh, 2);
     p.fill(fx - 2.5f, at - 1.5f, 6, 3, colour::text, 1);
     auto pill = [&](const char* letter, float y, juce::Colour c) {
         const float pw = std::min(w - 4, 14.0f);
@@ -443,8 +457,10 @@ void card(Paint& p, const Snapshot& s, const Channel& ch) {
     }
     const auto& m = s.strips[ch.n];
     const float my = top + head_h + 5, mh = bottom - my - 10;
+    meter_marks(p, card_x + 1, my, mh, 2);
     segments(p, card_x + 4, my, 4, mh, ch.mute ? 0 : meter_fraction(m.left), ch.colour);
     segments(p, card_x + 9, my, 4, mh, ch.mute ? 0 : meter_fraction(m.right), ch.colour);
+    unity_mark(p, ch.kind, card_x + 24, my, mh, 4);
     fader(p, card_x + 19, my, mh, ch.level, ch.colour);
     if (channel_sends(ch.kind)) { // pan: a short line under them, the dot where it points
         const float py = bottom - 3, px0 = card_x + 4, pw = 22;
