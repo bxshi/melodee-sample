@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+#include "melodee/shell/selected_track.h"
 #include "melodee/shell/note_jobs.h"
 #include "melodee/shell/stems.h"
 #include "melodee/shell/stock_seq.h"
@@ -113,6 +114,7 @@ void Context::save_project_to(const std::string& path) {
     const std::string from = project_path.empty() ? audio_staging_from : project_path;
     auto bytes = melodee::save_project(project, patterns, &states, &prints);
     write_jams(bytes, jams); // jam capture: the jams kept (a JAMS section)
+    write_selected_track(bytes, ui.track); // issue 187: it opens on this track again
     if (app_profile().stock_projects) store->save(path, bytes, from);
     else { // issue 90: the file names the project's own copies of its samples (shell/project_samples.h), made first
         auto plan = plan_collect(project, path, [this](unsigned slot) {
@@ -133,6 +135,7 @@ void Context::save_project_to(const std::string& path) {
         give_back(project, left);
         name_copies(project, plan, true); // the open project plays on from the files it has
         write_jams(collected, jams);
+        write_selected_track(collected, ui.track);
         store->save_collected(path, std::move(collected), std::move(bytes), std::move(plan), std::move(chops), from);
     }
     if (new_pad >= 0) store->claim_pad(path, new_pad);

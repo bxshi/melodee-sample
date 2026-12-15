@@ -5812,6 +5812,17 @@ unsigned project_file_jobs() {
         b.settle();
         check(b.path() == b.at("Mine") && b.message() == "Could not move", "not moved: as it was, and said");
     }
+    { // Issue 187: opened on the track it was saved on; one saved on track 1 on that.
+        Bench b(platform, root);
+        b.with([](Context& c) { c.select_track(5); c.save_project(); });
+        b.settle();
+        b.with([&](Context& c) { c.store->load(b.at("Other")); });
+        b.settle();
+        check(b.path() == b.at("Other") && b.with([](Context& c) { return c.ui.track; }) == 0, "opened: track 1, as it was saved");
+        b.with([&](Context& c) { c.store->load(b.at("Mine")); });
+        b.settle();
+        check(b.path() == b.at("Mine") && b.with([](Context& c) { return c.ui.track; }) == 5, "opened: the track it was saved on");
+    }
     { // Saved under a name that is taken: on the card, by a save still waiting for it, and by a rename still waiting.
         Bench b(platform, root);
         b.with([](Context& c) { c.project.tempo = 1300; c.name_project(true); c.ui.name.set("Other"); c.finish_name(); });

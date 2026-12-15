@@ -34,6 +34,7 @@
 #include "melodee/shell/note_repeat.h"
 #include "melodee/shell/light_show.h"
 #include "melodee/shell/pad_lights.h"
+#include "melodee/shell/selected_track.h"
 #include "melodee/shell/pad_bank.h"
 #include "melodee/shell/roll.h"
 #include "melodee/shell/seq_layer.h"
@@ -296,6 +297,7 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
                 }
                 else {
                     context_.switch_to(*project, *bank, loaded->path, &plugin_states, &prints);
+                    if (!loaded->stock) context_.select_track(read_selected_track(loaded->bytes)); // issue 187: the one it was saved on
                     context_.temp_serial = loaded->serial; // its background saves go to its temp project only
                     context_.stock_empty = loaded->empty_pads; // what a sample loaded onto an empty pad starts from
                     read_jams(loaded->bytes, context_.jams); // jam capture: its jams (a JAMS section)
