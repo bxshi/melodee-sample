@@ -83,16 +83,21 @@ inline uint32_t sequence_length(const Project& project, const PatternBank& patte
 
 // The sequence the tracks now play, after follow actions moved their patterns (issue 132): one keeping a pattern or
 // off for at least one used track, where each used track it keeps one for is on it (`stopped`: a follow action's STOP,
-// a bit a track). The one in hand when it still fits, else the first after it that does, going round; -1 none.
-inline int sequence_playing(const Project& project, uint32_t stopped) {
+// a bit a track). A track that is silent both here and there (no notes and no Motion, or stopped) is on it whatever
+// its pattern: nothing follows on an empty track, and it held the sequence back (issue 186). The one in hand when it still fits, else the first after it that does, going round; -1 none.
+inline int sequence_playing(const Project& project, const PatternBank& patterns, uint32_t stopped) {
+    auto silent = [&](unsigned t, int target) {
+        return target == scene_stops || (patterns.at[t][unsigned(target)].empty() && patterns.at[t][unsigned(target)].motion.empty());
+    };
     auto fits = [&](unsigned n) {
         bool any = false;
         for (unsigned t = 0; t < track_count; ++t) {
             if (!project.tracks[t].used()) continue;
             const int target = scene_target(project.tracks[t], n);
             if (target == scene_plays_on) continue;
-            if (target != scene_now(project, t, stopped)) return false;
-            any = true;
+            const int now = scene_now(project, t, stopped);
+            if (target == now) any = true;
+            else if (!silent(t, target) || !silent(t, now)) return false;
         }
         return any;
     };

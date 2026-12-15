@@ -1727,10 +1727,18 @@ void button_remap() {
         // Issue 132: follow actions moved the tracks: the sequence they now play. SEQ 4 keeps P4 on tracks 0-1,
         // SEQ 5 keeps P5 there; the one in hand while it fits, else the next that does.
         p->scene = 3; p->tracks[0].pattern = 3; p->tracks[1].pattern = 3;
-        CHECK(sequence_playing(*p, 0) == 3);
-        p->tracks[0].pattern = 4; CHECK(sequence_playing(*p, 0) == -1);  // half way: none
-        p->tracks[1].pattern = 4; CHECK(sequence_playing(*p, 0) == 4);   // NEXT on both: SEQ 5
-        p->tracks[1].in_scene[4] = scene_off; CHECK(sequence_playing(*p, 0) == -1 && sequence_playing(*p, 2) == 4); // kept off: stopped
+        for (unsigned n : {3u, 4u}) if (b->at[0][n].empty()) b->at[0][n].add({0, 64, 100, 120});
+        CHECK(sequence_playing(*p, *b, 0) == 3);
+        p->tracks[0].pattern = 4; CHECK(sequence_playing(*p, *b, 0) == -1);  // half way: none
+        p->tracks[1].pattern = 4; CHECK(sequence_playing(*p, *b, 0) == 4);   // NEXT on both: SEQ 5
+        p->tracks[1].in_scene[4] = scene_off; CHECK(sequence_playing(*p, *b, 0) == -1 && sequence_playing(*p, *b, 2) == 4); // kept off: stopped
+        // Issue 186: track 1 empty, with no follow action: it stays on P4 and does not hold SEQ 4 in hand.
+        p->tracks[1].in_scene[4] = 5; p->tracks[1].pattern = 3; b->at[1][4] = Pattern {};
+        CHECK(b->at[1][3].empty() && sequence_playing(*p, *b, 0) == 4);
+        p->tracks[0].pattern = 3; CHECK(sequence_playing(*p, *b, 0) == 3); // and back
+        p->tracks[0].pattern = 6; CHECK(sequence_playing(*p, *b, 0) == -1); // none keeps P7: an empty track alone is no sequence
+        p->tracks[0].pattern = 4; b->at[1][4].add({0, 60, 100, 120});
+        CHECK(sequence_playing(*p, *b, 0) == -1); // notes there that do not play: not that sequence
     }
     // The stock app's settings file shared (shell/stock_settings.h): the entries both apps have read and written in
     // place; nothing added, the line ends and every other entry as the stock app wrote them.

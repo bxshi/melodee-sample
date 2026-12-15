@@ -332,7 +332,7 @@ void Context::follow_tick() {
     }
     // The tracks followed into another sequence: it is the one in hand, and its pad lights (issue 132).
     if (moved && sequences_on(ui))
-        if (const int now = sequence_playing(project, host.stopped_tracks()); now >= 0) project.scene = uint8_t(now);
+        if (const int now = sequence_playing(project, patterns, host.stopped_tracks()); now >= 0) project.scene = uint8_t(now);
     // The bank in view follows the selected track's pattern (playing, else the one that will) when that changes.
     unsigned shown = host.playing() ? unsigned(host.pattern_of(ui.track % track_count)) % pattern_count : track().pattern % pattern_count;
     if (int(shown) != ui.bank_seen) { ui.bank_seen = int16_t(shown); ui.pattern_bank = uint8_t(shown / pattern_pads); }
