@@ -998,6 +998,8 @@ Shot. Use it to turn a bass note, a chord or a cymbal into a sustained sound.
 arrows for **Ping-pong**, **∞** for **Quantum**. An MPC 3 project exported
 from Song has both as plain loops.
 
+![TRIM: a Quantum loop holds the tail](../images/screens/trimquantum.png)
+
 ---
 
 Previous: [Tracks](tracks.md) · [Contents](../GUIDE.md) · Next: [Plug-ins](plug-ins.md)
