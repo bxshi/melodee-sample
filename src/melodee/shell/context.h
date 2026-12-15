@@ -956,6 +956,7 @@ public:
         EngineKind engine = EngineKind::None;             // the track's and its plug-in: another there since, and nothing is written
         uint32_t length = 0;                              // ticks as played; 0: the whole bars that hold the notes
         bool from_first = true;                           // tick 0 is the first note; false: where the loop came round
+        bool faint = false;                               // heard, but nothing strong enough to write yet
         unsigned tempo = 1200;                            // as it was taken
     };
     NoteTarget note_target;
@@ -963,6 +964,7 @@ public:
     std::shared_ptr<const HeardNotes> note_heard;         // what the clip was written from, until Record is left
     std::shared_ptr<const NotePicture> note_picture;      // and as drawn, shared with the screen
     bool lay_take(const HeardNotes& heard, Pattern& clip); // into `clip`, and the picture; false: no notes
+    bool draw_faint(const HeardNotes& heard); // the picture alone, all of them left out; false: none at all
     void audio_recall();                                  // Shift + Sample Record: the ring's last stretch (Recall length) onto the next empty pad
     void record_tick(uint32_t at);                        // often (ms): monitor and route wishes, settings kept, renders followed
     bool input_free(InputSource source);                  // false, with a notice, while a loop or MIDI track has its ADC side

@@ -60,7 +60,6 @@ void Context::note_take_press() {
     const bool cued = follows >= 0 && host.playing();
     aim_notes(t, unsigned(clip));
     note_target.length = uint32_t(length);
-    note_target.from_first = !cued;
     ui.note_state = 1;
     rec_armed_at = now;
     send_take_source();
@@ -112,6 +111,7 @@ void Context::note_take_tick() {
     auto& recorder = host.recorder();
     if (recorder.slot() == TakeRecorder::note_slot && recorder.state() == State::Done && !note_job.reading()) {
         if (ui.note_state == 1 && note_target.on) {
+            note_target.from_first = !recorder.from_loop();
             note_job.start(recorder, ui.settings.input.notes);
             ui.note_state = 2;
         } else recorder.release(); // another project was opened meanwhile: nobody waits for it
@@ -125,7 +125,7 @@ void Context::note_take_tick() {
     if (ui.note_state < 2 || !note_job.take(heard)) return;
     if (ui.note_state == 3) { rewrite_notes(std::move(heard)); return; }
     if (note_job.lost()) { notice(ui::Icon::Warn, "Recall failed"); note_take_drop(); return; }
-    if (!write_notes(*heard) || !in_view) { note_take_drop(); return; }
+    if ((!write_notes(*heard) && !note_target.faint) || !in_view) { note_take_drop(); return; }
     note_heard = std::move(heard);
     ui.note_state = 3;
     ui.note_knobs = 2;
@@ -157,6 +157,12 @@ void Context::note_set(Binding::Kind kind, int value) {
 }
 
 bool Context::note_clip_ours() const {
+    if (note_target.faint) { // nothing written yet
+        const unsigned t = note_target.track % track_count;
+        const auto& tr = project.tracks[t];
+        return note_target.on && tr.engine == note_target.engine && (tr.engine != EngineKind::Plugin || tr.plugin == note_target.plugin)
+            && holds_nothing(patterns.at[t][note_target.pattern % pattern_count]);
+    }
     const Edit* e = edits.last();
     return note_target.on && e && e->what == "Record notes" && e->track == note_target.track && e->pattern == note_target.pattern && e->pattern_before
         && e->pattern_after && *e->pattern_after == patterns.at[note_target.track % track_count][note_target.pattern % pattern_count];
@@ -165,13 +171,14 @@ bool Context::note_clip_ours() const {
 bool Context::rewrite_notes(std::shared_ptr<const HeardNotes> heard) {
     const unsigned t = note_target.track % track_count, p = note_target.pattern % pattern_count;
     if (ui.note_state != 3 || !heard || !note_clip_ours() || frozen(t)) return false; // edited since: no edit is lost
+    note_heard = heard; // what the knobs work on from now, if none of it is strong enough too
+    if (note_target.faint) return write_notes(*heard);
     Edit& edit = *edits.latest();
     Pattern next = *edit.pattern_before;
     if (!lay_take(*heard, next)) { notice(ui::Icon::Ban, "No notes found"); return false; }
     patterns.at[t][p] = next;
     *edit.pattern_after = std::move(next);
     if (const size_t bytes = edit_bytes(edit); bytes > edit.bytes) edits.grew(bytes - edit.bytes);
-    note_heard = std::move(heard);
     sync_pattern(t, p);
     return true;
 }
@@ -211,6 +218,23 @@ bool Context::lay_take(const HeardNotes& heard, Pattern& clip) {
     return true;
 }
 
+// Notes, but none strong enough at this SENSITIVITY: drawn as left out, the knob still there to bring them in.
+bool Context::draw_faint(const HeardNotes& heard) {
+    auto& take = ui.settings.input.notes;
+    const uint8_t was = take.sensitivity;
+    Pattern all = patterns.at[note_target.track % track_count][note_target.pattern % pattern_count];
+    take.sensitivity = 100;
+    const bool some = lay_take(heard, all);
+    take.sensitivity = was;
+    if (!some) return false;
+    auto drawn = std::make_shared<NotePicture>(*note_picture);
+    drawn->left_out = std::move(drawn->clip.events);
+    drawn->clip.events.clear();
+    drawn->clip.motion.clear();
+    note_picture = std::move(drawn);
+    return true;
+}
+
 bool Context::write_notes(const HeardNotes& heard) {
     const unsigned t = note_target.track % track_count, p = note_target.pattern % pattern_count;
     const auto& tr = project.tracks[t];
@@ -222,7 +246,13 @@ bool Context::write_notes(const HeardNotes& heard) {
     edit.track = uint8_t(t);
     edit.pattern = int16_t(p);
     edit.pattern_before = std::make_unique<Pattern>(clip);
-    if (!lay_take(heard, clip)) { notice(ui::Icon::Ban, "No notes found"); return false; }
+    const bool told = note_target.faint;
+    note_target.faint = false;
+    if (!lay_take(heard, clip)) {
+        note_target.faint = draw_faint(heard);
+        if (!told || !note_target.faint) notice(ui::Icon::Ban, note_target.faint ? "Only faint notes" : "No notes found");
+        return false;
+    }
     edit.pattern_after = std::make_unique<Pattern>(clip);
     sync_pattern(t, p);
     const unsigned was = tr.pattern % pattern_count;

@@ -2831,6 +2831,15 @@ const Preview previews[] {
     {"record_notes_off", [](Shell&, Snapshot& s) { note_bend_scene(s, NoteBends::Off); }}, // one phrase, its third note bent up and back,
     {"record_notes_steps", [](Shell&, Snapshot& s) { note_bend_scene(s, NoteBends::Steps); }}, // its fourth with vibrato
     {"record_notes_bend", [](Shell&, Snapshot& s) { note_bend_scene(s, NoteBends::Bend); }},
+    {"record_notes_faint", [](Shell&, Snapshot& s) { // a take with nothing strong enough: all of it left out, SENSITIVITY in hand
+        note_bend_scene(s, NoteBends::Off);
+        auto drawn = std::make_shared<NotePicture>(*s.note_picture);
+        drawn->left_out = std::move(drawn->clip.events);
+        drawn->clip.events.clear();
+        s.note_picture = drawn;
+        s.ui.settings.input.notes.sensitivity = 0;
+        s.ui.turning = 0;
+    }},
     {"recordtrack", [](Shell&, Snapshot& s) { // sampling track 1's PROPHET after its effects: the pads play it, the take ends on its own
          s.ui.page = PageId::Record; s.ui.track = 3;
          auto& in = s.ui.settings.input;

@@ -206,6 +206,15 @@ void lengths(Rig& r) {
     const auto made = r.clip(0, into);
     r.check(made.events.size() == 2 && made.length == 3840, "the loop's length");
     if (made.events.size() == 2) r.check(std::abs(int(made.events[0].tick) - 480) < 60, "tick 0 is where the loop came round: " + std::to_string(made.events[0].tick));
+    r.look([](Context& c) { c.undo(); });
+    r.run(0.2);
+    // Push while it waits: from the first note, as a take that starts at once.
+    r.press(SurfaceButton::WheelPush); r.run(0.02);
+    r.check(r.take() == State::Cued, "waits for the loop again");
+    r.press(SurfaceButton::WheelPush); r.run(1.9, two); r.run(0.3);
+    r.settle();
+    const auto pushed = r.clip(0, r.picked(0));
+    r.check(pushed.events.size() == 2 && pushed.events[0].tick == 0, "started by hand: tick 0 is the first note");
     r.look([](Context& c) { c.undo(); c.send({Type::Stop}); c.ui.settings.input.length = rec_free; c.input_changed(); });
     r.run(0.1);
 }
@@ -247,6 +256,44 @@ void meanwhile(Rig& r) {
 
 // A soft note under a loud one: left out at SENSITIVITY 50, there at 100.
 double soft(double t) { return pluck(t, 0.25, 45) * (t < 0.75) + pluck(t, 0.75, 52) * (t < 1.2) + 0.05 * pluck(t, 1.2, 64); }
+
+double hum(double t) { double v = 0; for (int h = 1; h < 12; ++h) v += std::sin(2 * M_PI * 50 * h * t + h) / h; return 0.003 * v; }
+
+// Nothing strong enough at this SENSITIVITY: the take is kept and the knob still brings its notes in.
+void faint(Rig& r) {
+    using K = Binding::Kind;
+    onto(r, 0);
+    const unsigned into = r.look([](Context& c) { return unsigned(c.note_clip(0)); });
+    const Pattern before = r.clip(0, into);
+    auto steps = [&] { return r.look([](Context& c) { return unsigned(c.edits.size()); }); };
+    const unsigned had = steps();
+    for (bool poly : {false, true}) {
+        r.look([&](Context& c) { c.ui.settings.input.notes.poly = poly; });
+        r.press(SurfaceButton::WheelPush); r.run(3, hum); r.press(SurfaceButton::WheelPush);
+        r.check(r.settle() && std::string(r.ui().notice) == "No notes found" && r.clip(0, into) == before && steps() == had, "a take of hum: nothing written, " + std::string(r.ui().notice));
+    }
+    r.look([](Context& c) { c.ui.settings.input.notes.poly = false; c.ui.settings.input.notes.sensitivity = 0; });
+    r.press(SurfaceButton::WheelPush); r.run(1.5, two); r.press(SurfaceButton::WheelPush);
+    r.check(r.settle() && r.ui().note_state == 3 && r.ui().note_knobs == 2, "only faint notes: SENSITIVITY is there");
+    r.check(r.clip(0, into) == before && steps() == had, "nothing written yet");
+    r.check(r.look([](Context& c) { return c.note_picture && c.note_picture->clip.events.empty() && c.note_picture->left_out.size() >= 2; }), "they are drawn as left out");
+    r.run(0.3);
+    r.look([](Context& c) { c.note_set(K::NoteSensitivity, 50); });
+    r.run(0.1);
+    r.check(r.clip(0, into).events.size() == 2 && steps() == had + 1 && r.ui().note_state == 3, "turned up: the two notes, one step");
+    r.look([](Context& c) { c.note_set(K::NoteSensitivity, 45); });
+    r.check(steps() == had + 1, "and no more steps");
+    r.look([](Context& c) { c.note_set(K::NoteSensitivity, 50); c.undo(); });
+    r.run(0.05);
+    r.check(r.clip(0, into) == before && r.ui().note_state == 0, "one undo");
+    // The clip filled before the knob turns: left alone.
+    r.look([](Context& c) { c.ui.settings.input.notes.sensitivity = 0; });
+    r.press(SurfaceButton::WheelPush); r.run(1.5, two); r.press(SurfaceButton::WheelPush); r.settle();
+    r.look([&](Context& c) { Event e; e.key = 71; c.patterns.at[0][into].add(e); c.sync_pattern(0, into); c.note_set(K::NoteSensitivity, 50); });
+    r.run(0.05);
+    r.check(r.clip(0, into).events.size() == 1 && r.ui().note_state == 0, "its clip filled meanwhile: left alone");
+    r.look([&](Context& c) { c.patterns.at[0][into] = before; c.sync_pattern(0, into); });
+}
 
 void knobs(Rig& r) {
     using K = Binding::Kind;
@@ -328,6 +375,15 @@ void knobs(Rig& r) {
     const Pattern had = r.clip(0, into);
     r.look([](Context& c) { c.rewrite_notes(std::make_shared<HeardNotes>()); });
     r.check(r.clip(0, into) == had && !had.empty(), "no notes found the second time: the clip stays");
+    // Only faint ones that time: SENSITIVITY works on those, not on what was heard before.
+    auto again = std::make_shared<HeardNotes>();
+    again->rate = 44100; again->frames = 44100;
+    again->notes = {AudioNote {0, 22050, 33, 100, 0.6f}};
+    r.look([&](Context& c) { c.rewrite_notes(again); });
+    r.check(r.clip(0, into) == had, "only faint ones the second time: the clip stays");
+    set(K::NoteSensitivity, 100);
+    r.check(r.clip(0, into).events.size() == 1 && r.clip(0, into).events[0].key == 33, "SENSITIVITY brings in what was heard last");
+    set(K::NoteSensitivity, 50);
 }
 
 // E4 bent up two semitones and back.
@@ -438,7 +494,7 @@ void the_pads(Rig& r) {
 
 int record_notes_check() {
     unsigned failed = 0;
-    for (auto* part : {pages, the_take, refused, lengths, meanwhile, knobs, bend_lanes, recall, the_pads}) { auto rig = std::make_unique<Rig>(); part(*rig); failed += rig->failed; }
+    for (auto* part : {pages, the_take, refused, lengths, meanwhile, faint, knobs, bend_lanes, recall, the_pads}) { auto rig = std::make_unique<Rig>(); part(*rig); failed += rig->failed; }
     std::printf(failed ? "RECORD_NOTES failed=%u\n" : "record notes ok\n", failed);
     return failed ? 1 : 0;
 }
