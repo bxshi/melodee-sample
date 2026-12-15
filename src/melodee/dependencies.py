@@ -9,6 +9,7 @@ The build embeds build/deps/rubik/Rubik-VF.ttf and build/deps/fonts/*/ in the bi
 The CLAP host (src/melodee/plugin/clap_instance.cpp) includes
 build/deps/clap/include. tools/stems/build.py builds the stem separator from
 build/deps/spleeterrt, build/deps/openblas and build/deps/spleeter-4stems.
+The note program's runtime and network (tools/notes/build.py) are in build/deps/onnxruntime and build/deps/notes-model.
 """
 from pathlib import Path
 import hashlib
@@ -81,6 +82,14 @@ SPLEETER_MODEL_SHA256 = "3adb4a50ad4eb18c7c4d65fcf4cf2367a07d48408a5eb7d03cd2006
 SPLEETER_MODEL_FILES = ("model.index", "model.data-00000-of-00001")
 
 
+# Record to notes' note program (tools/notes/build.py): ONNX Runtime as Microsoft builds it, the last release read that
+# has no telemetry in it, and the guitar network as tools/notes/convert_model.py made it.
+ONNXRUNTIME = "onnxruntime-linux-aarch64-1.20.1"
+ONNXRUNTIME_URL = f"https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/{ONNXRUNTIME}.tgz"
+ONNXRUNTIME_SHA256 = "ae4fedbdc8c18d688c01306b4b50c63de3445cdf2dbd720e01a2fa3810b8106a"
+NOTES_MODEL_SHA256 = "47cb1aea53b9b56b876b4436c4fa16a32b41f48cd791f5bfc220dccf8494a5ea"
+
+
 def file_digest(path):
     digest = hashlib.sha256()
     with open(path, "rb") as file:
@@ -133,9 +142,36 @@ def prepare_stems(root):
         marker.write_text(SPLEETER_MODEL_SHA256 + "\n")
 
 
+def prepare_notes(root):
+    runtime = Path(root) / "build/deps/onnxruntime"
+    marker = runtime / "MELODEE_REVISION"
+    if not (marker.is_file() and marker.read_text().strip() == ONNXRUNTIME_SHA256):
+        if runtime.exists():
+            shutil.rmtree(runtime)
+        runtime.mkdir(parents=True)
+        archive = runtime / "onnxruntime.tgz"
+        fetch(ONNXRUNTIME_URL, archive, ONNXRUNTIME_SHA256, "ONNX Runtime")
+        wanted = ("LICENSE", "ThirdPartyNotices.txt", "VERSION_NUMBER")
+        with tarfile.open(archive) as tar: # by name: its headers, its licences and the library itself
+            for member in tar.getmembers():
+                name = member.name.removeprefix("./").removeprefix(ONNXRUNTIME + "/")
+                if not member.isfile() or ".." in name.split("/") or not (name in wanted or name.startswith("include/") or name == "lib/libonnxruntime.so.1.20.1"):
+                    continue
+                target = runtime / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with open(target, "wb") as file:
+                    shutil.copyfileobj(tar.extractfile(member), file)
+        archive.unlink()
+        marker.write_text(ONNXRUNTIME_SHA256 + "\n")
+    model = Path(root) / "build/deps/notes-model/guitar.onnx"
+    if not model.is_file() or file_digest(model) != NOTES_MODEL_SHA256:
+        raise RuntimeError("no guitar network at build/deps/notes-model/guitar.onnx: tools/notes/convert_model.py makes it")
+
+
 def prepare(root):
     prepare_clap(root)
     prepare_stems(root)
+    prepare_notes(root)
     folder = Path(root) / "build/deps/rubik"
     folder.mkdir(parents=True, exist_ok=True)
     for name, (remote, digest) in FILES.items():

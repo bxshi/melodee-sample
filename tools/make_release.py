@@ -86,14 +86,21 @@ def readme(version, commit):
     return text.replace("{version}", version).replace("{commit}", commit).replace("{source}", SOURCE_URL).encode()
 
 
-def collect(binary, version, commit, stems=ROOT / "build/stems"):
-    """Every file of the zip, as {path in zip: bytes}. `stems`: the stem separator as tools/stems/build.py leaves it."""
+NOTES_FILES = ("melodee-notes", "libonnxruntime.so.1", "guitar.onnx")
+
+
+def collect(binary, version, commit, stems=ROOT / "build/stems", notes=ROOT / "build/notes"):
+    """Every file of the zip, as {path in zip: bytes}. `stems`: the stem separator as tools/stems/build.py leaves it;
+    `notes`: the note program as tools/notes/build.py does."""
     device = base_device()
     if not binary.is_file():
         raise RuntimeError(f"Missing {binary}; run ./release.sh")
     for name in ("melodee-stems", "spleeter-4stems.f16"):
         if not (stems / name).is_file():
             raise RuntimeError(f"Missing {stems / name}; run ./release.sh")
+    for name in NOTES_FILES:
+        if not (notes / name).is_file():
+            raise RuntimeError(f"Missing {notes / name}; run ./release.sh")
     files = {f"{PACKAGE}/sample-base": binary.read_bytes()}
     for name in device.SD_FILES[1:]:
         files[f"{PACKAGE}/{name}"] = (BASE / "install" / name).read_bytes()
@@ -130,6 +137,11 @@ def collect(binary, version, commit, stems=ROOT / "build/stems"):
     files[f"{PACKAGE}/stems/spleeter-4stems.f16"] = (stems / "spleeter-4stems.f16").read_bytes()
     for path in sorted((stems / "licenses").glob("*")):
         files[f"{licenses}/stems/{path.name}"] = path.read_bytes()
+    # Record to notes on GUITAR (src/melodee/shell/note_program.h): the same way.
+    for name in NOTES_FILES:
+        files[f"{PACKAGE}/notes/{name}"] = (notes / name).read_bytes()
+    for path in sorted((notes / "licenses").glob("*")):
+        files[f"{licenses}/notes/{path.name}"] = path.read_bytes()
     files[TOP] = (BASE / "install/top-autorun.sh").read_bytes()
     assert all(name.startswith("autorun/") or name == TOP for name in files), "the zip is the autorun folder and its top autorun.sh"
     return files

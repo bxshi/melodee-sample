@@ -111,6 +111,29 @@ comes from Charles Vestal's Stems module for Schwung
 (https://github.com/charlesvestal/schwung-stems, MIT); none of its code or
 binaries is used.
 
+## Guitar note network
+
+Record to notes with SOUND on Guitar (`src/melodee/shell/note_program.h`)
+runs a program of its own, `melodee-notes`, with a runtime and a model file
+beside it. Release zips carry them as files beside Melodee
+(`autorun/melodee/notes/`); none is linked into Melodee's binary.
+`tools/notes/build.py` builds the program:
+
+- The program, `tools/notes/notes_engine.cpp`, is Melodee's own
+  (AGPL-3.0-only), on ellic-core's `engine/note_sections.cpp` (MIT).
+- ONNX Runtime 1.20.1, Microsoft, MIT licence: the ready-made library from
+  https://github.com/microsoft/onnxruntime/releases/tag/v1.20.1, checked
+  against a pinned SHA-256, unchanged. It has no telemetry in it.
+- The model, `guitar.onnx`: `guitar-fl.pth` by Xavier Riley, from
+  https://huggingface.co/xavriley/midi-transcription-models, published
+  there under the MIT licence, in the form of piano_transcription by
+  Qiuqiang Kong and others (MIT). `tools/notes/convert_model.py` takes the
+  part that finds where notes begin and turns its numbers into 8 bits; the
+  trained weights are otherwise unchanged.
+
+Release zips carry the MIT texts, ONNX Runtime's notices and these
+addresses in `licenses/notes/`.
+
 ## Rubik
 
 Melodee embeds Rubik, Copyright 2015 The Rubik Project Authors, under the

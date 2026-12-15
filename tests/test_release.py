@@ -27,7 +27,13 @@ class ReleaseTests(unittest.TestCase):
             (stems / "melodee-stems").write_bytes(b"\x7fELF nor this")
             (stems / "spleeter-4stems.f16").write_bytes(b"MLST and no weights")
             (stems / "licenses/README.txt").write_text("where its sources are\n")
-            return make_release.collect(binary, "v0.1.0-alpha.1", "0123456789ab", stems)
+            notes = Path(temp) / "notes" # as tools/notes/build.py leaves it
+            (notes / "licenses").mkdir(parents=True)
+            (notes / "melodee-notes").write_bytes(b"\x7fELF of notes")
+            (notes / "libonnxruntime.so.1").write_bytes(b"\x7fELF of the runtime")
+            (notes / "guitar.onnx").write_bytes(b"no weights here")
+            (notes / "licenses/README.txt").write_text("where the network is from\n")
+            return make_release.collect(binary, "v0.1.0-alpha.1", "0123456789ab", stems, notes)
 
     def test_autorun_is_signed_and_starts_the_melodee_folder(self):
         files = self.collect()
@@ -60,6 +66,14 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("autorun/melodee/licenses/LICENSE-AGPL-3.0.txt", files)
         self.assertIn(b"section 7", files["autorun/melodee/licenses/NOTICE.txt"])
         self.assertIn(b"MIT License", files["autorun/melodee/licenses/ellic-core-LICENSE.txt"])
+
+    def test_the_note_program_ships_in_a_folder_of_its_own(self):
+        files = self.collect()
+        self.assertEqual(files["autorun/melodee/notes/melodee-notes"], b"\x7fELF of notes") # where Melodee looks for it
+        self.assertEqual(files["autorun/melodee/notes/libonnxruntime.so.1"], b"\x7fELF of the runtime") # beside it, where it looks
+        self.assertEqual(files["autorun/melodee/notes/guitar.onnx"], b"no weights here")
+        self.assertIn("autorun/melodee/licenses/notes/README.txt", files)
+        self.assertNotIn("melodee-notes", files["autorun/melodee/SHA256SUMS"].decode())
 
     def test_the_stem_separator_ships_in_a_folder_of_its_own(self):
         files = self.collect()
