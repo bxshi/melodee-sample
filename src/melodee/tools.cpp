@@ -743,6 +743,17 @@ void audio_scene(Snapshot& s, bool take) {
     }
     s.audio_peaks = peaks;
 }
+// Record to notes: Record on track 1, a plug-in, its knobs `knobs` (UiState::note_knobs), waiting for a guitar on Rear L.
+void note_take_scene(Snapshot& s, unsigned knobs) {
+    load_sound(s.project.tracks[0], EngineKind::Plugin, 0);
+    s.project.tracks[0].set_name("PLUCK");
+    s.ui.page = PageId::Record; s.ui.track = 0; s.take.level = 0.02f; s.monitoring = true;
+    auto& in = s.ui.settings.input;
+    in.source = InputSource::RearL; in.threshold = -30; in.monitor = Monitor::Auto; in.length = 2;
+    while (rec_bars(in.length) != 4) ++in.length;
+    in.notes.poly = true; in.notes.bends = NoteBends::Bend; in.notes.sensitivity = 62;
+    s.ui.note_knobs = uint8_t(knobs); s.ui.note_clip = 4;
+}
 void on_stage(Snapshot& s, unsigned track, unsigned group, unsigned sub) {
     s.ui.page = PageId::Stage; s.ui.track = uint8_t(track);
     s.ui.stage_group[track] = uint8_t(group); s.ui.stage_sub[track] = uint8_t(sub);
@@ -2769,6 +2780,29 @@ const Preview previews[] {
          for (unsigned c = 0; c < 128 * s.take.frames / s.take.length; ++c)
              s.take.peaks[c] = uint8_t(std::clamp((c % 22 < 3 ? 0.9 : 0.55) * (0.8 + 0.2 * std::sin(c * 0.9)) * (c < 4 ? 0.1 : 1.0), 0.0, 1.0) * 255);
          s.ui.turning = 2; s.ui.turned_at = s.now;
+     }},
+    {"record_notes_ready", [](Shell&, Snapshot& s) { note_take_scene(s, 0); }},    // a plug-in's: before a take, as a kit's
+    {"record_notes_shift", [](Shell&, Snapshot& s) { note_take_scene(s, 0); s.ui.shift = true; }}, // NOTES, KNOB FX, GAIN
+    {"record_notes_settings", [](Shell&, Snapshot& s) { note_take_scene(s, 1); s.ui.turning = 0; s.ui.turned_at = s.now; }}, // Shift + B1
+    {"record_notes_voice", [](Shell&, Snapshot& s) { note_take_scene(s, 1); s.ui.settings.input.notes.sound = NoteSound::Voice; }}, // always Mono
+    {"record_notes_take", [](Shell&, Snapshot& s) { // a take running
+         note_take_scene(s, 0);
+         s.ui.note_state = 1; s.playing = true;
+         s.take.state = uint8_t(TakeRecorder::State::Recording); s.take.length = 4 * 88200; s.take.frames = 211000; s.take.level = 0.3f;
+         for (unsigned c = 0; c < 128 * s.take.frames / s.take.length; ++c) s.take.peaks[c] = uint8_t(255 * std::exp(-double(c % 16) / 9));
+     }},
+    {"record_notes_poly", [](Shell&, Snapshot& s) { // after it: chords, the faint ones left out
+         note_take_scene(s, 2);
+         s.ui.note_state = 3;
+         static const std::vector<std::vector<int>> chords {{40, 47, 52, 55, 59, 64}, {48, 52, 55, 60, 64}, {43, 47, 50, 55, 59, 67}, {50, 57, 62, 66}};
+         auto drawn = std::make_shared<NotePicture>();
+         drawn->clip.length = 4 * 3840;
+         auto note = [](uint32_t tick, uint32_t length, int key) { Event e; e.tick = tick; e.length = length; e.key = uint8_t(key); return e; };
+         for (unsigned n = 0; n < 8; ++n) for (int key : chords[n / 2]) drawn->clip.add(note(n * 1920, 1800, key));
+         drawn->left_out = {note(460, 460, 68), note(4150, 900, 67), note(7990, 600, 62), note(11980, 900, 45), note(13820, 760, 69)};
+         for (unsigned c = 0; c < 128; ++c) drawn->wave[c] = uint8_t(255 * std::exp(-double(c % 16) / 9));
+         s.note_picture = drawn;
+         s.ui.turning = 0; s.ui.turned_at = s.now;
      }},
     {"recordtrack", [](Shell&, Snapshot& s) { // sampling track 1's PROPHET after its effects: the pads play it, the take ends on its own
          s.ui.page = PageId::Record; s.ui.track = 3;

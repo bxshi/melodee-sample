@@ -21,6 +21,7 @@
 #include "melodee/shell/chain_notes.h"
 #include "melodee/shell/history.h"
 #include "melodee/shell/note_job.h"
+#include "melodee/shell/note_picture.h"
 #include "melodee/shell/note_preview.h"
 #include "melodee/shell/notice.h"
 #include "melodee/shell/page_stack.h"
@@ -940,6 +941,10 @@ public:
     void note_take_tick();                                // often: a take that ended is heard, its notes become a clip
     void note_take_drop();                                // the take and its sound let go
     bool write_notes(const HeardNotes& heard);            // into the clip the take was made for; false: nothing written
+    bool rewrite_notes(std::shared_ptr<const HeardNotes> heard); // the take's clip again, as the settings are now; false: it stays
+    bool note_clip_ours() const;                          // the last step is the take's and its clip is as that step left it
+    void note_set(Binding::Kind kind, int value);         // a note setting turned; after a take the clip follows
+    void note_knobs_step();                               // Shift + B1: NOTES; after a take NOTES, the input's, SENSITIVITY
     int note_clip(unsigned track) const;                  // the clip a take goes into: the one in hand if it holds nothing, the next; -1 none
     struct NoteTarget {
         bool on = false;
@@ -951,6 +956,9 @@ public:
     };
     NoteTarget note_target;
     NoteJob note_job;
+    std::shared_ptr<const HeardNotes> note_heard;         // what the clip was written from, until Record is left
+    std::shared_ptr<const NotePicture> note_picture;      // and as drawn, shared with the screen
+    bool lay_take(const HeardNotes& heard, Pattern& clip); // into `clip`, and the picture; false: no notes
     void audio_recall();                                  // Shift + Sample Record: the ring's last stretch (Recall length) onto the next empty pad
     void record_tick(uint32_t at);                        // often (ms): monitor and route wishes, settings kept, renders followed
     bool input_free(InputSource source);                  // false, with a notice, while a loop or MIDI track has its ADC side

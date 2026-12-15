@@ -67,7 +67,7 @@ bool button_has_shift_job(const Project& project, const UiState& ui, SurfaceButt
     case B::SixteenLevels: return project.tracks[ui.track % track_count].used(); // the 16 Levels type
     case B::TopLeft: case B::TopMiddle: { // Loop Lock, Normalize on a kit's Stage TRIM; Extract, Split on Chop; LOAD, CLEAR on LAYERS; Patterns', Step Edit's; Record's
         if (ui.page == PageId::Patterns || ui.page == PageId::StepEdit) return true; // SCENE, FOLLOW; PADS, TIE
-        if (ui.page == PageId::Record) return button == B::TopMiddle && !stock_record(); // KNOB FX on the input
+        if (ui.page == PageId::Record) return !stock_record() && (button == B::TopMiddle || note_take_track(project.tracks[ui.track % track_count])); // NOTES; KNOB FX on the input
         if (!kit) return false;
         if (ui.page == PageId::Chop || ui.page == PageId::LayersPage) return true;
         const auto& tr = project.tracks[ui.track % track_count];

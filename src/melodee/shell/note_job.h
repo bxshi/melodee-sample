@@ -29,6 +29,7 @@ public:
     bool take(std::shared_ptr<const HeardNotes>& out);        // once, when it is done
     bool busy() const;                                        // waiting, running, or done and not taken
     bool reading() const;                                     // it has the recorder still
+    std::shared_ptr<const std::vector<uint8_t>> levels() const; // of the sound kept, 100 a second, 255 its loudest
     float progress() const { return status.done.load(std::memory_order_relaxed); }
     bool held() const;                                        // a sound is kept
     void clear();                                             // the work called off, the sound let go
@@ -42,6 +43,7 @@ private:
     std::thread worker;
     HearStatus status;
     std::shared_ptr<const std::vector<float>> sound;
+    std::shared_ptr<const std::vector<uint8_t>> sound_levels;
     float sound_rate = 0;
     NoteTake wanted;
     TakeRecorder* from = nullptr; // to read before anything else

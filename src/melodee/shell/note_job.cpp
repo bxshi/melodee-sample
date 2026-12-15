@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/shell/note_job.h"
 #include "melodee/engine/take_recorder.h"
+#include <algorithm>
+#include <cmath>
 #if defined(__linux__)
 #include <sched.h>
 #include <sys/resource.h>
@@ -10,6 +12,18 @@
 #endif
 
 namespace melodee {
+
+namespace {
+std::vector<uint8_t> levels_of(const std::vector<float>& sound, float rate) {
+    const size_t step = std::max<size_t>(size_t(rate / 100), 1);
+    std::vector<float> peaks((sound.size() + step - 1) / step);
+    for (size_t n = 0; n < sound.size(); ++n) peaks[n / step] = std::max(peaks[n / step], std::fabs(sound[n]));
+    const float most = peaks.empty() ? 0 : *std::max_element(peaks.begin(), peaks.end());
+    std::vector<uint8_t> out(peaks.size());
+    if (most > 0) std::transform(peaks.begin(), peaks.end(), out.begin(), [&](float v) { return uint8_t(v / most * 255); });
+    return out;
+}
+} // namespace
 
 NoteJob::~NoteJob() {
     {
@@ -41,6 +55,7 @@ void NoteJob::start(std::vector<float> mono, float rate, const NoteTake& take) {
     std::lock_guard<std::mutex> guard(lock);
     drop();
     sound = std::make_shared<const std::vector<float>>(std::move(mono));
+    sound_levels.reset();
     sound_rate = rate;
     wake(take);
 }
@@ -49,6 +64,7 @@ void NoteJob::start(TakeRecorder& recorder, const NoteTake& take) {
     std::lock_guard<std::mutex> guard(lock);
     drop();
     sound.reset();
+    sound_levels.reset();
     from = &recorder;
     wake(take);
 }
@@ -84,10 +100,16 @@ bool NoteJob::held() const {
     return bool(sound);
 }
 
+std::shared_ptr<const std::vector<uint8_t>> NoteJob::levels() const {
+    std::lock_guard<std::mutex> guard(lock);
+    return sound_levels;
+}
+
 void NoteJob::clear() {
     std::lock_guard<std::mutex> guard(lock);
     drop();
     sound.reset();
+    sound_levels.reset();
 }
 
 void NoteJob::run() {
@@ -123,9 +145,12 @@ void NoteJob::run() {
             const auto kept = sound;
             const float rate = sound_rate;
             const NoteTake take = wanted;
+            auto drawn = sound_levels;
             guard.unlock();
+            if (!drawn) drawn = std::make_shared<const std::vector<uint8_t>>(levels_of(*kept, rate));
             auto heard = std::make_shared<const HeardNotes>(hear_notes(kept->data(), uint32_t(kept->size()), rate, take.sound, take.chords(), &status));
             guard.lock();
+            if (sound == kept) sound_levels = std::move(drawn);
             if (mine == serial) result = std::move(heard);
         }
         running = false;

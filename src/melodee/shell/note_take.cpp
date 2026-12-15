@@ -57,7 +57,7 @@ void Context::note_take_press() {
     if (double(length) * tick_seconds(tempo) > longest_seconds) { notice(ui::Icon::Ban, "60 s max"); return; }
 
     const bool cued = follows >= 0 && host.playing();
-    note_target = NoteTarget {};
+    note_take_drop(); // the last take's knobs and sound
     note_target.on = true;
     note_target.track = uint8_t(t);
     note_target.pattern = uint8_t(clip);
@@ -68,6 +68,7 @@ void Context::note_take_press() {
     note_target.tempo = tempo;
     ui.note_state = 1;
     ui.note_track = uint8_t(t);
+    ui.note_clip = uint8_t(clip);
     rec_armed_at = now;
     send_take_source();
     Command arm {Type::RecordArm, uint8_t(in.source), uint8_t(follows >= 0 ? 255 : seq ? 1 : in.length == rec_free ? 0 : rec_bars(in.length)),
@@ -81,7 +82,9 @@ void Context::note_take_press() {
 void Context::note_take_drop() {
     note_job.clear();
     note_target = NoteTarget {};
-    ui.note_state = 0;
+    note_heard.reset();
+    note_picture.reset();
+    ui.note_state = ui.note_knobs = 0;
 }
 
 void Context::note_take_tick() {
@@ -94,18 +97,66 @@ void Context::note_take_tick() {
     }
     // Let go before it recorded.
     if (ui.note_state == 1 && recorder.state() == State::Idle && recorder.frames() == 0 && now - rec_armed_at > 100) note_take_drop();
+    const bool in_view = ui.page == PageId::Record && ui.track == note_target.track;
+    if (ui.page != PageId::Record) ui.note_knobs = 0;
+    if (ui.note_state == 3 && (!in_view || !note_clip_ours())) note_take_drop(); // left, or the clip is another now
     std::shared_ptr<const HeardNotes> heard;
-    if (ui.note_state != 2 || !note_job.take(heard)) return;
-    if (write_notes(*heard)) ui.note_state = 3;
-    else note_take_drop();
+    if (ui.note_state < 2 || !note_job.take(heard)) return;
+    if (ui.note_state == 3) { rewrite_notes(std::move(heard)); return; }
+    if (!write_notes(*heard) || !in_view) { note_take_drop(); return; }
+    note_heard = std::move(heard);
+    ui.note_state = 3;
+    ui.note_knobs = 2;
 }
 
-bool Context::write_notes(const HeardNotes& heard) {
+void Context::note_knobs_step() {
+    if (!note_take_track(track())) return;
+    ui.note_knobs = uint8_t(ui.note_state == 3 ? (ui.note_knobs + 2) % 3 : !ui.note_knobs);
+}
+
+void Context::note_set(Binding::Kind kind, int value) {
+    using Kind = Binding::Kind;
+    auto& take = ui.settings.input.notes;
+    const bool chords = take.chords();
+    const NoteSound sound = take.sound;
+    switch (kind) {
+    case Kind::NoteSound: take.sound = NoteSound(value); break;
+    case Kind::NotePlay: if (take.sound != NoteSound::Voice) take.poly = value != 0; break;
+    case Kind::NoteBends: take.bends = NoteBends(value); break;
+    case Kind::NoteRange: take.range = uint8_t(value); break;
+    case Kind::NoteSensitivity: take.sensitivity = uint8_t(value); break;
+    default: return;
+    }
+    take.clamp();
+    settings_save_at = std::max<uint32_t>(now, 1) + 1000; // pots move in many steps: the card gets the last
+    if (ui.note_state < 2) return;
+    if (take.sound != sound || take.chords() != chords) note_job.again(take); // heard another way: the clip once it is done
+    else if (ui.note_state == 3 && note_heard) rewrite_notes(note_heard);
+}
+
+bool Context::note_clip_ours() const {
+    const Edit* e = edits.last();
+    return note_target.on && e && e->what == "Record notes" && e->track == note_target.track && e->pattern == note_target.pattern && e->pattern_before
+        && e->pattern_after && *e->pattern_after == patterns.at[note_target.track % track_count][note_target.pattern % pattern_count];
+}
+
+bool Context::rewrite_notes(std::shared_ptr<const HeardNotes> heard) {
     const unsigned t = note_target.track % track_count, p = note_target.pattern % pattern_count;
-    const auto& tr = project.tracks[t];
-    if (!note_target.on || tr.engine != note_target.engine || (tr.engine == EngineKind::Plugin && tr.plugin != note_target.plugin)) return false; // its track is another now
-    auto& clip = patterns.at[t][p];
-    if (!holds_nothing(clip) || frozen(t)) { notice(ui::Icon::Ban, "Clip in use"); return false; }
+    if (ui.note_state != 3 || !heard || !note_clip_ours() || frozen(t)) return false; // edited since: no edit is lost
+    Edit& edit = *edits.latest();
+    Pattern next = *edit.pattern_before;
+    if (!lay_take(*heard, next)) { notice(ui::Icon::Ban, "No notes found"); return false; }
+    patterns.at[t][p] = next;
+    *edit.pattern_after = std::move(next);
+    if (const size_t bytes = edit_bytes(edit); bytes > edit.bytes) edits.grew(bytes - edit.bytes);
+    note_heard = std::move(heard);
+    sync_pattern(t, p);
+    return true;
+}
+
+bool Context::lay_take(const HeardNotes& heard, Pattern& clip) {
+    const unsigned p = note_target.pattern % pattern_count;
+    const auto& tr = project.tracks[note_target.track % track_count];
     // What was heard is at the track's speed 1: a track at another plays its clip's ticks that much faster.
     const Speed speed = speed_of(tr.speed);
     NoteLay lay;
@@ -114,12 +165,37 @@ bool Context::write_notes(const HeardNotes& heard) {
     lay.most = project.max_length(p);
     lay.length = std::min(uint32_t(written_ticks(note_target.length, tr.speed)), lay.most);
     lay.from_first = note_target.from_first;
+    lay.semitones = note_bend_range(tr, ui.settings.input.notes);
+    NoteRest rest;
+    if (!lay_notes(heard, ui.settings.input.notes, lay, clip, &rest)) return false;
+    auto drawn = std::make_shared<NotePicture>();
+    drawn->clip = clip;
+    drawn->left_out = std::move(rest.left_out);
+    drawn->bar_ticks = lay.bar_ticks;
+    if (const auto levels = note_job.levels()) { // 100 a second
+        const double per_tick = 100 / (lay.ticks_per_frame * heard.rate), first = 100.0 * rest.origin / heard.rate;
+        const double wide = clip.length * per_tick / double(drawn->wave.size());
+        for (size_t c = 0; c < drawn->wave.size(); ++c) {
+            const size_t end = size_t(first + double(c + 1) * wide);
+            for (size_t n = size_t(first + double(c) * wide); n <= end && n < levels->size(); ++n) drawn->wave[c] = std::max(drawn->wave[c], (*levels)[n]);
+        }
+    }
+    note_picture = std::move(drawn);
+    return true;
+}
+
+bool Context::write_notes(const HeardNotes& heard) {
+    const unsigned t = note_target.track % track_count, p = note_target.pattern % pattern_count;
+    const auto& tr = project.tracks[t];
+    if (!note_target.on || tr.engine != note_target.engine || (tr.engine == EngineKind::Plugin && tr.plugin != note_target.plugin)) return false; // its track is another now
+    auto& clip = patterns.at[t][p];
+    if (!holds_nothing(clip) || frozen(t)) { notice(ui::Icon::Ban, "Clip in use"); return false; }
     Edit edit;
     edit.what = "Record notes";
     edit.track = uint8_t(t);
     edit.pattern = int16_t(p);
     edit.pattern_before = std::make_unique<Pattern>(clip);
-    if (!lay_notes(heard, ui.settings.input.notes, lay, clip)) { notice(ui::Icon::Ban, "No notes found"); return false; }
+    if (!lay_take(heard, clip)) { notice(ui::Icon::Ban, "No notes found"); return false; }
     edit.pattern_after = std::make_unique<Pattern>(clip);
     sync_pattern(t, p);
     const unsigned was = tr.pattern % pattern_count;

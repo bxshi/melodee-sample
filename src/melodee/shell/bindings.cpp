@@ -1065,6 +1065,8 @@ std::array<Binding, 3> shift_bindings(const Project& project, const UiState& ui,
     case PageId::Record: case PageId::InputConfig: { // Shift + K1: a track's tap (before or after its effects); Shift + K3: Melodee's input gain
         if (stock_record()) return {}; // the stock app's: no Shift cards
         const auto& in = ui.settings.input;
+        if (ui.page == PageId::Record && ui.note_knobs && note_take_track(track)) // K3 BENDS: how far; a keygroup's is fixed
+            return {Binding {}, Binding {}, track.engine == EngineKind::Keygroup ? Binding {} : Binding {Kind::NoteRange, 0, 0, int(note_ranges.size()) - 1, in.notes.range}};
         Binding tap = in.source == InputSource::Track ? Binding {Kind::RecTap, 0, 0, 1, int(in.post)} : Binding {};
         return {tap, Binding {}, Binding {Kind::RecGain, 0, -12, 24, in.gain}};
     }
@@ -1497,6 +1499,12 @@ std::array<Binding, 3> base_bindings(const Project& project, const UiState& ui, 
             return {Binding {Kind::RecSource, 0, 0, int(input_track_code) - 1, int(source)},
                     Binding {Kind::RecLength, 0, 0, int(rec_seq), in.length == rec_seq ? int(rec_seq) : int(rec_free)},
                     Binding {Kind::RecThreshold, 0, InputConfig::threshold_min, 0, in.threshold}};
+        }
+        if (ui.page == PageId::Record && ui.note_knobs && note_take_track(track)) { // Voice is always Mono
+            const auto& n = in.notes;
+            return {ui.note_knobs == 1 ? Binding {Kind::NoteSound, 0, 0, int(NoteSound::Count) - 1, int(n.sound)} : Binding {Kind::NoteSensitivity, 0, 0, 100, n.sensitivity},
+                    Binding {Kind::NotePlay, 0, 0, 1, int(n.chords())},
+                    Binding {Kind::NoteBends, 0, 0, int(NoteBends::Count) - 1, int(n.bends)}};
         }
         auto choices = input_choices(project, ui.track, in);
         return {Binding {Kind::RecSource, 0, 0, int(choices.count) - 1, int(choices.index_of(input_code(in)))},

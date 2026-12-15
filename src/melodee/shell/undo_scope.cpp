@@ -114,6 +114,7 @@ UndoScope binding_scope(const Project& project, const UiState& ui, const Binding
     // The settings, and what records.
     case Kind::Features: case Kind::UsageLog: case Kind::SettingRow: case Kind::MidiRow: case Kind::ClickLevel: case Kind::PreviewLevel:
     case Kind::RecThreshold: case Kind::RecLength: case Kind::RecGain: case Kind::RecSource: case Kind::RecTap:
+    case Kind::NoteSound: case Kind::NotePlay: case Kind::NoteBends: case Kind::NoteRange: case Kind::NoteSensitivity: // a clip they rewrite is the take's own step (note_take.cpp)
     case Kind::InputMonitor: case Kind::AudioSource: case Kind::AudioMonitorMode:
     // Played: the wheel, the bend, a macro, a mute, the pattern launched, the Looper.
     case Kind::ModWheel: case Kind::PitchBend: case Kind::MacroValue: case Kind::PadMute: case Kind::TrackMute: case Kind::TrackPattern:

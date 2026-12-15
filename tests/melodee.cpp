@@ -1174,6 +1174,47 @@ void note_settings() { // Record to notes: kept with the input settings
     b.read("note_sound=-4\nnote_bends=-1\nnote_range=-9\nnote_sensitivity=-5\n");
     CHECK(b.input.notes.sound == NoteSound::Voice && b.input.notes.bends == NoteBends::Off && b.input.notes.range == 0 && b.input.notes.sensitivity == 0);
 }
+void note_cards() { // Record to notes: what K1 to K3 are on Record
+    using K = Binding::Kind;
+    Project p;
+    for (auto& t : p.tracks) t.engine = EngineKind::None;
+    p.tracks[0].engine = EngineKind::Plugin; p.tracks[1].engine = EngineKind::Keygroup; p.tracks[2].engine = EngineKind::Midi; p.tracks[3].engine = EngineKind::Sampler;
+    UiState ui;
+    ui.page = PageId::Record;
+    const Pattern none;
+    auto kinds = [&](K a, K b, K c) { const auto k = page_bindings(p, ui, none); return k[0].kind == a && k[1].kind == b && k[2].kind == c; };
+    auto shifted = [&](K a, K b, K c) { const auto k = shift_bindings(p, ui, none); return k[0].kind == a && k[1].kind == b && k[2].kind == c; };
+    for (unsigned t = 0; t < 3; ++t) {
+        ui.track = uint8_t(t);
+        const K range = t == 1 ? K::None : K::NoteRange; // a keygroup bends 2 semitones, no more
+        ui.note_knobs = 0;
+        CHECK(kinds(K::RecSource, K::RecLength, K::RecThreshold) && shifted(K::None, K::None, K::RecGain));
+        ui.note_knobs = 1;
+        CHECK(kinds(K::NoteSound, K::NotePlay, K::NoteBends) && shifted(K::None, K::None, range));
+        ui.note_knobs = 2;
+        CHECK(kinds(K::NoteSensitivity, K::NotePlay, K::NoteBends) && shifted(K::None, K::None, range));
+        CHECK(note_bend_range(p.tracks[t], ui.settings.input.notes) == 2);
+    }
+    ui.settings.input.notes.range = 3;
+    CHECK(note_bend_range(p.tracks[0], ui.settings.input.notes) == 12 && note_bend_range(p.tracks[1], ui.settings.input.notes) == 2);
+    ui.track = 3; // a kit keeps its own
+    CHECK(kinds(K::RecSource, K::RecLength, K::RecThreshold));
+    // Voice is one note at a time: PLAY stays at Mono and the setting is kept for the others.
+    ui.track = 0; ui.note_knobs = 1;
+    ui.settings.input.notes.poly = true;
+    ui.settings.input.notes.sound = NoteSound::Voice;
+    auto play = page_bindings(p, ui, none)[1];
+    CHECK(play.bound() && play.value == 0);
+    ui.settings.input.notes.sound = NoteSound::Bass;
+    play = page_bindings(p, ui, none)[1];
+    CHECK(play.bound() && play.value == 1);
+    // Shift + B1 is NOTES there, and nothing of the sort on a kit; the track itself is no source.
+    CHECK(button_has_shift_job(p, ui, SurfaceButton::TopLeft, false, true));
+    const auto own = input_choices(p, 0, ui.settings.input), other = input_choices(p, 1, ui.settings.input);
+    CHECK(own.index_of(input_track_code) == 0 && other.index_of(input_track_code) != 0);
+    ui.track = 3;
+    CHECK(!button_has_shift_job(p, ui, SurfaceButton::TopLeft, true, false));
+}
 void settings() {
     // Settings survive their text, ignore what they do not know and keep values in range.
     Settings a;
@@ -7082,7 +7123,8 @@ void track_source() {
         auto choices = input_choices(p, 3, in);
         CHECK(choices.count == 8 + 3 && choices.codes[8] == input_track_code + 0 && choices.codes[9] == input_track_code + 2
               && choices.codes[10] == input_track_code + 5);
-        CHECK(input_choices(p, 0, in).count == 8 + 4); // a synth in view is a source too
+        CHECK(input_choices(p, 0, in).count == 8 + 3); // a synth in view takes notes (note_take_track): not its own source
+        CHECK(input_choices(p, 1, in).count == 8 + 4); // a track that takes nothing: every one that sounds
         in.source = InputSource::Track; in.track = 7; // gone quiet: still listed while chosen
         auto kept = input_choices(p, 3, in);
         CHECK(kept.count == 12 && kept.codes[kept.index_of(input_code(in))] == input_track_code + 7);
@@ -18020,6 +18062,7 @@ int main() {
     names();
     settings();
     note_settings();
+    note_cards();
     sampler_kit();
     bindings();
     mpc_chop_hits();

@@ -10,6 +10,7 @@
 #include "melodee/shell/shell.h"
 #include "melodee/shell/track_copy.h"
 #include "surface/leds.h"
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -243,6 +244,91 @@ void meanwhile(Rig& r) {
     r.check(notes(0) == had0 && !r.look([](Context& c) { return c.note_target.on; }) && r.take() == State::Idle, "another project meanwhile: the take is let go");
 }
 
+// A soft note under a loud one: left out at SENSITIVITY 50, there at 100.
+double soft(double t) { return pluck(t, 0.25, 45) * (t < 0.75) + pluck(t, 0.75, 52) * (t < 1.2) + 0.05 * pluck(t, 1.2, 64); }
+
+void knobs(Rig& r) {
+    using K = Binding::Kind;
+    auto kinds = [&] { return r.look([](Context& c) { const auto k = page_bindings(c.project, c.ui, c.pattern()); return std::array<K, 3> {k[0].kind, k[1].kind, k[2].kind}; }); };
+    const std::array<K, 3> input {K::RecSource, K::RecLength, K::RecThreshold}, notes {K::NoteSound, K::NotePlay, K::NoteBends}, after {K::NoteSensitivity, K::NotePlay, K::NoteBends};
+    auto set = [&](K k, int v) { r.look([&](Context& c) { c.note_set(k, v); }); r.run(0.02); };
+    auto held = [&] { return r.look([](Context& c) { return c.note_job.held(); }); };
+    auto record = [&] { r.press(SurfaceButton::WheelPush); r.run(1.8, soft); r.press(SurfaceButton::WheelPush); r.settle(); };
+    onto(r, 0);
+    r.check(kinds() == input, "before a take: the input's");
+    r.press(SurfaceButton::TopLeft, true);
+    r.check(kinds() == notes, "Shift + B1: NOTES");
+    r.press(SurfaceButton::TopLeft, true);
+    r.check(kinds() == input, "and back");
+
+    set(K::NoteSound, int(NoteSound::Voice)); set(K::NotePlay, 1);
+    r.check(!r.ui().settings.input.notes.poly, "Voice: PLAY stays at Mono");
+    set(K::NoteSound, int(NoteSound::Guitar));
+
+    const Pattern before = r.clip(0, 0);
+    record();
+    r.check(kinds() == after && held(), "a clip written: SENSITIVITY, PLAY, BENDS");
+    r.press(SurfaceButton::TopLeft, true); r.check(kinds() == notes, "from there NOTES");
+    r.press(SurfaceButton::TopLeft, true); r.check(kinds() == input, "then the input's");
+    r.press(SurfaceButton::TopLeft, true); r.check(kinds() == after, "then SENSITIVITY again");
+
+    const size_t few = r.clip(0, 0).events.size();
+    const unsigned steps = r.look([](Context& c) { return unsigned(c.edits.size()); });
+    r.check(r.look([](Context& c) { return c.note_picture && !c.note_picture->left_out.empty(); }), "the soft note is drawn as left out");
+    r.look([](Context& c) { c.note_set(K::NoteSensitivity, 100); });
+    r.check(!r.look([](Context& c) { return c.note_job.busy(); }), "SENSITIVITY does not hear the take again");
+    const size_t more = r.clip(0, 0).events.size();
+    r.check(more > few, "SENSITIVITY 100 adds the soft note: " + std::to_string(few) + " to " + std::to_string(more));
+    r.check(r.look([](Context& c) { return unsigned(c.edits.size()); }) == steps, "no undo step of its own");
+    set(K::NoteSensitivity, 50);
+    r.check(r.clip(0, 0).events.size() == few, "and 50 takes it out again");
+    r.check(r.look([](Context& c) { c.note_set(K::NotePlay, 1); return c.note_job.busy(); }), "PLAY hears it again");
+    r.settle();
+    r.check(r.ui().note_state == 3 && !r.clip(0, 0).empty() && r.look([](Context& c) { return unsigned(c.edits.size()); }) == steps, "Poly: written again, the same step");
+    set(K::NotePlay, 0); r.settle();
+    set(K::NoteSound, int(NoteSound::Bass)); r.settle();
+    r.check(r.clip(0, 0).events.size() >= 2, "SOUND hears it again too");
+    set(K::NoteSound, int(NoteSound::Guitar)); r.settle();
+    r.look([](Context& c) { c.undo(); });
+    r.check(r.clip(0, 0) == before, "one undo empties the clip");
+    r.run(0.05);
+    r.check(kinds() == input && !held(), "undone: the knobs are the input's, the sound let go");
+    set(K::NoteSensitivity, 100);
+    r.check(r.clip(0, 0) == before, "and SENSITIVITY writes nothing");
+    set(K::NoteSensitivity, 50);
+
+    record();
+    // A note moved by hand: not touched again, even by a turn that comes before the shell has looked.
+    r.look([](Context& c) { c.patterns.at[0][0].events[0].key = 99; c.sync_pattern(0, 0); c.note_set(K::NoteSensitivity, 100); });
+    r.check(r.clip(0, 0).events[0].key == 99, "edited by hand: the clip is not touched");
+    r.run(0.05);
+    r.check(kinds() == input && !held(), "edited by hand: the input's knobs");
+    r.look([](Context& c) { c.note_set(K::NoteSensitivity, 50); });
+
+    record();
+    r.look([](Context& c) { c.select_track(1); });
+    r.run(0.05);
+    r.check(kinds() == input && !held(), "another track: the input's knobs");
+    r.look([](Context& c) { c.select_track(0); });
+    record();
+    r.look([](Context& c) { c.open(PageId::Stage); });
+    r.run(0.05);
+    r.check(!held() && r.ui().note_state == 0, "Record left: the sound is let go");
+    onto(r, 0);
+    r.check(kinds() == input, "and back on it the input's knobs");
+    record();
+    r.press(SurfaceButton::WheelPush); r.run(0.05);
+    r.check(kinds() == input && !held(), "a new take: the input's knobs");
+    r.press(SurfaceButton::WheelPush); r.settle();
+
+    // Nothing found on hearing it again: the clip keeps what it had.
+    record();
+    const unsigned into = r.picked(0);
+    const Pattern had = r.clip(0, into);
+    r.look([](Context& c) { c.rewrite_notes(std::make_shared<HeardNotes>()); });
+    r.check(r.clip(0, into) == had && !had.empty(), "no notes found the second time: the clip stays");
+}
+
 void the_pads(Rig& r) {
     onto(r, 5);
     auto context = [&] { return r.look([](Context& c) { return c.record_keys(); }); };
@@ -260,7 +346,7 @@ void the_pads(Rig& r) {
 
 int record_notes_check() {
     unsigned failed = 0;
-    for (auto* part : {pages, the_take, refused, lengths, meanwhile, the_pads}) { auto rig = std::make_unique<Rig>(); part(*rig); failed += rig->failed; }
+    for (auto* part : {pages, the_take, refused, lengths, meanwhile, knobs, the_pads}) { auto rig = std::make_unique<Rig>(); part(*rig); failed += rig->failed; }
     std::printf(failed ? "RECORD_NOTES failed=%u\n" : "record notes ok\n", failed);
     return failed ? 1 : 0;
 }

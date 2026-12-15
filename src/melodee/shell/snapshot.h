@@ -3,6 +3,7 @@
 #pragma once
 #include "melodee/engine/looper.h"
 #include "melodee/model/project.h"
+#include "melodee/shell/note_picture.h"
 #include "melodee/shell/comp_trail.h"
 #include "melodee/shell/spectrum_view.h"
 #include "melodee/shell/context.h"
@@ -41,6 +42,7 @@ struct Snapshot {
     uint32_t sent_seen = 0, whole_at = 0;
     bool whole = true;
     std::shared_ptr<const TakePeaks> audio_peaks; // freeze plan F3: the takes' overviews (Context::audio_peaks)
+    std::shared_ptr<const NotePicture> note_picture; // Record to notes: the take's clip, on Record after one
     std::shared_ptr<const JamList> jams;         // jam capture: the jams kept (Context::jam_view), for JAMS
     UiState ui;
     std::vector<FindRow> find_rows; // FIND's rows in view (Context::find_rows), while it is open
