@@ -546,6 +546,19 @@ void program(Rig& r) {
     for (const char* line : {"start x y z", "start 1 2", "start 1 200 1", "start -1 50 1", "start nan 50 1", "start 1 50 -2", "start 700 50 1"})
         r.check(run(std::string("echo '") + line + "'; echo done") == End::Failed, std::string("rubbish: ") + line);
     r.check(run("exec sleep 20", 0.3) == End::Failed, "one that says nothing is ended");
+    const auto quick = [&](const std::string& lines, double patience, End wanted, const std::string& what) {
+        const auto from = std::chrono::steady_clock::now();
+        const End end = run(lines, patience);
+        r.check(end == wanted && std::chrono::steady_clock::now() - from < std::chrono::seconds(4), what);
+    };
+    quick("exec sleep 6 >&- 2>&-", 1, End::Failed, "one that stops talking and stays is ended");
+    quick(std::string("sleep 6 & ") + finds, 1, End::Done, "another program that holds its line does not matter");
+    quick(std::string(finds) + "; exec sleep 6", 1, End::Done, "done, and slow to leave: its starts count");
+    quick("end=$(($(date +%s) + 6)); while [ $(date +%s) -lt $end ]; do echo rubbish; done", 0.5, End::Failed, "rubbish without end is no word from it");
+    const auto loop = script.folder / "libonnxruntime.so.1";
+    std::filesystem::create_symlink(loop, loop);
+    r.check(run(finds) == End::Failed, "a library that cannot be read");
+    std::filesystem::remove(loop);
     const unsigned had = script.runs();
     r.check(run(finds, 5, false) == End::NoMemory && script.runs() == had, "not started without the memory");
     std::filesystem::remove(script.folder / "guitar.onnx");
@@ -593,22 +606,30 @@ void network(Rig& r) {
     for (const char* lines : {"exit 1", "kill -9 $$", "echo 'start x y z'; echo done"}) {
         script.does(lines);
         const unsigned had = script.runs();
-        r.check(record() && keys() == "45 52 " && said().find("2 basic notes") != std::string::npos, std::string(lines) + ": the notes found without it, and said so: " + keys() + said());
+        r.check(record() && keys() == "45 52 " && said().find("2 basic") != std::string::npos, std::string(lines) + ": the notes found without it, and said so: " + keys() + said());
         set(K::NotePlay, 0); r.settle();
         r.check(script.runs() == had + 1, "it is not tried again on the same take");
         set(K::NotePlay, 1); r.settle();
         undo();
     }
     std::filesystem::remove(script.program());
-    r.check(record() && keys() == "45 52 " && said().find("2 basic notes") != std::string::npos, "no program on the card: the same");
+    r.check(record() && keys() == "45 52 " && said().find("2 basic") != std::string::npos, "no program on the card: the same");
     undo();
 
-    script.does("echo 'progress 40'; exec sleep 20");
+    script.does("echo 'progress 40'; sleep 1; echo 'start 0.25 47 2'; echo 'start 0.75 54 2'; echo 'start 0.75 59 2'; echo done");
     auto begin = [&] { // a take whose notes are being found
         r.press(SurfaceButton::WheelPush); r.run(1.5, two); r.press(SurfaceButton::WheelPush);
         for (unsigned n = 0; n < 200 && !r.look([](Context& c) { return c.ui.note_state == 2 && c.note_job.progress() > 0.3f; }); ++n) { r.run(0.003); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
         return r.ui().note_state == 2;
     };
+    const unsigned once = script.runs();
+    set(K::NotePlay, 0);
+    r.check(begin(), "it runs");
+    set(K::NotePlay, 1);
+    r.settle();
+    r.check(script.runs() == once + 1 && keys() == "47 54 59 ", "PLAY turned meanwhile: not begun again, and Poly's notes: " + keys());
+    undo();
+    script.does("echo 'progress 40'; exec sleep 20");
     const size_t steps = r.look([](Context& c) { return size_t(c.edits.size()); });
     r.check(begin(), "it runs");
     const float shown = r.look([](Context& c) { return c.note_job.progress(); });

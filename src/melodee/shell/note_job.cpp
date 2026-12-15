@@ -106,6 +106,7 @@ void NoteJob::again(const NoteTake& take) {
     std::lock_guard<std::mutex> guard(lock);
     if (from || ring_from || copying) { wanted = take; return; } // not begun: it takes the new settings
     if (!sound) return;
+    if (asking == serial && take.sound == NoteSound::Guitar) { wanted = take; return; } // its starts serve any PLAY
     drop();
     wake(take);
 }
@@ -213,24 +214,33 @@ void NoteJob::run() {
         if (mine == serial && sound) {
             const auto kept = sound;
             const float rate = sound_rate;
-            const NoteTake take = wanted;
+            NoteTake take = wanted;
             auto drawn = sound_levels;
             const bool known = starts_of == kept;
             auto begun = known ? starts : nullptr;
             NoteProgram where;
             where.card_top = card_top;
+            if (take.sound == NoteSound::Guitar && !known) asking = mine;
             guard.unlock();
             if (!drawn) drawn = std::make_shared<const std::vector<uint8_t>>(levels_of(*kept, rate));
             const bool guitar = take.sound == NoteSound::Guitar;
             bool tried = false;
-            if (guitar && !known && !only_hum(kept->data(), uint32_t(kept->size()), rate)) {
-                std::vector<NoteStart> found;
-                in_program.store(true);
-                const auto end = run_note_program(where, sound_16k(kept->data(), uint32_t(kept->size()), rate), found, &status);
-                tried = end != NoteProgramEnd::Stopped;
-                if (end == NoteProgramEnd::Done) { begun = std::make_shared<const std::vector<NoteStart>>(std::move(found)); before.store(program_share); }
+            if (guitar && !known) {
+                try {
+                    if (!only_hum(kept->data(), uint32_t(kept->size()), rate)) {
+                        std::vector<NoteStart> found;
+                        in_program.store(true);
+                        const auto end = run_note_program(where, sound_16k(kept->data(), uint32_t(kept->size()), rate), found, &status);
+                        tried = end != NoteProgramEnd::Stopped;
+                        if (end == NoteProgramEnd::Done) { begun = std::make_shared<const std::vector<NoteStart>>(std::move(found)); before.store(program_share); }
+                    }
+                } catch (const std::exception&) { tried = true; } // the card or the memory: the notes are found here
                 status.done.store(0);
                 in_program.store(false);
+                guard.lock();
+                asking = 0;
+                if (mine == serial) take = wanted; // PLAY turned meanwhile
+                guard.unlock();
             }
             const uint32_t frames = uint32_t(kept->size());
             auto heard = std::make_shared<const HeardNotes>(guitar && begun ? hear_notes(kept->data(), frames, rate, take.sound, take.chords(), *begun, &status)

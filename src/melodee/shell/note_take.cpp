@@ -268,7 +268,7 @@ bool Context::write_notes(const HeardNotes& heard) {
     if (p != was) { edit.pattern_was = int16_t(was); pick(t, p, LaunchAt::NextBar); }
     const size_t count = clip.events.size();
     edits.push(std::move(edit));
-    undo_notice(ui::Icon::Pattern, pattern_name(p) + " \xc2\xb7 " + std::to_string(count) + (note_job.basic() ? " basic" : "") + (count == 1 ? " note" : " notes"), UiState::NoticeUndo::Changed);
+    undo_notice(ui::Icon::Pattern, pattern_name(p) + " \xc2\xb7 " + std::to_string(count) + (note_job.basic() ? " basic" : count == 1 ? " note" : " notes"), UiState::NoticeUndo::Changed);
     return true;
 }
 

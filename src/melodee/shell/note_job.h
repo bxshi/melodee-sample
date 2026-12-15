@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -67,6 +68,7 @@ private:
     std::atomic<float> before {0};  // the share of the bar done when the rest of it began
     bool was_basic = false;
     uint32_t serial = 0;          // of the job wanted: one that ends under another is dropped
+    uint32_t asking = 0;          // the job whose program is at work; 0 none
     std::shared_ptr<const HeardNotes> result;
 };
 
