@@ -63,7 +63,7 @@ stock app's pages plus tracks, plug-ins, the mixer and Song (see
 | Projects are on the internal drive. | Melodee's projects are on the card in `Melodee/Projects`. On the project list, **B2** (**INTERNAL**) shows the internal drive. Stock projects open as copies (see [MPC Sample projects](projects-and-files.md#mpc-sample-projects)). |
 | **SHIFT** + **KNOB FX** (FX Select) picks pad effects. | **SHIFT** + **KNOB FX** opens the effect chains: Track, Bus, Master and, on a kit, Pad. |
 | **SHIFT** + **SEQ RECORD** brings the last loop into the sequence. | **SHIFT** + **SEQ RECORD** (Recall) puts the last phrase you played on every track into each track's next empty clip. |
-| **SAMPLE RECORD** records a sample. | On a kit, the same. On a keygroup, plug-in or MIDI track, **SAMPLE RECORD** opens the **PRINT** sheet, which freezes the track to audio (see [Freeze a track](tracks.md#freeze-a-track)). On an audio track it opens the track's **INPUT**. |
+| **SAMPLE RECORD** records a sample. | On a kit, the same. On a keygroup, plug-in or MIDI track it records what you play or sing as notes (see [Record an instrument or a voice as notes](instrument-and-midi-tracks.md#record-an-instrument-or-a-voice-as-notes)). On an audio track it opens the track's **INPUT**. |
 | No looper. | Press **LOOP** and **16 LEVELS** together to open the **Looper** (in Full). |
 | No mixer. | Press **PAD FX** and **KNOB FX** together to open the [mixer](mixer-and-effects.md#the-mixer): every track, submix, bus, the input and the master, with sends, effects, EQ and a compressor. |
 | Power off with **POWER**. | A short press of **POWER** opens the Exit screen: stay, power off, or go back to the stock app. |

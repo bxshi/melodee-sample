@@ -2,6 +2,21 @@
 
 Changes in Melodee for the Akai MPC Sample. Install and update steps, and the notes of earlier versions, are on the [releases page](https://github.com/keremimo/melodee-sample/releases).
 
+## Unreleased
+
+### Added
+
+- **Record to notes.** **SAMPLE RECORD** on a plug-in, keygroup or MIDI track records what you play or sing and writes it as notes into a clip of that track.
+  - **SHIFT** + **B1** (**NOTES**) sets what plays (**Voice**, **Guitar**, **Bass** or **Other**), **Mono** or **Poly**, and what happens to bends.
+  - After a take, **SENSITIVITY**, **PLAY** and **BENDS** change the clip it made.
+  - **BENDS**: **Off**, **Steps** (each semitone a bend holds is its own note) or **Bend** (one note, with the bend in the clip's pitch bend lane).
+  - **SHIFT** + **SAMPLE RECORD** (Audio Recall) does the same with the last phrase you played.
+  - Chords in **Poly** are a draft: expect to correct some notes on Roll.
+
+### Changed
+
+- **The PRINT sheet on a plug-in or keygroup track is on Record's B3.** Before, **SAMPLE RECORD** opened it at once.
+
 ## 0.18.0 (2026-12-15)
 
 ### Added

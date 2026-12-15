@@ -74,8 +74,8 @@ switch: what a project holds keeps playing, and Full shows it again.
 | **LOOP** | The Looper: **LOOP** held and **LOOP** + **16 LEVELS**. A tap of **LOOP** still loops the last pad. |
 
 These still work in Basic by their own keys: every track type, Step Edit's
-**TRIG** and **EUCLID** cards, freeze (**SAMPLE RECORD** on a plug-in
-track), the auto sampler, a sample's stems (**SHIFT** + **B3** on
+**TRIG** and **EUCLID** cards, freeze (**SAMPLE RECORD**, then **B3**,
+on a plug-in track), the auto sampler, a sample's stems (**SHIFT** + **B3** on
 **TRIM**), stems and MPC export on Song, the buses' effect chains.
 
 ## Usage log

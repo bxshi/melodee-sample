@@ -805,6 +805,10 @@ hold its input.
 To sample a Melodee track, choose **Track** as the source. During the take
 the pads play that track.
 
+On a plug-in, keygroup or MIDI track, **SAMPLE RECORD** records what you
+play as notes instead. See [Record an instrument or a voice as
+notes](instrument-and-midi-tracks.md#record-an-instrument-or-a-voice-as-notes).
+
 ## Audio Recall and Resample
 
 - **Audio Recall** (**SHIFT** + **SAMPLE RECORD**): the input is always
@@ -813,7 +817,8 @@ the pads play that track.
   is held). The buffer is 25 seconds long; set **Recall length** in
   Settings (**SAMPLING**) to 1, 2 or 4 minutes for more. A longer buffer
   takes more memory (4 minutes at 48 kHz: about 92 MB), and a new length
-  starts the buffer empty.
+  starts the buffer empty. On a plug-in, keygroup or MIDI track the phrase
+  becomes notes in a clip.
 - With **Resample** as the Input Config source, the buffer records the mix
   before **MAIN VOLUME**: the clips playing, effect and sample changes as
   you make them, and an input you monitor through an audio track, a loop or

@@ -142,7 +142,7 @@ cards.
 | Wheel | Moves the cursor or the value; turned while a pot was touched last with Shift, fine edit (on Roll: marks notes; the wheel alone walks each chord's notes, then a quarter step on or the next note between) | |
 | Push | Opens or confirms | Back along the page stack (16 deep; on Song a marker, on Project up a folder) |
 | − / + | Lists move as the wheel does; on play pages the octave (16 Levels held: its octave or Zones' page; on Roll the pitch: the chord at the cursor, then a semitone); Settings and Tempo the value; Song markers; Clips the track; sampler pages and Punch the bank | Undo / redo, on every page; Shift + − undoes as it is let go, and held 0.4 s opens the undo list |
-| Sample Record | Record on a kit (there it ends the take and opens Stage's TRIM on the pad; B3 PRINT the PRINT sheet); the PRINT sheet on a PLUGIN or MIDI track (Print and freeze, below); with Seq held, the clip pads freeze or thaw | Audio Recall: the ring's last stretch (Recall length) onto the next empty pad |
+| Sample Record | Record on a kit (there it ends the take and opens Stage's TRIM on the pad; B3 PRINT the PRINT sheet); on a PLUGIN, KEYGROUP or MIDI track Record too, the take becoming notes in a clip (Record to notes, below); with Seq held, the clip pads freeze or thaw | Audio Recall: the ring's last stretch (Recall length) onto the next empty pad; on a PLUGIN, KEYGROUP or MIDI track as notes into a clip |
 | Seq Record | Stopped: arms (flashing), Play starts; playing: records at once; recording: stops recording, playback goes on | Recall (Capture): what every track played last into the clip it plays when empty, else its next empty clip, no page |
 | Stop | Stop (on Record, ends the take) | All notes off |
 | Play | Play from the start (on Song from the cursor); held while playing, Fill (FILL trig conditions play) | Continue from where it stopped or the wheel put it |
@@ -1270,9 +1270,9 @@ sends too, a stereo pair a bus after the print's own two channels (PRNT
 names the buses): a frozen kit plays them into its buses at its level, pan
 and mute, as its pads send live.
 
-**PRINT sheet.** Sample Record on a PLUGIN or MIDI track opens it. On a
-kit, Sample Record opens Record as before; B3 PRINT there opens the same
-sheet. The pads are the track's clips of the bank in view
+**PRINT sheet.** B3 PRINT on Record (Sample Record) opens it, on a kit, a
+PLUGIN and a KEYGROUP track. On a MIDI track B3 is blank: there is no sound
+to print. The pads are the track's clips of the bank in view
 (Minus / Plus: the bank): lit ones are printed (a snowflake in the
 corner, the one playing ringed), a tap leaves one out or takes it back,
 B2 ALL lights every clip with notes (again: none). With a plug-in on in
@@ -2206,6 +2206,21 @@ the file holds, to the bit.
   held. With a threshold, the first note starts the take. With rec length
   Free, the take ends on its own after a quiet stretch (Settings: Take auto
   end), cut 10 ms after the last sound; Push or Stop end it sooner.
+- **Record to notes** (Sample Record on a PLUGIN, KEYGROUP or MIDI track,
+  `note_take_track()`; not on Move or in the stock profile): Push arms a take
+  with Record's source, length and threshold, 60 s at most, kept in memory
+  (`TakeRecorder::note_slot`, read before the input's effects). A thread at
+  nice 19 (`shell/note_job.h`) finds its notes with `hear_notes()`
+  (`core/src/melodee/engine/audio_notes.h`: signal processing, no trained
+  model) and `lay_notes()` writes them into the clip in hand when it is empty,
+  else the next empty one: one undo, `Record notes`. Shift + B1 NOTES puts
+  SOUND, PLAY and BENDS on K1 to K3 (Shift + K3 the bend range); after a take
+  K1 is SENSITIVITY, and each turn writes the clip again from what it was
+  before the take, until the clip is edited, Record is left or another track
+  is selected. BENDS: Steps makes a note of each semitone held 80 ms; Bend
+  writes the clip's bend lane (`motion_bend`, on a MIDI track its own Bend),
+  a point every 10 ms at most, back at the centre before the next note. Audio
+  Recall on these tracks reads the last 60 s of the ring the same way.
 - **Audio Recall** (Shift + Sample Record): the source always fills a
   ring of Settings' Recall length (25 s, 1, 2 or 4 min; a longer one is made
   by the service thread at the device's rate, `RecallRing::make()`, taken by

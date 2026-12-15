@@ -126,8 +126,8 @@ The frozen track plays the prints instead of its sound and its effect
 chain. This saves CPU. The pads still play the sound live.
 
 1. Select the track.
-2. Press **SAMPLE RECORD** to open the **PRINT** sheet. On a kit, press
-   **SAMPLE RECORD** for Record, then **B3** (**PRINT**).
+2. Press **SAMPLE RECORD** for Record, then **B3** (**PRINT**) to open the
+   **PRINT** sheet.
 3. The pads are the track's clips. Lit pads are printed. Tap a pad to
    leave its clip out or take it back. **B2** (**ALL**) lights every
    clip with notes. **−** / **+** change the bank of clips.

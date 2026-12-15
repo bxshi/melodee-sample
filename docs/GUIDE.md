@@ -59,6 +59,7 @@ For the complete control reference, see [MELODEE.md](MELODEE.md).
    - [Keys](guide/instrument-and-midi-tracks.md#keys)
    - [Chord progressions](guide/instrument-and-midi-tracks.md#chord-progressions)
    - [MIDI tracks](guide/instrument-and-midi-tracks.md#midi-tracks)
+   - [Record an instrument or a voice as notes](guide/instrument-and-midi-tracks.md#record-an-instrument-or-a-voice-as-notes)
 8. [Audio tracks](guide/audio-tracks.md)
    - [Make an audio track](guide/audio-tracks.md#make-an-audio-track)
    - [Input](guide/audio-tracks.md#input)

@@ -581,6 +581,58 @@ the rear inputs, a track set to **Mic** shows **IN USE** and is silent. Two
 MIDI tracks can take Rear L and Rear R. Input Config and audio tracks follow
 the same rule.
 
+## Record an instrument or a voice as notes
+
+On a plug-in, keygroup or MIDI track, Record listens to what you play or sing
+and writes it as notes into a clip of the track.
+
+1. Select the track and press **SAMPLE RECORD**.
+2. Choose the input with **K1** (**SOURCE**), the length with **K2**
+   (**REC LENGTH**) and the level that starts the take with **K3**
+   (**THRESHOLD**), as [on a kit](kits-and-sampling.md#record-a-sample).
+3. Press **SHIFT** + **B1** (**NOTES**) and set what you play (below).
+   **SHIFT** + **B1** again brings **SOURCE** back.
+4. Push the encoder and play. The take starts at the threshold; push again to
+   start at once.
+5. Push the encoder or press **STOP** to end it. With a **REC LENGTH** it ends
+   by itself.
+
+The notes go into the selected clip if it is empty, else into the next empty
+one. They are not quantized. One **UNDO** takes them out again. A take can be
+60 seconds long, and its sound is not kept.
+
+| **NOTES** | Values |
+| --- | --- |
+| **K1** (**SOUND**) | **Voice**, **Guitar**, **Bass**, or **Other** for a piano, a flute and the rest. |
+| **K2** (**PLAY**) | **Mono**: one note at a time. **Poly**: chords. Voice is always Mono. |
+| **K3** (**BENDS**) | **Off**: a bent string is one note, at the pitch it starts on. **Steps**: each semitone a bend holds is a note of its own. **Bend**: one note, with the bend in the clip's pitch bend lane. |
+| **SHIFT** + **K3** (**RANGE**) | How far **Bend** reaches: 2, 3, 4 or 12 semitones. Set it to the pitch bend range of the synth. A keygroup's is always 2. |
+
+Chords are a draft. Expect some notes to be missing or wrong, and correct them on
+[Roll](sequencing.md#the-clip-editors). Single lines come out closer. In **Poly**,
+**Bend** writes a bend only while one note sounds alone.
+
+### After the take
+
+The picture shows the notes over the sound. Faint notes that were left out are
+outlines. The knobs change the clip the take made:
+
+- **K1** (**SENSITIVITY**): turn it up to bring the faint notes in, down to
+  leave more out. If the message says **Only faint notes**, nothing is in the
+  clip yet: turn it up.
+- **K2** (**PLAY**) and **K3** (**BENDS**), as above.
+- **SHIFT** + **B1** steps on to **SOUND**, then to **SOURCE**. A new
+  **SOUND** or **PLAY** reads the take again.
+
+This lasts until the next take, or until you leave Record or select another
+track. If you edit the clip yourself, the knobs let go of it.
+
+### A phrase you already played
+
+**SHIFT** + **SAMPLE RECORD** (Audio Recall) turns the last phrase from the
+input into notes, with the same settings. It reaches back as far as
+**Recall length** in Settings, 60 seconds at most.
+
 ---
 
 Previous: [Plug-ins](plug-ins.md) · [Contents](../GUIDE.md) · Next: [Audio tracks](audio-tracks.md)
