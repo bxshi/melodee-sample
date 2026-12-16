@@ -115,6 +115,9 @@ struct Names {
     std::chrono::steady_clock::time_point tried;
 };
 Names names;
+// The length of the file naming them: the header, three servers at the most (each line 27 bytes at the most) and the
+// last comment line filling it.
+constexpr size_t names_file_size = 256;
 
 // The entry `name` of the folder on the disk under the tmpfs at `folder` (`below`) brought into the tmpfs as it is
 // there: a link made again (a link cannot be mounted on), else a stub of its kind with the entry bound onto it, what is
@@ -546,10 +549,15 @@ bool show_name_servers(const std::string& servers, std::string& why, const std::
         text += std::string("nameserver ") + back + "\n";
         at = end + 1;
     }
-    if (servers != n.servers || !shown_now()) {
-        // Written in place: the file shown is this one, by its inode.
-        const int file = open(own.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
-        const bool written = file >= 0 && fchmod(file, 0644) == 0 && write(file, text.data(), text.size()) == ssize_t(text.size());
+    // Written only when they change (or the file went), not at each pass while it cannot be shown. In place, the file
+    // shown being this one by its inode, and at one length whatever the servers (a last comment line fills it): one
+    // write over the old text, so a lookup meanwhile never finds it empty or short, nor a line of the old after it.
+    struct stat st {};
+    if (servers != n.servers || lstat(own.c_str(), &st) != 0) {
+        text += "#" + std::string(names_file_size - text.size() - 2, ' ') + "\n";
+        const int file = open(own.c_str(), O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+        const bool written = file >= 0 && fchmod(file, 0644) == 0 && pwrite(file, text.data(), text.size(), 0) == ssize_t(text.size())
+                             && fstat(file, &st) == 0 && (st.st_size == off_t(text.size()) || ftruncate(file, off_t(text.size())) == 0);
         if (file >= 0) close(file);
         if (!written) { why = failed("cannot write " + own); return false; }
         n.servers = servers;

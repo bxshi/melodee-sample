@@ -538,8 +538,10 @@ class PrivateViewTests(unittest.TestCase):
         out = self.model(self.RESOLVER + r"""
             "$VIEW_TESTS" "$T/view" /data/UserData --names 192.0.2.53,198.51.100.7 "$T/resolv.conf" /run/melodee/resolv.conf \
                 --cat "$T/resolv.conf" --sh 'stat -L -c "inode %i" "$T/resolv.conf" > "$T/first"' \
+                --sh 'stat -L -c "%s" "$T/resolv.conf" > "$T/first-size"' \
                 --names 203.0.113.9 "$T/resolv.conf" /run/melodee/resolv.conf --cat "$T/resolv.conf" \
                 --sh 'stat -L -c "inode %i" "$T/resolv.conf" > "$T/second"; cmp -s "$T/first" "$T/second" && echo "in place"' \
+                --sh 'echo "sizes: $(cat "$T/first-size") $(stat -L -c "%s" "$T/resolv.conf")"' \
                 --sh 'grep -c " /run/connman/resolv.conf " /proc/self/mountinfo | sed "s/^/inside mounts: /"' \
                 --sh 'echo x >> "$T/resolv.conf" 2>/dev/null && echo "inside: written"; true' \
                 --sh 'echo "$(cat /run/connman/resolv.conf | tr "\n" " ")" > "$T/seen-inside"' \
@@ -551,13 +553,18 @@ class PrivateViewTests(unittest.TestCase):
                 --sh 'grep -c " /run/connman/resolv.conf " /proc/self/mountinfo | sed "s/^/after: mounts /"'
             """)
         self.assertIn("shown\nnames: shown\n", out, out)
-        self.assertIn("for Schwung's modules; nameserver 192.0.2.53; nameserver 198.51.100.7\n", out, out)
-        self.assertIn("nameserver 203.0.113.9\n", out, out)
+        self.assertIn("for Schwung's modules; nameserver 192.0.2.53; nameserver 198.51.100.7; #", out, out)
+        self.assertIn("nameserver 203.0.113.9; #", out, out)
         self.assertIn("in place\n", out, out)
+        # One length whatever the servers (a last comment line fills it): a change is one write over the old text,
+        # never a moment empty or short, and leaves no line of the old after it.
+        self.assertIn("sizes: 256 256\n", out, out)
         self.assertIn("inside mounts: 1\n", out, out)
         self.assertNotIn("inside: written", out)
-        self.assertIn("program: # Melodee: the name servers of the computer's shared internet, for Schwung's modules "
-                      "nameserver 203.0.113.9 \n", out, out)
+        program = next(l for l in out.splitlines() if l.startswith("program: "))
+        self.assertEqual(program.split(), ["program:", "#", "Melodee:", "the", "name", "servers", "of", "the", "computer's",
+                                           "shared", "internet,", "for", "Schwung's", "modules", "nameserver", "203.0.113.9",
+                                           "#"], out)
         # The system's: connman's file as it was, no mount on it, nothing made beside it.
         self.assertIn("system: nameserver ::1 nameserver 127.0.0.1 \n", out, out)
         self.assertIn("system mounts: 0\n", out, out)
@@ -582,6 +589,15 @@ class PrivateViewTests(unittest.TestCase):
                 --names "192.0.2.53
 nameserver 6.6.6.6" "$T/resolv.conf" /run/melodee/resolv.conf
             echo "system: $(tr '\n' ' ' < /run/connman/resolv.conf)"
+            # Refused pass after pass (connman's file not there), the file is written only when the servers change.
+            rm /run/connman/resolv.conf
+            "$VIEW_TESTS" "$T/view" /data/UserData --names 192.0.2.53 "$T/resolv.conf" /run/melodee/resolv.conf \
+                --sh 'printf "kept\n" > /run/melodee/resolv.conf' \
+                --names 192.0.2.53 "$T/resolv.conf" /run/melodee/resolv.conf --sh 'sleep 1.1' \
+                --names 192.0.2.53 "$T/resolv.conf" /run/melodee/resolv.conf --cat /run/melodee/resolv.conf \
+                --names 198.51.100.7 "$T/resolv.conf" /run/melodee/resolv.conf --cat /run/melodee/resolv.conf 2>&1 \
+                | grep '^cat ' | sed 's/^/refused /'
+            printf 'nameserver 127.0.0.1\n' > /run/connman/resolv.conf
             "$VIEW_TESTS" - - --names 192.0.2.53 "$T/resolv.conf" /run/melodee/resolv.conf
             printf 'nameserver ::1\n' > "$T/on-root.conf"
             "$VIEW_TESTS" "$T/view" /data/UserData --names 192.0.2.53 "$T/on-root.conf" /run/melodee/resolv.conf \
@@ -592,10 +608,15 @@ nameserver 6.6.6.6" "$T/resolv.conf" /run/melodee/resolv.conf
         self.assertIn("files: 0\n", out, out)
         self.assertIn("names: shown\n", out, out)
         # Shown, then connman's new file (the bind on the old one gone with it), then shown again on the new one.
-        self.assertEqual([l.split(": ", 1)[1].split("; ")[-1] for l in lines if l.startswith("cat ")][:3],
+        last = lambda l: [x for x in l.split(": ", 1)[1].split("; ") if x.startswith("nameserver")][-1]
+        self.assertEqual([last(l) for l in lines if l.startswith("cat ")][:3],
                          ["nameserver 192.0.2.53", "nameserver 127.0.0.1", "nameserver 192.0.2.53"], out)
         self.assertTrue(any(l.startswith("names: not shown: ") and "not a name server" in l for l in lines), out)
         self.assertIn("system: nameserver 127.0.0.1 \n", out, out)
+        refused = [l.split(": ", 1)[1] for l in lines if l.startswith("refused cat ")]
+        self.assertEqual(len(refused), 2, out)
+        self.assertEqual(refused[0], "kept", out)
+        self.assertIn("; nameserver 198.51.100.7; #", refused[1], out)
         self.assertTrue(any(l.startswith("names: not shown: ") and "namespace of Melodee's own" in l for l in lines), out)
         self.assertTrue(any(l.startswith("names: not shown: ") and "not on a mount of its own" in l for l in lines), out)
         self.assertIn(": nameserver ::1\n", out.split("not on a mount of its own", 1)[-1], out)

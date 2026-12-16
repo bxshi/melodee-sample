@@ -73,7 +73,8 @@ bool make_card_folders(const std::string& card, std::error_code& error);
 // and on the MPC it leads to connman's file in /run, which names a resolver on localhost alone (::1, 127.0.0.1) that
 // knows nothing of usb0. In Melodee's mount namespace alone (show_at() made it), while `servers` are given ("a,b", the
 // lease's, as UsbLease::dns() gives them; IPv4 addresses, three at the most), `own` (a file of Melodee's in RAM) naming
-// them is shown in place of the file `resolver` leads to, read only; changed servers are written into it in place.
+// them is shown in place of the file `resolver` leads to, read only; changed servers are written into it in place, at
+// one length (a lookup never finds it empty or short), and only when they change.
 // Given none (no lease, or it went), that file is seen again as it is. Nothing of the system's changes: the mount that
 // holds that file is made a slave here first, so what is mounted on it here reaches no other program (theirs still
 // reach Melodee), and none is made there. The file connman replaces (a rename takes the one shown with it) is shown on
