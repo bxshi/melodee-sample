@@ -124,6 +124,17 @@ melodee-move, which gives it the Ableton Move as its device.
   `src/host/js_display.c` and the pages Radio Garden and Webstream ship. No
   code is copied; the font is read from the device's Schwung at run time,
   never shipped.
+- Installing modules from Schwung's catalog follows Schwung Manager
+  (`schwung-manager/` at v1.10.0, MIT, Copyright (c) 2025-2026 Charles
+  Vestal): `catalog.cpp` adapts its catalog, release.json and release
+  metadata reading, version compare, update rule and host check
+  (`main.go`, `module_channel.go`), and `installer.cpp` its dependency
+  order, dependents, kind folders, kept user state, version pin and
+  file-by-file merge (`main.go`, `module_config.go`, `atomic_install.go`).
+  Both say so at their top, with Schwung's copyright line. The archive
+  reader (`archive.cpp`) is Melodee's own; `tests/schwung/catalog/` is cut
+  from Schwung's `module-catalog.json` and the release metadata Schwung
+  Manager reads.
 - QuickJS 2025-04-26 (https://bellard.org/quickjs/, Fabrice Bellard and
   Charlie Gordon, MIT), the release Schwung builds (its
   `libs/quickjs/quickjs-2025-04-26`, file for file), runs those pages:

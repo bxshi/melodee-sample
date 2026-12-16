@@ -1,0 +1,234 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+"""Schwung's catalog, versions and installing (src/melodee/schwung/catalog.h, archive.h, installer.h), linked with the
+objects make built: tests/schwung/manager_tests.cpp, against Schwung's catalog and release metadata cut to eleven
+modules (tests/schwung/catalog/, from Schwung's module-catalog.json and the catalog site's release-metadata.json on
+2026-12-16) and module archives made here, the hostile ones among them, on a folder. Runs where those objects are:
+aarch64 Linux (make in melodee-builder).
+
+The same checks run on a loop-mounted exFAT image, the card's filesystem, where the kernel has exFAT and loop devices
+and the image has mkfs.exfat; it needs root and the right to mount, which ./build.sh's container does not give, so
+there it is skipped. Run it in the build image with:
+
+    docker run --rm --platform linux/arm64 --cap-add SYS_ADMIN --security-opt seccomp=unconfined \\
+        --security-opt apparmor=unconfined -v "$PWD:/work" -w /work melodee-builder \\
+        python3 -m unittest tests.test_schwung_manager -v"""
+import gzip
+import io
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+OBJ = ROOT / "build/obj"
+OBJECTS = [f"melodee/schwung/{n}.o" for n in ("catalog", "archive", "installer", "module_host", "device")] \
+    + ["juce_core.o", "juce_core_CompilationTime.o", "juce_core_zlib.o"]
+INCLUDES = ["src", "base/src", "build/deps/JUCE/modules"]
+DEFINES = ["-DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1", "-DJUCE_STANDALONE_APPLICATION=1", "-DJUCE_USE_CURL=0",
+           "-DJUCE_WEB_BROWSER=0", "-DNDEBUG"]
+FLAGS = ["-std=c++17", "-O2", "-pthread", "-Wall", "-Wextra", "-Werror", *["-I" + str(ROOT / i) for i in INCLUDES], *DEFINES]
+
+V1_MANIFEST = b"""{
+  "id": "fake",
+  "name": "Fake Synth",
+  "version": "1.0.0",
+  "component_type": "sound_generator",
+  "api_version": 2
+}
+"""
+# One version behind its release (2.0.0), as some modules ship: the installer pins the release's. The nested
+# "version" is not module.json's and stays.
+V2_MANIFEST = b"""{
+  "id"  :  "fake",
+  "name": "Fake Synth \\"two\\"",
+  "capabilities": {"version": "nested, stays", "list": [1, {"version": 3}]},
+  "version": "1.9.9",
+  "component_type": "sound_generator",
+  "api_version": 2
+}
+"""
+
+
+def entry(tar, name, data=b"", kind=tarfile.REGTYPE, link="", mode=0o644):
+    info = tarfile.TarInfo(name)
+    info.type = kind
+    info.mode = mode
+    info.linkname = link
+    info.mtime = 1765843200
+    if kind == tarfile.REGTYPE:
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    else:
+        tar.addfile(info)
+
+
+def archive(folder, name, entries, form=tarfile.PAX_FORMAT):
+    """A .tar.gz of `entries` (name, data) or (name, data, kind, link)."""
+    with tarfile.open(folder / name, "w:gz", format=form) as tar:
+        for e in entries:
+            if len(e) == 2:
+                entry(tar, e[0], e[1], mode=0o755 if e[0].endswith(".so") else 0o644)
+            else:
+                entry(tar, e[0], e[1], e[2], e[3])
+
+
+def manifest(id, kind, version=None):
+    fields = [f'"id": "{id}"', f'"name": "{id.title()}"'] + ([f'"version": "{version}"'] if version else []) \
+        + [f'"component_type": "{kind}"']
+    return ("{" + ", ".join(fields) + "}\n").encode()
+
+
+def make_archives(folder):
+    """The module archives manager_tests.cpp reads, good and hostile."""
+    D, S, L = tarfile.DIRTYPE, tarfile.SYMTYPE, tarfile.LNKTYPE
+    module = ("fake/module.json", V1_MANIFEST)
+    # The first version, as plain ustar: links inside become copies (a library's name, a folder, a hard link); a
+    # macOS sidecar beside the module's folder is not the module.
+    archive(folder, "good-1.tar.gz", [
+        ("._fake", b"\0\5\26\7"), ("fake", b"", D, ""), module, ("fake/dsp.so", b"dsp one"),
+        ("fake/presets/a.json", b"preset a one"), ("fake/lib/libx.so.1", b"library x"),
+        ("fake/lib/libx.so", b"", S, "libx.so.1"), ("fake/lib/presets", b"", S, "../presets"),
+        ("fake/lib/chain", b"", S, "libx.so"), ("fake/doc.txt", b"", L, "fake/dsp.so"),
+    ], tarfile.USTAR_FORMAT)
+    long = "fake/presets/" + "a-preset-with-a-name-longer-than-a-ustar-header-holds-" * 3 + ".json"
+    archive(folder, "good-2.tar.gz", [
+        ("fake/module.json", V2_MANIFEST), ("fake/dsp.so", b"dsp two"), ("fake/presets/a.json", b"preset a two"),
+        ("fake/presets/b.json", b"preset b two"), (long, b"long"), ("fake/config.json", b'{"shipped": true}'),
+        ("fake/secrets/key.txt", b"shipped key"), ("fake/secrets/other.txt", b"shipped other"),
+        ("fake/MIDI/readme.txt", b"drop .mid files here"),
+    ])
+    gnu_long = "fake/" + "g" * 150 + "/file.txt"
+    archive(folder, "gnu.tar.gz", [module, (gnu_long, b"gnu long"),
+                                   ("fake/" + "l" * 120, b"", S, "g" * 150 + "/file.txt")], tarfile.GNU_FORMAT)
+    split = "fake/" + "p" * 90 + "/" + "q" * 60 + ".txt"  # ustar's prefix and name
+    archive(folder, "prefix.tar.gz", [module, (split, b"split")], tarfile.USTAR_FORMAT)
+    # Each refused, the entry's name in the reason.
+    bad = {
+        "absolute": [("/etc/evil", b"x")],
+        "dotdot": [("fake/../../evil", b"x")],
+        "link-out": [("fake/out", b"", S, "../../etc/passwd")],
+        "link-absolute": [("fake/abs", b"", S, "/etc/passwd")],
+        "hardlink-out": [("fake/hard", b"", L, "../outside")],
+        "device": [("fake/dev", b"", tarfile.CHRTYPE, "")],
+        "fifo": [("fake/pipe", b"", tarfile.FIFOTYPE, "")],
+        "twins": [("fake/Readme.txt", b"1"), ("fake/README.TXT", b"2")],
+        "twin-folders": [("fake/Data/a", b"1"), ("fake/data/b", b"2")],
+        "twins-accent": [("fake/été.txt", b"1"), ("fake/ÉTÉ.txt", b"2")],
+        "colon": [("fake/a:b.txt", b"x")],
+        "question": [("fake/what?.txt", b"x")],
+        "dot-end": [("fake/name.", b"x")],
+        "control": [("fake/a\x01b", b"x")],
+        "long-name": [("fake/" + "n" * 256, b"x")],
+        "long-path": [("fake/" + ("d" * 100 + "/") * 11 + "f", b"x")],
+        "deep": [("fake/" + "d/" * 40 + "f", b"x")],
+        "link-loop": [("fake/a", b"", S, "b"), ("fake/b", b"", S, "a")],
+        "link-missing": [("fake/m", b"", S, "nothing")],
+        "link-into-itself": [("fake/sub/x", b"x"), ("fake/sub/up", b"", S, "..")],
+        "file-and-folder": [("fake/thing", b"x"), ("fake/thing/inside", b"y")],
+    }
+    for name, entries in bad.items():
+        archive(folder, f"bad-{name}.tar.gz", [module] + entries)
+    archive(folder, "bad-many.tar.gz", [module] + [(f"fake/f/{n}", b"") for n in range(20001)])
+    archive(folder, "big.tar.gz", [module, ("fake/big.bin", bytes(1 << 20))])
+    whole = (folder / "good-2.tar.gz").read_bytes()
+    (folder / "bad-truncated.tar.gz").write_bytes(whole[:len(whole) // 2])
+    (folder / "bad-trailer.tar.gz").write_bytes(whole[:-4])
+    (folder / "bad-not-gzip.tar.gz").write_bytes(b"not an archive at all\n" * 40)
+    (folder / "bad-not-tar.tar.gz").write_bytes(gzip.compress(b"hello, world\n" * 100))
+    (folder / "bad-empty.tar.gz").write_bytes(gzip.compress(b""))
+    # For the installer.
+    archive(folder, "tool.tar.gz", [("samplerobot/module.json", manifest("samplerobot", "tool", "0.1.1"))])
+    archive(folder, "other-id.tar.gz", [("other/module.json", manifest("other", "sound_generator", "1.0.0"))])
+    archive(folder, "two.tar.gz", [("one/module.json", manifest("one", "audio_fx", "1.0.0")), ("one/dsp.so", b"one"),
+                                   ("two/module.json", manifest("two", "midi_fx", "2.0.0")), ("two/dsp.so", b"two")])
+    archive(folder, "flat.tar.gz", [("./module.json", manifest("flat", "audio_fx", "0.2.0")), ("./flat.so", b"flat")])
+    archive(folder, "no-version.tar.gz", [("nov/module.json", b'{"id":"nov","component_type":"midi_fx"}')])
+    archive(folder, "no-id.tar.gz", [("anon/module.json", b'{"name":"Anonymous","component_type":"audio_fx"}')])
+    archive(folder, "conflict.tar.gz", [("fake/module.json", V2_MANIFEST), ("fake/roms", b"a file where a folder was")])
+
+
+def runnable():
+    return platform.system() == "Linux" and platform.machine() == "aarch64" and all((OBJ / o).is_file() for o in OBJECTS)
+
+
+class HostVersionTests(unittest.TestCase):
+    def test_host_version_is_the_pinned_release(self):
+        # A module's min_host_version is compared with the release whose code Melodee carries.
+        sys.path.insert(0, str(ROOT / "src/melodee"))
+        try:
+            import dependencies
+        finally:
+            sys.path.pop(0)
+        header = (ROOT / "src/melodee/schwung/catalog.h").read_text()
+        self.assertIn(f'host_version = "{dependencies.SCHWUNG_VERSION}"', header)
+
+
+@unittest.skipUnless(runnable(), "needs make's aarch64 objects")
+class ManagerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory()
+        temp = Path(cls.temp.name)
+        cls.archives = temp / "archives"
+        cls.archives.mkdir()
+        make_archives(cls.archives)
+        cls.binary = temp / "manager-tests"
+        subprocess.run([os.environ.get("CXX", "g++"), *FLAGS, str(ROOT / "tests/schwung/manager_tests.cpp"),
+                        *[str(OBJ / o) for o in OBJECTS], "-ldl", "-pthread", "-o", str(cls.binary)], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def run_checks(self, work):
+        result = subprocess.run([str(self.binary), str(ROOT / "tests/schwung/catalog"), str(self.archives), str(work)],
+                                capture_output=True, text=True, timeout=600)
+        print(result.stdout.splitlines()[-1] if result.stdout else "", flush=True)
+        self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-6000:])
+        self.assertRegex(result.stdout, r"schwung-manager: (\d+) of \1 checks passed")
+
+    def test_on_a_folder(self):
+        with tempfile.TemporaryDirectory() as work:
+            self.run_checks(Path(work))
+
+    def test_on_exfat(self):
+        why = exfat_missing()
+        if why:
+            self.skipTest(f"no exFAT card here: {why}")
+        with tempfile.TemporaryDirectory() as temp:
+            image, card = Path(temp) / "card.img", Path(temp) / "card"
+            card.mkdir()
+            with open(image, "wb") as f:
+                f.truncate(256 << 20)
+            subprocess.run([shutil.which("mkfs.exfat") or shutil.which("mkexfatfs"), str(image)], check=True,
+                           capture_output=True)
+            subprocess.run(["mount", "-t", "exfat", "-o", "loop", str(image), str(card)], check=True)
+            try:
+                self.run_checks(card)
+            finally:
+                subprocess.run(["umount", str(card)], check=False)
+
+
+def exfat_missing():
+    """Why an exFAT image cannot be mounted here, or ""."""
+    if platform.system() != "Linux" or os.geteuid() != 0:
+        return "needs root on Linux"
+    if not (shutil.which("mkfs.exfat") or shutil.which("mkexfatfs")):
+        return "the image has no mkfs.exfat"
+    if "exfat" not in Path("/proc/filesystems").read_text() and not (
+            shutil.which("modprobe") and subprocess.run(["modprobe", "exfat"], capture_output=True).returncode == 0):
+        return "the kernel has no exFAT loaded"
+    if not (shutil.which("losetup") and subprocess.run(["losetup", "-f"], capture_output=True).returncode == 0):
+        return "no loop devices"
+    return ""
+
+
+if __name__ == "__main__":
+    unittest.main()

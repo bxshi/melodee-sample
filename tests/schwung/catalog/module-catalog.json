@@ -1,0 +1,385 @@
+{
+  "catalog_version": 2,
+  "host": {
+    "name": "Schwung",
+    "github_repo": "charlesvestal/schwung",
+    "asset_name": "schwung.tar.gz",
+    "latest_version": "1.10.0",
+    "download_url": "https://github.com/charlesvestal/schwung/releases/download/v1.10.0/schwung.tar.gz",
+    "min_host_version": "0.1.0",
+    "channels": {
+      "stable": {
+        "version": "1.10.0",
+        "download_url": "https://github.com/charlesvestal/schwung/releases/download/v1.10.0/schwung.tar.gz"
+      }
+    }
+  },
+  "taxonomy": {
+    "taxonomy_version": 1,
+    "subcategories": {
+      "sound_generator": [
+        {
+          "id": "polysynth",
+          "label": "Polysynth",
+          "implies": [
+            "polyphonic"
+          ]
+        },
+        {
+          "id": "mono-bass",
+          "label": "Mono & Bass",
+          "implies": [
+            "mono"
+          ]
+        },
+        {
+          "id": "west-coast",
+          "label": "West Coast"
+        },
+        {
+          "id": "fm",
+          "label": "FM",
+          "implies": [
+            "fm"
+          ]
+        },
+        {
+          "id": "wavetable",
+          "label": "Wavetable",
+          "implies": [
+            "wavetable"
+          ]
+        },
+        {
+          "id": "sampler-rompler",
+          "label": "Sampler & Rompler",
+          "implies": [
+            "sample-based"
+          ]
+        },
+        {
+          "id": "drum-machine",
+          "label": "Drum Machine",
+          "implies": [
+            "drums"
+          ]
+        },
+        {
+          "id": "physical-modeling",
+          "label": "Physical Modeling"
+        },
+        {
+          "id": "chiptune-retro",
+          "label": "Chiptune & Retro"
+        },
+        {
+          "id": "granular",
+          "label": "Granular",
+          "implies": [
+            "granular"
+          ]
+        },
+        {
+          "id": "macro-hybrid",
+          "label": "Macro & Hybrid"
+        },
+        {
+          "id": "streaming-live-input",
+          "label": "Streaming & Live Input"
+        }
+      ],
+      "audio_fx": [
+        {
+          "id": "reverb",
+          "label": "Reverb"
+        },
+        {
+          "id": "delay-echo",
+          "label": "Delay & Echo"
+        },
+        {
+          "id": "modulation",
+          "label": "Modulation"
+        },
+        {
+          "id": "distortion-saturation",
+          "label": "Distortion & Saturation"
+        },
+        {
+          "id": "dynamics",
+          "label": "Dynamics"
+        },
+        {
+          "id": "filter-eq",
+          "label": "Filter & EQ"
+        },
+        {
+          "id": "granular-spectral",
+          "label": "Granular & Spectral"
+        },
+        {
+          "id": "looper-sampler-fx",
+          "label": "Looper & Sampler FX"
+        },
+        {
+          "id": "multi-fx",
+          "label": "Multi-FX"
+        },
+        {
+          "id": "utility",
+          "label": "Utility"
+        }
+      ],
+      "midi_fx": [
+        {
+          "id": "arpeggiator",
+          "label": "Arpeggiator"
+        },
+        {
+          "id": "sequencer",
+          "label": "Sequencer"
+        },
+        {
+          "id": "chord-harmony",
+          "label": "Chord & Harmony",
+          "implies": [
+            "chord"
+          ]
+        },
+        {
+          "id": "routing-utility",
+          "label": "Routing & Utility"
+        }
+      ],
+      "tool": [
+        {
+          "id": "sequencer",
+          "label": "Sequencer"
+        },
+        {
+          "id": "sampling-editing",
+          "label": "Sampling & Editing"
+        },
+        {
+          "id": "tuner-analysis",
+          "label": "Tuner & Analysis"
+        },
+        {
+          "id": "assistant",
+          "label": "Assistant"
+        },
+        {
+          "id": "performance",
+          "label": "Performance"
+        }
+      ],
+      "overtake": [
+        {
+          "id": "controller",
+          "label": "Controller"
+        },
+        {
+          "id": "sequencer",
+          "label": "Sequencer"
+        },
+        {
+          "id": "sampler-looper",
+          "label": "Sampler & Looper"
+        },
+        {
+          "id": "performance-fx",
+          "label": "Performance FX"
+        },
+        {
+          "id": "utility",
+          "label": "Utility"
+        }
+      ]
+    },
+    "tags": [
+      "ai",
+      "bass",
+      "chord",
+      "cpu-heavy",
+      "drums",
+      "euclidean",
+      "fm",
+      "generative",
+      "granular",
+      "has-remote-ui",
+      "lo-fi",
+      "mono",
+      "mpe",
+      "needs-assets",
+      "needs-line-in",
+      "polyphonic",
+      "sample-based",
+      "spectral",
+      "tape",
+      "vintage-emulation",
+      "vocal",
+      "wavetable"
+    ]
+  },
+  "modules": [
+    {
+      "id": "dexed",
+      "name": "Dexed",
+      "description": "6-operator FM synthesizer (Dexed/MSFA) with .syx patch support",
+      "author": "Dexed/MSFA by google/asb2m10 (port: charlesvestal)",
+      "component_type": "sound_generator",
+      "subcategory": "fm",
+      "tags": [
+        "needs-assets",
+        "polyphonic",
+        "vintage-emulation"
+      ],
+      "github_repo": "charlesvestal/schwung-dx7",
+      "default_branch": "main",
+      "asset_name": "dexed-module.tar.gz",
+      "min_host_version": "0.3.0",
+      "requires": "Optional additional .syx patch banks (place in module's banks/ folder)"
+    },
+    {
+      "id": "omega",
+      "name": "Omega",
+      "description": "Multi-engine techno kick synth with a feedback-free groove rumble, generative bass/bleep sequencer, and one-knob performer glue",
+      "author": "James Fish",
+      "component_type": "sound_generator",
+      "subcategory": "drum-machine",
+      "tags": [
+        "euclidean",
+        "generative"
+      ],
+      "github_repo": "james-fish/schwung-omega",
+      "default_branch": "main",
+      "asset_name": "omega-module.tar.gz",
+      "min_host_version": "0.3.0"
+    },
+    {
+      "id": "sf2",
+      "name": "SF2 Synth",
+      "description": "SoundFont (.sf2) synthesizer using FluidLite",
+      "author": "FluidLite by Robin Lobel (port: charlesvestal)",
+      "component_type": "sound_generator",
+      "subcategory": "sampler-rompler",
+      "tags": [
+        "needs-assets"
+      ],
+      "github_repo": "charlesvestal/schwung-sf2",
+      "default_branch": "main",
+      "asset_name": "sf2-module.tar.gz",
+      "min_host_version": "0.3.0",
+      "requires": ".sf2 soundfont files (place in module's soundfonts/ folder)"
+    },
+    {
+      "id": "nam",
+      "name": "NAM",
+      "description": "Neural Amp Modeler - neural network guitar amp/effect emulation",
+      "author": "NeuralAudio by Mike Oliphant (port: charlesvestal)",
+      "component_type": "audio_fx",
+      "subcategory": "distortion-saturation",
+      "tags": [
+        "needs-assets"
+      ],
+      "github_repo": "charlesvestal/schwung-nam",
+      "default_branch": "main",
+      "asset_name": "nam-module.tar.gz",
+      "min_host_version": "0.3.0",
+      "requires": ".nam model files (free models at tonehunt.org and tone3000.com)"
+    },
+    {
+      "id": "clap",
+      "name": "Airwindows",
+      "description": "Airwindows audio effects (500+ plugins via airwin2rack)",
+      "author": "charlesvestal, Chris Johnson (Airwindows)",
+      "component_type": "audio_fx",
+      "subcategory": "multi-fx",
+      "github_repo": "charlesvestal/schwung-airwindows",
+      "default_branch": "main",
+      "asset_name": "clap-module.tar.gz",
+      "min_host_version": "0.3.0"
+    },
+    {
+      "id": "cloudseed",
+      "name": "CloudSeed",
+      "description": "Algorithmic reverb by Ghost Note Audio",
+      "author": "Ghost Note Audio (port: charlesvestal)",
+      "component_type": "audio_fx",
+      "subcategory": "reverb",
+      "github_repo": "charlesvestal/schwung-cloudseed",
+      "default_branch": "main",
+      "asset_name": "cloudseed-module.tar.gz",
+      "min_host_version": "0.3.0"
+    },
+    {
+      "id": "superarp",
+      "name": "Super Arp",
+      "description": "Advanced MIDI arpeggiator with progression patterns, rhythm presets, and seeded modifiers",
+      "author": "handcraftedcc",
+      "component_type": "midi_fx",
+      "subcategory": "arpeggiator",
+      "github_repo": "handcraftedcc/move-everything-superarp",
+      "default_branch": "main",
+      "asset_name": "superarp-module.tar.gz",
+      "min_host_version": "0.5.8"
+    },
+    {
+      "id": "midi-player",
+      "name": "MIDI Player",
+      "description": "Play .mid files into the slot's sound generator, synced to Move's clock",
+      "author": "Charles Vestal",
+      "component_type": "midi_fx",
+      "subcategory": "sequencer",
+      "tags": [
+        "needs-assets"
+      ],
+      "github_repo": "charlesvestal/schwung-midi-player",
+      "default_branch": "main",
+      "asset_name": "midi-player-module.tar.gz",
+      "min_host_version": "0.9.13",
+      "requires": "Drop .mid files into modules/midi_fx/midi-player/MIDI/ via SSH or SMB"
+    },
+    {
+      "id": "samplerobot",
+      "name": "AutoSample",
+      "description": "Autosample external MIDI gear to create multisampled SFZ instruments",
+      "author": "charlesvestal",
+      "component_type": "tool",
+      "subcategory": "sampling-editing",
+      "tags": [
+        "needs-assets",
+        "needs-line-in"
+      ],
+      "github_repo": "charlesvestal/schwung-autosample",
+      "default_branch": "main",
+      "asset_name": "samplerobot-module.tar.gz",
+      "min_host_version": "0.7.0",
+      "requires": "External synth connected via USB MIDI and line-in audio"
+    },
+    {
+      "id": "davebox-sa",
+      "name": "dAVEBOx SA",
+      "description": "8-track MIDI sequencer that runs as its own standalone session: Move restarts into dAVEBOx SA, and Schwung comes back untouched when you quit. The successor to dAVEBOx.",
+      "author": "legsmechanical",
+      "component_type": "tool",
+      "subcategory": "sequencer",
+      "github_repo": "legsmechanical/dbxhost",
+      "default_branch": "main",
+      "asset_name": "davebox-sa-module.tar.gz",
+      "min_host_version": "1.7.3"
+    },
+    {
+      "id": "control",
+      "name": "Custom MIDI Control",
+      "description": "Custom MIDI controller with 16 banks of configurable pads/knobs/buttons",
+      "author": "chaolue",
+      "component_type": "overtake",
+      "subcategory": "controller",
+      "github_repo": "chaolue/move-anything-control",
+      "default_branch": "main",
+      "asset_name": "control-module.tar.gz",
+      "min_host_version": "0.3.6"
+    }
+  ]
+}
