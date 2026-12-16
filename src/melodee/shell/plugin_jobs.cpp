@@ -461,6 +461,29 @@ void Context::companion_requests() {
     if (const auto name = plugins->reload_notice(); !name.empty()) notice(ui::Icon::Plug, notice_name(name) + " reloaded"); // its file changed on the card
 }
 
+ScreenView Context::plugin_screen_view() {
+    ScreenView view;
+    if (const auto at = plugin_screen_place(project, ui); at.entry >= 0) {
+        view.entry = uint8_t(at.entry);
+        view.area = at.area;
+        view.rows = at.area ? app_profile().plugin_strip_rows : app_profile().plugin_page_rows;
+        view.shift = ui.shift;
+        view.playing = host.playing();
+        view.colour = ui::track_colour(ui.track).getARGB() & 0xffffffu;
+        if (const auto& t = track(); t.engine == EngineKind::Plugin && drum_pads(t)) view.bank = uint8_t(drum_bank(t) + 1); // issue 99
+        if (note_fx_entry(project, ui) < 0 || note_fx_pots(project, ui, pattern())) // a MIDI FX's under 16 Levels' cards: the pots are not its own
+            for (unsigned k = 0; k < 3; ++k) { view.pots[k] = ui.pots[k].position; view.live[k] = ui.pots[k].engaged ? 1 : 0; }
+    }
+    return view;
+}
+
+// The rack told the page in view first: one just come into view (this very tick, before plugins_tick() told it)
+// takes the input, rather than it being dropped as another page's.
+bool Context::send_screen_input(unsigned entry, const ScreenInput& input) {
+    plugins->screen_view(plugin_screen_view());
+    return plugins->screen_input(entry, input);
+}
+
 // An input on a plug-in's own screen: handed to it. False when the page in view is not one (the page's own job then).
 // On a page that takes its knobs a set at a time, the encoder, its push and Minus / Plus can put other knobs under the
 // pots: they pick up anew (the panel's next read releases them too, plugins_tick(); not soon enough for a pot turned
@@ -468,7 +491,7 @@ void Context::companion_requests() {
 bool Context::plugin_screen_input(ScreenKey key, int value) {
     const auto at = plugin_screen_place(project, ui);
     if (at.entry < 0 || !plugins || !ui.plugin_panel.screen) return false;
-    plugins->screen_input(unsigned(at.entry), {key, int32_t(value), ui.shift});
+    if (!send_screen_input(unsigned(at.entry), {key, int32_t(value), ui.shift})) return false;
     if (ui.plugin_panel.screen_set.sets && (key == ScreenKey::Wheel || key == ScreenKey::Push || key == ScreenKey::Step)) release_pots(ui);
     return true;
 }
@@ -480,25 +503,21 @@ bool Context::plugin_screen_key(ScreenKey key) {
     if (at.entry < 0 || at.area != 0 || !plugins || !ui.plugin_panel.screen) return false;
     const uint8_t bit = key == ScreenKey::Mute ? screen_key_mute : key == ScreenKey::Erase ? screen_key_erase : 0;
     if (!bit || !(plugins->screen_keys(unsigned(at.entry)) & bit)) return false;
-    plugins->screen_input(unsigned(at.entry), {key, 1, ui.shift});
-    return true;
+    return send_screen_input(unsigned(at.entry), {key, 1, ui.shift});
 }
 
 bool Context::plugin_screen_knob(unsigned index, int delta) {
     const auto at = plugin_screen_place(project, ui);
     if (at.entry < 0 || at.area != 0 || !plugins || !ui.plugin_panel.screen || index >= 8) return false;
     if (!(plugins->screen_keys(unsigned(at.entry)) & screen_key_knobs)) return false;
-    ScreenInput in {ScreenKey::Knob, int32_t(delta), ui.shift, uint8_t(index)};
-    plugins->screen_input(unsigned(at.entry), in);
-    return true;
+    return send_screen_input(unsigned(at.entry), {ScreenKey::Knob, int32_t(delta), ui.shift, uint8_t(index)});
 }
 
 bool Context::plugin_screen_touch(unsigned index, bool down) {
     const auto at = plugin_screen_place(project, ui);
     if (at.entry < 0 || at.area != 0 || !plugins || !ui.plugin_panel.screen || index >= 8) return false;
     if (!(plugins->screen_keys(unsigned(at.entry)) & screen_key_knobs)) return false;
-    plugins->screen_input(unsigned(at.entry), {ScreenKey::Touch, down ? 1 : 0, ui.shift, uint8_t(index)});
-    return true;
+    return send_screen_input(unsigned(at.entry), {ScreenKey::Touch, down ? 1 : 0, ui.shift, uint8_t(index)});
 }
 
 bool Context::plugin_screen_pad(bool pressure, unsigned index, int value) {
@@ -508,8 +527,7 @@ bool Context::plugin_screen_pad(bool pressure, unsigned index, int value) {
     if (!(keys & screen_key_knobs)) return false;
     const bool taken = keys & screen_key_pads;
     if (pressure && !taken) return false; // a pad pressed harder is the track's, unless the pads are the page's keys
-    plugins->screen_input(unsigned(at.entry), {pressure ? ScreenKey::Pressure : ScreenKey::Pad, int32_t(value), ui.shift, uint8_t(index)});
-    return taken;
+    return send_screen_input(unsigned(at.entry), {pressure ? ScreenKey::Pressure : ScreenKey::Pad, int32_t(value), ui.shift, uint8_t(index)}) && taken;
 }
 
 // What a plug-in's own page asked of Melodee (a Schwung module's Module page), done to that plug-in while its page is
@@ -594,7 +612,7 @@ bool Context::plugin_screen_up() {
     // Below its top on a page that takes its knobs a set at a time, as B1's label says (plugin_up_key()).
     const uint8_t keys = plugins->screen_keys(unsigned(at.entry));
     if (!(keys & screen_key_up) || !(keys & screen_key_sets)) return false;
-    plugins->screen_input(unsigned(at.entry), {ScreenKey::Up, 1, ui.shift});
+    if (!send_screen_input(unsigned(at.entry), {ScreenKey::Up, 1, ui.shift})) return false;
     release_pots(ui);
     return true;
 }
@@ -602,17 +620,15 @@ bool Context::plugin_screen_up() {
 bool Context::plugin_screen_pot(unsigned k, int detents) {
     const auto at = plugin_screen_place(project, ui);
     if (at.entry < 0 || !plugins || !ui.plugin_panel.screen || !ui.plugin_panel.screen_set.sets || k >= 3) return false;
-    plugins->screen_input(unsigned(at.entry), {ScreenKey::Pot, int32_t(detents), ui.shift, uint8_t(k)});
-    return true;
+    return send_screen_input(unsigned(at.entry), {ScreenKey::Pot, int32_t(detents), ui.shift, uint8_t(k)});
 }
 
 bool Context::plugin_screen_back() {
     const auto at = plugin_screen_place(project, ui);
     if (at.entry < 0 || at.area != 0) return false;
-    if (plugins && ui.plugin_panel.screen && (plugins->screen_keys(unsigned(at.entry)) & screen_key_back)) {
-        plugins->screen_input(unsigned(at.entry), {ScreenKey::Back, 1, ui.shift});
+    if (plugins && ui.plugin_panel.screen && (plugins->screen_keys(unsigned(at.entry)) & screen_key_back)
+        && send_screen_input(unsigned(at.entry), {ScreenKey::Back, 1, ui.shift}))
         return true;
-    }
     plugin_screen_leave();
     return true;
 }
@@ -680,18 +696,7 @@ void Context::plugins_tick(uint32_t at) {
         if (ui.plugins_cursor >= ui.plugins_count) ui.plugins_cursor = uint16_t(ui.plugins_count ? ui.plugins_count - 1 : 0);
     }
     { // A plug-in's own screen in view: what it is told, each tick, so a pot reaches its picture at once.
-        ScreenView view;
-        if (const auto at = plugin_screen_place(project, ui); at.entry >= 0) {
-            view.entry = uint8_t(at.entry);
-            view.area = at.area;
-            view.rows = at.area ? app_profile().plugin_strip_rows : app_profile().plugin_page_rows;
-            view.shift = ui.shift;
-            view.playing = host.playing();
-            view.colour = ui::track_colour(ui.track).getARGB() & 0xffffffu;
-            if (const auto& t = track(); t.engine == EngineKind::Plugin && drum_pads(t)) view.bank = uint8_t(drum_bank(t) + 1); // issue 99
-            if (note_fx_entry(project, ui) < 0 || note_fx_pots(project, ui, pattern())) // a MIDI FX's under 16 Levels' cards: the pots are not its own
-                for (unsigned k = 0; k < 3; ++k) { view.pots[k] = ui.pots[k].position; view.live[k] = ui.pots[k].engaged ? 1 : 0; }
-        }
+        const ScreenView view = plugin_screen_view();
         plugins->screen_view(view);
         // Back at the top of the page in view (plugin_screen_back()): out of it, if it is still the one in view.
         if (const uint32_t left = plugins->take_screens_left(); view.entry < max_plugins && (left >> view.entry) & 1u && view.area == 0)

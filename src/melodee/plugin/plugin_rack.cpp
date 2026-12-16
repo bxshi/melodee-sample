@@ -2347,6 +2347,7 @@ void PluginRack::screen_view(const ScreenView& view) {
         if (screen_stop) return;
         if (view.entry != no_plugin && !screen_thread.joinable()) screen_thread = std::thread([this] { screen_run(); });
         poke = view != screen_now;
+        if (view.entry != screen_now.entry || view.area != screen_now.area || view.rows != screen_now.rows) ++screen_page;
         screen_now = view;
         screen_poked = screen_poked || poke;
     }
@@ -2394,22 +2395,31 @@ bool PluginRack::screen_pads(unsigned entry, std::array<uint32_t, 16>& out) cons
     return e.live->waker->screenPads(out); // the plug-in's own (a companion screen sets none)
 }
 
-void PluginRack::screen_input(unsigned entry, const ScreenInput& input) {
+bool PluginRack::screen_input(unsigned entry, const ScreenInput& input) {
     {
         std::lock_guard<std::mutex> held(screen_lock);
-        if (entry != screen_now.entry || screen_inputs.size() >= 64) return; // not the page in view; a flood: dropped
-        screen_inputs.emplace_back(entry, input);
+        // Not the page in view; a flood (64 on their way, held for a frame or not yet handed on): not taken.
+        if (entry >= max_plugins || entry != screen_now.entry || screen_sent - screen_done.load(std::memory_order_acquire) >= 64) return false;
+        screen_inputs.push_back({screen_page, entry, input});
+        ++screen_sent;
     }
     screen_wake.notify_one();
+    return true;
 }
 
 void PluginRack::screen_text(unsigned entry, const std::string& text, bool cancelled) {
     {
         std::lock_guard<std::mutex> held(screen_lock);
-        if (screen_texts.size() >= 4) screen_texts.pop_front();
+        if (screen_texts.size() >= 4) { screen_texts.pop_front(); screen_done.fetch_add(1, std::memory_order_acq_rel); }
         screen_texts.push_back({entry, text, cancelled});
+        ++screen_sent;
     }
     screen_wake.notify_one();
+}
+
+bool PluginRack::screen_settled() const {
+    std::lock_guard<std::mutex> held(screen_lock);
+    return screen_done.load(std::memory_order_acquire) == screen_sent;
 }
 
 ScreenPicturePtr PluginRack::screen_picture() const {
@@ -2429,12 +2439,17 @@ void PluginRack::screen_run() {
     const auto start = Clock::now();
     std::vector<uint32_t> canvas(size_t(picture_width) * picture_rows_most, 0);
     std::array<std::shared_ptr<ScreenPicture>, 3> pool {};
-    std::deque<std::pair<unsigned, ScreenInput>> inputs;
+    std::deque<QueuedInput> inputs;
     std::deque<ScreenText> texts;
     const PluginHandle* drawn = nullptr;
     unsigned drawn_entry = no_plugin;
     uint8_t drawn_area = 0;
     uint16_t drawn_rows = 0;
+    uint32_t page = 0, drawn_page = 0;
+    // Inputs and names handed to the plug-in since its last frame: done once a frame is drawn after them. Dropped
+    // ones are done at once.
+    uint64_t handed = 0;
+    auto done_with = [&](uint64_t n) { if (n) screen_done.fetch_add(n, std::memory_order_acq_rel); };
     uint32_t serial = 0;
     bool whole = true, owed = false, ask_controls = false;
     Clock::time_point last = start - std::chrono::seconds(1);
@@ -2455,14 +2470,19 @@ void PluginRack::screen_run() {
             owed = owed || screen_poked;
             screen_poked = false;
             view = screen_now;
+            page = screen_page;
             for (auto& in : screen_inputs) inputs.push_back(in);
             screen_inputs.clear();
             for (auto& t : screen_texts) texts.push_back(std::move(t));
             screen_texts.clear();
         }
-        inputs.erase(std::remove_if(inputs.begin(), inputs.end(), [&](const auto& in) { return in.first != view.entry; }), inputs.end());
+        // An input made on another page than the one in view now (left before it was drawn, or gone): dropped, never
+        // handed to this one; names likewise, by their entry.
+        const size_t queued = inputs.size() + texts.size();
+        inputs.erase(std::remove_if(inputs.begin(), inputs.end(), [&](const auto& in) { return in.page != page || in.entry != view.entry; }), inputs.end());
         texts.erase(std::remove_if(texts.begin(), texts.end(), [&](const auto& t) { return t.entry != view.entry; }), texts.end());
-        if (view.entry >= max_plugins) { wait = rest; drawn = nullptr; companions_idle(); continue; }
+        done_with(queued - inputs.size() - texts.size());
+        if (view.entry >= max_plugins) { wait = rest; drawn = nullptr; done_with(std::exchange(handed, 0)); companions_idle(); continue; }
         wait = tick;
         PluginHandle* h = nullptr;
         bool companion = false;
@@ -2498,18 +2518,22 @@ void PluginRack::screen_run() {
             }
             return true;
         };
-        if (stopped()) { drawn = nullptr; wait = missing; continue; }
-        if (h != drawn || view.entry != drawn_entry || view.area != drawn_area || view.rows != drawn_rows) {
-            drawn = h; drawn_entry = view.entry; drawn_area = view.area; drawn_rows = view.rows;
+        auto drop_all = [&] { done_with(inputs.size() + texts.size() + std::exchange(handed, 0)); inputs.clear(); texts.clear(); };
+        if (stopped()) { drawn = nullptr; wait = missing; drop_all(); continue; }
+        if (h != drawn || view.entry != drawn_entry || view.area != drawn_area || view.rows != drawn_rows || page != drawn_page) {
+            drawn = h; drawn_entry = view.entry; drawn_area = view.area; drawn_rows = view.rows; drawn_page = page;
             whole = owed = ask_controls = true;
         }
         if (source->takeRedraw()) owed = true;
-        while (!texts.empty() && source->screenText(texts.front().text, texts.front().cancelled)) { // a name it asked for
+        // Inputs and names wait for the page's first whole frame: drawing it may start the page over (a Schwung
+        // module's pages do), which would undo what they did.
+        while (!whole && !texts.empty() && source->screenText(texts.front().text, texts.front().cancelled)) { // a name it asked for
             texts.pop_front();
+            ++handed;
             owed = ask_controls = true;
         }
-        while (!inputs.empty()) {
-            const auto& in = inputs.front().second;
+        while (!whole && !inputs.empty()) {
+            const auto& in = inputs.front().input;
             static_assert(uint32_t(ScreenKey::Mute) == SAMPLE_SCREEN_MUTE && uint32_t(ScreenKey::Erase) == SAMPLE_SCREEN_ERASE
                           && screen_key_mute == SAMPLE_SCREEN_KEY_MUTE && screen_key_erase == SAMPLE_SCREEN_KEY_ERASE);
             bool used = false;
@@ -2519,6 +2543,7 @@ void PluginRack::screen_run() {
                 screen_left |= 1u << view.entry;
             }
             inputs.pop_front();
+            ++handed;
             owed = ask_controls = true;
         }
         auto take_actions = [&] { // what the page asked of the host: the shell's to do (take_screen_actions())
@@ -2530,7 +2555,7 @@ void PluginRack::screen_run() {
             }
         };
         take_actions();
-        if (stopped()) { drawn = nullptr; wait = missing; inputs.clear(); continue; }
+        if (stopped()) { drawn = nullptr; wait = missing; drop_all(); continue; }
         const auto now = Clock::now();
         if (owed && now - last < gap) {
             wait = std::chrono::duration_cast<milliseconds>(gap - (now - last)) + milliseconds(1);
@@ -2555,13 +2580,14 @@ void PluginRack::screen_run() {
             for (unsigned k = 0; k < 3; ++k) { frame.pots[k] = view.pots[k]; frame.pots_live[k] = view.live[k]; }
             bool changed = false;
             const bool done = source->screenDraw(frame, changed);
-            if (stopped()) { drawn = nullptr; wait = missing; continue; }
+            if (stopped()) { drawn = nullptr; wait = missing; drop_all(); continue; }
             if (done && source->screenLeft()) { // out by itself (Back at its top, seen on this frame)
                 std::lock_guard<std::mutex> held(screen_lock);
                 screen_left |= 1u << view.entry;
             }
             if (done) take_actions();
             if (done) {
+                screen_frames_drawn.fetch_add(1, std::memory_order_acq_rel);
                 last = now;
                 owed = false;
                 ask_controls = true;
@@ -2586,6 +2612,8 @@ void PluginRack::screen_run() {
                     h->screen_drawn = true;
                 }
                 whole = false;
+                done_with(std::exchange(handed, 0)); // what was handed on before it, shown
+                if (!inputs.empty() || !texts.empty()) wait = milliseconds(1); // held for this frame: on now
             }
         }
         if (ask_controls) {

@@ -113,11 +113,17 @@ public:
     void panel(unsigned entry, unsigned row, PluginPanel& out) const;
     void set_param(unsigned entry, unsigned shown, int value);
     // A plug-in's own screen (plugin/plugin_screen.h). MIDI thread: screen_view() each tick, the page in view (entry
-    // no_plugin: none); screen_input() an input on that page, handed to the plug-in by the screen thread;
+    // no_plugin: none); screen_input() an input on that page (told first with screen_view()), handed to the plug-in by
+    // the screen thread once that page's first whole frame is drawn, in order, and dropped if another page comes into
+    // view first; false when not taken (not the page in view, or a flood), so the shell may use it.
     // set_screen_param() a value for the parameter its screen puts on K`k`. screen_picture(): the newest picture of
     // the screen in view, null none (any thread). panel() gives `screen` once the plug-in has drawn and named K1-K3.
+    // screen_settled(): every input and name handed on (or dropped) and a frame drawn after them; screen_frames():
+    // the frames drawn so far, changed or not (any thread; for tests, to know a page has gone on).
     void screen_view(const ScreenView& view);
-    void screen_input(unsigned entry, const ScreenInput& input);
+    bool screen_input(unsigned entry, const ScreenInput& input);
+    bool screen_settled() const;
+    uint64_t screen_frames() const { return screen_frames_drawn.load(std::memory_order_acquire); }
     // The answer to the name `entry`'s page asked for (ScreenAction::Kind::Name): handed to it by the screen thread
     // while its page is the one in view, else dropped.
     void screen_text(unsigned entry, const std::string& text, bool cancelled);
@@ -316,7 +322,12 @@ private:
     std::condition_variable screen_wake;
     bool screen_stop = false, screen_poked = false;
     ScreenView screen_now;
-    std::deque<std::pair<unsigned, ScreenInput>> screen_inputs;
+    uint32_t screen_page = 0; // a new number each time another page comes into view (entry, area or rows)
+    struct QueuedInput { uint32_t page; unsigned entry; ScreenInput input; };
+    std::deque<QueuedInput> screen_inputs;
+    uint64_t screen_sent = 0;               // inputs and names taken, ever
+    std::atomic<uint64_t> screen_done {0};  // of them, handed on and drawn after, or dropped (the screen thread's)
+    std::atomic<uint64_t> screen_frames_drawn {0};
     struct ScreenText { unsigned entry; std::string text; bool cancelled; };
     std::deque<ScreenText> screen_texts; // names typed for the pages (screen_text())
     uint32_t screen_left = 0; // a bit an entry: Back unused at its page's top (take_screens_left())

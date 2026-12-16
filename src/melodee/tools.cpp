@@ -7799,6 +7799,137 @@ unsigned note_fx_plugins() {
     return failed;
 }
 
+// A plug-in page that starts over each time it is shown anew (its whole frame, redraw_all), as a Schwung module's
+// pages do, for screen_first_frame(): what reached it, in order. While `stall` is set its frames are refused (busy
+// elsewhere, as a module's lock can be), so the rack tries again; `tries` counts its frames asked for.
+struct RestartPage final : KnobPage {
+    static inline std::mutex lock;
+    static inline std::vector<std::string> seen;
+    static inline std::atomic<bool> stall {false};
+    static inline std::atomic<unsigned> tries {0};
+    static bool describe(const std::string& path, PluginFile& out) {
+        static const std::string kind = ".restart-page";
+        if (path.size() < kind.size() || path.compare(path.size() - kind.size(), kind.size(), kind) != 0) return false;
+        out.path = out.library = path; out.name = "Restart Page"; out.instrument = 1;
+        return true;
+    }
+    static std::unique_ptr<juce::AudioPluginInstance> open(const PluginFile&, double, int, std::string&) { return std::make_unique<RestartPage>(); }
+    static void note(const std::string& what) { std::lock_guard<std::mutex> held(lock); seen.push_back(what); }
+    static std::string since(size_t n) { // what reached it from the `n`th on
+        std::lock_guard<std::mutex> held(lock);
+        std::string out;
+        for (size_t k = n; k < seen.size(); ++k) out += (out.empty() ? "" : ", ") + seen[k];
+        return out;
+    }
+    static size_t count() { std::lock_guard<std::mutex> held(lock); return seen.size(); }
+    bool screenDraw(const sample_screen_frame& frame, bool& changed) override {
+        ++tries;
+        if (stall) return false;
+        if (frame.redraw_all) note("start");
+        changed = true;
+        return true;
+    }
+    bool screenEvent(const ScreenInput& in, bool& used) override {
+        used = true;
+        note(in.key == ScreenKey::Wheel ? "wheel " + std::to_string(in.value) : in.key == ScreenKey::Push ? "push" : "key");
+        return true;
+    }
+    uint32_t screenKeys() const override { return screen_key_back; }
+};
+
+// Inputs made as a plug-in's page comes into view: each reaches that page once, after its first whole frame (which
+// starts it over), in order, however long that frame takes; one made on a page left before it was drawn acts on no
+// other; one made in the tick the page came into view is not lost.
+unsigned screen_first_frame() {
+    namespace fs = std::filesystem;
+    auto owned_host = std::make_unique<EngineHost>();
+    auto owned_shell = std::make_unique<Shell>(*owned_host);
+    auto& shell = *owned_shell;
+    starter_project(shell.project(), shell.patterns());
+    uint32_t now = 1000;
+    unsigned failed = 0;
+    auto check = [&](bool ok, const std::string& what) {
+        if (!ok) { std::printf("MOVE_JOBS failed: a page's first frame, %s\n", what.c_str()); ++failed; }
+    };
+    auto with = [&](auto&& what) { return shell.console(now, what); };
+    auto tick = [&] { with([](Context& c) { c.plugins_tick(c.now); return 0; }); };
+    auto wait = [&](auto&& ready) {
+        for (int n = 0; n < 600; ++n) {
+            now += 60;
+            if (with([&](Context& c) { c.plugins_tick(c.now); return ready(c); })) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return false;
+    };
+    // The rack's screen thread asked for at least two more frames: it went round with what was queued in hand.
+    auto round = [&] {
+        const unsigned at = RestartPage::tries;
+        for (int n = 0; n < 2000 && RestartPage::tries < at + 2; ++n) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return RestartPage::tries >= at + 2;
+    };
+    const fs::path file = fs::temp_directory_path() / "melodee-first-frame.restart-page";
+    std::ofstream(file) << "x";
+    register_plugin_kind({"TEST", RestartPage::describe, RestartPage::open});
+    auto rack = std::make_unique<PluginRack>(*owned_host, "first-frame-");
+    auto page = [](Context& c) { c.open(PageId::Stage); stage_go(c.ui, EngineKind::Plugin, StageKind::PluginScreen); };
+    auto edit = [](Context& c) { c.open(PageId::Stage); stage_go(c.ui, EngineKind::Plugin, StageKind::PluginEdit); };
+    unsigned entry = 0;
+    auto in_view = [&](Context& c) { return plugin_screen_place(c.project, c.ui).entry == int(entry) && c.ui.plugin_panel.screen; };
+    with([&](Context& c) { // as choose_plugin() puts one on a track
+        c.plugins = rack.get();
+        c.select_track(6);
+        entry = unsigned(free_plugin_entry(c.project));
+        std::snprintf(c.project.plugins[entry].path, plugin_path_length, "%s", file.c_str());
+        c.track().plugin = uint8_t(entry);
+        c.send({Command::Type::TrackPlugin, 6, 0, 0, int16_t(entry)});
+        c.load_sound(6, EngineKind::Plugin, 0);
+        c.sync_plugins();
+        edit(c);
+        return 0;
+    });
+    check(wait([&](Context& c) { return c.ui.plugin_panel.entry == entry && c.ui.plugin_panel.status == PluginStatus::Ready && c.ui.plugin_panel.has_screen; }),
+          "it opens");
+    with([&](Context& c) { page(c); return 0; });
+    check(wait(in_view), "its page drawn");
+    // Away and back, its first frame refused until let go: what was turned and pushed meanwhile comes after it.
+    with([&](Context& c) { edit(c); c.plugins_tick(c.now); return 0; });
+    RestartPage::stall = true;
+    size_t at = RestartPage::count();
+    with([&](Context& c) { page(c); c.plugins_tick(c.now); return 0; });
+    const bool taken = with([](Context& c) { return c.plugin_screen_input(ScreenKey::Wheel, 1) && c.plugin_screen_input(ScreenKey::Wheel, 2) && c.plugin_screen_input(ScreenKey::Push, 1); });
+    check(taken, "taken while its frame waits");
+    check(round(), "the screen thread goes round");
+    RestartPage::stall = false;
+    check(wait([&](Context&) { return RestartPage::count() >= at + 4; }), "all of it reached the page (" + RestartPage::since(at) + ")");
+    check(RestartPage::since(at) == "start, wheel 1, wheel 2, push", "once each, after the page started over (" + RestartPage::since(at) + ")");
+    // Turned on a page that is left before it was drawn, then back: the turn acts on neither.
+    with([&](Context& c) { edit(c); c.plugins_tick(c.now); return 0; });
+    RestartPage::stall = true;
+    at = RestartPage::count();
+    check(with([&](Context& c) { page(c); c.plugins_tick(c.now); return c.plugin_screen_input(ScreenKey::Wheel, 5); }), "taken");
+    check(round(), "the screen thread goes round again");
+    with([&](Context& c) { edit(c); c.plugins_tick(c.now); return 0; });
+    with([&](Context& c) { page(c); c.plugins_tick(c.now); return 0; });
+    RestartPage::stall = false;
+    check(wait([&](Context&) { return RestartPage::count() >= at + 1; }), "drawn again");
+    check(with([](Context& c) { return c.plugin_screen_input(ScreenKey::Wheel, 6); }), "turned there");
+    check(wait([&](Context&) { return RestartPage::count() >= at + 2; }), "the turn made there reached it");
+    tick();
+    check(RestartPage::since(at) == "start, wheel 6", "a turn made on a page left before it was drawn: dropped (" + RestartPage::since(at) + ")");
+    // Turned in the very tick its page came into view (before the tick tells the rack): not lost.
+    with([&](Context& c) { edit(c); c.plugins_tick(c.now); return 0; });
+    at = RestartPage::count();
+    with([&](Context& c) { page(c); return c.plugin_screen_input(ScreenKey::Wheel, 3); });
+    check(wait([&](Context&) { return RestartPage::count() >= at + 2; }), "turned as it came into view: reached it (" + RestartPage::since(at) + ")");
+    check(RestartPage::since(at) == "start, wheel 3", "after its first frame (" + RestartPage::since(at) + ")");
+
+    with([](Context& c) { c.plugins = nullptr; return 0; });
+    rack.reset();
+    plugin_kinds().pop_back();
+    fs::remove(file);
+    return failed;
+}
+
 // A plug-in picked from PLUG-INS into a chain's slot: one undo step, whatever its entry in Project::plugins held. With
 // all 32 filled and one of them unused, that one is taken, and an undo gives back what it named as well.
 unsigned plugin_add_steps() {
@@ -8391,6 +8522,7 @@ int move_jobs() {
     failed += frozen_clip_jobs();
     failed += note_fx_presses();
     failed += note_fx_plugins();
+    failed += screen_first_frame();
     failed += plugin_add_steps();
     failed += move_note_fx();
     failed += move_direct();
