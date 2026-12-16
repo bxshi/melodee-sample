@@ -27,6 +27,7 @@
 #include "melodee/ui/paint.h"
 #include "runtime/screen.h"
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -40,6 +41,9 @@ namespace melodee {
 namespace {
 
 std::string modules_at, code_at, data_at; // the device's folders (its functions take no arguments)
+// The clock a pot's touch is let go by (Device::touch_clock): still, but for elapse() in the check, so the second
+// after a pot rests goes by when the check says, however slow the machine.
+std::atomic<uint64_t> touch_ms {1000000};
 
 // The MPC's device, its controls and naming screen as on the MPC, its folders the tests'.
 void use_tests_mpc() {
@@ -51,6 +55,7 @@ void use_tests_mpc() {
     device.stage = nullptr;
     device.unstage = nullptr;
     device.on_card = false;
+    device.touch_clock = [] { return touch_ms.load(); };
     schwung::use_device(device);
     schwung::register_modules();
 }
@@ -91,34 +96,40 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
     SurfaceLights lights;
     auto send = [&](const SurfaceEvent& e) { shell.surface(e, now += 20); shell.lights(lights, now); };
     auto key = [&](B b, bool down) { SurfaceEvent e; e.input.kind = SurfaceInput::Kind::Button; e.input.index = uint8_t(b); e.input.pressed = down; send(e); };
+    // The same, what was found said once `ok` is known (`found` is asked after it).
+    auto check_found = [&](bool ok, const std::string& what, auto&& found) { check(ok, what + " (" + found() + ")"); };
     auto with = [&](auto&& what) { return shell.console(now, what); };
     std::array<int32_t, 2 * EngineHost::block> audio {};
     auto play = [&] { for (int n = 0; n < 4; ++n) owned_host->render(audio.data(), EngineHost::block, 1.0f); }; // what K1-K3 set, sent
-    // The module's pages answer on the rack's screen thread: frames go by until `ready`, or a while for nothing to change.
-    auto wait = [&](auto&& ready) {
-        for (int n = 0; n < 300; ++n) {
-            now += 60;
-            play();
-            if (with([&](Context& c) { c.plugins_tick(c.now); return ready(c); })) return true;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        return false;
+    auto rack = std::make_unique<PluginRack>(*owned_host, "schwung-nav-");
+    auto tick = [&] {
+        now += 60;
+        play();
+        with([](Context& c) { c.plugins_tick(c.now); return 0; });
     };
-    auto settle = [&] {
-        for (int n = 0; n < 15; ++n) {
-            now += 60;
-            play();
-            with([](Context& c) { c.plugins_tick(c.now); return 0; });
-            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    // The module's pages answer on the rack's screen thread: ticks go by, each a frame's time of the shell's clock,
+    // until `ready` (asked between them), for at most `most` of the real clock: a slow machine takes longer, it does
+    // not fail sooner. wait(): `ready` asked of the shell.
+    auto until = [&](auto&& ready, std::chrono::seconds most = std::chrono::seconds(60)) {
+        const auto end = std::chrono::steady_clock::now() + most;
+        for (;;) {
+            tick();
+            if (ready()) return true;
+            if (std::chrono::steady_clock::now() > end) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
     };
-    auto press = [&](B b) { key(b, true); key(b, false); settle(); };
-    auto shifted = [&](B b) { key(B::Shift, true); key(b, true); key(b, false); key(B::Shift, false); settle(); };
+    auto wait = [&](auto&& ready) { return until([&] { return with([&](Context& c) { return ready(c); }); }); };
+    // Every input handed to the page and a frame drawn after it (PluginRack::screen_settled()), then a tick: the panel
+    // as the page has it now.
+    auto calm = [&] { until([&] { return rack->screen_settled(); }); tick(); };
+    auto press = [&](B b) { key(b, true); key(b, false); calm(); };
+    auto shifted = [&](B b) { key(B::Shift, true); key(b, true); key(b, false); key(B::Shift, false); calm(); };
     auto control = [&](SurfaceControl c, int delta, int value) {
         SurfaceEvent e; e.input.kind = SurfaceInput::Kind::Control; e.input.index = uint8_t(c); e.input.delta = delta; e.input.value = uint8_t(value);
         send(e);
     };
-    auto wheel = [&](int delta) { control(SurfaceControl::Wheel, delta, 0); settle(); };
+    auto wheel = [&](int delta) { control(SurfaceControl::Wheel, delta, 0); calm(); };
     auto pot = [&](unsigned k, int value) { control(SurfaceControl(unsigned(SurfaceControl::K1) + k), 0, value); };
     auto panel = [&] { return with([](Context& c) { return c.ui.plugin_panel; }); };
     auto deep = [&] { return (panel().screen_keys & screen_key_up) != 0; };
@@ -136,7 +147,7 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
     };
     auto shoot = [&](const std::string& name) {
         if (out.empty()) return;
-        settle();
+        calm();
         auto s = std::make_unique<Snapshot>();
         shell.snapshot(*s, now);
         for (int scale : {1, 2}) {
@@ -150,7 +161,6 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
         }
     };
 
-    auto rack = std::make_unique<PluginRack>(*owned_host, "schwung-nav-");
     const bool own = synth_id.empty() || synth_id == "fake";
     const std::string synth = modules_at + "/sound_generators/" + (own ? std::string("fake") : synth_id), effect = modules_at + "/audio_fx/fake-fx",
                       arp = modules_at + "/midi_fx/fake-arp";
@@ -202,29 +212,44 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
         return 0;
     }
 
-    // The pages as Schwung lays them out (the jog a page a detent): out to the first, then on to the one named.
+    // The pages as Schwung lays them out (the jog a page a detent): out to the first, then on to the one named, a
+    // detent at a time, each once the page has changed.
     auto to = [&](const std::string& name) {
         wheel(-24);
-        for (int n = 0; n < 24 && page() != name; ++n) wheel(1);
+        for (int n = 0; n < 24 && page() != name; ++n) {
+            const std::string was = page();
+            wheel(1);
+            if (!until([&] { return page() != was; }, std::chrono::seconds(10))) break; // its last page
+        }
         return page() == name;
     };
     auto values = [&] { return with([&](Context& c) { c.close_gesture(); return std::string(c.ui.plugin_panel.params[0].text); }); };
-    auto searched = [&] { // what its page was answered, as the synth keeps it (its state's "searched")
-        const auto bytes = rack->state(entry);
-        const auto kept = juce::JSON::parse(juce::String::fromUTF8(reinterpret_cast<const char*>(bytes.data()), int(bytes.size())));
-        const auto own = juce::JSON::parse(kept["state"].toString());
-        return own["searched"].toString().toStdString();
+    // What a module keeps of itself (its state's "state"), asked until it answers: it answers between audio blocks, a
+    // while at most each time.
+    auto own_state = [&](unsigned at) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        for (;;) {
+            const auto bytes = rack->state(at);
+            const auto kept = juce::JSON::parse(juce::String::fromUTF8(reinterpret_cast<const char*>(bytes.data()), int(bytes.size())));
+            if (kept.hasProperty("state")) {
+                const auto own = juce::JSON::parse(kept["state"].toString());
+                if (own.isObject() || std::chrono::steady_clock::now() > end) return own;
+            } else if (std::chrono::steady_clock::now() > end) return juce::var();
+            tick();
+        }
     };
+    auto searched = [&] { return own_state(entry)["searched"].toString().toStdString(); }; // what its page was answered
     const std::string first = page();
 
     // Its first page: the root's knobs, level and wave on set 1 (the third a hole), voices and preset on set 2.
-    check(stage_kind() == StageKind::PluginScreen && !deep() && set() == 0 && sets() == 2 && cell(0) == "Level" && (cell(1) == "Waveform" || cell(1) == "Wave")
-          && cell(2).empty(), "PANEL: the first page, set 1 of 2, at its top");
+    check(until([&] { return stage_kind() == StageKind::PluginScreen && !deep() && set() == 0 && sets() == 2 && cell(0) == "Level"
+                             && (cell(1) == "Waveform" || cell(1) == "Wave") && cell(2).empty(); }),
+          "PANEL: the first page, set 1 of 2, at its top");
     shoot("knobs-set1");
     // Minus / Plus: the sets, then the next page, from its first set; Minus from there, the page before on its last.
     press(B::Plus);
     said("Plus");
-    check(set() == 1 && cell(0) == "Voices" && cell(1).empty() && cell(2).empty() && page() == first, "Plus: set 2, knob 4 alone");
+    check(until([&] { return set() == 1 && cell(0) == "Voices" && cell(1).empty() && cell(2).empty() && page() == first; }), "Plus: set 2, knob 4 alone");
     shoot("knobs-set2");
     // K1 on set 2 turns knob 4 (Voices) as Melodee's own card of a plug-in's value: through the pot's pickup, nothing
     // until it meets the value. (No plug-in's value is an undo step in Melodee: binding_scope(), undo_scope.cpp.)
@@ -233,46 +258,47 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
           "K1 on Voices: Melodee's card of a plug-in's value");
     pot(0, 10);
     pot(0, 20);
-    settle();
+    calm();
     check(values() == voices, "K1 away from Voices' value: picked up, not jumped (" + values() + ")");
     for (int at = 30; at <= 127; at += 8) pot(0, at);
     pot(0, 127);
-    settle();
-    check(values() == "8", "K1 on set 2: Voices turned to its top (" + values() + ")");
+    calm();
+    check(until([&] { return values() == "8"; }), "K1 on set 2: Voices turned to its top (" + values() + ")");
     check(wait([](Context& c) { return std::string(c.ui.plugin_panel.screen_set.cells[0].value) == "8"; }),
           "and its page shows it (" + std::string(panel().screen_set.cells[0].value) + ")");
     press(B::Plus);
     said("Plus past the last set");
-    const std::string second = page();
-    check(second != first && set() == 0, "Plus past the last set: the next page, its first set");
+    check(until([&] { return page() != first && set() == 0; }), "Plus past the last set: the next page, its first set");
     press(B::Minus);
     said("Minus");
-    check(page() == first && set() == 1, "Minus from there: the page before, on its last set");
+    check(until([&] { return page() == first && set() == 1; }), "Minus from there: the page before, on its last set");
     press(B::Minus);
-    check(page() == first && set() == 0, "Minus: set 1");
+    check(until([&] { return page() == first && set() == 0; }), "Minus: set 1");
     // The encoder to another page starts it on 1-3.
     press(B::Plus);
     wheel(1);
     wheel(-1);
-    check(page() == first && set() == 0, "the encoder to another page and back: set 1");
+    check(until([&] { return page() == first && set() == 0; }), "the encoder to another page and back: set 1");
 
     // B1 at the top: what it is today (the next of its pages: never BACK).
     check(!deep(), "at its top");
     press(B::TopLeft);
     check(stage_kind() != StageKind::PluginScreen, "B1 at its top: B1's own job, off PANEL as before");
+    auto picture = [&] { const auto p = rack->screen_picture(); return p ? p->serial : 0u; };
+    const uint32_t shown = picture();
     with([](Context& c) { stage_go(c.ui, EngineKind::Plugin, StageKind::PluginScreen); return 0; });
-    settle();
+    check(until([&] { return picture() > shown; }), "PANEL again: its page drawn anew");
     // The push: Schwung's section picker, below the top; B1 BACK closes it, PANEL kept.
     press(B::WheelPush);
     said("push");
-    check(deep(), "the push: its section picker, below its top");
+    check(until([&] { return deep(); }), "the push: its section picker, below its top");
     press(B::TopLeft);
-    check(!deep() && stage_kind() == StageKind::PluginScreen && page() == first, "B1 BACK: the picker closed, PANEL kept");
+    check(until([&] { return !deep() && stage_kind() == StageKind::PluginScreen && page() == first; }), "B1 BACK: the picker closed, PANEL kept");
     // Shift + the push reaches it too (Schwung's Shift + click), not Melodee's way back.
     shifted(B::WheelPush);
-    check(deep() && stage_kind() == StageKind::PluginScreen, "Shift + the push: to the module");
+    check(until([&] { return deep() && stage_kind() == StageKind::PluginScreen; }), "Shift + the push: to the module");
     press(B::TopLeft);
-    check(!deep(), "B1 BACK again");
+    check(until([&] { return !deep(); }), "B1 BACK again");
     // Shift + K1 turns its knob too.
     {
         const std::string level = values();
@@ -280,32 +306,33 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
         for (int at = 0; at <= 127; at += 9) pot(0, at);
         pot(0, 127);
         key(B::Shift, false);
-        settle();
-        check(values() != level, "Shift + K1: the module's knob turned (" + level + " -> " + values() + ")");
+        calm();
+        check(until([&] { return values() != level; }), "Shift + K1: the module's knob turned (" + level + " -> " + values() + ")");
     }
     // Its Module menu: in (BACK on B1), a row pushed to its list, and B1 out a level at a time, to its top.
     check(to("Module"), "the Module page");
     said("Module");
-    check(!deep() && sets() == 0, "a menu at its top: no knobs");
+    check(until([&] { return !deep() && sets() == 0; }), "a menu at its top: no knobs");
     press(B::WheelPush);
-    check(deep(), "the menu entered: below its top");
+    check(until([&] { return deep(); }), "the menu entered: below its top");
     shoot("menu-back");
     press(B::TopLeft);
-    check(!deep() && stage_kind() == StageKind::PluginScreen && page() == "Module", "B1 BACK: out of the menu, at its top");
+    check(until([&] { return !deep() && stage_kind() == StageKind::PluginScreen && page() == "Module"; }), "B1 BACK: out of the menu, at its top");
     // A row's list (Swap Module's), two levels down: B1 goes where Schwung's Back goes (its chain editor sends it
     // back to the grid's presets, entered), a level a press, to the top, PANEL kept throughout.
     press(B::WheelPush);
     wheel(1);
     press(B::WheelPush);
     said("Swap Module's list");
-    check(deep() && page() == "compselect" && stage_kind() == StageKind::PluginScreen, "a row's list: below its top, PANEL kept");
+    check(until([&] { return deep() && page() == "compselect" && stage_kind() == StageKind::PluginScreen; }), "a row's list: below its top, PANEL kept");
     int presses = 0;
     for (; presses < 4 && deep(); ++presses) {
         press(B::TopLeft);
         said("B1");
         if (stage_kind() != StageKind::PluginScreen) break;
     }
-    check(!deep() && stage_kind() == StageKind::PluginScreen && presses <= 3, "B1 BACK from the list: to its top, PANEL kept (" + std::to_string(presses) + " presses)");
+    check(until([&] { return !deep() && stage_kind() == StageKind::PluginScreen; }) && presses <= 3,
+          "B1 BACK from the list: to its top, PANEL kept (" + std::to_string(presses) + " presses)");
 
     // A name its page asks for (the Browse page's search): Melodee's naming screen, its title and text the page's; OK
     // answers it, CANCEL cancels.
@@ -316,37 +343,39 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
     // second synth's below).
     if (!deep()) press(B::WheelPush);
     said("Browse entered");
-    check(deep() && sets() == 1 && cell(0) == "Level", "Browse entered: its knobs in reach (" + std::to_string(sets()) + " sets)");
+    check(until([&] { return deep() && sets() == 1 && cell(0) == "Level"; }), "Browse entered: its knobs in reach (" + std::to_string(sets()) + " sets)");
     if (asked().empty()) press(B::WheelPush);
-    check(asked() == "Search:ab", "the push on its search: the naming screen, \"Search\", \"ab\" (" + asked() + ")");
+    check(until([&] { return asked() == "Search:ab"; }), "the push on its search: the naming screen, \"Search\", \"ab\" (" + asked() + ")");
     shoot("naming-search");
     with([](Context& c) { c.ui.name.set("Drums"); return 0; });
     press(B::TopRight);
-    check(asked().empty() && wait([&](Context&) { return searched() == "Drums"; }), "OK: the page answered \"Drums\" (" + searched() + ")");
+    check(until([&] { return asked().empty() && searched() == "Drums"; }), "OK: the page answered \"Drums\" (" + searched() + ")");
     press(B::WheelPush);
-    check(asked() == "Search:ab", "asked again");
+    check(until([&] { return asked() == "Search:ab"; }), "asked again");
     press(B::TopLeft);
-    settle();
-    check(asked().empty() && searched() == "Drums" && stage_kind() == StageKind::PluginScreen, "CANCEL: cancelled, nothing answered, PANEL kept");
+    check_found(until([&] { return asked().empty(); }) && searched() == "Drums" && stage_kind() == StageKind::PluginScreen,
+                "CANCEL: cancelled, nothing answered, PANEL kept", [&] { return searched() + ", " + asked() + (stage_kind() == StageKind::PluginScreen ? ", PANEL" : ", not PANEL"); });
     // A text is never changed by opening and confirming it: every printable kind on the naming screen as it is; an
     // accented letter, or more than a name holds, Schwung's own keyboard (its knobs none while it types).
     const std::string wide = " a/b: c?[]~#@!\"$%^&*+=<>{}|\\`; ";
     press(B::WheelPush);
-    check(asked() == "Search:" + wide, "every printable kind: the naming screen, the text as it is (" + asked() + ")");
+    check(until([&] { return asked() == "Search:" + wide; }), "every printable kind: the naming screen, the text as it is (" + asked() + ")");
     press(B::TopRight);
-    check(asked().empty() && wait([&](Context&) { return searched() == wide; }), "OK: the page answered it unchanged (" + searched() + ")");
+    check(until([&] { return asked().empty() && searched() == wide; }), "OK: the page answered it unchanged (" + searched() + ")");
     press(B::WheelPush);
     said("an accented letter");
-    check(asked().empty() && deep() && sets() == 0, "an accented letter: Schwung's keyboard, not the naming screen");
+    check(until([&] { return deep() && sets() == 0; }) && asked().empty(), "an accented letter: Schwung's keyboard, not the naming screen");
     press(B::TopLeft);
-    check(asked().empty() && searched() == wide && sets() == 1, "B1: its keyboard cancelled, nothing answered");
+    check_found(until([&] { return sets() == 1; }) && asked().empty() && searched() == wide, "B1: its keyboard cancelled, nothing answered",
+                [&] { return searched() + ", " + asked() + ", " + std::to_string(sets()) + " sets"; });
     press(B::WheelPush);
     said("a long text");
-    check(asked().empty() && deep() && sets() == 0, "a text longer than a name holds: Schwung's keyboard");
+    check(until([&] { return deep() && sets() == 0; }) && asked().empty(), "a text longer than a name holds: Schwung's keyboard");
     press(B::TopLeft);
-    check(asked().empty() && searched() == wide && sets() == 1, "B1: cancelled, nothing answered");
+    check_found(until([&] { return sets() == 1; }) && asked().empty() && searched() == wide, "B1: cancelled, nothing answered",
+                [&] { return searched() + ", " + asked() + ", " + std::to_string(sets()) + " sets"; });
     for (int n = 0; n < 8 && deep(); ++n) press(B::TopLeft);
-    check(!deep() && stage_kind() == StageKind::PluginScreen, "B1 BACK out of the page, to its top");
+    check(until([&] { return !deep() && stage_kind() == StageKind::PluginScreen; }), "B1 BACK out of the page, to its top");
 
     // An effect's full page (a chain's slot, the push on it), and a MIDI FX's (Stage's MIDI FX page): K1 its first
     // knob, the push its picker, B1 BACK up, B1 at the top what it is today.
@@ -366,24 +395,24 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
     press(B::WheelPush);
     check(wait([&](Context& c) { return c.ui.fx_panel && c.ui.plugin_panel.screen && c.ui.plugin_panel.screen_set.sets > 0; }), "the push: its full page");
     said("effect");
-    check(cell(0) == "Gain", "its knob on K1");
+    check(until([&] { return cell(0) == "Gain"; }), "its knob on K1");
     {
         const std::string gain = values();
         for (int at = 0; at <= 127; at += 9) pot(0, at);
         pot(0, 127);
-        settle();
-        check(values() != gain, "K1 on its full page: Gain turned (" + gain + " -> " + values() + ")");
+        calm();
+        check(until([&] { return values() != gain; }), "K1 on its full page: Gain turned (" + gain + " -> " + values() + ")");
         check(wait([&](Context& c) { return std::string(c.ui.plugin_panel.screen_set.cells[0].value).rfind("0.5", 0) != 0; }),
               "and its page shows it (" + std::string(panel().screen_set.cells[0].value) + ")");
     }
     shoot("effect-full-page");
     check(to("Module"), "its Module page");
     press(B::WheelPush);
-    check(deep(), "the push on its full page: into its menu");
+    check(until([&] { return deep(); }), "the push on its full page: into its menu");
     press(B::TopLeft);
-    check(!deep() && with([](Context& c) { return c.ui.fx_panel; }), "B1 BACK: up, the full page kept");
+    check(until([&] { return !deep(); }) && with([](Context& c) { return c.ui.fx_panel; }), "B1 BACK: up, the full page kept");
     press(B::TopLeft);
-    check(!with([](Context& c) { return c.ui.fx_panel; }), "B1 at its top: out of the full page, as before");
+    check(wait([](Context& c) { return !c.ui.fx_panel; }), "B1 at its top: out of the full page, as before");
 
     unsigned midi = 0;
     with([&](Context& c) {
@@ -404,31 +433,31 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
     press(B::WheelPush);
     check(wait([&](Context& c) { return c.ui.note_fx_panel && c.ui.plugin_panel.screen && c.ui.plugin_panel.screen_set.sets > 0; }), "the push: its full page");
     said("MIDI FX");
-    check(cell(0) == "Octave", "its knob on K1");
+    check(until([&] { return cell(0) == "Octave"; }), "its knob on K1");
     {
         const std::string octave = values();
         for (int at = 0; at <= 127; at += 9) pot(0, at);
         pot(0, 127);
-        settle();
-        check(values() != octave, "K1 on a MIDI FX's full page: Octave turned (" + octave + " -> " + values() + ")");
+        calm();
+        check(until([&] { return values() != octave; }), "K1 on a MIDI FX's full page: Octave turned (" + octave + " -> " + values() + ")");
     }
     shoot("midi-fx-full-page");
     check(to("Module"), "its Module page");
     press(B::WheelPush);
-    check(deep(), "the push on its full page: into its menu");
+    check(until([&] { return deep(); }), "the push on its full page: into its menu");
     press(B::TopLeft);
-    check(!deep() && with([](Context& c) { return c.ui.note_fx_panel; }), "B1 BACK: up, the full page kept");
+    check(until([&] { return !deep(); }) && with([](Context& c) { return c.ui.note_fx_panel; }), "B1 BACK: up, the full page kept");
     shifted(B::WheelPush);
-    check(deep() && with([](Context& c) { return c.ui.note_fx_panel && !c.ui.sheet_open; }), "Shift + the push: to the module, not its sheet");
+    check(until([&] { return deep(); }) && with([](Context& c) { return c.ui.note_fx_panel && !c.ui.sheet_open; }), "Shift + the push: to the module, not its sheet");
     press(B::TopLeft);
-    check(!deep() && with([](Context& c) { return c.ui.note_fx_panel; }), "B1 BACK");
+    check(until([&] { return !deep(); }) && with([](Context& c) { return c.ui.note_fx_panel; }), "B1 BACK");
     press(B::TopLeft);
-    check(!with([](Context& c) { return c.ui.note_fx_panel; }), "B1 at its top: out of the full page, as before");
+    check(wait([](Context& c) { return !c.ui.note_fx_panel; }), "B1 at its top: out of the full page, as before");
 
     // The synth again (the test's fake-files) with a file cell on its first page's second set, on another track: a
     // pot on the file cell opens its list and scrolls it, the list stays while the pot moves, the file loads once a
-    // second after the pot rests, and the set in hand stays the second. Minus with no page before changes nothing
-    // the next page opens on.
+    // second after the pot rests (the touch clock's), and the set in hand stays the second; B1 in such a list cancels
+    // it, nothing loaded then or a second later. Minus with no page before changes nothing the next page opens on.
     const std::string files_at = modules_at + "/sound_generators/fake-files";
     if (std::filesystem::is_directory(files_at)) {
         unsigned files = 0;
@@ -446,22 +475,18 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
         });
         check(wait([&](Context& c) { const auto& p = c.ui.plugin_panel; return p.entry == files && p.status == PluginStatus::Ready && p.screen && p.screen_set.sets > 0; }),
               "a synth with a file cell opens on PANEL");
-        auto loads = [&] { // how many times its file was set (its state's "sets")
-            const auto bytes = rack->state(files);
-            const auto kept = juce::JSON::parse(juce::String::fromUTF8(reinterpret_cast<const char*>(bytes.data()), int(bytes.size())));
-            return int(juce::JSON::parse(kept["state"].toString())["sets"]);
-        };
+        auto loads = [&] { return int(own_state(files)["sets"]); }; // how many times its file was set
         said("files");
         const std::string top = page();
-        check(set() == 0 && sets() == 2 && cell(0) == "Level", "its first page, set 1 of 2");
+        check(until([&] { return set() == 0 && sets() == 2 && cell(0) == "Level"; }), "its first page, set 1 of 2");
         press(B::Minus);
         check(page() == top && set() == 0, "Minus on the first set of the first page: nothing before it");
         wheel(1);
         said("the next page");
-        check(page() != top && set() == 0 && sets() == 2, "the encoder to the next page: its first set (" + std::to_string(set() + 1) + ")");
+        check(until([&] { return page() != top && set() == 0 && sets() == 2; }), "the encoder to the next page: its first set (" + std::to_string(set() + 1) + ")");
         wheel(-1);
         press(B::Plus);
-        check(page() == top && set() == 1 && cell(0) == "Sample", "Plus: the file cell on K1");
+        check(until([&] { return page() == top && set() == 1 && cell(0) == "Sample"; }), "Plus: the file cell on K1");
         { // K1 at the bottom, as the MPC tells where a pot sits
             SurfaceEvent e; e.input.kind = SurfaceInput::Kind::Control; e.input.index = uint8_t(SurfaceControl::K1); e.input.value = 0;
             e.syncing = true;
@@ -469,29 +494,43 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
         }
         const int before = loads();
         for (int at = 3; at <= 18; at += 3) pot(0, at);
-        check(wait([&](Context& c) { return (c.ui.plugin_panel.screen_keys & screen_key_up) != 0; }), "a pot on the file cell: its file list, below its top");
+        calm();
+        check(until([&] { return deep(); }), "a pot on the file cell: its file list, below its top");
         said("the file list");
         check(set() == 1 && loads() == before, "the list open, nothing loaded, the set in hand kept (set " + std::to_string(set() + 1) + ", " +
               std::to_string(loads() - before) + " loads)");
         for (int at = 21; at <= 60; at += 3) pot(0, at);
-        settle();
+        calm();
         check(deep() && loads() == before, "the pot moving on: the list stays, nothing loaded (" + std::to_string(loads() - before) + " loads)");
-        check(wait([&](Context& c) { return (c.ui.plugin_panel.screen_keys & screen_key_up) == 0; }), "the pot at rest: the list closed");
-        settle();
-        check(loads() == before + 1 && page() == top && set() == 1,
+        touch_ms += 1100; // the second after it rests
+        check(until([&] { return !deep(); }), "the pot at rest: the list closed");
+        check(until([&] { return loads() == before + 1; }) && page() == top && set() == 1,
               "the file loaded once, a second after the pot rested, set 2 still in hand (" + std::to_string(loads() - before) + " loads, set " +
               std::to_string(set() + 1) + ")");
+        // Again, and B1 there: the list cancelled, nothing loaded, nor a second later when the touch ends.
+        for (int at = 63; at <= 90; at += 3) pot(0, at);
+        calm();
+        check(until([&] { return deep(); }), "a pot on the file cell again: its list");
+        press(B::TopLeft);
+        check_found(until([&] { return !deep(); }) && loads() == before + 1, "B1 in the list: cancelled, nothing loaded",
+                    [&] { return std::to_string(loads() - before) + " loads, " + (deep() ? "below its top" : "at its top"); });
+        const uint64_t frames = rack->screen_frames();
+        touch_ms += 1100;
+        check(until([&] { return rack->screen_frames() >= frames + 3; }), "frames drawn a second on");
+        calm();
+        check_found(loads() == before + 1 && !deep() && page() == top, "and a second later: nothing loaded",
+                    [&] { return std::to_string(loads() - before) + " loads, page " + page(); });
         // A drawn page of four knobs, entered: Plus and Minus step its sets, not its jog.
         check(to("Draw"), "its drawn page");
         press(B::WheelPush);
         said("Draw entered");
-        check(deep() && sets() == 2 && set() == 0, "Draw entered: its four knobs, set 1 of " + std::to_string(sets()));
+        check(until([&] { return deep() && sets() == 2 && set() == 0; }), "Draw entered: its four knobs, set 1 of " + std::to_string(sets()));
         press(B::Plus);
-        check(deep() && set() == 1 && cell(0) == "Sample", "Plus on the entered page: its set 2, not its jog");
+        check(until([&] { return deep() && set() == 1 && cell(0) == "Sample"; }), "Plus on the entered page: its set 2, not its jog");
         press(B::Minus);
-        check(deep() && set() == 0 && cell(0) == "Level", "Minus: its set 1 again");
+        check(until([&] { return deep() && set() == 0 && cell(0) == "Level"; }), "Minus: its set 1 again");
         for (int n = 0; n < 4 && deep(); ++n) press(B::TopLeft);
-        check(!deep(), "B1 out of it");
+        check(until([&] { return !deep(); }), "B1 out of it");
     }
 
     std::printf("SCHWUNG_NAV %u of %u checks passed\n", passed, passed + failed);

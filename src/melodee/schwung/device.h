@@ -80,6 +80,9 @@ struct Device {
     // A name a module's page asks for (a search, a list's name) typed on the app's own naming screen
     // (ScreenAction::Kind::Name), where Schwung's pages let it. Off (the Move's): Schwung's keyboard on the pads.
     bool own_naming = false;
+    // The time, in milliseconds from any start, by which a pot's touch is let go a second after it rests
+    // (knob_sets). Null: the steady clock. A test's own, so it says when the second has gone by.
+    uint64_t (*touch_clock)() = nullptr;
 };
 constexpr uint32_t light_none = 0xffffffffu; // as melodee::ScreenLights::none
 

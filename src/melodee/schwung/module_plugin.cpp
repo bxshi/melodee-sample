@@ -487,7 +487,7 @@ public:
             const auto& knobs = pages->status().knobs;
             if (!own || in.index >= 3 || knob >= 8 || knob >= knobs.size() || !knobs[knob].on) break;
             if (!touching[knob]) { pages->midi(0x90, uint8_t(knob), 127); touching[knob] = true; }
-            touched_at[knob] = Clock::now();
+            touched_at[knob] = touch_now();
             if (in.value) detents(uint8_t(knob_first_cc + knob), in.value);
             used = true;
             break;
@@ -873,8 +873,12 @@ private:
         set_params = params;
     }
     // The knobs the pots touched, let go: each a second after it last moved, or all at once (`all`). Under `busy`.
+    static Clock::time_point touch_now() { // Device::touch_clock's time, else the steady clock's
+        if (const auto clock = schwung::device().touch_clock) return Clock::time_point(std::chrono::milliseconds(clock()));
+        return Clock::now();
+    }
     void let_go_knobs(bool all) {
-        const auto now = Clock::now();
+        const auto now = touch_now();
         for (unsigned n = 0; n < touching.size(); ++n)
             if (touching[n] && (all || now - touched_at[n] >= std::chrono::seconds(1))) {
                 touching[n] = false;
