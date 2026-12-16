@@ -73,6 +73,10 @@ enum class ScreenKey : uint8_t { Wheel = 0, Push = 1, Step = 2, Mute = 3, Erase 
 // reaches it as without (the shell's own Shift jobs there wait).
 constexpr uint8_t screen_key_mute = 1, screen_key_erase = 2, screen_key_back = 4, screen_key_knobs = 8, screen_key_pads = 16,
                   screen_key_up = 32, screen_key_sets = 64;
+// The keys a VST2 or CLAP plug-in's page may take: those its SDK defines (SAMPLE_SCREEN_KEY_MUTE, _ERASE); the others
+// are Melodee's own screens'.
+constexpr uint32_t sdk_screen_keys(uint32_t keys) { return keys & (screen_key_mute | screen_key_erase); }
+static_assert(sdk_screen_keys(0xffffffffu) == 3u && sdk_screen_keys(screen_key_up | screen_key_sets | screen_key_back) == 0u);
 struct ScreenInput {
     ScreenKey key = ScreenKey::Wheel;
     int32_t value = 0;
@@ -93,6 +97,9 @@ struct ScreenLights {
 // What a page asks of the host that is not its own to do (a Schwung module's Module page: Swap Module, Remove Module,
 // Auto Sample; a name it asks for): the shell does it to the plug-in whose page it is. Name: the app's naming screen
 // opened with `title` and `text`, its answer handed back (ScreenSource::screenText()).
+// A name a page asks for (ScreenAction::Kind::Name) is typed on the app's naming screen when it is printable ASCII and
+// no longer than this; any other text stays with the page's own keyboard, as the naming screen would change it.
+constexpr unsigned screen_name_most = 31;
 struct ScreenAction {
     enum class Kind : uint8_t { None, Swap, Remove, Sample, Name } kind = Kind::None;
     std::string path; // Swap: the plug-in file loaded in its place

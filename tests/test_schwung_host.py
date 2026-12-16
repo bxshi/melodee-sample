@@ -110,6 +110,32 @@ class SchwungHostTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
             stand_ins(folder)
+            # The synth again with a file cell on its knob page's second set (four files to load), a second page of two
+            # sets and a drawn page of four knobs: a file cell and its list under a pot, the set a page opens on, a
+            # drawn page's sets.
+            files = folder / "build/test-modules/sound_generators/fake-files"
+            files.mkdir(parents=True)
+            (files / "page.js").write_bytes((ROOT / "tests/schwung/fake_module/page.js").read_bytes())
+            (files / "dsp.so").write_bytes((folder / "build/test-modules/sound_generators/fake/dsp.so").read_bytes())
+            samples = folder / "samples"
+            samples.mkdir()
+            for name in ("a.wav", "b.wav", "c.wav", "d.wav"):
+                (samples / name).write_bytes(b"")
+            knobs = ["level", "wave", "voices"]
+            (files / "module.json").write_text(json.dumps({
+                "id": "fake-files", "name": "Fake Files", "abbrev": "FFL", "version": "1.0.0", "api_version": 2,
+                "component_type": "sound_generator", "dsp": "dsp.so", "capabilities": {"audio_out": True, "midi_in": True,
+                "chain_params": [
+                    {"key": "level", "name": "Level", "type": "float", "min": 0, "max": 1, "step": 0.01, "default": 0.5},
+                    {"key": "wave", "name": "Wave", "type": "enum", "options": ["Sine", "Square"], "default": "Square"},
+                    {"key": "voices", "name": "Voices", "type": "int", "min": 1, "max": 8, "default": 4},
+                    {"key": "attack", "name": "Attack", "type": "float", "min": 0, "max": 2, "step": 0.01},
+                    {"key": "searched", "name": "Sample", "type": "filepath", "root": str(samples), "filter": [".wav"]},
+                    {"key": "draw", "name": "Draw", "type": "canvas", "canvas_script": "page.js", "as_page": True, "enterable": True}],
+                "ui_hierarchy": {"levels": {
+                    "root": {"name": "Files", "knobs": knobs + ["searched"],
+                             "params": knobs + ["searched", {"level": "more", "label": "More"}, "draw"]},
+                    "more": {"name": "More", "knobs": knobs + ["attack"], "params": knobs + ["attack"]}}}}}))
             result = subprocess.run([str(ROOT / "build/melodee"), "--melodee-schwung-nav", str(folder / "build/test-modules"),
                                      str(CODE)], cwd=folder, capture_output=True, text=True, timeout=600,
                                     env={**os.environ, "HOME": temp})

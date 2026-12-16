@@ -1425,6 +1425,20 @@ void names() {
     NameEntry m;
     m.start(NameTarget::Marker, "verse/two:", 11, true);
     CHECK(std::string(m.text) == "VERSETWO");
+    // A module page's text (NameTarget::Plugin): every printable ASCII character kept, so that opening and confirming
+    // never changes it; a card's name still the file-name characters; the character step walks all 95.
+    const std::string wide = " a/b: c?[]~#@!\"$%^&*+=<>{}|\\`; ";
+    m.start(NameTarget::Plugin, wide.c_str(), 31, false);
+    CHECK(std::string(m.text) == wide && m.chars_size() == 95);
+    m.start(NameTarget::ProjectSave, wide.c_str(), 31, false);
+    CHECK(std::string(m.text) == " ab c& " && !m.insert('~'));
+    m.start(NameTarget::Plugin, "", 31, false);
+    CHECK(m.insert('~') && std::string(m.text) == "~");
+    m.move(-1);
+    m.step_char(1);
+    CHECK(m.text[0] == ' ');
+    m.step_char(-1);
+    CHECK(m.text[0] == '~');
     typing();
     // K1's ready names: the marker list after the marker's own.
     std::array<const char*, max_suggestions> names {};

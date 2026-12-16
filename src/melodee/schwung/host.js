@@ -82,17 +82,40 @@ function log(source, message) { globalThis.unified_log(source, message); }
 // CLK, B1 for BACK), read once a hook runs; render_page_movy.mjs's footer maps its pairs through melodee_footer()
 // (canvas_page.cpp's seam), the BACK pair marked so it keeps its place at the right. None: Schwung's words.
 let footerWords;
+// Schwung's hints spell a key more than one way ("Click", "CLK"; "Click/Back", "Shift+Jog"): each key of them, split
+// at "+" and "/", by its footer word.
+const KEY_SPELLINGS = { CLICK: "CLK", KNOB: "KNB", KNOBS: "KNB", SHIFT: "SHFT" };
+function deviceKeys(key) { // a hint's keys in the device's words; null where none of them has one
+    let any = false;
+    const out = String(key).trim().split(/([+/])/).map((part, i) => {
+        if (i % 2) return part;
+        const k = part.trim().toUpperCase(), word = footerWords[KEY_SPELLINGS[k] || k];
+        if (word) any = true;
+        return word || part;
+    });
+    return any ? out.join("") : null;
+}
+let drawnFooter = []; // the last footer drawn, in the words it was drawn in (the status's, for the tests); also ownHint()'s
 globalThis.melodee_footer = (hints) => {
-    if (!footerWords || !Array.isArray(hints)) return hints;
-    return hints.map((h) => {
+    if (!Array.isArray(hints)) return hints;
+    const out = !footerWords ? hints : hints.map((h) => {
         if (!Array.isArray(h)) return h;
-        const keys = String(h[0]).trim().toUpperCase().split("+");
-        if (!keys.some((k) => footerWords[k])) return h;
-        const pair = [keys.map((k) => footerWords[k] || k).join("+"), h[1]];
-        if (keys.length === 1 && keys[0] === "BACK") pair.melodeeBack = true;
+        const keys = deviceKeys(h[0]);
+        if (keys === null) return h;
+        const pair = [keys, h[1]];
+        if (/^back$/i.test(String(h[0]).trim())) pair.melodeeBack = true;
         return pair;
     });
+    drawnFooter = out.filter(Array.isArray).map((h) => [String(h[0]), String(h[1])]);
+    return out;
 };
+// A hint these pages print themselves ("Click/Back: return"), in the same words.
+function ownHint(text) {
+    const s = String(text), colon = s.indexOf(":");
+    if (!footerWords || colon <= 0) return s;
+    const keys = deviceKeys(s.slice(0, colon));
+    return keys === null ? s : keys + s.slice(colon);
+}
 
 globalThis.shadow_get_shift_held = () => (seam("shift") === "1" ? 1 : 0);
 globalThis.shadow_get_display_mode = () => 1; // the shadow UI is what is on the screen
@@ -211,8 +234,11 @@ const { openTextEntry: schwungTextEntry, closeTextEntry, isTextEntryActive, hand
 // (shadow_ui_presets.mjs imports text_entry.mjs): that one stays Schwung's.
 let asked = null; // Schwung's openTextEntry options, until the answer comes
 function openTextEntry(opts) {
-    if (!melo || seam("naming") !== "1") return schwungTextEntry(opts);
     const o = opts || {};
+    // The naming screen holds printable ASCII up to its length (the seam's number, 0: no such screen); a text it
+    // would change (an accented letter, more than it holds) stays on Schwung's keyboard, unchanged.
+    const most = melo ? Number(seam("naming")) || 0 : 0, initial = String(o.initialText == null ? "" : o.initialText);
+    if (!most || initial.length > most || /[^\x20-\x7e]/.test(initial)) return schwungTextEntry(opts);
     asked = o;
     melo.openTextEntry({ title: String(o.title == null ? "" : o.title), initial: String(o.initialText == null ? "" : o.initialText) });
     needsRedraw = true;
@@ -1339,7 +1365,7 @@ function drawFileFlat() {
         valueAlignRight: true,
         announce: false,
     });
-    drawFooter(["Release: load", "Back: cancel"]);
+    drawFooter(["Release: load", "Back: cancel"]); // the knob let go (Device's page_keys "RELEASE": the MPC's pot at rest)
 }
 
 // ---------------------------------------------------------------- a drawn editor dived into
@@ -1515,13 +1541,16 @@ function tickCanvasPreview() {
 function drawCanvasPreview() {
     clear_screen();
     const drew = invokeCanvasOverlayHook("draw", {});
+    let printed = null; // the hint printed above the footer, for the status's drawn footer
     const title = canvasParamMeta && (canvasParamMeta.label || canvasParamMeta.name)
         ? String(canvasParamMeta.label || canvasParamMeta.name) : "Canvas";
     if (!drew) {
         const message = canvasRuntime && canvasRuntime.error ? canvasRuntime.error : "No module canvas overlay";
         print(Math.max(0, Math.floor((SCREEN_WIDTH - title.length * 5) / 2)), 10, truncateText(title, 24), 1);
         print(3, 29, truncateText(message, 24), 1);
-        print(3, 50, canvasIsEnterable() ? "Back: return" : "Click/Back: return", 1);
+        const hint = ownHint(canvasIsEnterable() ? "Back: return" : "Click/Back: return"), colon = hint.indexOf(":");
+        print(3, 50, hint, 1);
+        printed = [hint.slice(0, colon), hint.slice(colon + 1).trim()];
     }
     const showValue = !canvasParamMeta || canvasParamMeta.show_value !== false;
     let valueText = showValue ? "-" : "";
@@ -1531,6 +1560,7 @@ function drawCanvasPreview() {
     }
     if (!canvasParamMeta || canvasParamMeta.show_footer !== false)
         drawFooter([truncateText(String(valueText || "-"), 20), truncateText(title, 12)]);
+    if (printed) drawnFooter = [printed, ...drawnFooter];
 }
 
 // ---------------------------------------------------------------- the entry gate
@@ -2924,6 +2954,7 @@ function status() {
         title,
         index,
         footer,
+        drawn: drawnFooter,
         rows,
         said: lastSaid,
         deep,
@@ -2961,7 +2992,10 @@ function knobsNow(page, deep, vm) {
     }
     if (view === VIEWS.FILE_FLAT) return list(fileFlatFolder, fileFlatRows[fileFlatIndex] && fileFlatRows[fileFlatIndex].label, fileFlatKnob);
     if (view === VIEWS.CANVAS) return Array.from({ length: 8 }, (_, n) => ({ key: "", name: "KNOB " + (n + 1), value: "" }));
-    if (view !== VIEWS.PARAM_PAGES || deep || !page || page.kind !== "knobs") return [];
+    if (view !== VIEWS.PARAM_PAGES || !page || page.kind !== "knobs") return [];
+    // Below the top a knob page has none (its sections, an entered menu or list) but a drawn page entered: its knobs
+    // are still the page's, turned by the host as before it was entered (page_controller's onKnobTurn).
+    if (deep && !(page.canvas && !paramPagesPickerOpen())) return [];
     if (vm && vm.page && vm.page.kind === "knobs" && Array.isArray(vm.cells))
         return vm.cells.map((c) => {
             if (!c) return null;

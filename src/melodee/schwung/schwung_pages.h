@@ -85,6 +85,7 @@ public:
         std::string title;
         int index = -1;               // and the row it is on
         std::vector<std::pair<std::string, std::string>> footer; // ("JOG", "PAGE"), ("CLK", "MENU") ...
+        std::vector<std::pair<std::string, std::string>> drawn;  // the last footer drawn, in the device's words ("TURN", ...)
         // A menu page's rows: label, value; a list screen's: label, "*" on
         // the one set (the browser: the row's kind).
         std::vector<std::pair<std::string, std::string>> rows;

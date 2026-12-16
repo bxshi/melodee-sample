@@ -438,8 +438,9 @@ public:
     // and Back pressed and let go, a knob a relative CC a detent (all eight).
     // Back used: it went up a layer; unused: Schwung's pages were at their top, and the shell leaves them.
     // A device's own (Device::knob_sets, the MPC's): Up is Back while the pages are below their top, else nothing;
-    // Step (Minus / Plus) the next or the last set of three knobs, past the page's last (before its first) the next
-    // page (the one before, on its last set), and below the top a detent of the jog; Pot a pot over the set in hand,
+    // Step (Minus / Plus) the next or the last set of three knobs of what is shown, past its last (before its first)
+    // or with none a detent of the jog: at the top the next page (the one before, on its last set), below it a row or
+    // the drawn page's own; Pot a pot over the set in hand,
     // its knob touched while it moves (let go a second after: let_go_knobs()) and turned by its detents.
     bool screenEvent(const melodee::ScreenInput& in, bool& used) override {
         std::unique_lock<std::mutex> held(busy, std::try_to_lock);
@@ -453,8 +454,10 @@ public:
             for (int n = 0; n < std::min(std::abs(delta), 16); ++n) cc(number, delta > 0 ? 1 : 127);
         };
         const bool own = schwung::device().knob_sets;
-        if (own && (in.key == melodee::ScreenKey::Wheel || in.key == melodee::ScreenKey::Step || in.key == melodee::ScreenKey::Up))
-            let_go_knobs(true); // the encoder or a key: the pots' touches end
+        // The encoder or Minus / Plus at the pages' top: the pots' touches end. Below it (a list a pot opened) they go
+        // on, to end a second after the pot rests (a file list loads then); B1 leaves such a list as it was, and a
+        // touch whose knob is not there after it ends with the view's change (follow_knobs()).
+        if (own && (in.key == melodee::ScreenKey::Wheel || in.key == melodee::ScreenKey::Step) && !pages->status().deep) let_go_knobs(true);
         switch (in.key) {
         case melodee::ScreenKey::Wheel: detents(main_knob_cc, in.value); used = true; break;
         case melodee::ScreenKey::Up: // the device's key up a level: Back below the top, nothing at it
@@ -467,12 +470,16 @@ public:
             if (!own || !in.value) break;
             used = true;
             const int way = in.value > 0 ? 1 : -1;
-            if (pages->status().deep) { detents(main_knob_cc, way); break; } // a list, a menu: a row
+            // The sets of what is shown first (a knob page, a drawn page, entered or not); past its last (before its
+            // first), or with no knobs, the jog's: the next page at the top, a row or the page's own below it.
             int next = int(knob_set) + way;
             while (next >= 0 && next < 3 && !set_used(unsigned(next))) next += way;
             if (next >= 0 && next < 3) { knob_set = unsigned(next); break; }
-            last_set_wanted = way < 0; // the page before lands on its last set
+            const bool deep_now = pages->status().deep;
+            const std::string was = pages->status().at;
+            last_set_wanted = !deep_now && way < 0; // the page before lands on its last set
             detents(main_knob_cc, way);
+            if (pages->status().at == was) last_set_wanted = false; // no page before: nothing to land on
             break;
         }
         case melodee::ScreenKey::Pot: {
@@ -792,6 +799,9 @@ private:
         touching.fill(false);
         knob_set = 0;
         set_at.clear();
+        set_deep = false;
+        return_at.clear();
+        return_set = 0;
         last_set_wanted = false;
         publish();
     }
@@ -812,11 +822,28 @@ private:
         deep.store(st.deep, std::memory_order_release);
         if (!schwung::device().knob_sets) return;
         if (st.at != set_at) {
+            const std::string left = set_at;
+            const bool from_top = !set_deep;
             set_at = st.at;
-            let_go_knobs(true);
-            knob_set = 0;
-            for (unsigned n = 0; n < 3; ++n)
-                if (set_used(last_set_wanted ? 2 - n : n)) { knob_set = last_set_wanted ? 2 - n : n; break; }
+            set_deep = st.deep;
+            // A knob a pot still moves whose cell is there in what is shown now (a file cell's list, a page its value
+            // renamed) stays touched, and the set in hand with it; the others are let go.
+            bool kept = false;
+            for (unsigned n = 0; n < touching.size(); ++n) {
+                if (!touching[n]) continue;
+                if (n < st.knobs.size() && st.knobs[n].on && n / 3 == knob_set) { kept = true; continue; }
+                touching[n] = false;
+                pages->midi(0x80, uint8_t(n), 0);
+            }
+            // A view opened from a page (a list, a picker, a drawn page entered) goes back to the set it left.
+            const bool back = !st.deep && st.at == return_at && set_used(return_set);
+            if (st.deep && from_top && !left.empty()) { return_at = left; return_set = knob_set; }
+            else if (!st.deep) { if (back && !kept) knob_set = return_set; return_at.clear(); }
+            if (!kept && !back) {
+                knob_set = 0;
+                for (unsigned n = 0; n < 3; ++n)
+                    if (set_used(last_set_wanted ? 2 - n : n)) { knob_set = last_set_wanted ? 2 - n : n; break; }
+            }
             last_set_wanted = false;
         } else if (!set_used(knob_set)) {
             for (unsigned n = 0; n < 3; ++n) if (set_used(n)) { knob_set = n; break; }
@@ -1021,6 +1048,9 @@ private:
     // under `shown_lock`.
     unsigned knob_set = 0;                // the set in hand: knobs 3n + 1 to 3n + 3
     std::string set_at;                   // the view and page it is for
+    bool set_deep = false;                // and whether that is below the pages' top
+    std::string return_at;                // the page a view below the top was opened from, and its set then
+    unsigned return_set = 0;
     bool last_set_wanted = false;         // Minus past the first set: the page before, on its last
     std::array<bool, 8> touching {};      // a knob touched by a pot's moving
     std::array<Clock::time_point, 8> touched_at {};

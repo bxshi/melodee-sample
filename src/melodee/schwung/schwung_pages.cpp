@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/schwung/schwung_pages.h"
 #include "melodee/schwung/device.h"
+#include "melodee/plugin/plugin_screen.h"
 #include <juce_core/juce_core.h>
 #include <atomic>
 #include <cstdio>
@@ -41,7 +42,7 @@ std::string page_keys() {
     auto* words = new juce::DynamicObject();
     if (const PageKeys* k = device().page_keys)
         for (const auto& [schwung_word, own] : {std::pair<const char*, const char*> {"JOG", k->jog}, {"CLK", k->click}, {"BACK", k->back},
-                                                {"SHFT", k->shift}, {"MUTE", k->mute}, {"KNB", k->knobs}})
+                                                {"SHFT", k->shift}, {"MUTE", k->mute}, {"KNB", k->knobs}, {"RELEASE", k->release}})
             if (own && *own) words->setProperty(schwung_word, juce::String(own));
     return juce::JSON::toString(juce::var(words), true).toStdString();
 }
@@ -78,7 +79,7 @@ std::unique_ptr<SchwungPages> SchwungPages::load(CanvasPage::Host host, Hooks ho
         if (key == "melodee:modules") return self->hooks.modules ? self->hooks.modules() : std::string("[]");
         if (key == "melodee:keys") return page_keys();
         if (key == "melodee:sets") return std::string(device().knob_sets ? "1" : "0");
-        if (key == "melodee:naming") return std::string(device().own_naming && naming ? "1" : "0");
+        if (key == "melodee:naming") return std::to_string(device().own_naming && naming ? melodee::screen_name_most : 0u); // how long a name
         return std::nullopt;
     };
     host.set = [set, self](const std::string& key, const std::string& value) {
@@ -180,6 +181,9 @@ void SchwungPages::take_status(const std::string& json) {
     if (auto* pairs = parsed["footer"].getArray())
         for (const auto& pair : *pairs)
             if (auto* two = pair.getArray(); two && two->size() == 2) next.footer.emplace_back(text((*two)[0]), text((*two)[1]));
+    if (auto* pairs = parsed["drawn"].getArray())
+        for (const auto& pair : *pairs)
+            if (auto* two = pair.getArray(); two && two->size() == 2) next.drawn.emplace_back(text((*two)[0]), text((*two)[1]));
     if (auto* rows = parsed["rows"].getArray())
         for (const auto& row : *rows)
             if (auto* two = row.getArray(); two && two->size() == 2) next.rows.emplace_back(text((*two)[0]), text((*two)[1]));

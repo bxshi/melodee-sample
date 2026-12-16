@@ -586,7 +586,7 @@ bool ClapInstance::screenControls (std::array<int, 3>& indices)
 }
 
 bool ClapInstance::takeRedraw() { return host->redraw.exchange (false, std::memory_order_acq_rel); }
-uint32_t ClapInstance::screenKeys() const { return host->keys.load (std::memory_order_acquire); }
+uint32_t ClapInstance::screenKeys() const { return sdk_screen_keys (host->keys.load (std::memory_order_acquire)); } // its SDK's keys alone
 bool ClapInstance::screenPads (std::array<uint32_t, 16>& out) const { return host->pads.get (out); }
 
 bool ClapInstance::wantsProcess() const

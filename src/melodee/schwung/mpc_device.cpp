@@ -355,7 +355,7 @@ Device mpc_device() {
     d.shared_internet = "usb0"; // through the computer it is plugged in to, where that shares its internet
     // Its pages by the MPC's own controls: the encoder turned and pushed, B1 up a level, K1-K3 three knobs at a time,
     // a name typed on Melodee's naming screen.
-    static const PageKeys keys {"TURN", "PUSH", "B1", nullptr, nullptr, "POT"};
+    static const PageKeys keys {"TURN", "PUSH", "B1", nullptr, nullptr, "POT", "REST"}; // REST: a pot still a second
     d.page_keys = &keys;
     d.knob_sets = true;
     d.own_naming = true;

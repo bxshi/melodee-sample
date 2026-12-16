@@ -890,7 +890,7 @@ void describe_card(const Snapshot& s, const Binding& b, ui::KnobCard& c) {
         break;
     }
     case Kind::NameChar: {
-        char ch = NameEntry::charset[unsigned(b.value) % NameEntry::charset_size()];
+        char ch = s.ui.name.chars()[unsigned(b.value) % s.ui.name.chars_size()];
         c.label = "CHARACTER"; c.value = ch == ' ' ? juce::String("Space") : juce::String::charToString(juce::juce_wchar(ch));
         break;
     }

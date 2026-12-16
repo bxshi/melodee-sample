@@ -14,7 +14,7 @@ namespace schwung {
 struct ModuleInfo; // module_host.h
 
 // The words a module's page footers name a device's controls by (Device::page_keys), each in place of Schwung's: the
-// jog, its click, Back, Shift, Mute and the knobs. Null: Schwung's word stays.
+// jog, its click, Back, Shift, Mute, the knobs, and a knob let go (a file list loads then). Null: Schwung's word stays.
 struct PageKeys {
     const char* jog = nullptr;
     const char* click = nullptr;
@@ -22,6 +22,7 @@ struct PageKeys {
     const char* shift = nullptr;
     const char* mute = nullptr;
     const char* knobs = nullptr;
+    const char* release = nullptr;
 };
 
 struct Device {

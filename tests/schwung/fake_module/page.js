@@ -13,7 +13,11 @@ globalThis.canvas_overlay = {
     if (d[1] === 14) ctx.setParam('level', d[2] < 64 ? '0.9' : '0.1');
     if (d[1] === 3 && d[2] > 0) {
       ctx.state.depth = (ctx.state.depth || 0) + 1;
-      ctx.openTextEntry({ title: 'Search', initial: 'ab' });
+      // The text it opens with: 'ab' the first two times; then one of every printable ASCII kind, an accented
+      // letter, and one longer than a name on Melodee's naming screen (the MPC's: its own screen or Schwung's
+      // keyboard, the text unchanged either way).
+      const texts = ['ab', 'ab', ' a/b: c?[]~#@!"$%^&*+=<>{}|\\`; ', 'caf\u00e9', 'x'.repeat(40)];
+      ctx.openTextEntry({ title: 'Search', initial: texts[Math.min(ctx.state.depth, texts.length) - 1] });
     }
   },
   onTextEntry(ctx, p) {

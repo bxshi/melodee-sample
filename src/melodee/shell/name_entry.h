@@ -37,6 +37,10 @@ struct NameEntry {
     static constexpr unsigned capacity = 32;
     static constexpr uint32_t lit_ms = 600; // the key just tapped stays lit
     static constexpr const char* charset = " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.()&'";
+    // NameTarget::Plugin's: every printable ASCII character, so that a page's text (a search, a value) is never changed
+    // by opening and confirming it (plugin/plugin_screen.h screen_name_most).
+    static constexpr const char* plugin_charset =
+        " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.()&'/,:;!?\"#$%*+<=>@[\\]^`{|}~";
     static constexpr unsigned before_pad = 0, next_pad = 2, digits_pad = 11, delete_pad = 15;
     static constexpr uint8_t by_pad = 0x1f, by_picked = 0x40; // in `by`
     // What each pad types, its digit last; "" for a pad that types nothing.
@@ -97,12 +101,15 @@ struct NameEntry {
     void set(const char* value) {
         std::memset(text, 0, sizeof(text));
         length = 0;
-        for (const char* c = value; *c && length < limit; ++c) if (allowed(*c)) text[length++] = caps_only ? upper(*c) : *c;
+        for (const char* c = value; *c && length < limit; ++c) if (allows(*c)) text[length++] = caps_only ? upper(*c) : *c;
         std::memset(by, 0, sizeof(by));
         cursor = length; last_pad = -1; shut();
     }
     void shut() { readings = words = choices = reading = 0; word = picked = false; } // the word at the cursor, changed another way
     static bool allowed(char c) { return c && std::strchr(charset, c) != nullptr; }
+    const char* chars() const { return target == NameTarget::Plugin ? plugin_charset : charset; } // what this name may hold
+    unsigned chars_size() const { return unsigned(std::strlen(chars())); }
+    bool allows(char c) const { return c && std::strchr(chars(), c) != nullptr; }
     static char upper(char c) { return c >= 'a' && c <= 'z' ? char(c - 32) : c; }
     static char lower_of(char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; }
 
@@ -118,7 +125,7 @@ struct NameEntry {
     }
 
     bool insert(char c) {
-        if (length >= limit || !allowed(c)) return false;
+        if (length >= limit || !allows(c)) return false;
         std::memmove(text + cursor + 1, text + cursor, length - cursor);
         std::memmove(by + cursor + 1, by + cursor, length - cursor);
         by[cursor] = 0; shut();
@@ -153,12 +160,12 @@ struct NameEntry {
     unsigned char_at() const {
         unsigned at = cursor < length ? cursor : (cursor ? cursor - 1u : 0u);
         if (!length) return 0;
-        const char* p = std::strchr(charset, text[at]);
-        return p ? unsigned(p - charset) : 0;
+        const char* p = std::strchr(chars(), text[at]);
+        return p ? unsigned(p - chars()) : 0;
     }
     static unsigned charset_size() { return unsigned(std::strlen(charset)); }
     void set_char(unsigned index) {
-        char c = charset[index % charset_size()];
+        char c = chars()[index % chars_size()];
         if (caps_only) c = upper(c);
         if (!length) { insert(c); return; }
         unsigned at = cursor < length ? cursor : cursor - 1u;
@@ -181,7 +188,7 @@ struct NameEntry {
         return true;
     }
     void step_char(int way) {
-        unsigned n = charset_size();
+        unsigned n = chars_size();
         set_char((char_at() + n + unsigned(way % int(n) + int(n))) % n);
     }
     // The stock app's Save Sample (app_profile stock_record): the cursor is on a character, or on the free place after

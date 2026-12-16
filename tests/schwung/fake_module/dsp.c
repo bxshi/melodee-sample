@@ -74,7 +74,8 @@ typedef struct {
     int wave, voices, preset, table;
     int note, velocity, pressure;
     int phase;
-    char searched[64];
+    char searched[256];
+    int searched_sets; /* how many times "searched" was set: a file loaded once is one */
     int echo;
     int midi_out;
     int pipe_error;
@@ -147,7 +148,7 @@ static void set_param(void *instance, const char *key, const char *val) {
     else if (!strcmp(key, "voices")) fake->voices = atoi(val);
     else if (!strcmp(key, "preset")) { fake->preset = atoi(val); fake->level = (float)fake->preset / 10.0f; }
     else if (!strcmp(key, "table")) fake->table = atoi(val);
-    else if (!strcmp(key, "searched")) snprintf(fake->searched, sizeof fake->searched, "%s", val);
+    else if (!strcmp(key, "searched")) { snprintf(fake->searched, sizeof fake->searched, "%s", val); ++fake->searched_sets; }
     else if (!strcmp(key, "stall")) usleep((useconds_t)atoi(val) * 1000); /* a module slow to set: milliseconds */
     else if (!strcmp(key, "midi_out")) { /* packets in hex, sent as they are */
         uint8_t packets[64];
@@ -187,7 +188,17 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
     if (!strcmp(key, "midi_out")) return snprintf(buf, (size_t)buf_len, "%d", fake->midi_out);
     if (!strcmp(key, "dir")) return snprintf(buf, (size_t)buf_len, "%s", fake->dir);
     if (!strcmp(key, "pipe")) return snprintf(buf, (size_t)buf_len, "%d", fake->pipe_error);
-    if (!strcmp(key, "state")) return snprintf(buf, (size_t)buf_len, "{\"level\":%g,\"wave\":%d,\"table\":%d,\"searched\":\"%s\"}", fake->level, fake->wave, fake->table, fake->searched);
+    if (!strcmp(key, "state")) { /* "searched" as a JSON string: any text a page was answered */
+        char text[2 * sizeof fake->searched];
+        size_t n = 0;
+        for (const char *c = fake->searched; *c && n + 2 < sizeof text; ++c) {
+            if (*c == '"' || *c == '\\') text[n++] = '\\';
+            text[n++] = *c;
+        }
+        text[n] = 0;
+        return snprintf(buf, (size_t)buf_len, "{\"level\":%g,\"wave\":%d,\"table\":%d,\"searched\":\"%s\",\"sets\":%d}", fake->level, fake->wave,
+                        fake->table, text, fake->searched_sets);
+    }
     if (!strcmp(key, "table_list")) return snprintf(buf, (size_t)buf_len, "[{\"index\":0,\"label\":\"Sine\"},{\"index\":1,\"label\":\"Saw\"},{\"index\":2,\"label\":\"Organ\"}]");
     if (!strcmp(key, "preset_count")) return snprintf(buf, (size_t)buf_len, "10");
     if (!strcmp(key, "preset_name")) return snprintf(buf, (size_t)buf_len, "Fake %d", fake->preset);

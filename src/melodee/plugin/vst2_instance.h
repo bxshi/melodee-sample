@@ -76,7 +76,7 @@ public:
     bool screenInput (const sample_screen_input& input, bool& used) override;
     bool screenControls (std::array<int, 3>& indices) override;
     bool takeRedraw() override { return redraw.exchange (false, std::memory_order_acq_rel); }
-    uint32_t screenKeys() const override { return keys.load (std::memory_order_acquire); }
+    uint32_t screenKeys() const override { return sdk_screen_keys (keys.load (std::memory_order_acquire)); } // its SDK's keys alone
     bool screenPads (std::array<uint32_t, 16>& out) const override { return pads.get (out); }
     bool wantsProcess() const override { return runAsked.load (std::memory_order_acquire); }
 

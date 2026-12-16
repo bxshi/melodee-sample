@@ -312,7 +312,12 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
     check(to("Browse"), "the Browse page");
     said("Browse");
     auto asked = [&] { return with([](Context& c) { return c.ui.name.target == NameTarget::Plugin ? std::string(c.ui.name.title) + ":" + std::string(c.ui.name.text, c.ui.name.length) : std::string(); }); };
-    for (int n = 0; n < 2 && asked().empty(); ++n) press(B::WheelPush);
+    // Entered (below its top), the drawn page's knobs are still the page's (the whole set of more than three: the
+    // second synth's below).
+    if (!deep()) press(B::WheelPush);
+    said("Browse entered");
+    check(deep() && sets() == 1 && cell(0) == "Level", "Browse entered: its knobs in reach (" + std::to_string(sets()) + " sets)");
+    if (asked().empty()) press(B::WheelPush);
     check(asked() == "Search:ab", "the push on its search: the naming screen, \"Search\", \"ab\" (" + asked() + ")");
     shoot("naming-search");
     with([](Context& c) { c.ui.name.set("Drums"); return 0; });
@@ -323,7 +328,24 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
     press(B::TopLeft);
     settle();
     check(asked().empty() && searched() == "Drums" && stage_kind() == StageKind::PluginScreen, "CANCEL: cancelled, nothing answered, PANEL kept");
-    for (int n = 0; n < 4 && deep(); ++n) press(B::TopLeft);
+    // A text is never changed by opening and confirming it: every printable kind on the naming screen as it is; an
+    // accented letter, or more than a name holds, Schwung's own keyboard (its knobs none while it types).
+    const std::string wide = " a/b: c?[]~#@!\"$%^&*+=<>{}|\\`; ";
+    press(B::WheelPush);
+    check(asked() == "Search:" + wide, "every printable kind: the naming screen, the text as it is (" + asked() + ")");
+    press(B::TopRight);
+    check(asked().empty() && wait([&](Context&) { return searched() == wide; }), "OK: the page answered it unchanged (" + searched() + ")");
+    press(B::WheelPush);
+    said("an accented letter");
+    check(asked().empty() && deep() && sets() == 0, "an accented letter: Schwung's keyboard, not the naming screen");
+    press(B::TopLeft);
+    check(asked().empty() && searched() == wide && sets() == 1, "B1: its keyboard cancelled, nothing answered");
+    press(B::WheelPush);
+    said("a long text");
+    check(asked().empty() && deep() && sets() == 0, "a text longer than a name holds: Schwung's keyboard");
+    press(B::TopLeft);
+    check(asked().empty() && searched() == wide && sets() == 1, "B1: cancelled, nothing answered");
+    for (int n = 0; n < 8 && deep(); ++n) press(B::TopLeft);
     check(!deep() && stage_kind() == StageKind::PluginScreen, "B1 BACK out of the page, to its top");
 
     // An effect's full page (a chain's slot, the push on it), and a MIDI FX's (Stage's MIDI FX page): K1 its first
@@ -402,6 +424,75 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
     check(!deep() && with([](Context& c) { return c.ui.note_fx_panel; }), "B1 BACK");
     press(B::TopLeft);
     check(!with([](Context& c) { return c.ui.note_fx_panel; }), "B1 at its top: out of the full page, as before");
+
+    // The synth again (the test's fake-files) with a file cell on its first page's second set, on another track: a
+    // pot on the file cell opens its list and scrolls it, the list stays while the pot moves, the file loads once a
+    // second after the pot rests, and the set in hand stays the second. Minus with no page before changes nothing
+    // the next page opens on.
+    const std::string files_at = modules_at + "/sound_generators/fake-files";
+    if (std::filesystem::is_directory(files_at)) {
+        unsigned files = 0;
+        with([&](Context& c) {
+            files = entry_for(c.project, files_at, "Fake Files");
+            c.select_track(1);
+            auto& t = c.track();
+            t.plugin = uint8_t(files);
+            c.send({Command::Type::TrackPlugin, 1, 0, 0, int16_t(files)});
+            c.load_sound(1, EngineKind::Plugin, 0);
+            c.sync_plugins();
+            c.open(PageId::Stage);
+            stage_go(c.ui, EngineKind::Plugin, StageKind::PluginScreen);
+            return 0;
+        });
+        check(wait([&](Context& c) { const auto& p = c.ui.plugin_panel; return p.entry == files && p.status == PluginStatus::Ready && p.screen && p.screen_set.sets > 0; }),
+              "a synth with a file cell opens on PANEL");
+        auto loads = [&] { // how many times its file was set (its state's "sets")
+            const auto bytes = rack->state(files);
+            const auto kept = juce::JSON::parse(juce::String::fromUTF8(reinterpret_cast<const char*>(bytes.data()), int(bytes.size())));
+            return int(juce::JSON::parse(kept["state"].toString())["sets"]);
+        };
+        said("files");
+        const std::string top = page();
+        check(set() == 0 && sets() == 2 && cell(0) == "Level", "its first page, set 1 of 2");
+        press(B::Minus);
+        check(page() == top && set() == 0, "Minus on the first set of the first page: nothing before it");
+        wheel(1);
+        said("the next page");
+        check(page() != top && set() == 0 && sets() == 2, "the encoder to the next page: its first set (" + std::to_string(set() + 1) + ")");
+        wheel(-1);
+        press(B::Plus);
+        check(page() == top && set() == 1 && cell(0) == "Sample", "Plus: the file cell on K1");
+        { // K1 at the bottom, as the MPC tells where a pot sits
+            SurfaceEvent e; e.input.kind = SurfaceInput::Kind::Control; e.input.index = uint8_t(SurfaceControl::K1); e.input.value = 0;
+            e.syncing = true;
+            send(e);
+        }
+        const int before = loads();
+        for (int at = 3; at <= 18; at += 3) pot(0, at);
+        check(wait([&](Context& c) { return (c.ui.plugin_panel.screen_keys & screen_key_up) != 0; }), "a pot on the file cell: its file list, below its top");
+        said("the file list");
+        check(set() == 1 && loads() == before, "the list open, nothing loaded, the set in hand kept (set " + std::to_string(set() + 1) + ", " +
+              std::to_string(loads() - before) + " loads)");
+        for (int at = 21; at <= 60; at += 3) pot(0, at);
+        settle();
+        check(deep() && loads() == before, "the pot moving on: the list stays, nothing loaded (" + std::to_string(loads() - before) + " loads)");
+        check(wait([&](Context& c) { return (c.ui.plugin_panel.screen_keys & screen_key_up) == 0; }), "the pot at rest: the list closed");
+        settle();
+        check(loads() == before + 1 && page() == top && set() == 1,
+              "the file loaded once, a second after the pot rested, set 2 still in hand (" + std::to_string(loads() - before) + " loads, set " +
+              std::to_string(set() + 1) + ")");
+        // A drawn page of four knobs, entered: Plus and Minus step its sets, not its jog.
+        check(to("Draw"), "its drawn page");
+        press(B::WheelPush);
+        said("Draw entered");
+        check(deep() && sets() == 2 && set() == 0, "Draw entered: its four knobs, set 1 of " + std::to_string(sets()));
+        press(B::Plus);
+        check(deep() && set() == 1 && cell(0) == "Sample", "Plus on the entered page: its set 2, not its jog");
+        press(B::Minus);
+        check(deep() && set() == 0 && cell(0) == "Level", "Minus: its set 1 again");
+        for (int n = 0; n < 4 && deep(); ++n) press(B::TopLeft);
+        check(!deep(), "B1 out of it");
+    }
 
     std::printf("SCHWUNG_NAV %u of %u checks passed\n", passed, passed + failed);
     rack.reset();

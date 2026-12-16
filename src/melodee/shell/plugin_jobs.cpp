@@ -525,7 +525,8 @@ void Context::plugin_page_action(unsigned entry, const ScreenAction& action) {
             if (plugins) plugins->screen_text(entry, {}, true); // not its page now, or a name already open: cancelled
             return;
         }
-        open_name(NameTarget::Plugin, action.text, NameEntry::capacity - 1, false);
+        static_assert(screen_name_most <= NameEntry::capacity - 1, "a page's name fits the naming screen whole");
+        open_name(NameTarget::Plugin, action.text, screen_name_most, false);
         std::snprintf(ui.name.title, sizeof ui.name.title, "%s", action.title.c_str());
         name_plugin_entry = uint8_t(entry);
         return;
@@ -590,7 +591,9 @@ void Context::plugin_page_action(unsigned entry, const ScreenAction& action) {
 bool Context::plugin_screen_up() {
     const auto at = plugin_screen_place(project, ui);
     if (at.entry < 0 || at.area != 0 || !plugins || !ui.plugin_panel.screen) return false;
-    if (!(plugins->screen_keys(unsigned(at.entry)) & screen_key_up)) return false;
+    // Below its top on a page that takes its knobs a set at a time, as B1's label says (plugin_up_key()).
+    const uint8_t keys = plugins->screen_keys(unsigned(at.entry));
+    if (!(keys & screen_key_up) || !(keys & screen_key_sets)) return false;
     plugins->screen_input(unsigned(at.entry), {ScreenKey::Up, 1, ui.shift});
     release_pots(ui);
     return true;

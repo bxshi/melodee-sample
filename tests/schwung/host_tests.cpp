@@ -437,30 +437,40 @@ void test_schwung_pages() {
 
     // A file's cell: held and pushed, Schwung's file browser (folders
     // first, the filter's files); turned, the files in the set one's folder,
-    // letting go loads the one it is on.
+    // letting go loads the one it is on. On a device with its own words for
+    // the keys (the MPC's), every footer in them: Schwung's "Click", the
+    // list's "Release", "Back", and a hint of two keys ("Click/Back").
     const std::string files_root = std::filesystem::absolute("build/test-browse").string();
     std::filesystem::create_directories(files_root + "/kit");
     for (const char* name : {"a.wav", "b.wav", "notes.txt"}) std::ofstream(files_root + "/" + name) << "x";
     const std::string files_dir = "build/test-modules-files/sound_generators/files";
     std::filesystem::create_directories(files_dir);
     std::filesystem::copy_file("build/test-modules/sound_generators/fake/dsp.so", files_dir + "/dsp.so", std::filesystem::copy_options::overwrite_existing);
+    std::ofstream(files_dir + "/nodraw.js") << "globalThis.canvas_overlay = { onMidi() {} };\n"; // a page that draws nothing
     std::ofstream(files_dir + "/module.json") << R"({"id": "files", "name": "Files", "abbrev": "FIL", "api_version": 2,
       "component_type": "sound_generator", "dsp": "dsp.so", "capabilities": {"midi_in": true,
       "chain_params": [
         {"key": "searched", "name": "Sample", "type": "filepath", "root": ")" + files_root + R"(", "filter": [".wav"]},
-        {"key": "level", "name": "Level", "type": "float", "min": 0, "max": 1, "step": 0.01}],
-      "ui_hierarchy": {"levels": {"root": {"name": "Files", "knobs": ["searched", "level"], "params": ["searched", "level"]}}}}})";
+        {"key": "level", "name": "Level", "type": "float", "min": 0, "max": 1, "step": 0.01},
+        {"key": "pic", "name": "Pic", "type": "canvas", "canvas_script": "nodraw.js"}],
+      "ui_hierarchy": {"levels": {"root": {"name": "Files", "knobs": ["searched", "level", "pic"], "params": ["searched", "level", "pic"]}}}}})";
     auto files = schwung::scan_modules("build/test-modules-files");
     CHECK(files.size() == 1);
     if (files.empty()) return;
+    static const schwung::PageKeys words {"TURN", "PUSH", "B1", nullptr, nullptr, "POT", "REST"}; // the MPC's
+    schwung::Device worded = tests_device();
+    worded.page_keys = &words;
+    schwung::use_device(worded);
+    using Pairs = std::vector<std::pair<std::string, std::string>>;
     {
         Run f;
-        if (!start(files[0], f)) return;
+        if (!start(files[0], f)) { schwung::use_device(tests_device()); return; }
         f.touch(0, true);
         f.press(3);
         f.touch(0, false);
         CHECK(f.s().view == "filepathbrowser" && f.s().title == "Sample" && f.s().rows.size() == 3 && f.s().rows[0].first == "[kit]"
               && f.s().rows[1].first == "a.wav" && f.s().rows[2].first == "b.wav");
+        CHECK((f.s().drawn == Pairs {{"PUSH", "open"}, {"TURN", "scroll"}}));
         f.cc(14, 1);
         f.press(3);
         CHECK(f.s().view == "parampages" && f.module->get_now("searched") == files_root + "/a.wav");
@@ -468,6 +478,7 @@ void test_schwung_pages() {
         f.cc(71, 1);
         CHECK(f.s().view == "fileflat" && f.s().title == "test-browse" && f.s().rows.size() == 2 && f.s().index == 0
               && f.s().rows[0].second == "*");
+        CHECK((f.s().drawn == Pairs {{"REST", "load"}, {"B1", "cancel"}}));
         for (int n = 0; n < 6; ++n) f.cc(71, 1);
         CHECK(f.s().index == 1 && f.module->get_now("searched") == files_root + "/a.wav");
         f.touch(0, false);
@@ -479,7 +490,14 @@ void test_schwung_pages() {
         CHECK(f.s().view == "filepathbrowser" && f.s().index == 2);
         f.press(51);
         CHECK(f.s().view == "parampages" && f.module->get_now("searched") == files_root + "/b.wav");
+        // A drawn cell whose page cannot be drawn: Melodee's own hint, in the same words.
+        f.touch(2, true);
+        f.press(3);
+        f.touch(2, false);
+        CHECK(f.s().view == "canvas" && !f.s().drawn.empty() && (f.s().drawn[0] == std::make_pair(std::string("PUSH/B1"), std::string("return"))));
+        f.press(51);
     }
+    schwung::use_device(tests_device());
 
     // A module that declares no ui_hierarchy, while it says it is loading:
     // Schwung's "Loading..." screen, asked again on its cadence; loaded, it

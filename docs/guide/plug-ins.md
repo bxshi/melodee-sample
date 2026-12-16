@@ -334,12 +334,14 @@ MPC's own controls, on **PANEL**, on an effect's full page and on a MIDI FX's:
 | Encoder | The next page; in a menu or list, the next row |
 | Encoder push | Opens what is under it: a menu, a list, the page's sections |
 | **B1** | **BACK** while a menu, a list or the sections are open: up one level. At the top **B1** keeps its own job. |
-| **K1**–**K3** | Three of the page's knobs. The cards under the page name them; the pills show which three: 1–3, 4–6, 7–8. A pot picks up a value before it turns it. In a list a pot scrolls it. |
-| **−** / **+** | The three before or after; past the last, the next page (past the first, the page before). In a menu or list, a row. |
+| **K1**–**K3** | Three of the page's knobs. The cards under the page name them; the pills show which three: 1–3, 4–6, 7–8. A pot picks up a value before it turns it. In a list a pot scrolls it. On a file a pot opens its folder's files, and the one it is on loads a second after the pot rests. |
+| **−** / **+** | The three before or after, on a page or on a drawn page opened by the push; past the last, the next page (past the first, the page before). In a menu or list, a row. |
 | **SHIFT** + encoder, push, **K1**–**K3** | The module's own **SHIFT** jobs |
 
 A name the page asks for, a search or a preset's name, opens Melodee's naming
-screen: **OK** gives the name to the page, **CANCEL** leaves it as it was.
+screen: **OK** gives the name to the page, **CANCEL** leaves it as it was. A
+text the naming screen cannot hold whole (an accented letter, or more than 31
+characters) opens the module's own keyboard instead, so it is never cut.
 Saving to My Presets still uses the module's own keyboard: the encoder picks a
 letter, push types it, **B1** cancels.
 
