@@ -1951,6 +1951,9 @@ void PluginRack::load(const Job& job) {
     if (!fs::exists(path, missing)) { fail("Not on the card"); return; }
     if (!file.loadable()) { fail(file.folder ? "Not a plug-in" : file.why); return; }
     if (!job.note_fx && !insert_why(file).empty()) { fail(insert_why(file)); return; } // a device's MIDI FX, in a chain
+    // And the other way: a device's synth or audio effect (its kind says it is no MIDI FX), in a MIDI FX slot. One whose
+    // kind says neither opens, and its notes go past it (PluginHandle::sends_notes).
+    if (job.note_fx && file.format == PluginFormat::Device && file.note_fx == 0) { fail(note_fx_why(file)); return; }
     double device_rate = job.rate > 0 ? job.rate : 44100.0;
     // What the plug-in itself runs at: in a MIDI FX slot the device's, as its notes' frames are the block's.
     double rate = file.fixed_rate && !job.note_fx ? double(file.fixed_rate) : device_rate;

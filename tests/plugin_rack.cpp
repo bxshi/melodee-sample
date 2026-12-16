@@ -655,8 +655,10 @@ void clip_of_notes(Project& project, PatternBank& bank) {
 // of the test's, in Melodee/Schwung/modules/midi_fx, beside the stand-in synth. The MIDI FX picker lists it; in the
 // plug-in picker's Schwung folder it is under MIDI FX, and no insert there, and the synth is no MIDI FX. In a MIDI
 // track's first MIDI FX slot, at the device's 48 kHz: held keys, the first at once, then a step each sixteenth (stopped:
-// counted out at 120 BPM: 6000 frames, the 47th block). Each note it plays ends when it is bypassed, taken out of the
-// chain, stopped or unloaded while it holds one. And a clip played through it is the same after, byte for byte.
+// counted out at 120 BPM: 6000 frames, the 47th block). Made "stubborn" (it sends no off at Stop, nor once its keys are
+// let go of, and leaves its note sounding), each note it plays ends all the same when it is bypassed, taken out of the
+// chain, stopped or unloaded: the host ends it. A project naming the synth in a MIDI FX slot: not opened there, the
+// reason said, the entry kept. And a clip played through it is the same after, byte for byte.
 void schwung_midi_fx(const std::string& builds) {
     namespace fs = std::filesystem;
     const fs::path card = fs::path(builds) / "card", modules = card / "Melodee/Schwung/modules", arp = modules / "midi_fx/fake-arp",
@@ -708,6 +710,11 @@ void schwung_midi_fx(const std::string& builds) {
             all.insert(all.end(), notes.begin(), notes.end());
             return notes;
         };
+        const std::string stubborn = R"({"values": {"stubborn": "1"}})";
+        s.rack->restore(0, std::vector<uint8_t>(stubborn.begin(), stubborn.end())); // opened again so
+        s.open(false);
+        const auto state = s.rack->state(0);
+        CHECK(std::string(state.begin(), state.end()).find("\"stubborn\": \"1\"") != std::string::npos);
         run(4);
         s.on(60);
         s.on(64);
@@ -721,12 +728,13 @@ void schwung_midi_fx(const std::string& builds) {
         CHECK(!any_on(run(10)));
         s.bypass(false);
         CHECK(!any_on(run(100)) && ended(all));
-        // Taken out of the chain, and put back.
+        // Its key let go of: its note left sounding. Taken out of the chain: ended. Put back.
         s.on(62);
         CHECK((run(3) == Notes {{true, 62}}));
+        s.off(62);
+        CHECK(run(3).empty());
         s.keep(false);
         CHECK(has_note(run(3), false, 62) && ended(all));
-        s.off(62);
         run(3);
         s.keep(true);
         CHECK(!any_on(run(100)) && ended(all));
@@ -736,8 +744,7 @@ void schwung_midi_fx(const std::string& builds) {
         s.on(65);
         CHECK(has_note(run(3), true, 65));
         s.host->send({Command::Type::Stop});
-        run(3);
-        CHECK(ended(all));
+        CHECK(has_note(run(3), false, 65) && ended(all));
         s.off(65);
         CHECK(!any_on(run(100)) && ended(all));
         // Unloaded: the entry let go of while a note sounds.
@@ -754,6 +761,24 @@ void schwung_midi_fx(const std::string& builds) {
         run(3);
     }
     CHECK(ended(all));
+    { // The synth named in a MIDI FX slot (a project made elsewhere): not opened there, said why; the project keeps it.
+        auto project = std::make_unique<Project>();
+        auto bank = std::make_unique<PatternBank>();
+        auto host = std::make_unique<EngineHost>();
+        auto rack = std::make_unique<PluginRack>(*host, "midi-fx-synth-");
+        std::snprintf(project->plugins[0].path, sizeof(project->plugins[0].path), "%s", synth.c_str());
+        load_sound(project->tracks[0], EngineKind::Midi, 0);
+        project->tracks[0].note_fx.slots[0] = new_note_fx(NoteFxKind::Plugin);
+        host->load(*project, *bank);
+        rack->sync(*project);
+        for (int n = 0; n < 3000 && rack->status(0) != PluginStatus::Failed; ++n) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        PluginPanel panel;
+        rack->panel(0, 0, panel);
+        CHECK(rack->status(0) == PluginStatus::Failed && std::string(panel.error) == "Not a MIDI FX");
+        if (std::string(panel.error) != "Not a MIDI FX") std::fprintf(stderr, "the synth in a MIDI FX slot: %s\n", panel.error);
+        CHECK(rack->holds(0) && std::string(project->plugins[0].path) == synth.string() && project->tracks[0].note_fx.slots[0].kind == NoteFxKind::Plugin);
+        rack.reset();
+    }
     { // A clip through it, the song playing: the project as it was.
         Slot s(arp.string(), 0, false, clip_of_notes);
         const auto before = save_project(*s.project, *s.bank);

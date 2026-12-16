@@ -12,11 +12,16 @@
  * tick() is given. Stop ends the note sounding, and so does tick() once no
  * key is held. It knows nothing of All Notes Off: its keys are let go of only
  * by their own offs. "octave" (0-2) plays them that many octaves up. With
- * "flood" set, a key answers sixteen key pressures and says it sent forty,
- * more than a call may. get_param: "held" (keys held), "clocks" (pulses
- * taken), "starts", "continues", "stops", what tick() was told last ("rate",
+ * "stubborn" set, it sends no off at Stop, nor once no key is held: it lets
+ * go of its note there and leaves it sounding, for the host to end. With "tell"
+ * set, each pulse is answered with a key pressure, the pulses' count its key.
+ * With "flood" set, a key answers sixteen key pressures and says it sent
+ * forty, more than a call may. get_param: "held" (keys held), "clocks"
+ * (pulses taken), "starts", "continues", "stops", "short" (channel messages
+ * that came with fewer than three bytes), what tick() was told last ("rate",
  * "frames") and what the host said then ("clock": get_clock_status(), "bpm":
- * get_bpm()).
+ * get_bpm()). With FAKE_MIDI_FX_BARE in the environment when it is loaded,
+ * its API has neither process_midi nor tick, as a module may leave them out.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -58,8 +63,8 @@ static const host_api_v1_t *host;
 
 typedef struct {
     uint8_t held[16];
-    int held_count, next, sounding, sounding_channel, channel, octave, flood;
-    int running, pulses, clocks, starts, continues, stops;
+    int held_count, next, sounding, sounding_channel, channel, octave, flood, stubborn, tell;
+    int running, pulses, clocks, starts, continues, stops, shorter;
     double samples;
     int rate, frames, clock;
     float bpm;
@@ -85,6 +90,12 @@ static int end_sounding(arp_t *arp, uint8_t out[][3], int lens[], int n, int max
     arp->sounding = -1;
     return n;
 }
+/* Stop, or no key held: its note ended, or with "stubborn" left sounding. */
+static int let_go(arp_t *arp, uint8_t out[][3], int lens[], int max) {
+    if (!arp->stubborn) return end_sounding(arp, out, lens, 0, max);
+    arp->sounding = -1;
+    return 0;
+}
 static int play(arp_t *arp, int index, uint8_t out[][3], int lens[], int n, int max) {
     arp->sounding = arp->held[index] + 12 * arp->octave;
     arp->sounding_channel = arp->channel;
@@ -101,13 +112,17 @@ static int process_midi(void *instance, const uint8_t *in, int len, uint8_t out[
     arp_t *arp = instance;
     if (len < 1) return 0;
     switch (in[0]) {
-    case 0xf8:
+    case 0xf8: {
+        const int told = arp->tell ? put(out, lens, 0, max, 0xa0, arp->clocks & 127, 0) : 0;
         arp->clocks++;
-        return arp->running && arp->pulses++ % 6 == 0 ? step(arp, out, lens, max) : 0;
+        if (!arp->running || arp->pulses++ % 6) return told;
+        return told + step(arp, out + told, lens + told, max - told);
+    }
     case 0xfa: arp->running = 1; arp->pulses = 0; arp->starts++; return 0;
     case 0xfb: arp->running = 1; arp->continues++; return 0;
-    case 0xfc: arp->running = 0; arp->stops++; return end_sounding(arp, out, lens, 0, max);
+    case 0xfc: arp->running = 0; arp->stops++; return let_go(arp, out, lens, max);
     }
+    if (in[0] >= 0x80 && in[0] < 0xf0 && len < 3) arp->shorter++;
     const int kind = in[0] & 0xf0;
     if (len < 3 || (kind != 0x80 && kind != 0x90)) return 0;
     const int key = in[1];
@@ -142,7 +157,7 @@ static int tick(void *instance, int frames, int sample_rate, uint8_t out[][3], i
     arp->rate = sample_rate;
     arp->clock = host && host->get_clock_status ? host->get_clock_status() : -1;
     arp->bpm = host && host->get_bpm ? host->get_bpm() : -1.0f;
-    if (!arp->held_count) return end_sounding(arp, out, lens, 0, max);
+    if (!arp->held_count) return let_go(arp, out, lens, max);
     if (arp->running || arp->bpm <= 0) return 0;
     arp->samples += frames;
     const double sixteenth = sample_rate * 60.0 / arp->bpm / 4;
@@ -155,13 +170,15 @@ static void set_param(void *instance, const char *key, const char *val) {
     arp_t *arp = instance;
     if (!strcmp(key, "octave")) arp->octave = atoi(val) < 0 ? 0 : atoi(val) > 2 ? 2 : atoi(val);
     if (!strcmp(key, "flood")) arp->flood = atoi(val);
+    if (!strcmp(key, "stubborn")) arp->stubborn = atoi(val) != 0;
+    if (!strcmp(key, "tell")) arp->tell = atoi(val) != 0;
 }
 static int get_param(void *instance, const char *key, char *buf, int len) {
     arp_t *arp = instance;
     const struct { const char *key; int value; } numbers[] = {
-        {"octave", arp->octave}, {"flood", arp->flood}, {"held", arp->held_count}, {"clocks", arp->clocks},
-        {"starts", arp->starts}, {"continues", arp->continues}, {"stops", arp->stops}, {"rate", arp->rate},
-        {"frames", arp->frames}, {"clock", arp->clock},
+        {"octave", arp->octave}, {"flood", arp->flood}, {"stubborn", arp->stubborn}, {"tell", arp->tell},
+        {"held", arp->held_count}, {"clocks", arp->clocks}, {"starts", arp->starts}, {"continues", arp->continues},
+        {"stops", arp->stops}, {"short", arp->shorter}, {"rate", arp->rate}, {"frames", arp->frames}, {"clock", arp->clock},
     };
     for (size_t n = 0; n < sizeof numbers / sizeof numbers[0]; ++n)
         if (!strcmp(key, numbers[n].key)) return snprintf(buf, (size_t)len, "%d", numbers[n].value);
@@ -172,6 +189,9 @@ static int get_param(void *instance, const char *key, char *buf, int len) {
 static midi_fx_api_v1_t api = {1, create, destroy, process_midi, tick, set_param, get_param};
 
 midi_fx_api_v1_t *move_midi_fx_init(const host_api_v1_t *given) {
+    const int bare = getenv("FAKE_MIDI_FX_BARE") != NULL;
     host = given;
+    api.process_midi = bare ? NULL : process_midi;
+    api.tick = bare ? NULL : tick;
     return &api;
 }

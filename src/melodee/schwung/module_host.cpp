@@ -348,7 +348,8 @@ std::unique_ptr<LoadedModule> LoadedModule::load_midi_fx(const ModuleInfo& info,
     auto init = reinterpret_cast<move_midi_fx_init_fn>(dlsym(library, schwung::midi_fx_init_symbol));
     if (!init) return failed("no move_midi_fx_init");
     midi_fx_api_v1_t* fx = init(&host_table());
-    if (!fx || fx->api_version != schwung::midi_fx_api_version_1 || !fx->create_instance || !fx->process_midi)
+    // process_midi and tick may be left out (Schwung's chain skips them; MidiFxPlayer lets the notes past).
+    if (!fx || fx->api_version != schwung::midi_fx_api_version_1 || !fx->create_instance)
         return failed("not Schwung's midi_fx v1 API");
     void* instance = fx->create_instance(folder.c_str(), nullptr);
     if (!instance) return failed("the effect would not start");

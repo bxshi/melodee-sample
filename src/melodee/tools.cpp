@@ -7444,6 +7444,12 @@ struct NotePage final : KnobPage {
         out.path = out.library = path; out.name = "Note Page"; out.instrument = 0;
         return true;
     }
+    // One that says itself it is a MIDI FX, as a device's MIDI effect does (a Schwung module's): its Module page's Swap.
+    static bool describe_note_fx(const std::string& path, PluginFile& out) {
+        if (path.size() < 7 || path.compare(path.size() - 7, 7, ".notefx") != 0) return false;
+        out.path = out.library = path; out.name = std::filesystem::path(path).stem().string(); out.instrument = 0; out.note_fx = 1;
+        return true;
+    }
     static std::unique_ptr<juce::AudioPluginInstance> open(const PluginFile&, double, int, std::string&) {
         while (hold) { held = true; std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
         return std::make_unique<NotePage>();
@@ -7656,6 +7662,32 @@ unsigned note_fx_plugins() {
     wheel(-2); press(B::WheelPush);
     check(with([&](Context& c) { return c.ui.page == PageId::PluginPresets && c.ui.presets_entry == entry; }), "PRESETS");
     press(B::TopLeft); check(on_page(), "B1: back on MIDI FX");
+    // Its own page's rows (a Schwung MIDI effect's Module page): Swap puts another in the slot's place the MIDI FX
+    // picker's way, one step, the full page kept for the new one's pages; one the slot does not take, or a row the shell
+    // has no job for here, leaves the page rather than leave it waiting for a module that does not come.
+    {
+        register_plugin_kind({"TEST", NotePage::describe_note_fx, NotePage::open});
+        auto full = [&] { return with([](Context& c) { return note_fx_full(c.project, c.ui); }); };
+        auto in_slot = [&] { return with([&](Context& c) { return std::string(c.project.plugins[entry].name); }); };
+        auto ask_page = [&](ScreenAction::Kind kind, const std::string& path, const std::string& what) {
+            with([](Context& c) { c.ui.note_fx_panel = true; return 0; });
+            check(wait([&](Context& c) { const auto at = plugin_screen_place(c.project, c.ui); return at.entry == int(entry) && at.area == 0; }), what + ": its full page");
+            with([&](Context& c) { ScreenAction a; a.kind = kind; a.path = path; c.plugin_page_action(entry, a); return 0; });
+        };
+        const unsigned swaps = pushes();
+        ask_page(ScreenAction::Kind::Swap, (card / "Two.notefx").string(), "Swap");
+        check(chain().count() == 1 && unsigned(chain().slots[0].params[0]) == entry && in_slot() == "Two" && pushes() == swaps + 1,
+              "Swap: another in its place, one step (" + in_slot() + ")");
+        check(full() && on_page() && !with([](Context& c) { return c.ui.plugin_replace; }), "Swap: its full page stays, for the new one's pages");
+        with([](Context& c) { c.undo(); return 0; });
+        check(chain().count() == 1 && in_slot() == "Note Page", "Swap undone: the one before in its place");
+        ask_page(ScreenAction::Kind::Swap, (card / "Missing.so").string(), "a Swap the slot does not take");
+        check(!full() && on_page() && in_slot() == "Note Page" && pushes() == swaps + 1 && !with([](Context& c) { return c.ui.plugin_replace; }),
+              "a Swap the slot does not take: out of its page, the slot as it was");
+        ask_page(ScreenAction::Kind::Sample, {}, "Auto Sample");
+        check(!full() && on_page() && in_slot() == "Note Page", "a row with no job on a MIDI FX: out of its page");
+        plugin_kinds().pop_back();
+    }
     // A frozen track: a pot, the sheet's jobs, another plug-in and the undo of one ask first; nothing changes.
     with([](Context& c) { c.prints.freeze[6].state = FreezeState::Frozen; return 0; });
     const auto asked = [&] { return with([](Context& c) { const bool yes = c.ui.ask == UiState::Ask::Unfreeze; c.ui.ask = UiState::Ask::None; return yes; }); };

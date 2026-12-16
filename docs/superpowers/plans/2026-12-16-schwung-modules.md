@@ -22,6 +22,7 @@
 - Never read or adapt code from bobbydigitales/move-anything. Schwung (MIT) may be adapted with its notice kept in the file header.
 - New files start with `// SPDX-License-Identifier: AGPL-3.0-only` and `// Copyright (C) 2026 Kerem Kilic (Ellic Studio)`; four-space indent; warning-free under `-Wall -Wextra -Werror`.
 - Commits: on `main`, Conventional Commits, subject line only, no body, no trailers. Never push.
+- Builds and tests (Kerem, 2026-12-16): tasks and fix rounds use the incremental `make -j8` and only the tests that cover the change, once when done. `./build.sh` and melodee-move's `./build.sh` are run by the controller alone: once after Task 7 and once after the last fix. Where a step below says `./build.sh`, read `make -j8` and the covering tests.
 - Downloads and binaries stay in ignored `build/`, `.local/` or `dist/`.
 - Schwung's code is pinned to v1.10.0, `753ee1ab6c8b67743eabfe0a6583a5cd707d00aa` (a tag object or a commit: record the commit it resolves to). `min_host_version` is compared with 1.10.0.
 - Stable releases only. Kinds offered: `sound_generator`, `audio_fx`, `midi_fx`. `tool` and `overtake` are listed as **Move only**.

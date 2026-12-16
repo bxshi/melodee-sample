@@ -511,11 +511,29 @@ bool Context::plugin_screen_pad(bool pressure, unsigned index, int value) {
 // What a plug-in's own page asked of Melodee (a Schwung module's Module page), done to that plug-in while its page is
 // still the one in view: Swap loads the file in its place (no REPLACE asked: it was picked on its own page; one undo
 // step brings the old one back), Remove takes it out (one undo step), Sample opens the selected track's AUTO SAMPLE.
+// A MIDI FX's full page: Swap as the MIDI FX picker puts one in that slot, its page kept for the new one's; Remove out
+// of its slot. Anything else asked there, or a swap not done (refused, or asked about first), leaves the page: it
+// would wait for a module that does not come.
 void Context::plugin_page_action(unsigned entry, const ScreenAction& action) {
     const auto at = plugin_screen_place(project, ui);
     if (at.entry < 0 || unsigned(at.entry) != entry || at.area != 0) return;
-    if (note_fx_entry(project, ui) >= 0) { // a MIDI FX's full page: out of its slot (the rest is for a device's own plug-ins)
-        if (action.kind == ScreenAction::Kind::Remove) remove_note_fx(note_fx_at(project, ui));
+    if (note_fx_entry(project, ui) >= 0) {
+        const unsigned slot = note_fx_at(project, ui);
+        if (action.kind == ScreenAction::Kind::Remove) { remove_note_fx(slot); return; }
+        if (action.kind == ScreenAction::Kind::Swap) {
+            const PluginFile file = describe_plugin(action.path);
+            aim_plugin(UiState::PluginTarget::NoteFx, ui.track, slot);
+            ui.plugin_back = ui.page;
+            ui.plugin_replace = true;
+            choose_plugin(file);
+            ui.plugin_replace = false; // a pick refused before it was read: not left for the picker's next
+            const int now = note_fx_entry(project, ui);
+            if (now >= 0 && file.path == project.plugins[size_t(now)].path && file.id == project.plugins[size_t(now)].id) {
+                ui.note_fx_panel = true;
+                return;
+            }
+        }
+        plugin_screen_leave();
         return;
     }
     const bool instrument = ui.page == PageId::Stage; // PANEL on its PLUGIN track; else an effect's full page

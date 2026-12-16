@@ -38,19 +38,24 @@ class MidiFxPlayer {
 public:
     MidiFxPlayer(const midi_fx_api_v1_t& api, void* instance) : api(api), instance(instance) {}
 
-    // A block of `frames` at `rate`: the transport's change first (Start at the song's top, else Continue; Stop), what
+    // A block of `frames` at `rate`: the transport's change first (Continue where it stopped, else Start; Stop), what
     // it sends added to `out`. Then message() for each message in frame order, then end().
     void begin(unsigned frames, double rate, const MidiFxTransport& now, melodee::NoteOutput& out);
-    // A channel message (1-3 bytes) at frame `at`, after the clock's pulses up to it.
+    // A channel message (1-3 bytes) at frame `at`, after the clock's pulses up to it. An effect with no process_midi
+    // lets it past (a note or a key's pressure).
     void message(unsigned at, const uint8_t* bytes, int size);
     // The clock's pulses left in the block, then tick().
     void end();
     // A block the effect could not be called in (ModuleCalls::begin() said no): its messages kept, sent at the start
-    // of the next one that runs, so that no key it holds is left held. An off is kept before anything else, full.
+    // of the next one that runs, each as long as it came, so that no key it holds is left held. An off is kept before
+    // anything else, full.
     void keep(const uint8_t* bytes, int size);
 
 private:
-    using Message = std::array<uint8_t, 3>;
+    struct Message {
+        std::array<uint8_t, 3> bytes {};
+        uint8_t size = 0;
+    };
     void pulses_to(long last);
     void send(unsigned at, const uint8_t* bytes, int size);
     void take(unsigned at, int count);
@@ -61,6 +66,8 @@ private:
     unsigned frames = 0;
     double rate = 0;
     bool playing = false;
+    bool stopped_somewhere = false; // and where: the place its last block played to (quarter notes)
+    double stopped_at = 0;
     double pulses_at_start = 0; // the block's first frame, in the clock's pulses from the song's top
     double per_pulse = 0;       // frames between pulses; 0: none (stopped, no tempo)
     long long next_pulse = 0;   // the next pulse to send, counted from the song's top

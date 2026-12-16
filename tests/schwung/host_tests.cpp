@@ -1353,7 +1353,7 @@ struct Head final : juce::AudioPlayHead {
 // its notes at their frames: the first key at once, each sixteenth of the clock from Start the next, the one before
 // ended. All Notes Off (a slot's silence()) lets go of each key it holds, so its note ends; Stop sends Stop, and its
 // note ends there; stopped, tick() counts the steps out at the device's rate, and the last key let go of ends the
-// last. Continue from another place than the top. Sixteen messages a call at most, whatever it says it sent. Then
+// last. Play again from another place than where it stopped: Start. Sixteen messages a call at most, whatever it says it sent. Then
 // the same through the plug-in kind on a thread of its own as the rack's: described as a MIDI FX (no insert), opened at
 // 48 kHz, its tempo and clock status those of its play head, nothing allocated in its blocks, its knob and pages.
 void test_midi_fx() {
@@ -1429,10 +1429,11 @@ void test_midi_fx() {
     from = sent.size();
     play(false, {{0, 0x80, 72}});
     CHECK(since(from) == (SentList {{149 * 128 + 127, 0x80, 72}}) && ended(sent));
-    // Play again elsewhere than the top: Continue, not Start.
+    // Play again elsewhere than where it stopped (the play head moved meanwhile): Start, not Continue, so that its
+    // count of pulses starts again with the song's place.
     quarters = 2.0;
     play(true);
-    CHECK(loaded->get_now("continues") == "1" && loaded->get_now("starts") == "1");
+    CHECK(loaded->get_now("continues") == "0" && loaded->get_now("starts") == "2");
     // More than a call may send: the first sixteen.
     loaded->set_now("flood", "1");
     from = sent.size();
@@ -1540,6 +1541,139 @@ void test_midi_fx() {
     fx->releaseResources();
     fx.reset();
     schwung::set_module_tempo(120.0f);
+}
+
+// The clock as the song moves, the stand-in told to answer each pulse (a key pressure at its frame), at 48 kHz in blocks
+// of 128: from the top at 120 BPM a pulse each 1000 frames, then at 90 BPM each 1333 1/3 from the last; the play head
+// moved while it plays, a pulse from the next of the new place; a loop's end inside a block, a pulse each 1000 frames
+// across it. Stopped and played again where it stopped: Continue, its pulses on as before; played from elsewhere, and
+// the first block of one loaded while the song plays: Start. A block it is not called in (ModuleCalls::begin() said no):
+// what came is sent at the next one's start, an off for the key it plays then, two-byte messages as two bytes. And a
+// module with neither process_midi nor tick, as Schwung's chain skips them: the notes go past it.
+void test_midi_fx_clock() {
+    const std::string root = "build/test-modules";
+    const auto found = schwung::scan_modules(root, "midi_fx");
+    CHECK(found.size() == 1);
+    if (found.size() != 1) return;
+    std::string error;
+    auto loaded = schwung::LoadedModule::load_midi_fx(found[0], error);
+    CHECK(loaded != nullptr);
+    if (!loaded) return;
+    loaded->set_now("tell", "1");
+    SentList sent;
+    unsigned block = 0;
+    double quarters = 0, bpm = 120, loop_from = 0, loop_to = 0;
+    melodee::NoteOutput out;
+    auto player = std::make_unique<schwung::MidiFxPlayer>(*loaded->midi_api, loaded->instance);
+    auto play = [&](bool playing, const SentList& in = {}) {
+        out.clear();
+        counting = true;
+        player->begin(128, 48000.0, schwung::MidiFxTransport {playing, quarters, bpm}, out);
+        for (const auto& [at, status, key] : in) {
+            const uint8_t bytes[3] {status, key, uint8_t(status == 0x90 ? 100 : 0)};
+            player->message(at, bytes, 3);
+        }
+        player->end();
+        counting = false;
+        for (const auto& n : out) sent.emplace_back(block * 128 + n.at, n.status, n.data1);
+        ++block;
+        if (!playing) return;
+        quarters += 128.0 * bpm / 60.0 / 48000.0;
+        if (loop_to > loop_from && quarters >= loop_to) quarters -= loop_to - loop_from; // as the rack's play head has it
+    };
+    auto pulses = [&](unsigned from_block) { // the frames of the pulses it was sent, from a block on
+        std::vector<unsigned> frames;
+        for (const auto& [at, status, key] : sent) if (status == 0xa0 && at >= from_block * 128) frames.push_back(at);
+        return frames;
+    };
+    auto every = [](unsigned first, unsigned before, unsigned gap) { std::vector<unsigned> v; for (unsigned f = first; f < before; f += gap) v.push_back(f); return v; };
+    allocations = 0;
+    // From the top at 120 BPM; 90 from the 21st block (2560 frames, 2.56 pulses in).
+    while (block < 20) play(true);
+    bpm = 90;
+    while (block < 70) play(true);
+    CHECK((pulses(0) == std::vector<unsigned> {0, 1000, 2000, 3147, 4480, 5813, 7147, 8480}));
+    if (pulses(0).size() != 8) for (unsigned f : pulses(0)) std::cerr << "  pulse at " << f << '\n';
+    // Moved, at 120 BPM: to a quarter of a pulse after the 96th, in a loop from the 4th quarter to the 5th. Its next
+    // pulse three quarters of one later, then each 1000 frames, the loop's end (the 255th block's 70th frame) too.
+    bpm = 120;
+    quarters = 4.0 + 0.25 / 24.0;
+    loop_from = 4.0;
+    loop_to = 5.0;
+    while (block < 300) play(true);
+    CHECK(pulses(70) == every(70 * 128 + 750, 300 * 128, 1000));
+    if (pulses(70) != every(70 * 128 + 750, 300 * 128, 1000)) for (unsigned f : pulses(70)) std::cerr << "  pulse at " << f << '\n';
+    CHECK(loaded->get_now("starts") == "1" && loaded->get_now("continues") == "0" && loaded->get_now("clocks") == std::to_string(8 + 29));
+    // Stopped, and played again where it stopped: Continue, its next pulse where it would have been.
+    play(false);
+    while (block < 306) play(false);
+    play(true);
+    while (block < 320) play(true);
+    CHECK(loaded->get_now("continues") == "1" && loaded->get_now("starts") == "1" && loaded->get_now("stops") == "1");
+    CHECK(pulses(300) == every(306 * 128 + 310, 320 * 128, 1000));
+    // Stopped, the play head moved, played: Start.
+    play(false);
+    quarters = 4.5;
+    play(false);
+    play(true);
+    CHECK(loaded->get_now("starts") == "2" && loaded->get_now("continues") == "1");
+    // Stopped where it was played from: Continue again.
+    play(false);
+    play(true);
+    CHECK(loaded->get_now("starts") == "2" && loaded->get_now("continues") == "2");
+    CHECK(allocations == 0);
+
+    // One loaded while the song plays: Start in its first block.
+    player.reset();
+    loaded.reset();
+    loaded = schwung::LoadedModule::load_midi_fx(found[0], error);
+    CHECK(loaded != nullptr);
+    if (!loaded) return;
+    player = std::make_unique<schwung::MidiFxPlayer>(*loaded->midi_api, loaded->instance);
+    loop_from = loop_to = 0;
+    quarters = 3.25;
+    play(true);
+    CHECK(loaded->get_now("starts") == "1" && loaded->get_now("continues") == "0");
+    // A block it is not called in, the song stopped: a key on before it, its off and two two-byte messages (a program
+    // change, the channel's pressure) inside it. Sent at the next block's start, as they came: the key let go of, its
+    // note ends with that block's tick().
+    play(false);
+    sent.clear();
+    play(false, {{5, 0x90, 60}});
+    const uint8_t off[3] {0x80, 60, 0}, program[2] {0xc0, 5}, pressure[2] {0xd0, 40};
+    counting = true;
+    player->keep(off, 3);
+    player->keep(program, 2);
+    player->keep(pressure, 2);
+    counting = false;
+    const unsigned skipped = block++;
+    CHECK(loaded->get_now("held") == "1");
+    play(false);
+    CHECK((sent == SentList {{(skipped - 1) * 128 + 5, 0x90, 60}, {(skipped + 1) * 128 + 127, 0x80, 60}}) && ended(sent));
+    if (sent.size() != 2) print(sent);
+    CHECK(loaded->get_now("held") == "0" && loaded->get_now("short") == "2");
+    CHECK(allocations == 0);
+    player.reset();
+    loaded.reset();
+
+    // Neither process_midi nor tick: loaded, and the notes go past it as they came.
+    setenv("FAKE_MIDI_FX_BARE", "1", 1);
+    loaded = schwung::LoadedModule::load_midi_fx(found[0], error);
+    unsetenv("FAKE_MIDI_FX_BARE");
+    CHECK(loaded && error.empty());
+    if (!loaded) { std::cerr << "a bare MIDI effect: " << error << '\n'; return; }
+    CHECK(!loaded->midi_api->process_midi && !loaded->midi_api->tick);
+    player = std::make_unique<schwung::MidiFxPlayer>(*loaded->midi_api, loaded->instance);
+    sent.clear();
+    const unsigned first = block;
+    play(true, {{10, 0x90, 60}});
+    play(true, {{20, 0x80, 60}});
+    play(false);
+    CHECK((sent == SentList {{first * 128 + 10, 0x90, 60}, {(first + 1) * 128 + 20, 0x80, 60}}));
+    if (sent.size() != 2) print(sent);
+    CHECK(loaded->get_now("clocks") == "0");
+    player.reset();
+    loaded.reset();
 }
 
 // The frames between a module's rising edges once a note plays (its square's period), played as the audio thread
@@ -1752,6 +1886,7 @@ int main(int argc, char** argv) {
     test_mpc_device();
     test_schwung_modules();
     test_midi_fx();
+    test_midi_fx_clock();
     test_module_pages_shown();
     test_schwung_display();
     test_schwung_pages();
