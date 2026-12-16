@@ -272,10 +272,11 @@ enum class LeaseState { Off, NoCable, Asking, Held, None };
 class UsbLease {
 public:
     explicit UsbLease(std::string interface = "usb0");
-    void start(); void stop();       // stop() takes away the address, route and DNS it added, nothing else
-    bool need(unsigned wait_ms);     // asks now; true once a lease with a router is held
+    void start(); void stop();       // stop() takes away the address and route it added, nothing else
+    bool need(unsigned wait_ms, const std::atomic<bool>& stop); // asks now; true once a lease with a router is held
     LeaseState state() const;
     std::string address() const;
+    std::string dns() const;         // "a,b", of the lease held; empty none
 };
 }
 namespace melodee::web {
@@ -284,7 +285,7 @@ uint32_t address_for(uint32_t asker, const std::vector<OwnAddress>& own); // the
 }
 ```
 
-Decisions: BusyBox `udhcpc` as a child in the foreground with a script of ours written to `/run/melodee-net/`; it adds the address beside the others, a default route with metric 2048 and, with `resolvectl`, DNS for `usb0`. An offer inside the MPC's own 192.168.155.0/28 is refused (its own server). On this kernel `rp_filter` is 2 and there is no default route, so nothing from a sharing computer reaches Melodee before there is a lease: it therefore also asks when the link comes up, and every 30 seconds while no computer answers in the MPC's own range (a UDP packet to each `usb0` entry of `/proc/net/arp`, then the entry read again). One quiet packet; nothing is asked while a computer answers there or a lease is held. mDNS announces the name again when the lease comes.
+Decisions: BusyBox `udhcpc` as a child in the foreground with a script of ours written to `/run/melodee-net/`; it adds the address beside the others, a default route with metric 2048, and writes down the DNS servers offered. Nothing system-wide is set for names: the MPC's `/etc/resolv.conf` names only connman's own proxy on localhost, which knows nothing of `usb0`, and `nsswitch.conf` has no `resolve`. Its libcurl is built with c-ares, so `fetch()` gives it the lease's servers (`CURLOPT_DNS_SERVERS`); a libcurl that answers "not built in" is left to its own lookup. An offer inside the MPC's own 192.168.155.0/28 is refused (its own server). On this kernel `rp_filter` is 2 and there is no default route, so nothing from a sharing computer reaches Melodee before there is a lease: it therefore also asks when the link comes up, and every 30 seconds while no computer answers in the MPC's own range (a UDP packet to each `usb0` entry of `/proc/net/arp`, then the entry read again). One quiet packet; nothing is asked while a computer answers there or a lease is held. mDNS announces the name again when the lease comes.
 
 - [ ] **Step 1:** Pure tests in `tests/web_server.cpp`: `address_for` picks 192.168.2.5 for an asker at 192.168.2.1 and 192.168.155.1 for one at 192.168.155.3 and for an unknown range.
 - [ ] **Step 2:** `tests/test_usb_lease.py`, two network namespaces joined by a veth pair, `udhcpd` or `dnsmasq` as the computer (installed in the test container, not the build image, if absent; skipped with a reason without the rights): lease held and the first address kept; offer in the own range refused; server started late is found within 40 s with nobody asking; no packet in 90 s while the other side answers at 192.168.155.3; `stop()` leaves addresses, routes and DNS as they were; link down and up asks again; the other side changing to 192.168.2.1 alone can open a TCP connection to the leased address.
