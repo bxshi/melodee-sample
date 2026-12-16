@@ -62,7 +62,8 @@ void draw(Paint& p, const Snapshot& s) {
     const auto& v = s.plugins;
     Header h = header_of(s);
     juce::String folder = v.root.empty() ? juce::String("NO CARD") : v.home ? juce::String("PLUGINS")
-                        : v.top ? juce::String("CARD") : juce::String(std::filesystem::path(v.folder).stem().string());
+                        : v.top ? juce::String("CARD") : !v.name.empty() ? juce::String::fromUTF8(v.name.c_str())
+                        : juce::String(std::filesystem::path(v.folder).stem().string());
     h.left.push_back(chip(target_text(s), c));
     if (!v.note_fx || v.root.empty()) h.left.push_back(pill(v.looking ? folder : folder + juce::String::fromUTF8(" \xc2\xb7 ") + juce::String(int(v.files.size())), c));
     if (track) h.right.push_back(tag_of(s, s.ui.track));

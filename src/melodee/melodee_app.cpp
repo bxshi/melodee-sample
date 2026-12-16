@@ -23,6 +23,7 @@
 #include "melodee/move_screens/common.h"
 #include "melodee/move_screens/move_screens.h"
 #include "melodee/note_fx_screens/screens.h"
+#include "melodee/schwung/mpc_device.h"
 #include "melodee/ui/paint.h"
 #include <spawn.h>
 #include <sys/wait.h>
@@ -824,6 +825,9 @@ void MelodeeApp::service(Hardware& hardware) {
         library.service(hardware);
         store.service(hardware);
     }
+    // Schwung's modules (schwung/mpc_device.h): the card's folder linked into their view while the card is home, let go
+    // of while it is lent.
+    schwung::set_card(hardware.card.status().state == CardShareState::Home ? library.card() : std::string());
     // POWER OFF on the Exit sheet, once the project is saved; if the MPC will not turn off, the stock app instead. A
     // device whose power key asks (Ableton Move) is answered yes, and turns itself off.
     if (shell.powering_off() && !power_off_asked) {

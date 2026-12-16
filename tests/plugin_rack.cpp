@@ -2,14 +2,19 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // The plug-in rack (plugin/plugin_rack.h) with a plug-in in a MIDI FX slot, as the engine host runs it: the fixtures'
 // Test Notes (tests/clap_fixture.cpp, tests/vst2_fixture.cpp), and one of a format whose notes are not taken. A MIDI
-// track plays, and what goes out as MIDI is what came out of the slot. Built and run by tests/test_plugin_hosts.py on
-// aarch64 Linux, with Melodee's objects: plugin_rack Test.clap MPC_FOLDER OTHER, the folder one with the VST2 fixture.
+// track plays, and what goes out as MIDI is what came out of the slot. Then Schwung's modules on the MPC
+// (schwung/mpc_device.h): the stand-in synth from a card, picked and played. Built and run by
+// tests/test_plugin_hosts.py on aarch64 Linux, with Melodee's objects: plugin_rack Test.clap MPC_FOLDER OTHER SCHWUNG,
+// the folder one with the VST2 fixture, SCHWUNG a folder with the stand-in synth (dsp.so, module.json) and a new build of
+// it (dsp-50.so).
 #include "melodee/engine/dsp.h"
 #include "melodee/engine/engine_host.h"
 #include "melodee/plugin/note_fx_files.h"
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/plugin_kinds.h"
 #include "melodee/plugin/plugin_rack.h"
+#include "melodee/schwung/module_plugin.h"
+#include "melodee/schwung/mpc_device.h"
 
 #include <juce_audio_processors_headless/juce_audio_processors_headless.h>
 
@@ -479,10 +484,141 @@ void song_loop(const std::string& path) {
     rack.reset();
 }
 
+// The pitch the rack's output (left) holds, in Hz at the device's 48 kHz, from its rising edges after the first tenth
+// of a second; 0: none.
+double pitch_of(const std::vector<int32_t>& left) {
+    std::vector<size_t> rising;
+    for (size_t f = 4800; f < left.size(); ++f) if (left[f - 1] <= 0 && left[f] > 0) rising.push_back(f);
+    if (rising.size() < 10) return 0;
+    return double(rising.size() - 1) * 48000.0 / double(rising.back() - rising.front());
+}
+
+// Schwung's modules on the MPC (schwung/mpc_device.h, the MPC's device in use): the stand-in synth on a card of the
+// test's. The picker's Plugins folder has Schwung at its top, and in it Synths, with the synth. A PLUGIN track plays it
+// at the device's 48 kHz, in tune: it runs at 44.1 kHz, converted, so its square's 441 Hz comes out within 1%. A new
+// build copied onto the card while it plays opens again by itself as that build (its square an octave up); taken off
+// the card while it plays, nothing breaks, opened again it says Not on the card, and the track keeps it, with its state.
+void schwung_modules(const std::string& builds) {
+    namespace fs = std::filesystem;
+    const fs::path card = fs::path(builds) / "card", modules = card / "Melodee/Schwung/modules", module = modules / "sound_generators/fake";
+    fs::remove_all(card);
+    fs::create_directories(module);
+    fs::create_directories(card / "Melodee/Plugins");
+    fs::copy_file(fs::path(builds) / "dsp.so", module / "dsp.so");
+    fs::copy_file(fs::path(builds) / "module.json", module / "module.json");
+    fs::create_directories(schwung::view_folder());
+    schwung::set_card(card.string());
+    auto project = std::make_unique<Project>();
+    auto bank = std::make_unique<PatternBank>();
+    auto host = std::make_unique<EngineHost>();
+    auto rack = std::make_unique<PluginRack>(*host); // the live rack: it watches the card
+    rack->set_card(card.string());
+
+    // The picker: Schwung at the top of Plugins, Synths in it, the synth in that; back up the same way.
+    auto shown = [&](const std::string& title, size_t rows) {
+        for (int n = 0; n < 2000; ++n) {
+            const auto v = rack->view();
+            if (!v.looking && v.name == title && v.files.size() == rows) return v;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return rack->view();
+    };
+    rack->picker_shown(true);
+    rack->browse("");
+    auto v = shown("", 1);
+    CHECK(v.home && v.files.size() == 1 && v.files[0].name == "Schwung" && v.files[0].folder);
+    rack->browse(modules.string());
+    v = shown("Schwung", 1);
+    CHECK(v.name == "Schwung" && v.files.size() == 1 && v.files[0].name == "Synths" && v.files[0].path == (modules / "sound_generators").string());
+    rack->browse((modules / "sound_generators").string());
+    v = shown("Synths", 1);
+    CHECK(v.files.size() == 1 && v.files[0].name == "Fake Synth" && v.files[0].format == PluginFormat::Device && v.files[0].loadable());
+    rack->browse_up();
+    v = shown("Schwung", 1);
+    CHECK(v.came_from == 0);
+    rack->browse_up();
+    v = shown("", 1);
+    CHECK(v.home && v.came_from == 0);
+    rack->picker_shown(false);
+
+    std::snprintf(project->plugins[0].path, sizeof(project->plugins[0].path), "%s", module.c_str());
+    load_sound(project->tracks[0], EngineKind::Plugin, 0);
+    project->tracks[0].plugin = 0;
+    host->load(*project, *bank);
+    std::vector<int32_t> out(EngineHost::block * 2);
+    auto render = [&](unsigned blocks, std::vector<int32_t>* left) {
+        for (; blocks > 0; --blocks) {
+            host->render(out.data(), EngineHost::block, 1.0f);
+            if (left) for (size_t f = 0; f < EngineHost::block; ++f) left->push_back(out[2 * f]);
+        }
+    };
+    auto opened = [&](unsigned before) {
+        for (int n = 0; n < 3000 && (rack->status(0) == PluginStatus::Loading || rack->changes() - before < 2); ++n) {
+            rack->sync(*project);
+            render(1, nullptr);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return rack->status(0) == PluginStatus::Ready;
+    };
+    auto pitch = [&] {
+        // Ready comes just before the rack hands it to the engine host, which plays it from its next block: a note
+        // sent before that reaches the one it replaces.
+        for (int n = 0; n < 25; ++n) { std::this_thread::sleep_for(std::chrono::milliseconds(2)); render(1, nullptr); }
+        std::vector<int32_t> left;
+        host->send({Command::Type::NoteOn, 0, 0, 60, 100});
+        render(400, &left);
+        host->send({Command::Type::NoteOff, 0, 0, 60, 0});
+        render(20, nullptr);
+        return pitch_of(left);
+    };
+    unsigned before = rack->changes();
+    rack->sync(*project);
+    CHECK(opened(before));
+    const double first = pitch();
+    CHECK(std::abs(first - 441.0) < 4.41);
+    if (std::abs(first - 441.0) >= 4.41) std::fprintf(stderr, "Schwung module at 48 kHz: %.2f Hz\n", first);
+
+    // A new build onto the card, as the manager or a computer copies one: opened again once it holds still.
+    fs::copy_file(fs::path(builds) / "dsp-50.so", module / "dsp.so", fs::copy_options::overwrite_existing);
+    fs::last_write_time(module / "dsp.so", fs::last_write_time(module / "dsp.so") + std::chrono::seconds(10));
+    std::string notice;
+    for (int n = 0; n < 1000 && notice.empty(); ++n) {
+        render(4, nullptr); // it plays on meanwhile
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        notice = rack->reload_notice();
+    }
+    CHECK(notice == "Fake Synth");
+    before = rack->changes();
+    rack->sync(*project);
+    CHECK(opened(before));
+    const double second = pitch();
+    CHECK(std::abs(second - 882.0) < 8.82);
+    if (std::abs(second - 882.0) >= 8.82) std::fprintf(stderr, "new build at 48 kHz: %.2f Hz\n", second);
+
+    // Taken off the card while it plays: it plays on; opened again, it is not there, and the track keeps it.
+    const auto kept = rack->state(0);
+    fs::remove_all(module);
+    host->send({Command::Type::NoteOn, 0, 0, 60, 100});
+    render(300, nullptr);
+    host->send({Command::Type::NoteOff, 0, 0, 60, 0});
+    rack->reload(0);
+    rack->sync(*project);
+    for (int n = 0; n < 3000 && rack->status(0) != PluginStatus::Failed; ++n) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    PluginPanel panel;
+    rack->panel(0, 0, panel);
+    CHECK(rack->status(0) == PluginStatus::Failed && std::string(panel.error) == "Not on the card");
+    CHECK(rack->holds(0) && project->tracks[0].plugin == 0 && std::string(project->plugins[0].path) == module.string());
+    CHECK(!kept.empty() && rack->state(0) == kept);
+    render(20, nullptr);
+    rack.reset();
+    schwung::set_card("");
+    fs::remove_all(card);
+}
+
 int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "--list") return list_card(argv[2]);
-    if (argc < 4) { std::fprintf(stderr, "usage: plugin_rack Test.clap MPC_FOLDER OTHER\n"); return 2; }
-    const std::string clap = argv[1], folder = argv[2], other = argv[3];
+    if (argc < 5) { std::fprintf(stderr, "usage: plugin_rack Test.clap MPC_FOLDER OTHER SCHWUNG\n"); return 2; }
+    const std::string clap = argv[1], folder = argv[2], other = argv[3], builds = argv[4];
     const int32_t id = clap_id_hash("org.melodee.test.notes");
     register_plugin_kind({"OTHER", &Other::describe, &Other::open, nullptr, nullptr});
     dsp::device_rate = 48000;
@@ -551,6 +687,10 @@ int main(int argc, char** argv) {
         s.on(60);
         CHECK((answers(s.run(2)) == Notes {{true, 67}}));
     }
+    // Last: the MPC's device and Schwung's kind, from here on (no rack is open).
+    schwung::use_device(schwung::mpc_device());
+    schwung::register_modules();
+    schwung_modules(builds);
     if (failures) return 1;
     std::puts("rack ok");
     return 0;

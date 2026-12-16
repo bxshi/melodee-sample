@@ -2,9 +2,11 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // Schwung's modules as a plug-in kind of the rack (plugin/plugin_kinds.h), tagged as the device says (device.h: the
 // Move's "MOVE"), registered by register_modules() before the app starts: the sound generators and audio effects of
-// the device's modules folder (Device::modules_root, on the Move /data/UserData/schwung/modules), listed on the
-// PLUG-INS picker's top as two folders, each opened through the module host (module_host.*: Schwung's v2 API, as its
-// Signal Chain loads one) and played as any plug-in: a PLUGIN track's instrument or an effect in a chain.
+// the device's modules folder (Device::modules_root: on the Move /data/UserData/schwung/modules, on the MPC the card's
+// Melodee/Schwung/modules), listed at the top of the PLUG-INS picker as one folder, Schwung, holding a folder for each
+// kind there is a module of, each opened through the module host (module_host.*: Schwung's v2 API, as its Signal Chain
+// loads one) and played as any plug-in, at 44.1 kHz as Schwung calls it (converted where the device runs at another
+// rate): a PLUGIN track's instrument or an effect in a chain.
 //
 // What a module is given, through the app's device-neutral seams:
 //   - its own pages, as Schwung's own screen code draws them (schwung_pages.*: its parameter pages, levels, knobs and
@@ -241,11 +243,15 @@ public:
             while (std::getline(in, line))
                 if (auto at = line.find('='); at != std::string::npos) values.emplace_back(line.substr(0, at), line.substr(at + 1));
         }
+        // The preset, set first, is not set again among the values: it would undo those after it.
+        const bool preset_first = !module->preset_param.empty() && kept.isObject() && kept.hasProperty("preset");
         for (int selectors = 1; selectors >= 0; --selectors)
             for (const auto& [key, value] : values) {
                 const schwung::ModuleParam* p = module->param(key);
                 if (!p || p->selector != bool(selectors)) continue;
-                if (Parameter* own = hosted(key)) own->set_text(value);
+                Parameter* own = hosted(key);
+                if (preset_first && key == module->preset_param) { if (own) own->mirror(value); }
+                else if (own) own->set_text(value);
                 else calls.set(*module, key, value);
             }
         if (!module->preset_name_param.empty())
@@ -769,6 +775,7 @@ bool describe(const std::string& path, melodee::PluginFile& out) {
     out.name = info.name.empty() ? info.id : info.name;
     out.library = info.dsp;
     out.instrument = instrument ? 1 : 0;
+    out.fixed_rate = 44100; // as Schwung calls a module: the rack converts (plugin/rate_bridge.h)
     std::error_code e;
     if (info.api != 2) out.why = "Needs Schwung's v2 API";
     else if (!fs::exists(info.dsp, e)) out.why = "No dsp library";
@@ -785,10 +792,16 @@ std::unique_ptr<juce::AudioPluginInstance> open(const melodee::PluginFile& file,
     return std::make_unique<SchwungModule>(std::move(loaded), instrument);
 }
 
-std::vector<std::pair<std::string, std::string>> folders() {
+// The picker's Schwung folder (the modules folder) at the top of Plugins while there is a module, and in it a folder
+// for each kind there is one of.
+std::vector<std::pair<std::string, std::string>> folders(const std::string& in) {
     const std::string root = modules_root();
     if (root.empty()) return {}; // the device has no modules folder
-    return {{root + "/sound_generators", "Schwung synths"}, {root + "/audio_fx", "Schwung effects"}};
+    std::vector<std::pair<std::string, std::string>> kinds;
+    for (const auto& [kind, name] : {std::pair<const char*, const char*> {"sound_generators", "Synths"}, {"audio_fx", "Audio FX"}})
+        if (!schwung::scan_modules(root, kind).empty()) kinds.push_back({root + "/" + kind, name});
+    if (in.empty()) return kinds.empty() ? kinds : std::vector<std::pair<std::string, std::string>> {{root, "Schwung"}};
+    return in == root ? kinds : std::vector<std::pair<std::string, std::string>> {};
 }
 
 } // namespace

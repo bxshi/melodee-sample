@@ -4,8 +4,8 @@
 make built: the CLAP host (tests/clap_host.cpp), the VST2 host
 (tests/vst2_host.cpp), JUCE's LV2 host as the rack uses it
 (tests/lv2_host.cpp) and the rack with a plug-in in a MIDI FX slot
-(tests/plugin_rack.cpp). Runs where those objects are: aarch64
-Linux (./build.sh)."""
+and a Schwung module from the card (tests/plugin_rack.cpp). Runs where
+those objects are: aarch64 Linux (./build.sh)."""
 import os
 from pathlib import Path
 import platform
@@ -19,10 +19,12 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from test_melodee import SOURCES as MELODEE_SOURCES  # noqa: E402
+from test_schwung_host import OBJECTS as SCHWUNG_HOST_OBJECTS  # noqa: E402
 OBJ = ROOT / "build/obj"
 OBJECTS = ["melodee/plugin/plugin_files.o", "juce_core.o", "juce_core_CompilationTime.o", "juce_core_zlib.o",
            "juce_events.o", "juce_audio_basics.o", "juce_audio_processors_headless.o",
            "juce_audio_processors_headless_lv2_libs.o"]
+SCHWUNG_OBJECTS = [o for o in SCHWUNG_HOST_OBJECTS if o not in OBJECTS]
 LV2_SDK = "build/deps/JUCE/modules/juce_audio_processors_headless/format_types/LV2_SDK"
 INCLUDES = ["src", "core/src", "base/src", "build/deps/JUCE/modules", "build/deps/clap/include", "sdk/melodee-screen",
             "sdk/sample-plugin-sdk/include", "sdk/sample-plugin-sdk/host/include"]
@@ -91,7 +93,10 @@ class PluginHostTests(unittest.TestCase):
                                                      "clap_instance", "vst2_instance", "vst2_bridge_instance")]
         rack += ["sample_host/%s.o" % Path(s).stem for s in sorted((ROOT / "sdk/sample-plugin-sdk/host/src").glob("*.cpp"))]
         rack += sorted(o.name for o in OBJ.glob("juce_graphics*.o"))
+        # Schwung's module host and the MPC's device, as the binary has them (tests/test_schwung_host.py).
+        rack += [o for o in SCHWUNG_OBJECTS if o not in rack]
         libraries = subprocess.run(["pkg-config", "--libs", "freetype2", "fontconfig"], capture_output=True, text=True, check=True).stdout.split()
+        libraries += ["-Wl,--export-dynamic-symbol=schwung_move_info", "-lm"]
         with tempfile.TemporaryDirectory() as temp:
             clap, folder, other = Path(temp) / "Test.clap", Path(temp) / "Notes", Path(temp) / "Test.other"
             folder.mkdir()
@@ -101,8 +106,16 @@ class PluginHostTests(unittest.TestCase):
             for source, library in (("clap_fixture", clap), ("vst2_fixture", folder / "Notes.so")):
                 subprocess.run([os.environ.get("CXX", "g++"), *FLAGS, "-shared", "-fPIC",
                                 str(ROOT / "tests" / (source + ".cpp")), "-o", str(library)], check=True)
-            with mock.patch.dict(os.environ, MELODEE_PLUGIN_STAGE=temp + "/stage", MELODEE_PLUGIN_HOME=temp + "/home"):
-                compile_and_run(self, temp, [clap, folder, other], "tests/plugin_rack.cpp", rack, "rack ok", libraries)
+            # The stand-in Schwung synth (tests/schwung/fake_module) and a new build of it, its square half as long.
+            schwung = Path(temp) / "schwung"
+            schwung.mkdir()
+            synth = ROOT / "tests/schwung/fake_module"
+            for flags, name in (([], "dsp.so"), (["-DFAKE_PERIOD=50"], "dsp-50.so")):
+                subprocess.run([os.environ.get("CC", "cc"), "-O2", "-fPIC", "-shared", *flags, str(synth / "dsp.c"), "-o", str(schwung / name)], check=True)
+            (schwung / "module.json").write_bytes((synth / "module.json").read_bytes())
+            with mock.patch.dict(os.environ, MELODEE_PLUGIN_STAGE=temp + "/stage", MELODEE_PLUGIN_HOME=temp + "/home",
+                                 MELODEE_SCHWUNG_RUN=temp + "/run"):
+                compile_and_run(self, temp, [clap, folder, other, schwung], "tests/plugin_rack.cpp", rack, "rack ok", libraries)
 
     def test_screen_example(self):
         """The plug-in SDK's Screen Example (its IDs, sample.screen/1 and sampleScreen) builds with both entry points, and

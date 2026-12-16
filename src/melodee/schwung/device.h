@@ -23,9 +23,11 @@ struct Device {
     // left as named), and a module's pages are not shown.
     std::string (*code_root)() = nullptr;
     // Opened elsewhere than where it is: `library` is what dlopen() gets, `folder` what the module is told is its own.
-    // Null: where it is. False with `why`: not opened.
+    // Null: where it is. False with `why`: not opened. Each `library` staged is handed back once with unstage(): when
+    // the module did not load after all, or when it is closed. The library itself stays open (never dlclose()d: a
+    // module may own threads), so only what is beside it may go then.
     bool (*stage)(const ModuleInfo& module, std::string& library, std::string& folder, std::string& why) = nullptr;
-    void (*unstage)(const std::string& library) = nullptr; // after dlclose()
+    void (*unstage)(const std::string& library) = nullptr;
     // A module's MIDI out (any thread): one message of `size` bytes, on the USB-MIDI cable the module named. Non-zero
     // when taken; the default refuses it.
     int (*send_midi)(const uint8_t* bytes, int size, int cable) = nullptr;
@@ -44,6 +46,7 @@ constexpr uint32_t light_none = 0xffffffffu; // as melodee::ScreenLights::none
 // nothing.
 void use_device(const Device& device);
 const Device& device(); // every function set
+bool device_given();    // whether use_device() was called: a product gave its own (melodee-move's Move)
 
 // Schwung's folder, as its code and its modules name it.
 constexpr const char* schwung_folder = "/data/UserData/schwung";

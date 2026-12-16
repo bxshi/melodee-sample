@@ -195,6 +195,8 @@ public:
         bool note_fx = false; // the MIDI FX list: `folder` is where the other lists were left
         bool looking = false; // asked for, not listed yet: no rows, the folder and where it is as asked
         int came_from = -1; // after going up: the row of the folder it came out of; after browse() with a row: that row
+        std::string name;   // a device's own folder (plugin/plugin_kinds.h): as it is listed ("Schwung"); else empty
+        std::string up;     // where BACK goes: the folder above, or from a device's folder at the top, Plugins
         std::vector<PluginFile> files;
     };
     View view() const;

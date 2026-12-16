@@ -16,11 +16,13 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 OBJ = ROOT / "build/obj"
-HOST = ["device", "module_host", "module_calls", "module_plugin", "schwung_display", "canvas_page", "schwung_pages"]
+HOST = ["device", "module_host", "module_calls", "module_plugin", "schwung_display", "canvas_page", "schwung_pages",
+        "mpc_device"]
 QUICKJS = ["quickjs", "dtoa", "libregexp", "libunicode", "cutils", "quickjs-libc"]
 JUCE = ["juce_core", "juce_core_CompilationTime", "juce_core_zlib", "juce_events", "juce_audio_basics",
         "juce_audio_processors_headless", "juce_audio_processors_headless_lv2_libs"]
-OBJECTS = [f"melodee/schwung/{n}.o" for n in HOST] + [f"quickjs/{n}.o" for n in QUICKJS] + [f"{n}.o" for n in JUCE]
+OBJECTS = [f"melodee/schwung/{n}.o" for n in HOST] + ["melodee/plugin/plugin_support.o"] + [f"quickjs/{n}.o" for n in QUICKJS] \
+    + [f"{n}.o" for n in JUCE]
 GRAPHICS = sorted(o.name for o in OBJ.glob("juce_graphics*.o"))  # the pages draw with juce::Graphics
 INCLUDES = ["src", "core/src", "base/src", "build/deps/JUCE/modules", "sdk/sample-plugin-sdk/include", "sdk/sample-plugin-sdk/host/include"]
 DEFINES = ["-DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1", "-DJUCE_STANDALONE_APPLICATION=1", "-DJUCE_USE_CURL=0",
@@ -33,7 +35,8 @@ CODE = Path(os.environ.get("MELODEE_SCHWUNG_CODE") or ROOT / "build/deps/schwung
 
 def stand_ins(folder):
     """The stand-ins as Schwung keeps modules (sound_generators/<id>/dsp.so, audio_fx/<id>/<id>.so); the source (as
-    Webstream: "midi_in": false) in a folder of its own, as the tests count the others."""
+    Webstream: "midi_in": false) in a folder of its own, as the tests count the others; in build/test-builds a new build
+    of the synth (its square half as long) and a program for a module to carry."""
     cc = os.environ.get("CC", "cc")
     tests = ROOT / "tests/schwung"
     synth = folder / "build/test-modules/sound_generators/fake"
@@ -44,6 +47,10 @@ def stand_ins(folder):
     subprocess.run([cc, *MODULE_FLAGS, str(tests / "fake_module/dsp.c"), "-o", str(synth / "dsp.so")], check=True)
     subprocess.run([cc, *MODULE_FLAGS, str(tests / "fake_fx/fake-fx.c"), "-o", str(effect / "fake-fx.so")], check=True)
     subprocess.run([cc, *MODULE_FLAGS, "-DFAKE_SOURCE", str(tests / "fake_module/dsp.c"), "-o", str(source / "dsp.so")], check=True)
+    builds = folder / "build/test-builds"
+    builds.mkdir(parents=True)
+    subprocess.run([cc, *MODULE_FLAGS, "-DFAKE_PERIOD=50", str(tests / "fake_module/dsp.c"), "-o", str(builds / "dsp-50.so")], check=True)
+    subprocess.run([cc, "-x", "c", "-", "-o", str(builds / "helper")], input=b"int main(void) { return 0; }\n", check=True)
     for name in ("module.json", "page.js"):
         (synth / name).write_bytes((tests / "fake_module" / name).read_bytes())
     (effect / "module.json").write_bytes((tests / "fake_fx/module.json").read_bytes())

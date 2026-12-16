@@ -2,13 +2,15 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // Schwung's module host (src/melodee/schwung/) against the stand-in modules (tests/schwung/fake_*): the module host and
 // its player, a module's pages by Schwung's own screen code, its display and canvas, the device it is given
-// (device.h: none at all, a MIDI port, a library opened elsewhere, Schwung's folders where the device has them) and the
-// plug-in kind. Run by tests/test_schwung_host.py from a folder holding build/test-modules, build/test-sources and
-// tests/ (this repository's), with Schwung's screen code (shared/, shadow/, host/) as the argument.
+// (device.h: none at all, a MIDI port, a library opened elsewhere, Schwung's folders where the device has them; the
+// MPC's, mpc_device.h) and the plug-in kind. Run by tests/test_schwung_host.py from a folder holding
+// build/test-modules, build/test-sources, build/test-builds and tests/ (this repository's), with Schwung's screen code
+// (shared/, shadow/, host/) as the argument.
 #include "melodee/schwung/canvas_page.h"
 #include "melodee/schwung/device.h"
 #include "melodee/schwung/module_host.h"
 #include "melodee/schwung/module_plugin.h"
+#include "melodee/schwung/mpc_device.h"
 #include "melodee/schwung/schwung_display.h"
 #include "melodee/schwung/schwung_pages.h"
 #include "melodee/plugin/plugin_files.h"
@@ -1138,7 +1140,7 @@ void test_null_device() {
     const auto* kind = melodee::plugin_kind("SCHWUNG");
     CHECK(kind && kind->describe && kind->open && kind->folders && kind->report);
     if (!kind || !kind->describe || !kind->open || !kind->folders || !kind->report) { schwung::use_device(tests_device()); return; }
-    CHECK(kind->folders().empty());
+    CHECK(kind->folders("").empty());
     melodee::PluginFile file;
     file.path = "build/test-modules/sound_generators/fake";
     CHECK(kind->describe(file.path, file) && file.instrument == 1 && file.why.empty() && file.name == "Fake Synth");
@@ -1194,8 +1196,181 @@ void test_null_device() {
     CHECK(state.getSize() > 0);
     plugin->setStateInformation(state.getData(), int(state.getSize()));
     CHECK(has(kind->report(*plugin), "midi_out=0"));
+    // Its state given to a second one (a project opened, a module opened again): its preset first, then its values
+    // over it, never the preset again after them. The stand-in's preset sets its level, so it would play silent.
+    {
+        auto again = kind->open(file, 44100.0, 128, why);
+        CHECK(again != nullptr);
+        if (again) {
+            again->setStateInformation(state.getData(), int(state.getSize()));
+            again->prepareToPlay(44100.0, 128);
+            float heard = 0;
+            std::thread([&] {
+                juce::MidiBuffer note;
+                note.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(100)), 0);
+                for (int block = 0; block < 8; ++block) {
+                    buffer.clear();
+                    again->processBlock(buffer, note);
+                    note.clear();
+                    heard = std::max(heard, buffer.getMagnitude(0, 0, 128));
+                }
+            }).join();
+            CHECK(heard > 0.05f);
+            again->releaseResources();
+        }
+    }
     plugin->releaseResources();
     plugin.reset();
+    schwung::use_device(tests_device());
+}
+
+// The frames between a module's rising edges once a note plays (its square's period), played as the audio thread
+// plays it; 0: none heard.
+int period_of(schwung::LoadedModule& module) {
+    schwung::SynthPlayer player;
+    if (!player.set_module(&module)) return 0;
+    AudioBlock in {}, out {};
+    player.note_on(60, 127);
+    std::vector<int32_t> left;
+    for (int block = 0; block < 8; ++block) {
+        out.fill(0);
+        player.render(in, out, 1.0f);
+        for (size_t f = 0; f < out.size(); f += 2) left.push_back(out[f]);
+    }
+    player.note_off(60);
+    out.fill(0);
+    player.render(in, out, 1.0f);
+    player.set_module(nullptr);
+    std::vector<size_t> rising;
+    for (size_t f = 1; f < left.size(); ++f) if (left[f - 1] <= 0 && left[f] > 0) rising.push_back(f);
+    return rising.size() < 3 ? 0 : int(rising[rising.size() - 1] - rising[rising.size() - 2]);
+}
+
+bool mapped(const std::string& path) {
+    std::ifstream maps("/proc/self/maps");
+    std::string text((std::istreambuf_iterator<char>(maps)), std::istreambuf_iterator<char>());
+    return has(text, path);
+}
+
+// The MPC's device (mpc_device.h), its /run a folder of the tests' (MELODEE_SCHWUNG_RUN), on a card of theirs holding
+// the stand-in synth in Melodee/Schwung/modules with a library beside its own and presets: the view's links to the card,
+// made again for another card and gone with none; the module's ELF files copied into RAM, the rest linked to the
+// card; a module with a program of its own (a script, an ELF program) told the copy as its folder, one without its
+// folder on the card; one copy however many times it is open, gone when the last one goes or the load fails; a new
+// build copied onto the card while the old one plays loaded as itself.
+void test_mpc_device() {
+    namespace fs = std::filesystem;
+    const fs::path run = fs::absolute("build/test-mpc-run"), card = fs::absolute("build/test-mpc-card"),
+                   other = fs::absolute("build/test-mpc-other");
+    for (const auto& folder : {run, card, other}) fs::remove_all(folder);
+    setenv("MELODEE_SCHWUNG_RUN", run.c_str(), 1);
+    const fs::path schwung = card / "Melodee/Schwung", module = schwung / "modules/sound_generators/fake";
+    fs::create_directories(module / "presets");
+    fs::create_directories(module / "lib");
+    fs::create_directories(schwung / "cache");
+    fs::create_directories(other);
+    fs::copy_file("build/test-modules/sound_generators/fake/dsp.so", module / "dsp.so");
+    fs::copy_file("build/test-modules/sound_generators/fake/module.json", module / "module.json");
+    fs::copy_file("build/test-modules/audio_fx/fake-fx/fake-fx.so", module / "lib/libextra.so");
+    std::ofstream(module / "presets/one.json") << "{}";
+    schwung::use_device(schwung::mpc_device());
+    fs::create_directories(schwung::view_folder()); // use_mpc()'s, which leaves the tests' device as it is
+    CHECK(schwung::card_folder().empty() && schwung::device().modules_root().empty());
+
+    // stage copies libraries and links data: the view first, its links to the card's folder.
+    schwung::set_card(card.string());
+    const fs::path view = schwung::view_folder();
+    CHECK(schwung::card_folder() == schwung.string() && schwung::device().modules_root() == (schwung / "modules").string());
+    CHECK(fs::read_symlink(view / "modules") == schwung / "modules" && fs::read_symlink(view / "cache") == schwung / "cache");
+    CHECK(fs::read_symlink(view / "presets") == schwung / "presets" && fs::is_directory(schwung / "presets")); // made for modules' presets
+    CHECK(schwung::schwung_path("/data/UserData/schwung/modules/sound_generators/fake/module.json") == (view / "modules/sound_generators/fake/module.json").string());
+    CHECK(fs::is_regular_file(schwung::schwung_path("/data/UserData/schwung/modules/sound_generators/fake/module.json")));
+    schwung::set_card(other.string()); // another card: its folder, and none of the first's
+    std::error_code gone;
+    CHECK(fs::read_symlink(view / "modules") == other / "Melodee/Schwung/modules" && !fs::exists(view / "cache", gone));
+    schwung::set_card(""); // none, or lent: nothing of a card
+    CHECK(schwung::card_folder().empty() && fs::is_empty(view));
+    schwung::set_card(card.string());
+
+    auto found = schwung::scan_modules(schwung::device().modules_root());
+    CHECK(found.size() == 1);
+    if (found.size() != 1) return;
+    std::string error;
+    auto first = schwung::LoadedModule::load(found[0], error);
+    CHECK(first && error.empty());
+    const fs::path copy = run / "stage/1";
+    CHECK(fs::is_regular_file(copy / "dsp.so") && !fs::is_symlink(copy / "dsp.so") && mapped((copy / "dsp.so").string()));
+    CHECK(fs::is_directory(copy / "lib") && !fs::is_symlink(copy / "lib") && !fs::is_symlink(copy / "lib/libextra.so")
+          && fs::file_size(copy / "lib/libextra.so") == fs::file_size(module / "lib/libextra.so"));
+    CHECK(fs::read_symlink(copy / "module.json") == module / "module.json" && fs::read_symlink(copy / "presets") == module / "presets");
+    // A module with no program of its own is told its folder on the card (the view is not shown here: as it is).
+    CHECK(first && first->get_now("dir") == found[0].dir);
+    auto second = schwung::LoadedModule::load(found[0], error); // a second track: the same copy
+    CHECK(second && !fs::exists(run / "stage/2") && second->get_now("dir") == found[0].dir);
+
+    // the copy goes when the module is closed: with the last one, and again after it is opened again.
+    first.reset();
+    CHECK(fs::is_regular_file(copy / "dsp.so"));
+    second.reset();
+    CHECK(!fs::exists(copy));
+    auto again = schwung::LoadedModule::load(found[0], error);
+    CHECK(again && fs::is_regular_file(copy / "dsp.so") && !fs::exists(run / "stage/2"));
+    again.reset();
+    CHECK(!fs::exists(copy));
+
+    // a module with a program of its own is told the RAM copy: a script, then an ELF program.
+    std::ofstream(module / "tool.sh") << "#!/bin/sh\necho made\n";
+    auto scripted = schwung::LoadedModule::load(found[0], error);
+    CHECK(scripted && scripted->get_now("dir") == (run / "stage/2").string() && !fs::is_symlink(run / "stage/2/tool.sh"));
+    scripted.reset();
+    CHECK(!fs::exists(run / "stage/2"));
+    fs::remove(module / "tool.sh");
+    fs::create_directories(module / "bin");
+    fs::copy_file("build/test-builds/helper", module / "bin/helper");
+    auto helped = schwung::LoadedModule::load(found[0], error);
+    CHECK(helped && helped->get_now("dir") == (run / "stage/3").string() && fs::is_regular_file(run / "stage/3/bin/helper"));
+    helped.reset();
+    CHECK(!fs::exists(run / "stage/3"));
+    fs::remove_all(module / "bin");
+
+    // A load that fails after the copy (a synth whose library is not one: the effect's) leaves none.
+    const fs::path broken = schwung / "modules/sound_generators/broken";
+    fs::create_directories(broken);
+    fs::copy_file("build/test-modules/audio_fx/fake-fx/fake-fx.so", broken / "dsp.so");
+    std::ofstream(broken / "module.json") << R"({"id": "broken", "name": "Broken", "api_version": 2, "dsp": "dsp.so"})";
+    found = schwung::scan_modules(schwung::device().modules_root());
+    const auto at = std::find_if(found.begin(), found.end(), [](const schwung::ModuleInfo& m) { return m.id == "broken"; });
+    CHECK(at != found.end());
+    if (at != found.end()) {
+        CHECK(!schwung::LoadedModule::load(*at, error) && error == "no move_plugin_init_v2" && !fs::exists(run / "stage/4"));
+        found.erase(at);
+    }
+    fs::remove_all(broken);
+
+    // A new build copied onto the card while the old one plays: a copy of its own, loaded as itself (its square half
+    // as long), the old one playing on.
+    CHECK(found.size() == 1 && found[0].id == "fake");
+    auto old_build = schwung::LoadedModule::load(found[0], error);
+    CHECK(old_build && fs::exists(copy) && period_of(*old_build) == 100);
+    fs::copy_file("build/test-builds/dsp-50.so", module / "dsp.so", fs::copy_options::overwrite_existing);
+    fs::last_write_time(module / "dsp.so", fs::last_write_time(module / "dsp.so") + std::chrono::seconds(10));
+    auto new_build = schwung::LoadedModule::load(found[0], error);
+    CHECK(new_build && fs::exists(run / "stage/5/dsp.so") && mapped((run / "stage/5/dsp.so").string()));
+    CHECK(new_build && period_of(*new_build) == 50 && old_build && period_of(*old_build) == 100);
+    new_build.reset();
+    old_build.reset();
+    CHECK(fs::is_empty(run / "stage"));
+
+    // The kind tells the rack it plays at 44.1 kHz, whatever the device's rate (the rack converts).
+    melodee::PluginFile file;
+    file.path = module.string();
+    const auto* kind = melodee::plugin_kind("SCHWUNG");
+    CHECK(kind && kind->describe(file.path, file) && file.fixed_rate == 44100);
+    CHECK(kind && kind->folders("") == (std::vector<std::pair<std::string, std::string>> {{(schwung / "modules").string(), "Schwung"}}));
+    CHECK(kind && kind->folders((schwung / "modules").string())
+                      == (std::vector<std::pair<std::string, std::string>> {{(schwung / "modules/sound_generators").string(), "Synths"}}));
+    schwung::set_card("");
+    unsetenv("MELODEE_SCHWUNG_RUN");
     schwung::use_device(tests_device());
 }
 
@@ -1208,6 +1383,7 @@ int main(int argc, char** argv) {
     test_null_device();
     test_device_midi_out();
     test_device_stage();
+    test_mpc_device();
     test_schwung_modules();
     test_module_pages_shown();
     test_schwung_display();

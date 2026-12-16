@@ -111,7 +111,7 @@ public:
     // An audio effect (Schwung's audio_fx v2 API), opened as Signal Chain
     // opens one: the service thread too.
     static std::unique_ptr<LoadedModule> load_audio_fx(const ModuleInfo& info, std::string& error);
-    ~LoadedModule(); // destroys the instance: never on the audio thread
+    ~LoadedModule(); // destroys the instance and hands its library back (Device::unstage): never on the audio thread
 
     // Before the module is live only (the service thread that loaded it).
     void set_now(const std::string& key, const std::string& value);
@@ -164,6 +164,7 @@ private:
     LoadedModule() = default;
     void read_parameters();
     ModuleInfo about;
+    std::string staged; // the library as Device::stage gave it, handed back when this goes
 };
 
 // The audio side of one synth track.

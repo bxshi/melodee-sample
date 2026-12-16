@@ -17,7 +17,9 @@
  * "table_list", an items list. Its page (page.js) sets "searched" to what
  * is typed into it. set_param("midi_out", hex) sends those bytes, USB-MIDI
  * packets as they are, on midi_send_external, get_param("midi_out") what
- * it answered; get_param("dir") is the folder it was created with.
+ * it answered; get_param("dir") is the folder it was created with. Its
+ * square's period is 100 frames (441 Hz at 44.1 kHz), or FAKE_PERIOD's when
+ * built with it: a new build of it copied onto the card sounds as one.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -26,6 +28,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+#ifndef FAKE_PERIOD
+#define FAKE_PERIOD 100
+#endif
 
 typedef struct {
     uint32_t api_version;
@@ -184,7 +190,7 @@ static void render(void *instance, int16_t *out, int frames) {
         if (fake->note >= 0) {
             float height = fake->level * (float)fake->velocity / 127.0f * (1.0f + (float)fake->pressure / 127.0f) * 12000.0f;
             if (fake->wave == 0) height /= 2;
-            value = (int16_t)(((fake->phase++ / 50) % 2) ? height : -height);
+            value = (int16_t)(((fake->phase++ / (FAKE_PERIOD / 2)) % 2) ? height : -height);
         }
         out[2 * n] = out[2 * n + 1] = value;
     }

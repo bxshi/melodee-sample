@@ -103,6 +103,19 @@ build/obj/quickjs/%.o: $(QUICKJS)/%.c
 build/obj/melodee/schwung/%.o: CPPFLAGS += -isystem $(QUICKJS)
 build/obj/melodee/schwung/schwung_pages.o: src/melodee/schwung/host.js
 LDLIBS += -Wl,--export-dynamic-symbol=schwung_move_info
+# On the MPC that screen code (shared/, shadow/, host/) and its licence come in the binary, packed as the plug-in support
+# pack is (tools/schwung_pack.py) and unpacked into RAM when a module first wants it (src/melodee/schwung/mpc_device.cpp).
+# Melodee's own main() alone uses it: an app built here with APP_DIR, and melodee-move, leave it out (its symbols null).
+ifndef APP_DIR
+SCHWUNG_PACK_OBJECT := build/obj/schwung_pack.o
+OBJECTS += $(SCHWUNG_PACK_OBJECT)
+$(TARGET): $(SCHWUNG_PACK_OBJECT)
+endif
+build/schwung.pack: tools/schwung_pack.py build/deps/schwung/MELODEE_REVISION
+	python3 tools/schwung_pack.py build/deps/schwung $@
+build/obj/schwung_pack.o: src/melodee/schwung/schwung_pack.S build/schwung.pack
+	@mkdir -p build/obj
+	$(CC) -c $< -o $@
 
 # The MPC 3 export's template (the core's tools/mpc3_template.py), carried in the binary.
 build/obj/melodee/shell/mpc3_export.o: $(CORE_TEMPLATE)

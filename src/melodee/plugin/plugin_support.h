@@ -16,5 +16,8 @@ namespace melodee {
 
 bool ensure_plugin_support();          // rack thread; true when there is nothing more to do (or no pack)
 std::string plugin_support_folder();   // where it was unpacked; empty before, or with no pack
+// A pack the build carries ("MPS1": a count, then each file's name, mode, size and bytes; this one's and Schwung's
+// screen code, tools/schwung_pack.py) unpacked into `into`. False: not such a pack, or a file not written.
+bool unpack_files(const unsigned char* at, const unsigned char* end, const std::string& into);
 
 } // namespace melodee

@@ -432,12 +432,13 @@ bool under(const fs::path& folder, const fs::path& inside) {
     return !rel.empty() && *rel.begin() != "..";
 }
 
-// A device's own plug-in folders (plugin/plugin_kinds.h) that are there, {path, name as listed}.
-std::vector<std::pair<std::string, std::string>> device_folders() {
+// A device's own plug-in folders (plugin/plugin_kinds.h) that are there, {path, name as listed}: with `in` empty those
+// at the top of the Plugins folder, else the rows that one of them (as it was given) shows.
+std::vector<std::pair<std::string, std::string>> device_folders(const std::string& in = {}) {
     std::vector<std::pair<std::string, std::string>> out;
     for (const auto& kind : plugin_kinds()) {
         if (!kind.folders) continue;
-        for (auto& folder : kind.folders()) {
+        for (auto& folder : kind.folders(in)) {
             std::error_code e;
             if (fs::is_directory(folder.first, e)) out.push_back(std::move(folder));
         }
@@ -1431,13 +1432,14 @@ void PluginRack::picker_shown(bool on) {
 }
 
 void PluginRack::browse_up() {
-    std::string out_of;
+    std::string out_of, up;
     {
         std::lock_guard<std::mutex> held(lock);
         if (shown.top) return;
         out_of = shown.folder;
+        up = shown.up;
     }
-    browse(fs::path(out_of).parent_path().string(), out_of);
+    browse(up.empty() ? fs::path(out_of).parent_path().string() : up, out_of);
 }
 
 void PluginRack::browse_note_fx(bool from_all) {
@@ -1534,13 +1536,28 @@ void PluginRack::list(const std::string& at, const std::string& row, int32_t row
              canonical_at = fs::weakly_canonical(at.empty() ? top : at, e);
         bool there = fs::exists(canonical_at, e); // deleted from the web page while it was listed
         bool device_folder = false;                // in a device's own plug-in folder (plugin/plugin_kinds.h)
-        for (const auto& [path, name] : device_folders()) device_folder = device_folder || under(fs::weakly_canonical(path, e), canonical_at);
+        const auto tops = device_folders();
+        for (const auto& [path, name] : tops) device_folder = device_folder || under(fs::weakly_canonical(path, e), canonical_at);
         v.folder = (there && (under(canonical_card, canonical_at) || device_folder) ? canonical_at : canonical_top).string();
         v.top = v.folder == canonical_card.string();
         v.home = v.folder == canonical_top.string();
+        v.up = fs::path(v.folder).parent_path().string();
+        std::string device_top; // the device's folder at the top of Plugins listed now, as it gave it
+        for (const auto& [path, name] : tops)
+            if (fs::weakly_canonical(path, e).string() == v.folder) { device_top = path; v.name = name; v.up = canonical_top.string(); }
+        if (device_top.empty()) // a folder in one of them: as that one lists it
+            for (const auto& [path, name] : tops)
+                for (const auto& [inner, inner_name] : device_folders(path))
+                    if (fs::weakly_canonical(inner, e).string() == v.folder) v.name = inner_name;
         found_root = canonical_top.string(); found_top = canonical_card.string();
         auto here = describe_plugin(v.folder);
-        if (!here.folder && here.loadable()) { // a bundle of several, opened: a row for each plug-in in it
+        if (!device_top.empty()) { // Schwung's: a folder for each kind of module there is one of
+            for (const auto& [path, name] : device_folders(device_top)) {
+                PluginFile f;
+                f.path = path; f.name = name; f.folder = true;
+                v.files.push_back(f);
+            }
+        } else if (!here.folder && here.loadable()) { // a bundle of several, opened: a row for each plug-in in it
             check_known({here});
             Known found;
             {
@@ -1926,11 +1943,14 @@ void PluginRack::load(const Job& job) {
     std::error_code missing;
     if (!fs::exists(path, missing)) { fail("Not on the card"); return; }
     if (!file.loadable()) { fail(file.folder ? "Not a plug-in" : file.why); return; }
+    double device_rate = job.rate > 0 ? job.rate : 44100.0;
+    // What the plug-in itself runs at: in a MIDI FX slot the device's, as its notes' frames are the block's.
+    double rate = file.fixed_rate && !job.note_fx ? double(file.fixed_rate) : device_rate;
     std::unique_ptr<juce::AudioPluginInstance> device_made; // a device's own kind (plugin/plugin_kinds.h): opened where it is
     if (file.format == PluginFormat::Device) {
         const PluginKind* kind = plugin_kind(file.kind);
         std::string why;
-        if (kind && kind->open) device_made = kind->open(file, job.rate > 0 ? job.rate : 44100.0, int(EngineHost::block), why);
+        if (kind && kind->open) device_made = kind->open(file, rate, int(EngineHost::block), why);
         if (!device_made) { fail(why.empty() ? "Could not open it" : why); return; }
     }
     if (!device_made && !ensure_plugin_support()) { fail("Plug-in support missing"); return; }
@@ -1942,9 +1962,6 @@ void PluginRack::load(const Job& job) {
 
     std::unique_ptr<juce::AudioPluginInstance> instance;
     juce::String why;
-    double device_rate = job.rate > 0 ? job.rate : 44100.0;
-    // What the plug-in itself runs at: in a MIDI FX slot the device's, as its notes' frames are the block's.
-    double rate = file.fixed_rate && !job.note_fx ? double(file.fixed_rate) : device_rate;
     int block = int(EngineHost::block);
     bool nam = false;      // Neural Amp Modeler: its folders made (plugin/nam.h); its pages are the library's (page_library.h)
     if (device_made) {

@@ -9,12 +9,15 @@
 #include "runtime/run_app.h"
 #include "melodee/engine/stock_spring_ir.h"
 #include "melodee/melodee_app.h"
+#include "melodee/schwung/mpc_device.h"
+#include "melodee/schwung/private_view.h"
 #include "melodee/tools.h"
 #include <sys/stat.h>
 #include <exception>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
 
 int main(int argc, char** argv) {
     umask(0077);
@@ -28,6 +31,14 @@ int main(int argc, char** argv) {
         switch (options.mode) {
         case Options::Mode::Run: {
             if (options.app != "melodee") throw std::runtime_error("This build runs only Melodee, not " + options.app);
+            // Schwung's modules from the card (schwung/mpc_device.h), their folder shown where their code names it, in a
+            // mount namespace of Melodee's own made before its first thread. Not shown, they still play; the log says
+            // why. A product that gave its own device (melodee-move) keeps it, and its own folders.
+            if (schwung::use_mpc()) {
+                std::string why;
+                if (!schwung::show_at(schwung::view_folder(), schwung::schwung_folder, why))
+                    std::cerr << "melodee: Schwung's folder not shown to modules: " << why << '\n';
+            }
             auto app = std::make_unique<MelodeeApp>(); // Large: keep it off the stack.
             return run_app(*app, options);
         }

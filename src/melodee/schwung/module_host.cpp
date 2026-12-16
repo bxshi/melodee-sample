@@ -265,19 +265,20 @@ void ModuleParam::take(const std::string& answer) {
 namespace {
 
 // A module's library, opened where the device has it (Device::stage: a copy elsewhere, `folder` then what the module
-// is told is its own), its code in memory before the audio thread calls it. Never closed: a module may have started
-// threads of its own.
-void* open_library(const ModuleInfo& info, std::string& folder, std::string& error) {
-    std::string library = info.dsp;
+// is told is its own, `staged` what was opened), its code in memory before the audio thread calls it. Never closed: a
+// module may have started threads of its own, and a library's own destructors run at dlclose() may not expect it.
+// What the device staged is handed back (Device::unstage) on every failure after it, and when the module goes.
+void* open_library(const ModuleInfo& info, std::string& folder, std::string& staged, std::string& error) {
+    staged = info.dsp;
     folder = info.dir;
-    if (!device().stage(info, library, folder, error)) {
+    if (!device().stage(info, staged, folder, error)) {
         if (error.empty()) error = "could not be made ready";
         return nullptr;
     }
-    void* opened = dlopen(library.c_str(), RTLD_NOW | RTLD_LOCAL);
+    void* opened = dlopen(staged.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!opened) {
         error = dlerror();
-        device().unstage(library); // nothing holds it
+        device().unstage(staged); // nothing holds it
         return nullptr;
     }
     device().lock_code();
@@ -288,20 +289,20 @@ void* open_library(const ModuleInfo& info, std::string& folder, std::string& err
 
 std::unique_ptr<LoadedModule> LoadedModule::load(const ModuleInfo& info, std::string& error) {
     if (info.api != 2) { error = "needs Schwung's v2 API"; return nullptr; }
-    std::string folder;
-    void* library = open_library(info, folder, error);
+    std::string folder, staged;
+    void* library = open_library(info, folder, staged, error);
     if (!library) return nullptr;
+    auto failed = [&](const char* why) { error = why; device().unstage(staged); return nullptr; };
     auto init = reinterpret_cast<move_plugin_init_v2_fn>(dlsym(library, schwung::init_v2_symbol));
-    if (!init) { error = "no move_plugin_init_v2"; return nullptr; }
+    if (!init) return failed("no move_plugin_init_v2");
     plugin_api_v2_t* api = init(&host_table());
-    if (!api || api->api_version != schwung::plugin_api_version_2 || !api->create_instance || !api->render_block) {
-        error = "not Schwung's v2 API";
-        return nullptr;
-    }
+    if (!api || api->api_version != schwung::plugin_api_version_2 || !api->create_instance || !api->render_block)
+        return failed("not Schwung's v2 API");
     void* instance = api->create_instance(folder.c_str(), nullptr);
-    if (!instance) { error = "the module would not start"; return nullptr; }
+    if (!instance) return failed("the module would not start");
     std::unique_ptr<LoadedModule> module(new LoadedModule());
     module->about = info;
+    module->staged = staged;
     module->api = api;
     module->instance = instance;
     module->read_parameters();
@@ -310,20 +311,20 @@ std::unique_ptr<LoadedModule> LoadedModule::load(const ModuleInfo& info, std::st
 
 std::unique_ptr<LoadedModule> LoadedModule::load_audio_fx(const ModuleInfo& info, std::string& error) {
     if (info.api != 2) { error = "needs Schwung's v2 API"; return nullptr; }
-    std::string folder;
-    void* library = open_library(info, folder, error); // never closed, as a synth's library
+    std::string folder, staged;
+    void* library = open_library(info, folder, staged, error); // never closed, as a synth's library
     if (!library) return nullptr;
+    auto failed = [&](const char* why) { error = why; device().unstage(staged); return nullptr; };
     auto init = reinterpret_cast<move_audio_fx_init_v2_fn>(dlsym(library, schwung::audio_fx_init_v2_symbol));
-    if (!init) { error = "no move_audio_fx_init_v2"; return nullptr; }
+    if (!init) return failed("no move_audio_fx_init_v2");
     audio_fx_api_v2_t* fx = init(&host_table());
-    if (!fx || fx->api_version != schwung::audio_fx_api_version_2 || !fx->create_instance || !fx->process_block) {
-        error = "not Schwung's audio_fx v2 API";
-        return nullptr;
-    }
+    if (!fx || fx->api_version != schwung::audio_fx_api_version_2 || !fx->create_instance || !fx->process_block)
+        return failed("not Schwung's audio_fx v2 API");
     void* instance = fx->create_instance(folder.c_str(), nullptr); // as Signal Chain: its folder, no config
-    if (!instance) { error = "the effect would not start"; return nullptr; }
+    if (!instance) return failed("the effect would not start");
     std::unique_ptr<LoadedModule> module(new LoadedModule());
     module->about = info;
+    module->staged = staged;
     module->fx_api = fx;
     module->instance = instance;
     module->read_parameters();
@@ -333,6 +334,7 @@ std::unique_ptr<LoadedModule> LoadedModule::load_audio_fx(const ModuleInfo& info
 LoadedModule::~LoadedModule() {
     if (api && instance && api->destroy_instance) api->destroy_instance(instance);
     if (fx_api && instance && fx_api->destroy_instance) fx_api->destroy_instance(instance);
+    if (!staged.empty()) device().unstage(staged); // its library stays open; what is beside it may go
 }
 
 void LoadedModule::set_now(const std::string& key, const std::string& value) {

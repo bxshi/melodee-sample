@@ -33,9 +33,12 @@ Device& current() {
     return made;
 }
 
+bool given_one = false; // set before any thread starts
+
 } // namespace
 
 void use_device(const Device& given) {
+    given_one = true;
     Device& d = current();
     d.tag = given.tag && *given.tag ? given.tag : "SCHWUNG";
     d.data_root = given.data_root ? given.data_root : nowhere;
@@ -53,6 +56,8 @@ void use_device(const Device& given) {
 }
 
 const Device& device() { return current(); }
+
+bool device_given() { return given_one; }
 
 std::string schwung_path(const std::string& path) {
     const std::string folder = schwung_folder;
