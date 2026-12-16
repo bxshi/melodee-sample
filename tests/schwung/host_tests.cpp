@@ -1756,6 +1756,15 @@ void test_mpc_device() {
         std::error_code e;
         return fs::read_symlink(path, e);
     };
+    // The card's own files and folders as they were, none a link: nothing the view's removals and links do reaches it.
+    auto card_kept = [&] {
+        auto file = [](const fs::path& path) { std::error_code e; return fs::is_regular_file(fs::symlink_status(path, e)); };
+        auto folder = [](const fs::path& path) { std::error_code e; return fs::is_directory(fs::symlink_status(path, e)); };
+        return file(module / "module.json") && file(module / "dsp.so") && file(module / "presets/one.json")
+               && file(module / "lib/libextra.so") && folder(schwung / "modules") && folder(schwung / "cache")
+               && folder(schwung / "UserData/Extra") && folder(schwung / "UserData/schwung");
+    };
+    CHECK(card_kept());
     CHECK(names(view) == Names {"schwung"} && names(own) == (Names {"host", "shadow", "shared"}));
     CHECK(link_of(own / "shared") == run / "root/shared" && link_of(own / "host") == run / "root/host");
     CHECK(schwung::card_folder().empty() && schwung::device().modules_root().empty());
@@ -1776,8 +1785,10 @@ void test_mpc_device() {
     schwung::set_card(other.string()); // another card: its folder, and none of the first's; nothing made on it
     CHECK(link_of(own / "modules") == other / "Melodee/Schwung/modules" && !there(own / "cache") && !there(view / "Extra"));
     CHECK(link_of(view / "UserLibrary") == other / "Melodee/Schwung/UserData/UserLibrary" && fs::is_empty(other));
+    CHECK(card_kept());
     schwung::set_card(""); // none, or lent: nothing of a card
     CHECK(schwung::card_folder().empty() && names(view) == Names {"schwung"} && names(own) == (Names {"host", "shadow", "shared"}));
+    CHECK(card_kept());
     // Without one a module makes names of its own in RAM. The card back, those it has lead to it again; the rest stay.
     fs::create_directories(view / "UserLibrary/Samples");
     std::ofstream(view / "UserLibrary/Samples/y") << "y";
@@ -1787,6 +1798,7 @@ void test_mpc_device() {
     schwung::set_card(card.string());
     CHECK(link_of(view / "UserLibrary") == schwung / "UserData/UserLibrary" && link_of(own / "presets") == schwung / "presets");
     CHECK(fs::is_directory(fs::symlink_status(view / "new")) && fs::is_directory(fs::symlink_status(own / "made")));
+    CHECK(card_kept());
 
     auto found = schwung::scan_modules(schwung::device().modules_root());
     CHECK(found.size() == 1);
@@ -1914,9 +1926,44 @@ void test_mpc_device() {
     schwung::use_device(schwung::mpc_device());
     fs::remove_all(arp.parent_path());
     schwung::set_card("");
-    // The next start: what a module made in the view is gone with the RAM it was in.
+    CHECK(card_kept());
+    // The next start: what a module made in the view is gone with the RAM it was in; what is on the card stays.
     CHECK(schwung::make_view(view.string(), (run / "root").string(), why));
     CHECK(names(view) == Names {"schwung"} && names(own) == (Names {"host", "shadow", "shared"}));
+    CHECK(card_kept() && fs::is_directory(fs::symlink_status(schwung / "UserData/UserLibrary")));
+
+    // A module put a link to the card where Schwung's folder is (rm -r and ln -s through /data/UserData/schwung): at
+    // the next card change it is a folder in RAM again with its code's links, and nothing it led to is removed or
+    // replaced.
+    schwung::set_card(card.string());
+    fs::remove_all(own); // its links, never what they lead to
+    fs::create_directory_symlink(schwung, own);
+    schwung::set_card(other.string());
+    CHECK(card_kept() && fs::is_directory(fs::symlink_status(own)) && link_of(own / "shared") == run / "root/shared");
+    CHECK(link_of(own / "modules") == other / "Melodee/Schwung/modules" && fs::is_empty(other));
+
+    // A card not read whole (its UserData no folder, as a card read part-way while it goes): what was linked stays, and
+    // the same card given again is read again.
+    schwung::set_card(card.string());
+    fs::create_directories(other / "Melodee/Schwung");
+    std::ofstream(other / "Melodee/Schwung/UserData") << "";
+    schwung::set_card(other.string());
+    CHECK(link_of(view / "Extra") == schwung / "UserData/Extra" && link_of(own / "modules") == other / "Melodee/Schwung/modules");
+    fs::remove(other / "Melodee/Schwung/UserData");
+    fs::create_directories(other / "Melodee/Schwung/UserData/Theirs");
+    schwung::set_card(other.string());
+    CHECK(!there(view / "Extra") && link_of(view / "Theirs") == other / "Melodee/Schwung/UserData/Theirs");
+
+    // The card's folders each tried, the first failure kept: with presets a file there, the others made all the same.
+    const fs::path scratch = run / "scratch-card";
+    fs::create_directories(scratch);
+    std::ofstream(scratch / "presets") << "";
+    std::error_code made;
+    CHECK(!schwung::make_card_folders(scratch.string(), made) && made == std::errc::file_exists);
+    CHECK(fs::is_directory(scratch / "modules") && fs::is_directory(scratch / "UserData/UserLibrary")
+          && fs::is_directory(scratch / "UserData/breakbeat-samples"));
+    schwung::set_card("");
+    CHECK(card_kept());
     schwung::set_view_place(schwung::view_at);
     unsetenv("MELODEE_SCHWUNG_RUN");
     schwung::use_device(tests_device());

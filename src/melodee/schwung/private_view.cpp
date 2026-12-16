@@ -134,7 +134,7 @@ bool bring(const std::string& folder, int below, const std::string& name, std::s
 }
 
 // `folder` (on a private mount) covered by a tmpfs holding what it held, each entry brought in from below, and the
-// folders of `rest` ("/schwung") made in it. Nothing is made on the disk. `below`: the folder on the disk, open.
+// folders of `rest` ("/UserData") made in it. Nothing is made on the disk. `below`: the folder on the disk, open.
 bool cover(const std::string& folder, const std::string& rest, int& below, std::string& why) {
     below = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); // the folder under the tmpfs, after
     if (below < 0) { why = failed("cannot open " + folder); return false; }
@@ -210,19 +210,39 @@ bool code_name(const std::string& name) {
 bool shown(const std::string& name) { return !name.empty() && name[0] != '.'; }
 
 // `at` made a link to `to` in one step (a module reading through it meanwhile finds the old link or the new one). What
-// a module made there itself, in RAM, gives way: the name leads to the card now.
-void link(const fs::path& at, const fs::path& to) {
+// a module made there itself, in RAM, gives way: the name leads to the card now. `at`'s folder is the view's own (a
+// folder, no link), so nothing here reaches past it. The new link is made under a hidden name first, as no entry of
+// the card is shown under one (shown()): X.new on the card is never taken for X's. False: not made (said in the log).
+bool link(const fs::path& at, const fs::path& to) {
     std::error_code e;
-    if (fs::read_symlink(at, e) == to) return;
+    if (fs::read_symlink(at, e) == to) return true;
     if (fs::is_directory(fs::symlink_status(at, e))) fs::remove_all(at, e); // a rename replaces no folder
-    const fs::path part = at.string() + ".new";
+    const fs::path part = at.parent_path() / ("." + at.filename().string() + ".new");
     fs::remove(part, e);
     fs::create_symlink(to, part, e);
     if (!e) fs::rename(part, at, e);
     if (e) {
         std::fprintf(stderr, "schwung: no link %s: %s\n", at.c_str(), e.message().c_str());
         fs::remove(part, e);
+        return false;
     }
+    return true;
+}
+
+// Schwung's folder in the view, `own`, a folder of its own in RAM holding its code's links to `code`'s. What else a
+// module left there (a link to the card made through /data/UserData/schwung, a file) goes first, as itself, never
+// what it leads to: what is made and removed in it after never reaches the card. False with `e`.
+bool own_folder(const fs::path& own, const std::string& code, std::error_code& e) {
+    if (!fs::is_directory(fs::symlink_status(own, e))) {
+        e.clear();
+        fs::remove(own, e); // a link, never followed; nothing there: no error
+        if (!e) fs::create_directory(own, e);
+        if (e) return false;
+    }
+    e.clear();
+    for (const char* name : code_names)
+        if (!link(own / name, fs::path(code) / name)) e = std::make_error_code(std::errc::io_error);
+    return !e;
 }
 
 } // namespace
@@ -335,38 +355,50 @@ bool make_view(const std::string& view, const std::string& code, std::string& wh
     for (auto it = fs::directory_iterator(view, e); !e && it != fs::directory_iterator(); it.increment(e))
         old.push_back(it->path());
     for (const auto& path : old) if (!e) fs::remove_all(path, e);
-    const fs::path own = fs::path(view) / own_name();
-    if (!e) fs::create_directory(own, e);
-    for (const char* name : code_names) if (!e) fs::create_symlink(fs::path(code) / name, own / name, e);
+    if (!e) own_folder(fs::path(view) / own_name(), code, e);
     if (e) why = "cannot make " + view + ": " + e.message();
     return !e;
 }
 
-void show_card(const std::string& view, const std::string& card) {
+bool show_card(const std::string& view, const std::string& card, const std::string& code) {
     const fs::path top = view, own = top / own_name();
     std::error_code e;
-    fs::create_directories(own, e);
+    if (!own_folder(own, code, e)) { // nothing linked into what it is now; tried again with the next card
+        std::fprintf(stderr, "schwung: no folder %s: %s\n", own.c_str(), e.message().c_str());
+        return true;
+    }
+    bool listed = true;
     std::set<std::string> in_own, at_top; // linked to the card now
     auto link_to = [](const fs::path& folder, std::set<std::string>& linked, const std::string& name, const fs::path& to) {
         if (linked.insert(name).second) link(folder / name, to);
+    };
+    // Each entry of a folder of the card given to `take`. Not there (no Schwung folder on the card yet): none. Not read
+    // whole (the card going while it is read): `listed` false. (Error codes throughout: the service thread must not
+    // throw.)
+    auto list = [&listed](const fs::path& folder, const auto& take) {
+        std::error_code e;
+        fs::directory_iterator it(folder, e);
+        if (e) {
+            listed = listed && e == std::errc::no_such_file_or_directory;
+            return;
+        }
+        for (; !e && it != fs::directory_iterator(); it.increment(e)) take(it->path().filename().string(), it->path());
+        if (e) listed = false;
     };
     if (!card.empty()) {
         const fs::path from = card, user_data = from / beside_folder;
         for (const char* name : wanted) link_to(own, in_own, name, from / name);
         for (const char* name : beside) link_to(top, at_top, name, user_data / name);
-        // (Error codes throughout: the card may go while it is read, and the service thread must not throw.)
-        for (auto it = fs::directory_iterator(from, e); !e && it != fs::directory_iterator(); it.increment(e)) {
-            const std::string name = it->path().filename().string();
-            if (shown(name) && name != beside_folder && !code_name(name)) link_to(own, in_own, name, it->path());
-        }
-        e.clear();
-        for (auto it = fs::directory_iterator(user_data, e); !e && it != fs::directory_iterator(); it.increment(e)) {
-            const std::string name = it->path().filename().string();
-            if (shown(name) && name != own_name()) link_to(top, at_top, name, it->path());
-        }
+        list(from, [&](const std::string& name, const fs::path& path) {
+            if (shown(name) && name != beside_folder && !code_name(name)) link_to(own, in_own, name, path);
+        });
+        list(user_data, [&](const std::string& name, const fs::path& path) {
+            if (shown(name) && name != own_name()) link_to(top, at_top, name, path);
+        });
     }
     // Links to a card no longer there go (the code's stay); what a module made that is no link stays till Melodee
-    // starts again.
+    // starts again. The card not read whole, none goes: what it was not read for may be there still.
+    if (!listed) return false;
     for (const auto& [folder, linked] : {std::make_pair(own, &in_own), std::make_pair(top, &at_top)}) {
         std::vector<fs::path> gone;
         e.clear();
@@ -377,6 +409,7 @@ void show_card(const std::string& view, const std::string& card) {
         }
         for (const auto& path : gone) fs::remove(path, e);
     }
+    return true;
 }
 
 bool make_card_folders(const std::string& card, std::error_code& error) {
@@ -388,12 +421,14 @@ bool make_card_folders(const std::string& card, std::error_code& error) {
     folders.push_back(from / beside_folder);
     for (const char* name : beside) folders.push_back(from / beside_folder / name);
     // create_directory(), never create_directories(): with the card gone its mount point is a folder on whatever holds
-    // /media, where nothing of it may be made.
+    // /media, where nothing of it may be made. Each tried, the first failure kept: one that cannot be made (a file of
+    // that name) leaves the others made.
     for (const auto& folder : folders) {
-        fs::create_directory(folder, error);
-        if (error) return false;
+        std::error_code made;
+        fs::create_directory(folder, made);
+        if (made && !error) error = made;
     }
-    return true;
+    return !error;
 }
 
 } // namespace schwung

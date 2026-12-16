@@ -34,9 +34,13 @@ std::string run() {
 
 std::mutex card_lock;
 std::string card_top; // as set_card() last had it
+bool card_whole = false; // its folders read whole by show_card(): the same card again is not laid out again
 std::string view_place = view_at; // where the view must be shown (set_view_place(): the tests')
 
 std::string folder_on(const std::string& top) { return top.empty() ? top : top + "/Melodee/Schwung"; }
+
+// Where Schwung's code is unpacked (code_root()), there or not yet: the view's links to it.
+std::string code_place() { return (fs::path(run()) / "root").string(); }
 
 std::string modules_root() {
     const std::string folder = card_folder();
@@ -55,7 +59,7 @@ std::string code_root() {
     static std::string root;
     std::call_once(once, [] {
         if (!melodee_schwung_code || !melodee_schwung_code_end) return;
-        const fs::path into = fs::path(run()) / "root", part = fs::path(run()) / "root.part";
+        const fs::path into = code_place(), part = code_place() + ".part";
         std::error_code e;
         fs::remove_all(part, e);
         fs::remove_all(into, e);
@@ -249,10 +253,13 @@ void set_card(const std::string& top) {
     if (device().stage != stage) return; // another device's modules
     {
         std::lock_guard<std::mutex> held(card_lock);
-        if (top == card_top) return;
+        if (top == card_top && card_whole) return;
         card_top = top;
     }
-    show_card(view_folder(), folder_on(top));
+    // The card not read whole (going while it is read, or a fault), the same card next time tries again.
+    const bool whole = show_card(view_folder(), folder_on(top), code_place());
+    std::lock_guard<std::mutex> held(card_lock);
+    card_whole = whole;
 }
 
 void set_view_place(const std::string& place) {
@@ -284,7 +291,7 @@ bool use_mpc() {
     std::error_code e;
     fs::remove_all(fs::path(run()) / "stage", e);
     std::string why;
-    if (!make_view(view_folder(), (fs::path(run()) / "root").string(), why)) std::fprintf(stderr, "schwung: %s\n", why.c_str());
+    if (!make_view(view_folder(), code_place(), why)) std::fprintf(stderr, "schwung: %s\n", why.c_str());
     return true;
 }
 

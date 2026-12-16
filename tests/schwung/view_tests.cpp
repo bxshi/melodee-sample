@@ -2,10 +2,11 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // The view (melodee/schwung/private_view.h) for tests/test_schwung_view.py:
 //
-//   view_tests --start VIEW CODE     lays the view out as Melodee does when it starts (make_view())
-//   view_tests --card VIEW [CARD]    links the view to a card's Schwung folder, or to none, as set_card() does
-//                                    (show_card())
-//   view_tests --module CARD         makes the card's folders as loading a module from it does (make_card_folders())
+//   view_tests --start VIEW CODE        lays the view out as Melodee does when it starts (make_view())
+//   view_tests --card VIEW CODE [CARD]  links the view to a card's Schwung folder, or to none, as set_card() does
+//                                       (show_card()); prints "not whole" where it could not lay it all out
+//   view_tests --module CARD            makes the card's folders as loading a module from it does
+//                                       (make_card_folders()); prints "no card folders: <why>" where one is not made
 //   view_tests VIEW PLACE [--make FOLDER]... [--storage] [COMMAND ...]
 //
 // The last shows VIEW at PLACE as Melodee's main() does (VIEW "-": none shown, as Melodee is without one), prints
@@ -25,7 +26,8 @@
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: view_tests VIEW PLACE [--make FOLDER]... [--storage] [COMMAND ...]\n");
+        std::fprintf(stderr, "usage: view_tests --start VIEW CODE | --card VIEW CODE [CARD] | --module CARD\n"
+                             "       view_tests VIEW PLACE [--make FOLDER]... [--storage] [COMMAND ...]\n");
         return 2;
     }
     umask(0077); // as Melodee's main()
@@ -35,8 +37,8 @@ int main(int argc, char** argv) {
         std::printf("not made: %s\n", why.c_str());
         return 1;
     }
-    if (!std::strcmp(argv[1], "--card") && argc <= 4) {
-        schwung::show_card(argv[2], argc == 4 ? argv[3] : "");
+    if (!std::strcmp(argv[1], "--card") && argc >= 4 && argc <= 5) {
+        if (!schwung::show_card(argv[2], argc == 5 ? argv[4] : "", argv[3])) std::printf("not whole\n");
         return 0;
     }
     if (!std::strcmp(argv[1], "--module") && argc == 3) {

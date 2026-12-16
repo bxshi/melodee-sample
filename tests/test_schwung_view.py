@@ -121,7 +121,7 @@ class PrivateViewTests(unittest.TestCase):
                     mkdir -p /media/card/Melodee/Schwung/modules/sound_generators/synth
                     snapshot > "$T/before"
                     "$VIEW_TESTS" --start "$T/view" "$T/code"
-                    "$VIEW_TESTS" --card "$T/view" /media/card/Melodee/Schwung
+                    "$VIEW_TESTS" --card "$T/view" "$T/code" /media/card/Melodee/Schwung
                     "$VIEW_TESTS" --module /media/card/Melodee/Schwung
                     "$VIEW_TESTS" "$T/view" /data/UserData sh "$T/inner.sh"
                     snapshot > "$T/after"
@@ -131,44 +131,107 @@ class PrivateViewTests(unittest.TestCase):
                     echo "view: $(cat "$T/view/new/x") $(cat "$T/view/schwung/z")"
                     "$VIEW_TESTS" --start "$T/view" "$T/code"
                     echo "started again: $(ls -A "$T/view" | tr '\n' ' ')/ $(ls -A "$T/view/schwung" | tr '\n' ' ')"
+                    test -d /media/card/Melodee/Schwung/modules/sound_generators/synth && synth=synth
+                    echo "card kept: $(cat $C/UserLibrary/Samples/y) $(cat $C/breakbeat-samples/Loops/w) $synth"
                     """, inner=self.WRITES)
                 for line in ("shown", "inside: x", "inside: y", "inside: w", "inside: z", "outside: same",
-                             "card: y w", "view: x z", "started again: schwung / host shadow shared "):
+                             "card: y w", "view: x z", "started again: schwung / host shadow shared ",
+                             "card kept: y w synth"):
                     self.assertIn(line + "\n", out, out)
                 self.assertNotIn(" seen\n", out, out)
 
     def test_card_away_nothing_reaches_internal_storage(self):
         # No card (none in, or set_card() told it was lent): what the module writes stays in RAM. The card lent while
-        # the view still leads to it: what goes to it fails. Either way /data is as it was and nothing is under the
-        # card's empty mount point. The card back: UserLibrary leads to it again, what was in RAM under that name gone.
+        # the view still leads to it: what goes to it fails, and a module loaded then makes no card folder. Either way
+        # /data is as it was and nothing is under the card's empty mount point. The card back: UserLibrary leads to it
+        # again, what was in RAM under that name gone.
         for name, setup in self.USER_DATA.items():
             with self.subTest(user_data=name):
                 out = self.model(setup + r"""
                     mkdir -p /media/card
                     "$VIEW_TESTS" --start "$T/view" "$T/code"
-                    "$VIEW_TESTS" --card "$T/view"
+                    "$VIEW_TESTS" --card "$T/view" "$T/code"
                     snapshot > "$T/before"
                     "$VIEW_TESTS" "$T/view" /data/UserData sh "$T/inner.sh" | sed 's/^/none /'
                     echo "none view: $(cat "$T/view/new/x" "$T/view/UserLibrary/Samples/y" "$T/view/schwung/z" | tr '\n' ' ')"
                     mount -t tmpfs card /media/card
                     mkdir -p /media/card/Melodee/Schwung/modules/sound_generators/synth
-                    "$VIEW_TESTS" --card "$T/view" /media/card/Melodee/Schwung
+                    "$VIEW_TESTS" --card "$T/view" "$T/code" /media/card/Melodee/Schwung
                     "$VIEW_TESTS" --module /media/card/Melodee/Schwung
                     test -e "$T/view/UserLibrary/Samples/y" && echo "back: RAM's y still seen"
                     "$VIEW_TESTS" "$T/view" /data/UserData sh "$T/inner.sh" | sed 's/^/back /'
                     echo "back card: $(cat /media/card/Melodee/Schwung/UserData/UserLibrary/Samples/y)"
                     umount /media/card
+                    "$VIEW_TESTS" --module /media/card/Melodee/Schwung | sed 's/^/lent /'
                     "$VIEW_TESTS" "$T/view" /data/UserData sh "$T/inner.sh" 2>/dev/null | sed 's/^/lent /'
                     snapshot > "$T/after"
                     cmp -s "$T/before" "$T/after" && echo "outside: same" || diff "$T/before" "$T/after"
                     echo "mount point holds: $(ls -A /media/card | wc -l)"
                     """, inner=self.WRITES)
                 for line in ("none shown", "none inside: x", "none inside: y", "none inside: w", "none inside: z",
-                             "none view: x y z ", "back shown", "back inside: y", "back card: y", "lent shown",
+                             "none view: x y z ", "back shown", "back inside: y", "back card: y",
+                             "lent no card folders: No such file or directory", "lent shown",
                              "lent inside: x", "lent inside: z", "outside: same", "mount point holds: 0"):
                     self.assertIn(line + "\n", out, out)
                 for line in ("back: RAM's y still seen", "lent inside: y", "lent inside: w", " seen\n"):
                     self.assertNotIn(line, out, out)
+
+    def test_schwung_folder_made_a_link_by_a_module(self):
+        # A module put a link to the card where Schwung's folder is in the view (rm -r and ln -s through
+        # /data/UserData/schwung), or a file: at the next card change, and with the same card again, it is a folder in
+        # RAM again with its code's links, and nothing on the card it led to is removed or replaced.
+        for made in ("ln -s /media/card/Melodee/Schwung", "touch"):
+            with self.subTest(made=made):
+                out = self.model(r"""
+                    mkdir -p /media/card /media/other
+                    mount -t tmpfs card /media/card
+                    mount -t tmpfs other /media/other
+                    S=/media/card/Melodee/Schwung
+                    mkdir -p $S/modules/sound_generators/synth $S/presets $S/cache $S/UserData/UserLibrary
+                    echo synth > $S/modules/sound_generators/synth/module.json
+                    echo preset > $S/presets/p.json
+                    echo cached > $S/cache/c.json
+                    "$VIEW_TESTS" --start "$T/view" "$T/code"
+                    "$VIEW_TESTS" --card "$T/view" "$T/code" $S
+                    rm -r "$T/view/schwung" && MADE "$T/view/schwung"
+                    find $S | sort > "$T/before"
+                    "$VIEW_TESTS" --card "$T/view" "$T/code" /media/other/Melodee/Schwung
+                    "$VIEW_TESTS" --card "$T/view" "$T/code" $S
+                    rm -r "$T/view/schwung" && MADE "$T/view/schwung"
+                    "$VIEW_TESTS" --card "$T/view" "$T/code" $S
+                    find $S | sort > "$T/after"
+                    cmp -s "$T/before" "$T/after" && echo "card: same" || diff "$T/before" "$T/after"
+                    echo "card: $(cat $S/modules/sound_generators/synth/module.json) $(cat $S/presets/p.json) $(cat $S/cache/c.json)"
+                    test -L $S/modules || test -L $S/presets || test -L $S/cache && echo "card: a link made on it"
+                    test -d "$T/view/schwung" && ! test -L "$T/view/schwung" && echo "view: a folder"
+                    echo "view: $(readlink "$T/view/schwung/shared") $(readlink "$T/view/schwung/modules")"
+                    """.replace("MADE", made))
+                for line in ("card: same", "card: synth preset cached", "view: a folder"):
+                    self.assertIn(line + "\n", out, out)
+                self.assertRegex(out, r"view: /\S+/code/shared /media/card/Melodee/Schwung/modules\n")
+                self.assertNotIn("card: a link made on it", out, out)
+
+    def test_names_beside_their_new_names(self):
+        # A card holding X and X.new, in Schwung's folder and in UserData, whichever its folder lists first: both
+        # linked, each to its own, and nothing left in the view under a name of the links' own making.
+        out = self.model(r"""
+            mkdir -p /media/card
+            mount -t tmpfs card /media/card
+            S=/media/card/Melodee/Schwung
+            mkdir -p $S/UserData
+            for pair in "cache cache.new" "keep.new keep"; do (cd $S && mkdir $pair); done
+            for pair in "Extra Extra.new" "Loops.new Loops"; do (cd $S/UserData && mkdir $pair); done
+            "$VIEW_TESTS" --start "$T/view" "$T/code"
+            "$VIEW_TESTS" --card "$T/view" "$T/code" $S
+            for n in cache cache.new keep keep.new; do echo "schwung/$n -> $(readlink "$T/view/schwung/$n")"; done
+            for n in Extra Extra.new Loops Loops.new; do echo "$n -> $(readlink "$T/view/$n")"; done
+            echo "hidden: $(ls -A "$T/view" "$T/view/schwung" | grep -c '^\.')"
+            """)
+        for n in ("cache", "cache.new", "keep", "keep.new"):
+            self.assertIn(f"schwung/{n} -> /media/card/Melodee/Schwung/{n}\n", out, out)
+        for n in ("Extra", "Extra.new", "Loops", "Loops.new"):
+            self.assertIn(f"{n} -> /media/card/Melodee/Schwung/UserData/{n}\n", out, out)
+        self.assertIn("hidden: 0\n", out, out)
 
     def test_missing_folder_is_not_made(self):
         # No such folder: none made, whether UserData is there without schwung or not there at all; inside it is the
@@ -272,7 +335,7 @@ class PrivateViewTests(unittest.TestCase):
             echo synth > /media/card/Melodee/Schwung/modules/a.txt
             echo sample > /media/card/Melodee/Schwung/UserData/UserLibrary/s.wav
             "$VIEW_TESTS" --start "$T/view" "$T/code"
-            "$VIEW_TESTS" --card "$T/view" /media/card/Melodee/Schwung
+            "$VIEW_TESTS" --card "$T/view" "$T/code" /media/card/Melodee/Schwung
             "$VIEW_TESTS" "$T/view" /data/UserData sh "$T/inner.sh" &
             inner=$!
             wait_for "$T/seen"
