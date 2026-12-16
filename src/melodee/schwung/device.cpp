@@ -15,21 +15,31 @@ uint32_t no_light(int) { return light_none; }
 bool off() { return false; }
 void nothing() {}
 
-// Every function set, so a caller never checks. A function-local static: a product's use_device() and
-// register_modules() may run in static initialisation (melodee-move's do), before or after this file's.
+// `given` whole, every plain field as it is, and each function it leaves null its default, so a caller never checks.
+// Copied whole first: a field added to Device reaches the app without a line here (on_card and shared_internet once
+// did not, and the MPC's manager and lease never started).
+Device filled(Device d) {
+    if (!d.tag || !*d.tag) d.tag = "SCHWUNG";
+    if (!d.data_root) d.data_root = nowhere;
+    if (!d.modules_root) d.modules_root = nowhere;
+    if (!d.code_root) d.code_root = nowhere;
+    if (!d.held_back) d.held_back = nowhere; // none: they may
+    if (!d.stage) d.stage = where_it_is;
+    if (!d.unstage) d.unstage = nothing_to_undo;
+    if (!d.send_midi) d.send_midi = refused;
+    if (!d.midi_sent) d.midi_sent = none_sent;
+    if (!d.light) d.light = no_light;
+    if (!d.knob_light) d.knob_light = d.light; // a ring as a pad, unless told otherwise
+    if (!d.reader_on) d.reader_on = off;
+    if (!d.lock_code) d.lock_code = nothing;
+    if (!d.prefault_stack) d.prefault_stack = nothing;
+    return d;
+}
+
+// A function-local static: a product's use_device() and register_modules() may run in static initialisation
+// (melodee-move's do), before or after this file's.
 Device& current() {
-    static Device made = [] {
-        Device d;
-        d.data_root = d.modules_root = d.code_root = d.held_back = nowhere;
-        d.stage = where_it_is;
-        d.unstage = nothing_to_undo;
-        d.send_midi = refused;
-        d.midi_sent = none_sent;
-        d.light = d.knob_light = no_light;
-        d.reader_on = off;
-        d.lock_code = d.prefault_stack = nothing;
-        return d;
-    }();
+    static Device made = filled(Device {});
     return made;
 }
 
@@ -39,23 +49,7 @@ bool given_one = false; // set before any thread starts
 
 void use_device(const Device& given) {
     given_one = true;
-    Device& d = current();
-    d.tag = given.tag && *given.tag ? given.tag : "SCHWUNG";
-    d.data_root = given.data_root ? given.data_root : nowhere;
-    d.modules_root = given.modules_root ? given.modules_root : nowhere;
-    d.code_root = given.code_root ? given.code_root : nowhere;
-    d.held_back = given.held_back ? given.held_back : nowhere; // none: they may
-    d.stage = given.stage ? given.stage : where_it_is;
-    d.unstage = given.unstage ? given.unstage : nothing_to_undo;
-    d.send_midi = given.send_midi ? given.send_midi : refused;
-    d.midi_sent = given.midi_sent ? given.midi_sent : none_sent;
-    d.light = given.light ? given.light : no_light;
-    d.knob_light = given.knob_light ? given.knob_light : d.light; // a ring as a pad, unless told otherwise
-    d.reader_on = given.reader_on ? given.reader_on : off;
-    d.lock_code = given.lock_code ? given.lock_code : nothing;
-    d.prefault_stack = given.prefault_stack ? given.prefault_stack : nothing;
-    d.midi_fx = given.midi_fx;
-    d.sounds_clocked = given.sounds_clocked;
+    current() = filled(given);
 }
 
 const Device& device() { return current(); }

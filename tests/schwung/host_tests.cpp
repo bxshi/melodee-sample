@@ -1036,6 +1036,8 @@ void test_device_paths() {
     schwung::use_device(schwung::Device {});
     const auto& d = schwung::device();
     CHECK(std::string(d.tag) == "SCHWUNG" && d.data_root().empty() && d.modules_root().empty() && d.code_root().empty());
+    // Its plain fields off (the Move's): no MIDI FX slots, no clock to sounds, no manager, no internet asked of a cable.
+    CHECK(!d.midi_fx && !d.sounds_clocked && !d.on_card && !d.shared_internet);
     const uint8_t note[3] {0x90, 60, 100};
     CHECK(d.send_midi(note, 3, 0) == 0 && d.midi_sent() == 0 && !d.reader_on());
     CHECK(d.light(5) == schwung::light_none && d.knob_light(5) == schwung::light_none);
@@ -1804,6 +1806,13 @@ void test_mpc_device() {
     std::ofstream(module / "presets/one.json") << "{}";
     schwung::use_device(schwung::mpc_device());
     CHECK(fs::path(schwung::schwung_folder).parent_path() == schwung::view_at); // the view holds Schwung's folder
+    // Every field the MPC gives, as it gives it: the app starts the manager (on_card) and asks usb0 for a lease by it.
+    {
+        const auto& d = schwung::device();
+        CHECK(d.midi_fx && d.sounds_clocked && d.on_card && d.shared_internet && std::string(d.shared_internet) == "usb0");
+        CHECK(std::string(d.tag) == "SCHWUNG" && d.light(5) == schwung::light_none && d.knob_light(5) == schwung::light_none
+              && !d.reader_on() && d.send_midi(nullptr, 0, 0) == 0 && d.midi_sent() == 0);
+    }
     const fs::path view = schwung::view_folder(), own = view / "schwung";
     // As use_mpc() lays it out (it leaves the tests' device as it is): over what an earlier run left in RAM.
     fs::create_directories(view / "old/folder");
