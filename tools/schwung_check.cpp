@@ -367,16 +367,16 @@ struct Player {
             buffer.clear();
             midi.clear();
             const bool scripted = notes_on.load();
-            // Play pressed at block 10; the chord (C, E, G) from block 20 for two seconds, a synth also C1 and D1, where
-            // a drum module's pads begin (a kick and a snare from note 36); a MIDI effect a single key later, then the
-            // transport stopped.
+            // Play pressed at block 10; the chord (C, E, G) from block 20 for two seconds; then a synth C1 and D1, where
+            // a drum module's pads begin (a kick and a snare from note 36: after the chord, as a synth may take them
+            // for something else); a MIDI effect a single key later, then the transport stopped.
             const unsigned on = 20, off = 20 + 690;
             if (scripted && n == 10) head.playing = true;
             if (scripted) {
                 if (n == on) for (int k : {60, 64, 67}) midi.addEvent(juce::MidiMessage::noteOn(1, k, juce::uint8(100)), 0);
                 if (n == off) for (int k : {60, 64, 67}) midi.addEvent(juce::MidiMessage::noteOff(1, k), 0);
-                if (kind == 0 && n == on) for (int k : {36, 38}) midi.addEvent(juce::MidiMessage::noteOn(1, k, juce::uint8(100)), 0);
-                if (kind == 0 && n == off) for (int k : {36, 38}) midi.addEvent(juce::MidiMessage::noteOff(1, k), 0);
+                if (kind == 0 && n == off + 10) for (int k : {36, 38}) midi.addEvent(juce::MidiMessage::noteOn(1, k, juce::uint8(100)), 0);
+                if (kind == 0 && n == off + 50) for (int k : {36, 38}) midi.addEvent(juce::MidiMessage::noteOff(1, k), 0);
                 if (kind == 2 && n == 800) midi.addEvent(juce::MidiMessage::noteOn(1, 72, juce::uint8(90)), 0);
                 if (kind == 2 && n == 900) midi.addEvent(juce::MidiMessage::noteOff(1, 72), 0);
                 if (kind == 2 && n == 1100) head.playing = false;
