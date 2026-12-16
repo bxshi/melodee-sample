@@ -117,6 +117,7 @@ void Context::choose_plugin(const PluginFile& file) {
     if (note_fx && !note_fx_why(file).empty()) { notice(ui::Icon::PlugBroken, "Cannot load"); return; } // why: on its row
     if (file.folder || file.several()) { plugins->browse(file.path); plugin_list_asked(); return; } // a folder, or a bundle's plug-ins
     if (!file.loadable()) { notice(ui::Icon::PlugBroken, "Cannot load"); return; } // why: on its row (file.why)
+    if (!note_fx && !insert_why(file).empty()) { notice(ui::Icon::Ban, "MIDI FX only"); return; } // a device's MIDI FX
     bool instrument = ui.plugin_target == UiState::PluginTarget::Instrument;
     if (instrument && file.instrument == 0) { notice(ui::Icon::Ban, "Instruments only"); return; } // an effect
     if (!instrument && !note_fx && file.instrument == 1) { notice(ui::Icon::Ban, "Effects only"); return; }    // an instrument

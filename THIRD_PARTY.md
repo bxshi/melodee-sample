@@ -81,17 +81,22 @@ own code, under the same licence; the MP3 patents ran out in 2017.
 
 ## Schwung's modules
 
-The module host (`src/melodee/schwung/`) runs the sound generators and audio
-effects of Schwung (https://github.com/charlesvestal/schwung, Charles Vestal
-and contributors, MIT) as a plug-in kind. It came from melodee-move, which
-gives it the Ableton Move as its device.
+The module host (`src/melodee/schwung/`) runs the sound generators, audio
+effects and MIDI effects of Schwung (https://github.com/charlesvestal/schwung,
+Charles Vestal and contributors, MIT) as a plug-in kind. It came from
+melodee-move, which gives it the Ableton Move as its device.
 
 - Schwung's module ABI (the host table, the v2 plug-in table,
-  `move_plugin_init_v2`, `move_info_t` for `schwung_move_info()`) is
-  declared field for field in `schwung_api.h`, `module_host.cpp` and the
-  tests' stand-in module (`tests/schwung/fake_module/dsp.c`), from Schwung's
-  `src/host/plugin_api_v1.h` and `src/host/move_info.h` (MIT, Copyright (c)
+  `move_plugin_init_v2`, the audio and MIDI effect tables, `move_info_t` for
+  `schwung_move_info()`) is declared field for field in `schwung_api.h`,
+  `module_host.cpp` and the tests' stand-in modules (`tests/schwung/fake_*`),
+  from Schwung's `src/host/plugin_api_v1.h`, `audio_fx_api_v2.h`,
+  `midi_fx_api_v1.h` and `src/host/move_info.h` (MIT, Copyright (c)
   2025-2026 Charles Vestal): the interface a module is built against.
+- How its Signal Chain plays a MIDI effect (each message through
+  `process_midi`, Move's clock and transport among them, `tick` once a
+  block: `src/modules/chain/dsp/chain_midi.c` and `chain_host.c`) is followed
+  in `midi_fx.cpp`. No code is copied.
 - How a host outside Schwung serves its modules (a complete host table,
   `schwung_move_info()` exported from the process, create and destroy off
   the audio thread) was learnt from Movy

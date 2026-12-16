@@ -47,9 +47,10 @@ struct sample_screen;
 
 namespace melodee {
 
-class ClapInstance final : public juce::AudioPluginInstance, public ScreenSource
+class ClapInstance final : public juce::AudioPluginInstance, public ScreenSource, public NoteSender
 {
 public:
+    bool sendsNotes() const override { return true; }
     struct Info
     {
         std::string id, name, vendor;

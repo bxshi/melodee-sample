@@ -3,12 +3,13 @@
 // The plug-in rack (plugin/plugin_rack.h) with a plug-in in a MIDI FX slot, as the engine host runs it: the fixtures'
 // Test Notes (tests/clap_fixture.cpp, tests/vst2_fixture.cpp), and one of a format whose notes are not taken. A MIDI
 // track plays, and what goes out as MIDI is what came out of the slot. Then Schwung's modules on the MPC
-// (schwung/mpc_device.h): the stand-in synth from a card, picked and played. Built and run by
-// tests/test_plugin_hosts.py on aarch64 Linux, with Melodee's objects: plugin_rack Test.clap MPC_FOLDER OTHER SCHWUNG,
-// the folder one with the VST2 fixture, SCHWUNG a folder with the stand-in synth (dsp.so, module.json) and a new build of
-// it (dsp-50.so).
+// (schwung/mpc_device.h): the stand-in synth from a card, picked and played, and the stand-in MIDI effect in a slot.
+// Built and run by tests/test_plugin_hosts.py on aarch64 Linux, with Melodee's objects: plugin_rack Test.clap
+// MPC_FOLDER OTHER SCHWUNG, the folder one with the VST2 fixture, SCHWUNG a folder with the stand-in synth (dsp.so,
+// module.json), a new build of it (dsp-50.so) and the stand-in MIDI effect (midi_fx.so, midi_fx.json).
 #include "melodee/engine/dsp.h"
 #include "melodee/engine/engine_host.h"
+#include "melodee/model/project_file.h"
 #include "melodee/plugin/note_fx_files.h"
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/plugin_kinds.h"
@@ -100,12 +101,14 @@ struct Slot {
     std::unique_ptr<PluginRack> rack = std::make_unique<PluginRack>(*host, "test-");
     std::vector<int32_t> out = std::vector<int32_t>(EngineHost::block * 2);
 
-    // `answers`: the plug-in plays in the slot (no: it will not start, or its notes are not taken).
-    Slot(const std::string& path, int32_t id, bool answers = true) {
+    // `answers`: the plug-in plays in the slot (no: it will not start, or its notes are not taken). `prepare`: more of
+    // the project, before the engine host has it.
+    Slot(const std::string& path, int32_t id, bool answers = true, void (*prepare)(Project&, PatternBank&) = nullptr) {
         std::snprintf(project->plugins[0].path, sizeof(project->plugins[0].path), "%s", path.c_str());
         project->plugins[0].id = id;
         load_sound(project->tracks[0], EngineKind::Midi, 0);
         project->tracks[0].note_fx.slots[0] = new_note_fx(NoteFxKind::Plugin);
+        if (prepare) prepare(*project, *bank);
         host->load(*project, *bank);
         open(answers);
     }
@@ -137,7 +140,25 @@ struct Slot {
     void off(int key) { host->send({Command::Type::NoteOff, 0, 0, uint16_t(key), 0}); }
     void control(int number) { host->send({Command::Type::Control, 0, 0, uint16_t(number), 1}); }
     void bypass(bool on) { host->send({Command::Type::NoteFx, 0, note_fx_bypass, 0, int16_t(on)}); }
+    // The slot's effect taken out of the chain (none), or put back: the plug-in of entry 0.
+    void keep(bool in) {
+        Command c {Command::Type::NoteFx, 0, note_fx_kind, 0, int16_t(in ? NoteFxKind::Plugin : NoteFxKind::None)};
+        c.position = 0;
+        host->send(c);
+    }
 };
+
+// Every note on has its off after it, by the end.
+bool ended(const Notes& notes) {
+    std::array<int, 128> sounding {};
+    for (const auto& [on, key] : notes) {
+        if (on) ++sounding[size_t(key & 127)];
+        else if (sounding[size_t(key & 127)] > 0) --sounding[size_t(key & 127)];
+    }
+    return std::all_of(sounding.begin(), sounding.end(), [](int n) { return n == 0; });
+}
+bool any_on(const Notes& notes) { return std::any_of(notes.begin(), notes.end(), [](const Note& n) { return std::get<0>(n); }); }
+bool has_note(const Notes& notes, bool on, int key) { return std::find(notes.begin(), notes.end(), Note(on, key)) != notes.end(); }
 
 // Without the note Test Notes plays of itself (key 100), and the one that answers All Notes Off (key 101).
 Notes answers(Notes notes) {
@@ -616,6 +637,139 @@ void schwung_modules(const std::string& builds) {
     fs::remove_all(card);
 }
 
+// A clip of four bars on the first track, a note each 1/8 rising, played as the song.
+void clip_of_notes(Project& project, PatternBank& bank) {
+    auto& pattern = bank.at[0][0];
+    pattern.length = 16 * sixteenth_ticks;
+    for (unsigned n = 0; n < 8; ++n) {
+        Event e;
+        e.tick = n * 2 * sixteenth_ticks; e.length = sixteenth_ticks; e.key = uint8_t(48 + n); e.velocity = 100;
+        pattern.events.push_back(e);
+    }
+    Clip clip;
+    clip.bars = 4;
+    project.song.place(clip);
+}
+
+// A Schwung MIDI effect on the MPC (schwung/midi_fx.h): the stand-in arpeggiator (tests/schwung/fake_midi_fx) on a card
+// of the test's, in Melodee/Schwung/modules/midi_fx, beside the stand-in synth. The MIDI FX picker lists it; in the
+// plug-in picker's Schwung folder it is under MIDI FX, and no insert there, and the synth is no MIDI FX. In a MIDI
+// track's first MIDI FX slot, at the device's 48 kHz: held keys, the first at once, then a step each sixteenth (stopped:
+// counted out at 120 BPM: 6000 frames, the 47th block). Each note it plays ends when it is bypassed, taken out of the
+// chain, stopped or unloaded while it holds one. And a clip played through it is the same after, byte for byte.
+void schwung_midi_fx(const std::string& builds) {
+    namespace fs = std::filesystem;
+    const fs::path card = fs::path(builds) / "card", modules = card / "Melodee/Schwung/modules", arp = modules / "midi_fx/fake-arp",
+                   synth = modules / "sound_generators/fake";
+    fs::remove_all(card);
+    fs::create_directories(arp);
+    fs::create_directories(synth);
+    fs::create_directories(card / "Melodee/Plugins");
+    fs::copy_file(fs::path(builds) / "midi_fx.so", arp / "dsp.so");
+    fs::copy_file(fs::path(builds) / "midi_fx.json", arp / "module.json");
+    fs::copy_file(fs::path(builds) / "dsp.so", synth / "dsp.so");
+    fs::copy_file(fs::path(builds) / "module.json", synth / "module.json");
+    schwung::set_view_place(schwung::view_folder());
+    schwung::set_card(card.string());
+    {
+        auto host = std::make_unique<EngineHost>();
+        PluginRack rack(*host, "midi-fx-");
+        rack.set_card(card.string());
+        auto shown = [&](const std::string& title, size_t rows) {
+            for (int n = 0; n < 2000; ++n) {
+                const auto v = rack.view();
+                if (!v.looking && !v.note_fx && v.name == title && v.files.size() == rows) return v;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return rack.view();
+        };
+        rack.picker_shown(true);
+        rack.browse_note_fx();
+        auto files = listed(rack, 2);
+        expect(files, "Fake Arp, ALL PLUG-INS", __LINE__);
+        CHECK(!files.empty() && files[0].format == PluginFormat::Device && files[0].path == arp.string() && files[0].note_fx == 1);
+        rack.browse(modules.string());
+        auto v = shown("Schwung", 2);
+        expect(v.files, "Synths, MIDI FX", __LINE__);
+        rack.browse(arp.parent_path().string());
+        v = shown("MIDI FX", 1);
+        CHECK(v.files.size() == 1 && v.files[0].name == "Fake Arp" && v.files[0].loadable() && v.files[0].note_fx == 1 && v.files[0].instrument == 0);
+        CHECK(!v.files.empty() && note_fx_why(v.files[0]).empty() && insert_why(v.files[0]) == "MIDI FX only");
+        rack.browse(synth.parent_path().string());
+        v = shown("Synths", 1);
+        CHECK(v.files.size() == 1 && v.files[0].loadable() && !note_fx_why(v.files[0]).empty() && insert_why(v.files[0]).empty());
+        rack.picker_shown(false);
+    }
+    Notes all;
+    {
+        Slot s(arp.string(), 0, false);
+        auto run = [&](unsigned blocks) {
+            const auto notes = s.run(blocks);
+            all.insert(all.end(), notes.begin(), notes.end());
+            return notes;
+        };
+        run(4);
+        s.on(60);
+        s.on(64);
+        CHECK((run(40) == Notes {{true, 60}}));
+        CHECK((run(20) == Notes {{false, 60}, {true, 64}}));
+        // Bypassed: its note ends; the keys let go of meanwhile, it plays nothing after.
+        s.bypass(true);
+        CHECK(has_note(run(3), false, 64) && ended(all));
+        s.off(60);
+        s.off(64);
+        CHECK(!any_on(run(10)));
+        s.bypass(false);
+        CHECK(!any_on(run(100)) && ended(all));
+        // Taken out of the chain, and put back.
+        s.on(62);
+        CHECK((run(3) == Notes {{true, 62}}));
+        s.keep(false);
+        CHECK(has_note(run(3), false, 62) && ended(all));
+        s.off(62);
+        run(3);
+        s.keep(true);
+        CHECK(!any_on(run(100)) && ended(all));
+        // Stopped while it plays on the clock.
+        s.host->send({Command::Type::Play, 0, 0, 0, 0});
+        run(2);
+        s.on(65);
+        CHECK(has_note(run(3), true, 65));
+        s.host->send({Command::Type::Stop});
+        run(3);
+        CHECK(ended(all));
+        s.off(65);
+        CHECK(!any_on(run(100)) && ended(all));
+        // Unloaded: the entry let go of while a note sounds.
+        s.on(67);
+        CHECK((run(3) == Notes {{true, 67}}));
+        const unsigned before = s.rack->changes();
+        s.project->plugins[0].path[0] = 0;
+        s.rack->sync(*s.project);
+        // A change counted in sync(), one once it is offered to go (as Slot::open()); the next block takes that.
+        for (int n = 0; n < 3000 && s.rack->changes() - before < 2; ++n) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(s.rack->status(0) == PluginStatus::None);
+        CHECK(has_note(run(3), false, 67) && ended(all));
+        s.off(67);
+        run(3);
+    }
+    CHECK(ended(all));
+    { // A clip through it, the song playing: the project as it was.
+        Slot s(arp.string(), 0, false, clip_of_notes);
+        const auto before = save_project(*s.project, *s.bank);
+        s.run(4);
+        s.host->send({Command::Type::Play, 0, 0, 0, 1});
+        auto notes = s.run(800);
+        s.host->send({Command::Type::Stop});
+        const auto after = s.run(5);
+        notes.insert(notes.end(), after.begin(), after.end());
+        CHECK(any_on(notes) && ended(notes));
+        CHECK(save_project(*s.project, *s.bank) == before);
+    }
+    schwung::set_card("");
+    fs::remove_all(card);
+}
+
 int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "--list") return list_card(argv[2]);
     if (argc < 5) { std::fprintf(stderr, "usage: plugin_rack Test.clap MPC_FOLDER OTHER SCHWUNG\n"); return 2; }
@@ -692,6 +846,7 @@ int main(int argc, char** argv) {
     schwung::use_device(schwung::mpc_device());
     schwung::register_modules();
     schwung_modules(builds);
+    schwung_midi_fx(builds);
     if (failures) return 1;
     std::puts("rack ok");
     return 0;

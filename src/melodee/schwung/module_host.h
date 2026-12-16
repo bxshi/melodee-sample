@@ -37,8 +37,9 @@ struct ModuleInfo {
     std::string manifest;                   // module.json, as text
 };
 // The sound generators under `modules_root` (its sound_generators folder),
-// by name; or, with `folder` "audio_fx", its audio effects, each library
-// where Schwung's Signal Chain looks for it: <id>/<id>.so.
+// by name; or, with `folder` "audio_fx" or "midi_fx", its audio or MIDI
+// effects, each library where Schwung's Signal Chain looks for it:
+// <id>/<id>.so, <id>/dsp.so.
 std::vector<ModuleInfo> scan_modules(const std::string& modules_root, const std::string& folder = "sound_generators");
 // A module's MIDI out (host_api's midi_send_external: USB-MIDI packets) goes
 // to device().send_midi(), a message at a time. This thread calls modules
@@ -108,9 +109,11 @@ public:
     // Opens, creates and reads the module: the service thread, never the
     // audio thread. Null with `error` set when it cannot.
     static std::unique_ptr<LoadedModule> load(const ModuleInfo& info, std::string& error);
-    // An audio effect (Schwung's audio_fx v2 API), opened as Signal Chain
-    // opens one: the service thread too.
+    // An audio effect (Schwung's audio_fx v2 API), or a MIDI effect (its
+    // midi_fx v1 API), opened as Signal Chain opens one: the service thread
+    // too.
     static std::unique_ptr<LoadedModule> load_audio_fx(const ModuleInfo& info, std::string& error);
+    static std::unique_ptr<LoadedModule> load_midi_fx(const ModuleInfo& info, std::string& error);
     ~LoadedModule(); // destroys the instance and hands its library back (Device::unstage): never on the audio thread
 
     // Before the module is live only (the service thread that loaded it).
@@ -155,10 +158,14 @@ public:
     int preset = 0, preset_count = 0;
     std::string preset_name;
 
-    // The audio thread's. An audio effect has `fx_api` instead of `api`.
+    // The audio thread's. An audio effect has `fx_api` instead of `api`, a
+    // MIDI effect `midi_api`; set_param and get_param are whichever it has.
     plugin_api_v2_t* api = nullptr;
     audio_fx_api_v2_t* fx_api = nullptr;
+    midi_fx_api_v1_t* midi_api = nullptr;
     void* instance = nullptr;
+    void (*set_param)(void* instance, const char* key, const char* value) = nullptr;
+    int (*get_param)(void* instance, const char* key, char* buffer, int length) = nullptr;
 
 private:
     LoadedModule() = default;

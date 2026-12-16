@@ -54,6 +54,7 @@ void use_device(const Device& given) {
     d.reader_on = given.reader_on ? given.reader_on : off;
     d.lock_code = given.lock_code ? given.lock_code : nothing;
     d.prefault_stack = given.prefault_stack ? given.prefault_stack : nothing;
+    d.midi_fx = given.midi_fx;
 }
 
 const Device& device() { return current(); }

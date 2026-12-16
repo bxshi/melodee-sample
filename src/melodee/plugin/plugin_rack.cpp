@@ -477,8 +477,10 @@ public:
         clap = dynamic_cast<ClapInstance*>(instance.get());
         screen_source = waker = dynamic_cast<ScreenSource*>(instance.get());
         has_screen = screen_source && screen_source->hasScreen();
-        // Design: MIDI FX, Formats. VST3 and LV2 are not tested and a 32-bit VST2's notes stay in its bridge.
-        sends_notes = note_fx && (clap || dynamic_cast<Vst2Instance*>(instance.get()));
+        // Design: MIDI FX, Formats. VST3 and LV2 are not tested and a 32-bit VST2's notes stay in its bridge: asked of
+        // the instance (CLAP, VST2, a Schwung MIDI effect say yes).
+        const auto* sender = dynamic_cast<const NoteSender*>(instance.get());
+        sends_notes = note_fx && sender && sender->sendsNotes();
     }
     // A companion screen in place of a screen of its own (rack's thread, before it is offered).
     void use_companion(std::unique_ptr<CompanionScreen> screen) {
@@ -1763,7 +1765,8 @@ void PluginRack::write_note_fx_mark(const PluginFile& file, bool on) {
     if (!write_whole(path, text.data(), text.size(), true)) mark_failed = true;
 }
 
-// Every plug-in in the Plugins folder and the folders in it.
+// Every plug-in in the Plugins folder and the folders in it, and a device's own MIDI FX (in its folders at the top of
+// Plugins: Schwung's MIDI effects), each of which says it is one.
 void PluginRack::list_note_fx(const std::string& row, int32_t row_id) {
     load_index();
     std::string plugins;
@@ -1784,6 +1787,10 @@ void PluginRack::list_note_fx(const std::string& row, int32_t row_id) {
             }
         };
         walk(fs::weakly_canonical(plugins, e).string(), 0);
+        for (const auto& top : device_folders())
+            for (const auto& kind : device_folders(top.first))
+                for (auto& f : list_plugins(kind.first, false))
+                    if (!f.folder && f.note_fx == 1 && note_fx_why(f).empty()) note_fx_found.push_back(std::move(f));
         check_known(note_fx_found);
     }
     show_note_fx(row, row_id);
@@ -1943,6 +1950,7 @@ void PluginRack::load(const Job& job) {
     std::error_code missing;
     if (!fs::exists(path, missing)) { fail("Not on the card"); return; }
     if (!file.loadable()) { fail(file.folder ? "Not a plug-in" : file.why); return; }
+    if (!job.note_fx && !insert_why(file).empty()) { fail(insert_why(file)); return; } // a device's MIDI FX, in a chain
     double device_rate = job.rate > 0 ? job.rate : 44100.0;
     // What the plug-in itself runs at: in a MIDI FX slot the device's, as its notes' frames are the block's.
     double rate = file.fixed_rate && !job.note_fx ? double(file.fixed_rate) : device_rate;

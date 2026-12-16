@@ -31,9 +31,10 @@ struct sample_screen;
 
 namespace melodee {
 
-class Vst2Instance final : public juce::AudioPluginInstance, public ScreenSource
+class Vst2Instance final : public juce::AudioPluginInstance, public ScreenSource, public NoteSender
 {
 public:
+    bool sendsNotes() const override { return true; }
     // dlopens the library and opens its effect; nullptr and a reason on failure.
     static std::unique_ptr<Vst2Instance> load (const juce::File& library, double rate, int block,
                                                juce::String& error);

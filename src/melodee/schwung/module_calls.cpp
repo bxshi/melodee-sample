@@ -38,15 +38,14 @@ bool ModuleCalls::direct_begin() {
 void ModuleCalls::direct_end() { direct.store(false); }
 
 void ModuleCalls::apply(LoadedModule& module, const Set& set) {
-    auto call = module.api ? module.api->set_param : module.fx_api ? module.fx_api->set_param : nullptr;
-    if (call) call(module.instance, set.key, set.long_value ? long_value.data() : set.value);
+    if (module.set_param) module.set_param(module.instance, set.key, set.long_value ? long_value.data() : set.value);
     if (set.long_value) long_state.store(0, std::memory_order_release);
 }
 
 void ModuleCalls::answer(LoadedModule& module) {
     int expected = 1;
     if (!read_state.compare_exchange_strong(expected, 2, std::memory_order_acq_rel)) return;
-    auto call = module.api ? module.api->get_param : module.fx_api ? module.fx_api->get_param : nullptr;
+    auto call = module.get_param;
     size_t at = 0, written = 0;
     while (at < read_keys_length) {
         const char* key = read_keys.data() + at;

@@ -4,8 +4,8 @@
 #include "melodee/schwung/device.h"
 
 // Schwung's modules as a plug-in kind of the rack (plugin/plugin_kinds.h, module_plugin.cpp): the device's sound
-// generators and audio effects, tagged device().tag, opened through the module host and played as any plug-in, their
-// own pages drawn by Schwung's screen code. A product that has Schwung's modules registers it; the MPC and the Brick
+// generators, audio effects and MIDI effects (midi_fx.h), tagged device().tag, opened through the module host and
+// played as any plug-in, their own pages drawn by Schwung's screen code. A product that has Schwung's modules registers it; the MPC and the Brick
 // register none yet.
 namespace schwung {
 

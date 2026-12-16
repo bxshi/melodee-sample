@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // Schwung's modules as a plug-in kind of the rack (plugin/plugin_kinds.h), tagged as the device says (device.h: the
-// Move's "MOVE"), registered by register_modules() before the app starts: the sound generators and audio effects of
-// the device's modules folder (Device::modules_root: on the Move /data/UserData/schwung/modules, on the MPC the card's
-// Melodee/Schwung/modules), listed at the top of the PLUG-INS picker as one folder, Schwung, holding a folder for each
-// kind there is a module of, each opened through the module host (module_host.*: Schwung's v2 API, as its Signal Chain
-// loads one) and played as any plug-in, at 44.1 kHz as Schwung calls it (converted where the device runs at another
-// rate): a PLUGIN track's instrument or an effect in a chain.
+// Move's "MOVE"), registered by register_modules() before the app starts: the sound generators, audio effects and MIDI
+// effects of the device's modules folder (Device::modules_root: on the Move /data/UserData/schwung/modules, on the MPC
+// the card's Melodee/Schwung/modules), listed at the top of the PLUG-INS picker as one folder, Schwung, holding a
+// folder for each kind there is a module of, each opened through the module host (module_host.*: Schwung's v2 API, as
+// its Signal Chain loads one) and played as any plug-in, at 44.1 kHz as Schwung calls it (converted where the device
+// runs at another rate): a PLUGIN track's instrument or an effect in a chain. A MIDI effect (midi_fx.h) goes in a
+// track's MIDI FX slot alone, at the device's rate, and is listed only where the device has those slots
+// (Device::midi_fx: the MPC's).
 //
 // What a module is given, through the app's device-neutral seams:
 //   - its own pages, as Schwung's own screen code draws them (schwung_pages.*: its parameter pages, levels, knobs and
@@ -18,7 +20,8 @@
 //     Device View shows them);
 //   - what the project keeps of it: each value, its preset, its whole state where it serves one, its drawn pages'
 //     state and the user preset it is on (the plug-in's state, saved with the project);
-//   - Melodee's tempo and transport (get_bpm(), get_clock_status(), the move_info), from the rack's play head;
+//   - Melodee's tempo and transport (get_bpm(), get_clock_status(), the move_info), from the rack's play head; a MIDI
+//     effect its clock, Start, Continue and Stop too, as Move's MIDI brings them to Signal Chain (midi_fx.h);
 //   - its MIDI out (midi_send_external) where the device sends it (Device::send_midi: the Move's MIDI port).
 //
 //   - the Move's knob touches (Schwung's knob overlay) and pads on its pages, the pads its keyboard's keys while it
@@ -34,9 +37,11 @@
 // the next block); the rack's screen thread runs its pages; the rack destroys it off the audio thread. The audio input
 // a module reads (its mapped page) is put there by the device's audio (the Move's SPI cycle: module_input()).
 #include "melodee/schwung/module_plugin.h"
+#include "melodee/schwung/midi_fx.h"
 #include "melodee/schwung/module_calls.h"
 #include "melodee/schwung/module_host.h"
 #include "melodee/schwung/schwung_pages.h"
+#include "melodee/plugin/note_output.h"
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/plugin_kinds.h"
 #include "melodee/plugin/screen_source.h"
@@ -78,15 +83,15 @@ std::string modules_root() { return schwung::device().modules_root(); }
 constexpr uint8_t main_knob_cc = 14, main_push_cc = 3, back_cc = 51, knob_first_cc = 71;
 
 // The modules a Swap from a module's own Module page may pick, for Schwung's picker (JSON: [{id, name, abbrev,
-// component_type, subcategory}]): the sound generators or the audio effects of the install, read again as Schwung
-// scans at each opening, those Melodee can load (API 2), each with what its module.json declares of what the picker
-// reads.
-std::string swappable_modules(bool instrument) {
+// component_type, subcategory}]): the sound generators, the audio effects or the MIDI effects of the install (its
+// `folder`), read again as Schwung scans at each opening, those Melodee can load (API 2; a MIDI effect's table says
+// its own), each with what its module.json declares of what the picker reads.
+std::string swappable_modules(const std::string& folder) {
     auto declared = [](const juce::var& value) { return value.isVoid() || value.isUndefined() ? juce::String() : value.toString(); };
     juce::Array<juce::var> list;
     const std::string root = modules_root();
-    for (const auto& info : root.empty() ? std::vector<schwung::ModuleInfo> {} : schwung::scan_modules(root, instrument ? "sound_generators" : "audio_fx")) {
-        if (info.api != 2) continue;
+    for (const auto& info : root.empty() ? std::vector<schwung::ModuleInfo> {} : schwung::scan_modules(root, folder)) {
+        if (info.api != 2 && folder != "midi_fx") continue;
         const auto manifest = juce::JSON::parse(juce::String::fromUTF8(info.manifest.c_str()));
         auto type = manifest["component_type"];
         if (type.isVoid() || type.isUndefined()) type = manifest["capabilities"]["component_type"];
@@ -101,17 +106,17 @@ std::string swappable_modules(bool instrument) {
     return juce::JSON::toString(juce::var(list), true).toStdString();
 }
 
-// The module whose folder is `path` (a sound generator or an audio effect), from Schwung's own scan of its folder.
-bool find_module(const std::string& path, schwung::ModuleInfo& out, bool& instrument) {
+// The module whose folder is `path` (a sound generator, an audio effect or a MIDI effect), from Schwung's own scan of
+// its folder; `kind` that folder's name.
+bool find_module(const std::string& path, schwung::ModuleInfo& out, std::string& kind) {
     std::error_code e;
     if (!fs::is_regular_file(fs::path(path) / "module.json", e)) return false;
     const fs::path folder = fs::path(path).parent_path();
-    const std::string kind = folder.filename().string();
-    if (kind != "sound_generators" && kind != "audio_fx") return false;
+    kind = folder.filename().string();
+    if (kind != "sound_generators" && kind != "audio_fx" && kind != "midi_fx") return false;
     for (auto& info : schwung::scan_modules(folder.parent_path().string(), kind)) {
         if (!fs::equivalent(info.dir.empty() ? fs::path(info.dsp).parent_path() : fs::path(info.dir), path, e)) continue;
         out = std::move(info);
-        instrument = kind == "sound_generators";
         return true;
     }
     return false;
@@ -120,14 +125,15 @@ bool find_module(const std::string& path, schwung::ModuleInfo& out, bool& instru
 // ---------------------------------------------------------------- the module as a plug-in
 
 // One module as a juce::AudioPluginInstance, so the rack's PluginHandle plays it as any plug-in, and as a
-// ScreenSource, so its pages are its own screen.
-class SchwungModule final : public juce::AudioPluginInstance, public melodee::ScreenSource {
+// ScreenSource, so its pages are its own screen; a MIDI effect a NoteSender, so a MIDI FX slot takes its notes.
+class SchwungModule final : public juce::AudioPluginInstance, public melodee::ScreenSource, public melodee::NoteSender {
 public:
-    SchwungModule(std::unique_ptr<schwung::LoadedModule> loaded, bool is_instrument)
-        : AudioPluginInstance(is_instrument ? BusesProperties().withOutput("Out", juce::AudioChannelSet::stereo())
-                                            : BusesProperties().withInput("In", juce::AudioChannelSet::stereo()).withOutput("Out", juce::AudioChannelSet::stereo())),
-          module(std::move(loaded)), instrument(is_instrument), source(is_instrument && module->source),
-          pages_possible(!schwung::SchwungPages::shared_folder().empty()) {
+    // `rate`: a MIDI effect's, the device's (its tick() is told it).
+    SchwungModule(std::unique_ptr<schwung::LoadedModule> loaded, bool is_instrument, double rate = 44100.0)
+        : AudioPluginInstance(buses(is_instrument, loaded->midi_api != nullptr)),
+          module(std::move(loaded)), instrument(is_instrument), source(is_instrument && module->source), midi_fx(module->midi_api != nullptr),
+          pages_possible(!schwung::SchwungPages::shared_folder().empty()), device_rate(rate) {
+        if (midi_fx) notes_fx.reset(new MidiFx {schwung::MidiFxPlayer(*module->midi_api, module->instance), {}});
         // Its values as hosted parameters: the knobs on its box in the Device View first (Schwung's chain editor),
         // then the rest in the module's order; a selector (set first, from its list) and an action are not values.
         std::vector<size_t> order;
@@ -158,19 +164,21 @@ public:
     void fillInPluginDescription(juce::PluginDescription& d) const override {
         d.name = d.descriptiveName = getName();
         d.pluginFormatName = "Schwung";
-        d.category = instrument ? "Instrument" : "Effect";
+        d.category = instrument ? "Instrument" : midi_fx ? "MIDI Effect" : "Effect";
         d.manufacturerName = "Schwung";
-        d.version = "2";
+        d.version = midi_fx ? "1" : "2";
         d.fileOrIdentifier = juce::String::fromUTF8(module->info().dir.c_str());
         d.isInstrument = instrument;
-        d.numInputChannels = instrument ? 0 : 2;
-        d.numOutputChannels = 2;
+        d.numInputChannels = instrument || midi_fx ? 0 : 2;
+        d.numOutputChannels = midi_fx ? 0 : 2;
     }
-    void prepareToPlay(double, int) override {}
+    void prepareToPlay(double rate, int) override { if (midi_fx && rate > 0) device_rate = rate; } // the rack's thread, before it plays
     void releaseResources() override {}
-    double getTailLengthSeconds() const override { return instrument ? 2.0 : 0.5; }
-    bool acceptsMidi() const override { return instrument || (module->fx_api && module->fx_api->on_midi); }
-    bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override { return instrument ? 2.0 : midi_fx ? 0.0 : 0.5; }
+    bool acceptsMidi() const override { return instrument || midi_fx || (module->fx_api && module->fx_api->on_midi); }
+    bool producesMidi() const override { return midi_fx; }
+    bool isMidiEffect() const override { return midi_fx; }
+    bool sendsNotes() const override { return midi_fx; }
     juce::AudioProcessorEditor* createEditor() override { return nullptr; }
     bool hasEditor() const override { return false; }
 
@@ -315,6 +323,7 @@ public:
                                           unsigned(std::max(1, signature.denominator)));
             }
         if (source) { play_ahead(buffer, midi); return; }
+        if (midi_fx) { play_notes(buffer, midi); return; }
         if (!calls.begin(*module)) {
             if (instrument) buffer.clear();
             return;
@@ -573,11 +582,36 @@ private:
             if (auto* own = dynamic_cast<Parameter*>(p); own && own->dirty.exchange(false, std::memory_order_acq_rel)) {
                 char text[96];
                 own->text_into(text, sizeof text);
-                const char* key = module->params[own->index].key.c_str();
-                if (module->api) module->api->set_param(instance, key, text);
-                else if (module->fx_api) module->fx_api->set_param(instance, key, text);
+                if (module->set_param) module->set_param(instance, module->params[own->index].key.c_str(), text);
                 if (int(own->index) == preset_index) preset_sent.store(true, std::memory_order_release); // read back after
             }
+    }
+
+    // A MIDI effect's block (midi_fx.h): no audio; the notes in, in frame order, with the play head's transport, then
+    // what it sent in their place. A block it cannot be called in (a caller holds it) keeps them for the next.
+    void play_notes(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
+        buffer.clear();
+        auto& fx = *notes_fx;
+        if (!calls.begin(*module)) {
+            for (const auto meta : midi) fx.player.keep(meta.data, meta.numBytes);
+            midi.clear();
+            return;
+        }
+        set_values();
+        schwung::MidiFxTransport now;
+        if (auto* head = getPlayHead())
+            if (auto at = head->getPosition()) {
+                now.playing = at->getIsPlaying();
+                now.quarters = at->getPpqPosition().orFallback(0.0);
+                now.bpm = at->getBpm().orFallback(120.0);
+            }
+        fx.notes.clear();
+        const unsigned frames = unsigned(std::max(buffer.getNumSamples(), 0));
+        fx.player.begin(frames, device_rate, now, fx.notes);
+        for (const auto meta : midi) fx.player.message(unsigned(std::max(meta.samplePosition, 0)), meta.data, meta.numBytes);
+        fx.player.end();
+        calls.end();
+        fx.notes.replace(midi);
     }
 
     // A source's own thread (as SynthPlayer plays one): its blocks made up to `ahead_blocks` ahead of the audio
@@ -673,6 +707,13 @@ private:
         entered = false;
         left.store(true, std::memory_order_release);
     }
+    // Its kind's folder in the modules folder.
+    std::string kind_folder() const { return instrument ? "sound_generators" : midi_fx ? "midi_fx" : "audio_fx"; }
+    static BusesProperties buses(bool instrument, bool midi_fx) {
+        if (midi_fx) return BusesProperties(); // notes alone
+        if (instrument) return BusesProperties().withOutput("Out", juce::AudioChannelSet::stereo());
+        return BusesProperties().withInput("In", juce::AudioChannelSet::stereo()).withOutput("Out", juce::AudioChannelSet::stereo());
+    }
     Parameter* hosted(const std::string& key) {
         for (auto* p : getParameters())
             if (auto* own = dynamic_cast<Parameter*>(p); own && module->params[own->index].key == key) return own;
@@ -732,7 +773,7 @@ private:
         };
         schwung::SchwungPages::Hooks hooks;
         hooks.slot = 1;
-        hooks.component = instrument ? "synth" : "fx1";
+        hooks.component = instrument ? "synth" : midi_fx ? "midiFx" : "fx1";
         hooks.module_id = module->info().id;
         hooks.module_name = module->info().name;
         hooks.module_abbrev = module->info().abbrev;
@@ -746,14 +787,14 @@ private:
         };
         hooks.presets = instrument;                  // My Presets: a synth's state can be read
         hooks.instrument = instrument && !source;    // Auto Sample on its Module page: Melodee's AUTO SAMPLE sheet
-        hooks.modules = [this] { return swappable_modules(instrument); };
+        hooks.modules = [this] { return swappable_modules(kind_folder()); };
         hooks.action = [this](const std::string& what) { // its Module page's rows, the shell's to do
             melodee::ScreenAction action;
             if (what == "remove") action.kind = melodee::ScreenAction::Kind::Remove;
             else if (what == "auto_sample") action.kind = melodee::ScreenAction::Kind::Sample;
             else if (what.rfind("swap ", 0) == 0 && what.size() > 5 && !modules_root().empty()) {
                 action.kind = melodee::ScreenAction::Kind::Swap;
-                action.path = modules_root() + (instrument ? "/sound_generators/" : "/audio_fx/") + what.substr(5);
+                action.path = modules_root() + "/" + kind_folder() + "/" + what.substr(5);
             } else return;
             std::lock_guard<std::mutex> held(shown_lock);
             actions.push_back(std::move(action));
@@ -776,7 +817,14 @@ private:
     schwung::ModuleCalls calls;
     const bool instrument;
     const bool source;         // a sound source rendered ahead on its own thread (render_ahead())
+    const bool midi_fx;        // a MIDI effect (play_notes())
     const bool pages_possible; // Schwung's shared code is there (Device::code_root)
+    double device_rate;        // a MIDI effect's: the device's, as the rack prepared it
+    struct MidiFx {
+        schwung::MidiFxPlayer player;
+        melodee::NoteOutput notes; // what it sent in a block
+    };
+    std::unique_ptr<MidiFx> notes_fx;
     std::array<int16_t, 2 * app_frames> made {};
     unsigned used = app_frames; // frames of `made` handed out
     std::atomic<bool> dirty_any {false};
@@ -814,42 +862,54 @@ private:
 
 bool describe(const std::string& path, melodee::PluginFile& out) {
     schwung::ModuleInfo info;
-    bool instrument = false;
-    if (!find_module(path, info, instrument)) return false;
+    std::string kind;
+    if (!find_module(path, info, kind)) return false;
+    const bool midi_fx = kind == "midi_fx";
     out.name = info.name.empty() ? info.id : info.name;
     out.library = info.dsp;
-    out.instrument = instrument ? 1 : 0;
-    out.fixed_rate = 44100; // as Schwung calls a module: the rack converts (plugin/rate_bridge.h)
+    out.instrument = kind == "sound_generators" ? 1 : 0;
+    out.note_fx = midi_fx ? 1 : 0; // a MIDI effect goes in a MIDI FX slot alone (note_fx_files.h)
+    out.fixed_rate = midi_fx ? 0 : 44100; // as Schwung calls a module: the rack converts (plugin/rate_bridge.h); a MIDI
+                                          // effect's notes are at the device's frames, its tick() told the device's rate
     std::error_code e;
-    if (info.api != 2) out.why = "Needs Schwung's v2 API";
+    if (!midi_fx && info.api != 2) out.why = "Needs Schwung's v2 API"; // a MIDI effect's table says its version
     else if (!fs::exists(info.dsp, e)) out.why = "No dsp library";
     else if (const std::string why = schwung::device().held_back(); !why.empty()) out.why = why; // listed, not opened
     return true;
 }
 
 std::unique_ptr<juce::AudioPluginInstance> open(const melodee::PluginFile& file, double rate, int, std::string& why) {
-    if (std::lround(rate) != 44100) { why = "Schwung modules play at 44.1 kHz"; return nullptr; }
     schwung::ModuleInfo info;
-    bool instrument = false;
-    if (!find_module(file.path, info, instrument)) { why = "Not a Schwung module"; return nullptr; }
+    std::string kind;
+    if (!find_module(file.path, info, kind)) { why = "Not a Schwung module"; return nullptr; }
+    if (kind == "midi_fx") return schwung::open_midi_fx(info, rate, why);
+    if (std::lround(rate) != 44100) { why = "Schwung modules play at 44.1 kHz"; return nullptr; }
+    const bool instrument = kind == "sound_generators";
     auto loaded = instrument ? schwung::LoadedModule::load(info, why) : schwung::LoadedModule::load_audio_fx(info, why);
     if (!loaded) return nullptr;
     return std::make_unique<SchwungModule>(std::move(loaded), instrument);
 }
 
 // The picker's Schwung folder (the modules folder) at the top of Plugins while there is a module, and in it a folder
-// for each kind there is one of.
+// for each kind there is one of: MIDI effects only where the device has MIDI FX slots for them.
 std::vector<std::pair<std::string, std::string>> folders(const std::string& in) {
     const std::string root = modules_root();
     if (root.empty()) return {}; // the device has no modules folder
     std::vector<std::pair<std::string, std::string>> kinds;
-    for (const auto& [kind, name] : {std::pair<const char*, const char*> {"sound_generators", "Synths"}, {"audio_fx", "Audio FX"}})
-        if (!schwung::scan_modules(root, kind).empty()) kinds.push_back({root + "/" + kind, name});
+    for (const auto& [kind, name] : {std::pair<std::string, const char*> {"sound_generators", "Synths"}, {"audio_fx", "Audio FX"}, {"midi_fx", "MIDI FX"}})
+        if ((kind != "midi_fx" || schwung::device().midi_fx) && !schwung::scan_modules(root, kind).empty()) kinds.push_back({root + "/" + kind, name});
     if (in.empty()) return kinds.empty() ? kinds : std::vector<std::pair<std::string, std::string>> {{root, "Schwung"}};
     return in == root ? kinds : std::vector<std::pair<std::string, std::string>> {};
 }
 
 } // namespace
+
+std::unique_ptr<juce::AudioPluginInstance> schwung::open_midi_fx(const ModuleInfo& info, double rate, std::string& why) {
+    if (!(rate > 0)) { why = "No sample rate"; return nullptr; }
+    auto loaded = LoadedModule::load_midi_fx(info, why);
+    if (!loaded) return nullptr;
+    return std::make_unique<SchwungModule>(std::move(loaded), false, rate);
+}
 
 void schwung::register_modules() {
     melodee::PluginKind kind;

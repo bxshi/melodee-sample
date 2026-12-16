@@ -196,6 +196,7 @@ std::vector<ModuleInfo> scan_modules(const std::string& modules_root, const std:
             auto chain_library = folder.path() / (info.id + ".so");
             if (fs::exists(chain_library, error)) info.dsp = chain_library.string();
         }
+        if (kind == "midi_fx") info.dsp = (folder.path() / "dsp.so").string(); // and loads a MIDI effect's from dsp.so
         found.push_back(std::move(info));
     }
     std::sort(found.begin(), found.end(), [](const ModuleInfo& a, const ModuleInfo& b) { return lower(a.name) < lower(b.name); });
@@ -307,6 +308,8 @@ std::unique_ptr<LoadedModule> LoadedModule::load(const ModuleInfo& info, std::st
     module->staged = staged;
     module->api = api;
     module->instance = instance;
+    module->set_param = api->set_param;
+    module->get_param = api->get_param;
     module->read_parameters();
     return module;
 }
@@ -329,6 +332,33 @@ std::unique_ptr<LoadedModule> LoadedModule::load_audio_fx(const ModuleInfo& info
     module->staged = staged;
     module->fx_api = fx;
     module->instance = instance;
+    module->set_param = fx->set_param;
+    module->get_param = fx->get_param;
+    module->read_parameters();
+    return module;
+}
+
+// As Signal Chain loads a MIDI effect (its chain_fx_load.c): move_midi_fx_init, the table's version 1, an instance
+// made in its folder with no config. Its module.json names no API version: the table says it.
+std::unique_ptr<LoadedModule> LoadedModule::load_midi_fx(const ModuleInfo& info, std::string& error) {
+    std::string folder, staged;
+    void* library = open_library(info, folder, staged, error); // never closed, as a synth's library
+    if (!library) return nullptr;
+    auto failed = [&](const char* why) { error = why; device().unstage(staged); return nullptr; };
+    auto init = reinterpret_cast<move_midi_fx_init_fn>(dlsym(library, schwung::midi_fx_init_symbol));
+    if (!init) return failed("no move_midi_fx_init");
+    midi_fx_api_v1_t* fx = init(&host_table());
+    if (!fx || fx->api_version != schwung::midi_fx_api_version_1 || !fx->create_instance || !fx->process_midi)
+        return failed("not Schwung's midi_fx v1 API");
+    void* instance = fx->create_instance(folder.c_str(), nullptr);
+    if (!instance) return failed("the effect would not start");
+    std::unique_ptr<LoadedModule> module(new LoadedModule());
+    module->about = info;
+    module->staged = staged;
+    module->midi_api = fx;
+    module->instance = instance;
+    module->set_param = fx->set_param;
+    module->get_param = fx->get_param;
     module->read_parameters();
     return module;
 }
@@ -336,19 +366,18 @@ std::unique_ptr<LoadedModule> LoadedModule::load_audio_fx(const ModuleInfo& info
 LoadedModule::~LoadedModule() {
     if (api && instance && api->destroy_instance) api->destroy_instance(instance);
     if (fx_api && instance && fx_api->destroy_instance) fx_api->destroy_instance(instance);
+    if (midi_api && instance && midi_api->destroy_instance) midi_api->destroy_instance(instance);
     if (!staged.empty()) device().unstage(staged); // its library stays open; what is beside it may go
 }
 
 void LoadedModule::set_now(const std::string& key, const std::string& value) {
-    auto set = api ? api->set_param : fx_api ? fx_api->set_param : nullptr;
-    if (set) set(instance, key.c_str(), value.c_str());
+    if (set_param) set_param(instance, key.c_str(), value.c_str());
 }
 
 std::string LoadedModule::get_now(const std::string& key) {
-    auto get = api ? api->get_param : fx_api ? fx_api->get_param : nullptr;
-    if (!get) return {};
+    if (!get_param) return {};
     std::vector<char> buffer(65536);
-    int n = get(instance, key.c_str(), buffer.data(), int(buffer.size()));
+    int n = get_param(instance, key.c_str(), buffer.data(), int(buffer.size()));
     if (n <= 0 || n >= int(buffer.size())) return {};
     return std::string(buffer.data(), size_t(n));
 }

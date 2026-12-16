@@ -256,10 +256,10 @@ let presetsOffered = false, autoSampleOffered = false;
 let positionModule = "";
 function prefixOf(key) { return key === "midiFx" ? "midi_fx1" : key; } // shadow_ui.js's chainComponentId
 function moduleKeyOf(key) { const p = prefixOf(key); return p ? `${p}_module` : null; }
-// The position's label, as Schwung's chain model names it ("Synth", "FX 2").
+// The position's label, as Schwung's chain model names it ("Synth", "FX 2", "MIDI FX").
 function componentLabel(key) {
     const fx = /^fx(\d+)$/.exec(String(key));
-    return fx ? `FX ${fx[1]}` : key === "synth" ? "Synth" : String(key);
+    return fx ? `FX ${fx[1]}` : key === "synth" ? "Synth" : key === "midiFx" ? "MIDI FX" : String(key);
 }
 
 // ---------------------------------------------------------------- the slot's parameters
@@ -2328,7 +2328,8 @@ function pickerIsControlRow(row) {
     return id === PICKER_FILTER_ID || id === PICKER_SORT_ID;
 }
 function scanModulesForType(componentKey) { // None first, then the modules by name
-    const expected = componentKey === "synth" ? ["sound_generator"] : /^fx\d+$/.test(componentKey) ? ["audio_fx"] : [];
+    const expected = componentKey === "synth" ? ["sound_generator"] : /^fx\d+$/.test(componentKey) ? ["audio_fx"]
+        : componentKey === "midiFx" ? ["midi_fx"] : [];
     const result = [{ id: "", name: "None" }];
     const found = parseJson(seam("modules"));
     for (const json of Array.isArray(found) ? found : []) {

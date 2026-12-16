@@ -57,4 +57,11 @@ private:
     unsigned count = 0, ons = 0, others = 0; // of them: starts, and pressures
 };
 
+// A plug-in whose notes the rack takes in a MIDI FX slot (PluginHandle::render_notes()): those this host reads what it
+// sends of (ClapInstance, Vst2Instance), and a device's own kind that says so of an instance (a Schwung MIDI effect).
+struct NoteSender {
+    virtual ~NoteSender() = default;
+    virtual bool sendsNotes() const = 0;
+};
+
 } // namespace melodee

@@ -43,6 +43,9 @@ struct Device {
     bool (*reader_on)() = nullptr;           // the screen reader on: Schwung's pages lay their lists out for it
     void (*lock_code)() = nullptr;           // after a dlopen()
     void (*prefault_stack)() = nullptr;      // first on a thread that renders
+    // The app puts Schwung's MIDI effects in a track's MIDI FX slots (the MPC's): they are listed for them. Off (the
+    // Move's, which shows no MIDI FX): none is listed.
+    bool midi_fx = false;
 };
 constexpr uint32_t light_none = 0xffffffffu; // as melodee::ScreenLights::none
 

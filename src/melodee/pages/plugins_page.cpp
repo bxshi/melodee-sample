@@ -92,9 +92,10 @@ void draw(Paint& p, const Snapshot& s) {
         r.name = juce::String(file.name);
         r.accent = c;
         r.current = first + row == cursor;
-        const std::string why = note_fx ? note_fx_why(file) : file.why;
+        const std::string why = note_fx ? note_fx_why(file) : insert_why(file);
         if (file.folder) { r.icon = Icon::Folder; r.chevron = true; }
-        else if (note_fx && !why.empty()) { r.icon = Icon::PlugBroken; r.fact = juce::String(why); r.dim = true; } // a bundle of several too
+        // A bundle of several too; a device's MIDI FX outside a MIDI FX slot.
+        else if (!why.empty() && (note_fx || file.loadable())) { r.icon = Icon::PlugBroken; r.fact = juce::String(why); r.dim = true; }
         else if (file.stopped) { r.icon = Icon::PlugBroken; r.fact = "Stopped Melodee"; } // a list does not open it; Push does
         else if (file.several()) { r.icon = Icon::Plug; r.fact = juce::String(int(file.plugins)); r.chevron = true; } // a bundle of several
         else if (!file.loadable()) { r.icon = Icon::PlugBroken; r.fact = juce::String(file.why); r.dim = true; }

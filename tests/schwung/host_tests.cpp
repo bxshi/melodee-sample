@@ -8,11 +8,13 @@
 // (shared/, shadow/, host/) as the argument.
 #include "melodee/schwung/canvas_page.h"
 #include "melodee/schwung/device.h"
+#include "melodee/schwung/midi_fx.h"
 #include "melodee/schwung/module_host.h"
 #include "melodee/schwung/module_plugin.h"
 #include "melodee/schwung/mpc_device.h"
 #include "melodee/schwung/schwung_display.h"
 #include "melodee/schwung/schwung_pages.h"
+#include "melodee/plugin/note_fx_files.h"
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/plugin_kinds.h"
 #include "melodee/plugin/screen_source.h"
@@ -34,9 +36,32 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 using schwung::AudioBlock;
+
+// The suite's allocation check: what a thread allocates while it counts (malloc() and all that calls it: new, the
+// C++ library, a module), for the blocks that must allocate nothing (the audio thread's). glibc's own underneath.
+extern "C" void* __libc_malloc(size_t size);
+extern "C" void* __libc_calloc(size_t count, size_t size);
+extern "C" void* __libc_realloc(void* old, size_t size);
+namespace {
+thread_local bool counting = false;
+std::atomic<unsigned> allocations {0};
+} // namespace
+extern "C" void* malloc(size_t size) noexcept {
+    if (counting) ++allocations;
+    return __libc_malloc(size);
+}
+extern "C" void* calloc(size_t count, size_t size) noexcept {
+    if (counting) ++allocations;
+    return __libc_calloc(count, size);
+}
+extern "C" void* realloc(void* old, size_t size) noexcept {
+    if (counting) ++allocations;
+    return __libc_realloc(old, size);
+}
 
 namespace {
 
@@ -1298,6 +1323,225 @@ void test_null_device() {
     schwung::use_device(tests_device());
 }
 
+// A MIDI message out of a MIDI effect: the frame from the first block's start, the status, the key.
+using Sent = std::tuple<unsigned, uint8_t, uint8_t>;
+using SentList = std::vector<Sent>;
+
+// Every note on has its off after it, by the end.
+bool ended(const SentList& sent) {
+    std::array<int, 128> sounding {};
+    for (const auto& [at, status, key] : sent) {
+        (void)at;
+        if (status == 0x90) ++sounding[key & 127];
+        else if (status == 0x80 && sounding[key & 127] > 0) --sounding[key & 127];
+    }
+    return std::all_of(sounding.begin(), sounding.end(), [](int n) { return n == 0; });
+}
+
+void print(const SentList& sent) {
+    for (const auto& [at, status, key] : sent) std::cerr << "  " << at << ": " << std::hex << int(status) << std::dec << ' ' << int(key) << '\n';
+}
+
+// A play head for a MIDI effect: where the song is at the block's start.
+struct Head final : juce::AudioPlayHead {
+    juce::Optional<PositionInfo> getPosition() const override { return info; }
+    PositionInfo info;
+};
+
+// Schwung's MIDI effects (midi_fx.h), against the stand-in arpeggiator (tests/schwung/fake_midi_fx): blocks of 128 at the
+// device's 48 kHz, 120 BPM, so a quarter is 24000 frames, the clock's pulse 1000 and a sixteenth 6000. A chord in gives
+// its notes at their frames: the first key at once, each sixteenth of the clock from Start the next, the one before
+// ended. All Notes Off (a slot's silence()) lets go of each key it holds, so its note ends; Stop sends Stop, and its
+// note ends there; stopped, tick() counts the steps out at the device's rate, and the last key let go of ends the
+// last. Continue from another place than the top. Sixteen messages a call at most, whatever it says it sent. Then
+// the same through the plug-in kind on a thread of its own as the rack's: described as a MIDI FX (no insert), opened at
+// 48 kHz, its tempo and clock status those of its play head, nothing allocated in its blocks, its knob and pages.
+void test_midi_fx() {
+    { // the allocation check itself: it sees one
+        allocations = 0;
+        counting = true;
+        void* volatile made = std::malloc(64);
+        counting = false;
+        std::free(made);
+        CHECK(allocations == 1);
+    }
+    schwung::set_module_tempo(120.0f);
+    schwung::set_module_transport(false, 0, 4, 4);
+    const std::string root = "build/test-modules";
+    auto found = schwung::scan_modules(root, "midi_fx");
+    CHECK(found.size() == 1);
+    if (found.size() != 1) return;
+    CHECK(found[0].id == "fake-arp" && found[0].name == "Fake Arp" && found[0].abbrev == "FARP" && found[0].dsp == root + "/midi_fx/fake-arp/dsp.so");
+    std::string error;
+    auto loaded = schwung::LoadedModule::load_midi_fx(found[0], error);
+    CHECK(loaded && error.empty());
+    if (!loaded) { std::cerr << "fake MIDI effect: " << error << '\n'; return; }
+    CHECK(loaded->midi_api && !loaded->api && !loaded->fx_api && loaded->param("octave") && !loaded->source);
+    CHECK(loaded->chain_knobs() == std::vector<std::string> {"octave"});
+
+    SentList sent;
+    unsigned block = 0;
+    double quarters = 0;
+    schwung::MidiFxPlayer player(*loaded->midi_api, loaded->instance);
+    melodee::NoteOutput out;
+    auto play = [&](bool playing, const SentList& in = {}) {
+        out.clear();
+        counting = true;
+        player.begin(128, 48000.0, schwung::MidiFxTransport {playing, quarters, 120.0}, out);
+        for (const auto& [at, status, key] : in) {
+            const uint8_t bytes[3] {status, key, uint8_t(status == 0x90 ? 100 : 0)};
+            player.message(at, bytes, 3);
+        }
+        player.end();
+        counting = false;
+        for (const auto& n : out) sent.emplace_back(block * 128 + n.at, n.status, n.data1);
+        ++block;
+        if (playing) quarters += 128.0 / 24000.0;
+    };
+    auto since = [&](size_t from) { return SentList(sent.begin() + long(std::min(from, sent.size())), sent.end()); };
+    allocations = 0;
+    play(true, {{10, 0x90, 60}, {20, 0x90, 64}, {30, 0x90, 67}});
+    while (block < 100) play(true);
+    const SentList chord {{10, 0x90, 60}, {6000, 0x80, 60}, {6000, 0x90, 64}, {12000, 0x80, 64}, {12000, 0x90, 67}};
+    CHECK(sent == chord);
+    if (sent != chord) print(sent);
+    // Its clock: a pulse every 1000 frames from the first, 13 before 12800; one Start; tick() at the device's rate.
+    CHECK(loaded->get_now("clocks") == "13" && loaded->get_now("starts") == "1" && loaded->get_now("held") == "3");
+    CHECK(loaded->get_now("rate") == "48000" && loaded->get_now("frames") == "128");
+    // The slot silenced (bypassed, removed): All Sound Off and All Notes Off on every channel, at its first frame.
+    size_t from = sent.size();
+    SentList silence;
+    for (uint8_t channel = 0; channel < 16; ++channel) {
+        silence.emplace_back(0, uint8_t(0xb0 | channel), 120);
+        silence.emplace_back(0, uint8_t(0xb0 | channel), 123);
+    }
+    play(true, silence);
+    CHECK(since(from) == (SentList {{100 * 128 + 127, 0x80, 67}}) && loaded->get_now("held") == "0" && ended(sent));
+    // Stop, a key held: its note ends at once; stopped, the steps go on at the device's rate (47 blocks of 128 make the
+    // first sixteenth); the key let go of, its last note ends.
+    from = sent.size();
+    play(true, {{5, 0x90, 72}});
+    play(false);
+    CHECK(since(from) == (SentList {{101 * 128 + 5, 0x90, 72}, {102 * 128, 0x80, 72}}) && loaded->get_now("stops") == "1");
+    from = sent.size();
+    while (block < 149) play(false);
+    CHECK(since(from) == (SentList {{148 * 128 + 127, 0x90, 72}}));
+    from = sent.size();
+    play(false, {{0, 0x80, 72}});
+    CHECK(since(from) == (SentList {{149 * 128 + 127, 0x80, 72}}) && ended(sent));
+    // Play again elsewhere than the top: Continue, not Start.
+    quarters = 2.0;
+    play(true);
+    CHECK(loaded->get_now("continues") == "1" && loaded->get_now("starts") == "1");
+    // More than a call may send: the first sixteen.
+    loaded->set_now("flood", "1");
+    from = sent.size();
+    play(true, {{3, 0x90, 50}});
+    CHECK(since(from).size() == 16 && std::all_of(sent.begin() + long(from), sent.end(), [](const Sent& s) { return std::get<1>(s) == 0xa0; }));
+    loaded->set_now("flood", "0");
+    play(true, {{0, 0x80, 50}});
+    CHECK(allocations == 0);
+    loaded.reset();
+
+    // Through the plug-in kind, as the rack has it.
+    const auto* kind = melodee::plugin_kind("SCHWUNG");
+    CHECK(kind != nullptr);
+    if (!kind) return;
+    melodee::PluginFile file;
+    file.path = root + "/midi_fx/fake-arp";
+    CHECK(kind->describe(file.path, file) && file.name == "Fake Arp" && file.note_fx == 1 && file.instrument == 0 && file.fixed_rate == 0
+          && file.why.empty());
+    file.format = melodee::PluginFormat::Device; // as the picker lists it (describe_plugin())
+    CHECK(melodee::note_fx_why(file).empty() && melodee::insert_why(file) == "MIDI FX only");
+    melodee::PluginFile synth;
+    synth.format = melodee::PluginFormat::Device;
+    CHECK(kind->describe(root + "/sound_generators/fake", synth) && synth.note_fx == 0 && !melodee::note_fx_why(synth).empty()
+          && melodee::insert_why(synth).empty());
+    std::string why;
+    auto fx = kind->open(file, 48000.0, 128, why);
+    CHECK(fx && why.empty());
+    if (!fx) { std::cerr << "fake MIDI effect: " << why << '\n'; return; }
+    fx->prepareToPlay(48000.0, 128);
+    auto* sender = dynamic_cast<melodee::NoteSender*>(fx.get());
+    CHECK(sender && sender->sendsNotes() && fx->acceptsMidi() && fx->producesMidi() && fx->isMidiEffect());
+    CHECK(fx->getTotalNumInputChannels() == 0 && fx->getTotalNumOutputChannels() == 0);
+    juce::AudioProcessorParameter* octave = nullptr;
+    for (auto* p : fx->getParameters())
+        if (auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*>(p); hosted && hosted->getParameterID() == "octave") octave = p;
+    CHECK(octave != nullptr);
+    Head head;
+    head.info.setBpm(120.0);
+    head.info.setTimeSignature(juce::AudioPlayHead::TimeSignature {4, 4});
+    fx->setPlayHead(&head);
+    schwung::set_module_tempo(97.0f); // what the play head says comes in its place
+    schwung::set_module_transport(false, 0, 4, 4);
+    juce::AudioBuffer<float> buffer(2, 128);
+    juce::MidiBuffer midi;
+    midi.ensureSize(16384); // as the rack makes room for a slot's notes
+    sent.clear();
+    allocations = 0;
+    std::thread([&] { // as the rack's audio thread
+        quarters = 0;
+        auto run = [&](unsigned b, bool playing, const SentList& in) {
+            head.info.setIsPlaying(playing);
+            head.info.setPpqPosition(quarters);
+            midi.clear();
+            for (const auto& [at, status, key] : in) {
+                const uint8_t bytes[3] {status, key, uint8_t(status == 0x90 ? 100 : 0)};
+                midi.addEvent(bytes, 3, int(at));
+            }
+            counting = true;
+            fx->processBlock(buffer, midi);
+            counting = false;
+            for (const auto m : midi) sent.emplace_back(b * 128 + unsigned(m.samplePosition), m.data[0], m.data[1]);
+            if (playing) quarters += 128.0 / 24000.0;
+        };
+        run(0, true, {{10, 0x90, 60}, {20, 0x90, 64}, {30, 0x90, 67}});
+        for (unsigned b = 1; b < 100; ++b) run(b, true, {});
+        run(100, true, silence);
+        run(101, true, {{5, 0x90, 72}});
+        for (unsigned b = 102; b < 149; ++b) run(b, false, {});
+        run(149, false, {{0, 0x80, 72}});
+        if (octave) octave->setValue(0.5f); // an octave up, set in its next block
+        run(150, false, {{7, 0x90, 60}});
+        run(151, false, {{0, 0x80, 60}});
+    }).join();
+    const SentList whole {{10, 0x90, 60}, {6000, 0x80, 60}, {6000, 0x90, 64}, {12000, 0x80, 64}, {12000, 0x90, 67},
+                          {100 * 128 + 127, 0x80, 67}, {101 * 128 + 5, 0x90, 72}, {102 * 128, 0x80, 72}, {148 * 128 + 127, 0x90, 72},
+                          {149 * 128 + 127, 0x80, 72}, {150 * 128 + 7, 0x90, 72}, {151 * 128 + 127, 0x80, 72}};
+    CHECK(sent == whole && ended(sent));
+    if (sent != whole) print(sent);
+    CHECK(allocations == 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(60)); // no block now: a call goes to the module itself
+    CHECK(has(kind->report(*fx), "bpm=120,clock=1")); // stopped at its last block, at its play head's tempo
+    juce::MemoryBlock state;
+    fx->getStateInformation(state);
+    CHECK(has(state.toString().toStdString(), "\"octave\": \"1\""));
+    // Its pages, as Schwung's screen code draws a MIDI effect's.
+    auto* screen = dynamic_cast<melodee::ScreenSource*>(fx.get());
+    CHECK(screen && screen->hasScreen());
+    if (screen && screen->hasScreen()) {
+        std::vector<uint32_t> pixels(128 * 64, 0);
+        sample_screen_frame frame {};
+        frame.pixels = pixels.data();
+        frame.width = 128;
+        frame.height = 64;
+        frame.stride = 128;
+        frame.area = SAMPLE_SCREEN_PAGE;
+        frame.redraw_all = 1;
+        bool changed = false, drawn = false;
+        for (int n = 0; n < 20 && !drawn; ++n) {
+            drawn = screen->screenDraw(frame, changed) && std::any_of(pixels.begin(), pixels.end(), [](uint32_t p) { return p != 0; });
+            frame.redraw_all = 0;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        CHECK(drawn);
+    }
+    fx->releaseResources();
+    fx.reset();
+    schwung::set_module_tempo(120.0f);
+}
+
 // The frames between a module's rising edges once a note plays (its square's period), played as the audio thread
 // plays it; 0: none heard.
 int period_of(schwung::LoadedModule& module) {
@@ -1463,6 +1707,30 @@ void test_mpc_device() {
     CHECK(kind && kind->folders("") == (std::vector<std::pair<std::string, std::string>> {{(schwung / "modules").string(), "Schwung"}}));
     CHECK(kind && kind->folders((schwung / "modules").string())
                       == (std::vector<std::pair<std::string, std::string>> {{(schwung / "modules/sound_generators").string(), "Synths"}}));
+    // A MIDI effect on the card: MIDI FX too, at the device's rate, as the MPC has MIDI FX slots; a device without them
+    // (the Move's) lists none.
+    const fs::path arp = schwung / "modules/midi_fx/fake-arp";
+    fs::create_directories(arp);
+    fs::copy_file("build/test-modules/midi_fx/fake-arp/dsp.so", arp / "dsp.so");
+    fs::copy_file("build/test-modules/midi_fx/fake-arp/module.json", arp / "module.json");
+    using Folders = std::vector<std::pair<std::string, std::string>>;
+    CHECK(kind && kind->folders((schwung / "modules").string())
+                      == (Folders {{(schwung / "modules/sound_generators").string(), "Synths"}, {arp.parent_path().string(), "MIDI FX"}}));
+    file = {};
+    file.path = arp.string();
+    CHECK(kind && kind->describe(file.path, file) && file.note_fx == 1 && file.fixed_rate == 0 && file.loadable());
+    std::string arp_why;
+    auto arp_open = kind ? kind->open(file, 48000.0, 128, arp_why) : nullptr;
+    CHECK(arp_open && arp_why.empty() && !fs::is_empty(run / "stage")); // through the device's stage, as any
+    if (!arp_open) std::cerr << "fake MIDI effect on the MPC: " << arp_why << '\n';
+    arp_open.reset();
+    CHECK(fs::is_empty(run / "stage"));
+    schwung::Device without = schwung::mpc_device();
+    without.midi_fx = false;
+    schwung::use_device(without);
+    CHECK(kind && kind->folders((schwung / "modules").string()) == (Folders {{(schwung / "modules/sound_generators").string(), "Synths"}}));
+    schwung::use_device(schwung::mpc_device());
+    fs::remove_all(arp.parent_path());
     schwung::set_card("");
     schwung::set_view_place(schwung::schwung_folder);
     unsetenv("MELODEE_SCHWUNG_RUN");
@@ -1483,6 +1751,7 @@ int main(int argc, char** argv) {
     test_device_stage();
     test_mpc_device();
     test_schwung_modules();
+    test_midi_fx();
     test_module_pages_shown();
     test_schwung_display();
     test_schwung_pages();

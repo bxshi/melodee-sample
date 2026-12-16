@@ -1,0 +1,23 @@
+{
+  "id": "fake-arp",
+  "name": "Fake Arp",
+  "abbrev": "FARP",
+  "version": "1.0.0",
+  "description": "A stand-in MIDI effect for Melodee's tests",
+  "component_type": "midi_fx",
+  "capabilities": {
+    "chainable": true,
+    "chain_params": [
+      {"key": "octave", "name": "Octave", "type": "int", "min": 0, "max": 2, "default": 0}
+    ],
+    "ui_hierarchy": {
+      "levels": {
+        "root": {
+          "name": "Fake Arp",
+          "params": [{"key": "octave", "name": "Octave", "type": "int", "min": 0, "max": 2}],
+          "knobs": ["octave"]
+        }
+      }
+    }
+  }
+}

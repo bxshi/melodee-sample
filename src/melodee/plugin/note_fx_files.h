@@ -71,7 +71,8 @@ inline bool mark_note_fx(std::vector<NoteFxMark>& marks, const PluginFile& file,
     return true;
 }
 
-// Why it cannot go in a MIDI FX slot, for its row; empty when it can. Melodee takes no notes from these formats yet.
+// Why it cannot go in a MIDI FX slot, for its row; empty when it can. Melodee takes no notes from these formats yet; a
+// device's own kind says itself which are MIDI FX (a Schwung MIDI effect).
 inline std::string note_fx_why(const PluginFile& file) {
     if (file.folder || !file.why.empty()) return file.why;
     switch (file.format) {
@@ -79,14 +80,23 @@ inline std::string note_fx_why(const PluginFile& file) {
     case PluginFormat::Vst3: return "VST3: not yet";
     case PluginFormat::Lv2: return "LV2: not yet";
     case PluginFormat::Vst2Arm32: return "32-bit: not yet";
-    case PluginFormat::Device: break;
+    case PluginFormat::Device: return file.note_fx == 1 ? std::string() : "Not a MIDI FX";
     }
     return "Not yet";
 }
 
-// Whether opening it once can tell if it is a MIDI FX: not one that is an instrument by its own folder's word.
+// Why it cannot be an instrument or an effect in a chain, for its row; empty when it can: a device's MIDI FX goes in
+// a MIDI FX slot alone.
+inline std::string insert_why(const PluginFile& file) {
+    if (file.folder || !file.why.empty()) return file.why;
+    return file.format == PluginFormat::Device && file.note_fx == 1 ? "MIDI FX only" : std::string();
+}
+
+// Whether opening it once can tell if it is a MIDI FX: not one that is an instrument by its own folder's word, nor a
+// device's own (its kind said so when it was listed).
 inline bool note_fx_unknown(const PluginFile& file) {
-    return !file.folder && note_fx_why(file).empty() && (file.format == PluginFormat::Clap || file.instrument != 1);
+    return !file.folder && file.format != PluginFormat::Device && note_fx_why(file).empty()
+           && (file.format == PluginFormat::Clap || file.instrument != 1);
 }
 
 // The picker's rows, of `files` (a bundle's plug-ins each on its own), in their order; ALL PLUG-INS last.

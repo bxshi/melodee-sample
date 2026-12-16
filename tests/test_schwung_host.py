@@ -16,8 +16,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 OBJ = ROOT / "build/obj"
-HOST = ["device", "module_host", "module_calls", "module_plugin", "schwung_display", "canvas_page", "schwung_pages",
-        "mpc_device"]
+HOST = ["device", "module_host", "module_calls", "module_plugin", "midi_fx", "schwung_display", "canvas_page",
+        "schwung_pages", "mpc_device"]
 QUICKJS = ["quickjs", "dtoa", "libregexp", "libunicode", "cutils", "quickjs-libc"]
 JUCE = ["juce_core", "juce_core_CompilationTime", "juce_core_zlib", "juce_events", "juce_audio_basics",
         "juce_audio_processors_headless", "juce_audio_processors_headless_lv2_libs"]
@@ -34,18 +34,21 @@ CODE = Path(os.environ.get("MELODEE_SCHWUNG_CODE") or ROOT / "build/deps/schwung
 
 
 def stand_ins(folder):
-    """The stand-ins as Schwung keeps modules (sound_generators/<id>/dsp.so, audio_fx/<id>/<id>.so); the source (as
-    Webstream: "midi_in": false) in a folder of its own, as the tests count the others; in build/test-builds a new build
-    of the synth (its square half as long) and a program for a module to carry."""
+    """The stand-ins as Schwung keeps modules (sound_generators/<id>/dsp.so, audio_fx/<id>/<id>.so,
+    midi_fx/<id>/dsp.so); the source (as Webstream: "midi_in": false) in a folder of its own, as the tests count the
+    others; in build/test-builds a new build of the synth (its square half as long) and a program for a module to
+    carry."""
     cc = os.environ.get("CC", "cc")
     tests = ROOT / "tests/schwung"
     synth = folder / "build/test-modules/sound_generators/fake"
     effect = folder / "build/test-modules/audio_fx/fake-fx"
+    arp = folder / "build/test-modules/midi_fx/fake-arp"
     source = folder / "build/test-sources/sound_generators/fake-source"
-    for made in (synth, effect, source):
+    for made in (synth, effect, arp, source):
         made.mkdir(parents=True)
     subprocess.run([cc, *MODULE_FLAGS, str(tests / "fake_module/dsp.c"), "-o", str(synth / "dsp.so")], check=True)
     subprocess.run([cc, *MODULE_FLAGS, str(tests / "fake_fx/fake-fx.c"), "-o", str(effect / "fake-fx.so")], check=True)
+    subprocess.run([cc, *MODULE_FLAGS, str(tests / "fake_midi_fx/midi_fx.c"), "-o", str(arp / "dsp.so")], check=True)
     subprocess.run([cc, *MODULE_FLAGS, "-DFAKE_SOURCE", str(tests / "fake_module/dsp.c"), "-o", str(source / "dsp.so")], check=True)
     builds = folder / "build/test-builds"
     builds.mkdir(parents=True)
@@ -54,6 +57,7 @@ def stand_ins(folder):
     for name in ("module.json", "page.js"):
         (synth / name).write_bytes((tests / "fake_module" / name).read_bytes())
     (effect / "module.json").write_bytes((tests / "fake_fx/module.json").read_bytes())
+    (arp / "module.json").write_bytes((tests / "fake_midi_fx/module.json").read_bytes())
     (source / "module.json").write_bytes((tests / "fake_source/module.json").read_bytes())
     (folder / "tests").symlink_to(ROOT / "tests")
 

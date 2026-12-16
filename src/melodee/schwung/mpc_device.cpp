@@ -292,6 +292,7 @@ Device mpc_device() {
     d.held_back = held_back;
     d.stage = stage;
     d.unstage = unstage;
+    d.midi_fx = true; // a track's MIDI FX slots take its MIDI effects
     return d;
 }
 

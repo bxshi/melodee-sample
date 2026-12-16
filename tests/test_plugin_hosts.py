@@ -113,6 +113,10 @@ class PluginHostTests(unittest.TestCase):
             for flags, name in (([], "dsp.so"), (["-DFAKE_PERIOD=50"], "dsp-50.so")):
                 subprocess.run([os.environ.get("CC", "cc"), "-O2", "-fPIC", "-shared", *flags, str(synth / "dsp.c"), "-o", str(schwung / name)], check=True)
             (schwung / "module.json").write_bytes((synth / "module.json").read_bytes())
+            # The stand-in MIDI effect (tests/schwung/fake_midi_fx).
+            arp = ROOT / "tests/schwung/fake_midi_fx"
+            subprocess.run([os.environ.get("CC", "cc"), "-O2", "-fPIC", "-shared", str(arp / "midi_fx.c"), "-o", str(schwung / "midi_fx.so")], check=True)
+            (schwung / "midi_fx.json").write_bytes((arp / "module.json").read_bytes())
             with mock.patch.dict(os.environ, MELODEE_PLUGIN_STAGE=temp + "/stage", MELODEE_PLUGIN_HOME=temp + "/home",
                                  MELODEE_SCHWUNG_RUN=temp + "/run"):
                 compile_and_run(self, temp, [clap, folder, other, schwung], "tests/plugin_rack.cpp", rack, "rack ok", libraries)
