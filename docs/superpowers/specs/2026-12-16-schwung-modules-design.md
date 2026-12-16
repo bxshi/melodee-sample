@@ -119,7 +119,10 @@ macOS, Windows and Linux each share over an address range of their own and
 answer DHCP there. So the MPC asks for a lease on `usb0` beside its own
 address:
 
-- Asked when the tab needs the internet and has none, not all the time.
+- Asked when the cable comes up, when the tab needs the internet and has none,
+  and every 30 seconds while no computer answers in the MPC's own range. A
+  computer that shares its internet may drop the address the MPC gave it, and
+  then the page could not open to ask. Nothing is asked while one answers.
 - The lease is a second address. 192.168.155.1 and its DHCP server stay.
 - Route and DNS are set for this run only (`resolvectl`), and removed when the
   lease ends or Melodee stops.
