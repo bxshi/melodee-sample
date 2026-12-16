@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #pragma once
 #include "melodee/schwung/device.h"
+#include <cstdint>
 #include <string>
 
 // Schwung's modules on the MPC Sample (device.h). They live on the card, in Melodee/Schwung: modules/<kind>/<id>, with
@@ -20,6 +21,11 @@
 namespace schwung {
 
 constexpr const char* run_folder = "/run/melodee-schwung"; // MELODEE_SCHWUNG_RUN in the tests
+// Where the memory free for a module's copy in RAM is read (MemAvailable): MELODEE_SCHWUNG_MEMINFO in the tests.
+constexpr const char* meminfo_file = "/proc/meminfo";
+// What a module's copy leaves free of that: it is laid out only where MemAvailable is at least what it copies and this
+// (with Melodee running the MPC has about 1.28 GB available, so Webstream's 356 MB fits); unreadable, /run's room alone.
+constexpr uintmax_t memory_reserve = uintmax_t(300) << 20;
 // Where the view is shown: the folder schwung_folder is in, as modules name folders beside it too.
 constexpr const char* view_at = "/data/UserData";
 

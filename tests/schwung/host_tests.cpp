@@ -1952,6 +1952,35 @@ void test_mpc_device() {
     again.reset();
     CHECK(!fs::exists(copy));
 
+    // Laid out only with MemAvailable (meminfo_file, the tests' here) at least what it copies (its library and the one
+    // beside it) and memory_reserve: a kB short, refused, nothing laid out; exactly that, loaded. Unreadable, /run's
+    // room alone.
+    {
+        const fs::path meminfo = run / "meminfo";
+        const uintmax_t needed = fs::file_size(module / "dsp.so") + fs::file_size(module / "lib/libextra.so") + schwung::memory_reserve;
+        const uintmax_t needed_kb = (needed + 1023) / 1024; // the kernel's unit
+        auto available = [&](uintmax_t kb) {
+            std::ofstream(meminfo) << "MemTotal:        3887372 kB\nMemFree:          212340 kB\nMemAvailable:   " << kb
+                                   << " kB\nBuffers:            1024 kB\nHugePages_Total:       0\n";
+        };
+        setenv("MELODEE_SCHWUNG_MEMINFO", meminfo.c_str(), 1);
+        available(needed_kb - 1);
+        error.clear();
+        auto short_of = schwung::LoadedModule::load(found[0], error);
+        CHECK(!short_of && error == "Not enough memory for it" && !fs::exists(copy) && !fs::exists(run / "stage/2"));
+        available(needed_kb);
+        error.clear();
+        auto fits = schwung::LoadedModule::load(found[0], error);
+        CHECK(fits && error.empty() && fs::is_regular_file(copy / "dsp.so") && !fs::exists(run / "stage/2"));
+        fits.reset();
+        fs::remove(meminfo);
+        auto unread = schwung::LoadedModule::load(found[0], error);
+        CHECK(unread && error.empty() && fs::is_regular_file(copy / "dsp.so"));
+        unread.reset();
+        unsetenv("MELODEE_SCHWUNG_MEMINFO");
+        CHECK(!fs::exists(copy));
+    }
+
     // a module with a program of its own is told the RAM copy: a script, then an ELF program.
     std::ofstream(module / "tool.sh") << "#!/bin/sh\necho made\n";
     auto scripted = schwung::LoadedModule::load(found[0], error);

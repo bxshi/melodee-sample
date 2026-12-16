@@ -35,6 +35,19 @@ std::string run() {
     return given && *given ? given : run_folder;
 }
 
+// MemAvailable (meminfo_file), in bytes; false where it cannot be read.
+bool memory_available(uintmax_t& bytes) {
+    const char* given = std::getenv("MELODEE_SCHWUNG_MEMINFO");
+    std::ifstream in(given && *given ? given : meminfo_file);
+    std::string name, rest;
+    uintmax_t kb = 0;
+    while (in >> name >> kb) {
+        if (name == "MemAvailable:") { bytes = kb * 1024; return true; }
+        std::getline(in, rest);
+    }
+    return false;
+}
+
 std::mutex card_lock;
 std::string card_top; // as set_card() last had it
 bool card_whole = false; // its folders read whole by show_card(): the same card again is not laid out again
@@ -260,8 +273,13 @@ bool stage(const ModuleInfo& info, std::string& library, std::string& folder, st
     }
     const fs::path to = stage_folder(build->number);
     if (build->users == 0) { // laid out (again: the same build at the same place)
+        // /run's room, and the memory it takes from: a copy in RAM that left the MPC too little would end Melodee.
         const auto room = fs::space(run(), e);
-        if (!e && room.available < bytes + (16u << 20)) { why = "Not enough memory for it"; return false; }
+        uintmax_t available = 0;
+        if ((!e && room.available < bytes + (16u << 20)) || (memory_available(available) && available < bytes + memory_reserve)) {
+            why = "Not enough memory for it";
+            return false;
+        }
         fs::remove_all(to, e);
         if (!lay_out(from, to, copied, holding, why)) { fs::remove_all(to, e); return false; }
     }
