@@ -152,14 +152,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 site.log.clear()
             return self.send(200, b"ok", "text/plain")
         if path == "/catalog/module-catalog.json":
-            return self.send(200, json.dumps(catalog(site.page)).encode(), "application/json")
+            return self.send(200, json.dumps(site.catalog()).encode(), "application/json")
         if path == "/catalog/release-metadata.json":
-            return self.send(200, json.dumps(metadata(site.page)).encode(), "application/json")
+            return self.send(200, json.dumps(site.metadata()).encode(), "application/json")
         if path.startswith("/raw/") and path.endswith("/release.json"):
             release = site.release(path[len("/raw/"):-len("/release.json")])
             return self.send(200, json.dumps(release).encode(), "application/json") if release else self.send(404)
         if path.startswith("/github/") and "/releases/latest/download/" in path:
-            archive = ASSETS.get(path.rsplit("/", 1)[1])
+            archive = site.asset(path[len("/github/"):].split("/releases/", 1)[0], path.rsplit("/", 1)[1])
             if not archive:
                 return self.send(404)
             self.send_response(302)
@@ -303,6 +303,17 @@ class CatalogServer:
         self.threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in self.servers]
         self.dropper = Dropper()
         self.dead = "http://127.0.0.1:9"  # nothing answers there
+
+    # What the pages serve; tools/schwung_check.py serves Schwung's real catalog and modules in their place.
+    def catalog(self):
+        return catalog(self.page)
+
+    def metadata(self):
+        return metadata(self.page)
+
+    def asset(self, repository, name):
+        """The archive a repository's (owner/repo) latest release asset `name` leads to; None: none."""
+        return ASSETS.get(name)
 
     def release(self, repository):
         """release.json of `repository` (owner/repo/branch) as the control says; None: there is none."""
