@@ -163,6 +163,7 @@ void SchwungPages::take_status(const std::string& json) {
     next.text = text(parsed["text"]);
     next.title = text(parsed["title"]);
     next.said = text(parsed["said"]);
+    next.card = text(parsed["card"]);
     next.index = parsed["index"].isVoid() ? -1 : int(parsed["index"]);
     next.deep = bool(parsed["deep"]);
     next.asking = bool(parsed["asking"]);

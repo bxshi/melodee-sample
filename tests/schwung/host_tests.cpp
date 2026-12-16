@@ -452,8 +452,11 @@ void test_schwung_pages() {
       "chain_params": [
         {"key": "searched", "name": "Sample", "type": "filepath", "root": ")" + files_root + R"(", "filter": [".wav"]},
         {"key": "level", "name": "Level", "type": "float", "min": 0, "max": 1, "step": 0.01},
-        {"key": "pic", "name": "Pic", "type": "canvas", "canvas_script": "nodraw.js"}],
-      "ui_hierarchy": {"levels": {"root": {"name": "Files", "knobs": ["searched", "level", "pic"], "params": ["searched", "level", "pic"]}}}}})";
+        {"key": "pic", "name": "Pic", "type": "canvas", "canvas_script": "nodraw.js"},
+        {"key": "env", "name": "Release", "type": "canvas", "canvas_script": "nodraw.js"},
+        {"key": "quiet", "name": "Quiet", "type": "canvas", "canvas_script": "nodraw.js", "show_footer": false}],
+      "ui_hierarchy": {"levels": {"root": {"name": "Files", "knobs": ["searched", "level", "pic", "env", "quiet"],
+        "params": ["searched", "level", "pic", "env", "quiet"]}}}}})";
     auto files = schwung::scan_modules("build/test-modules-files");
     CHECK(files.size() == 1);
     if (files.empty()) return;
@@ -496,6 +499,48 @@ void test_schwung_pages() {
         f.touch(2, false);
         CHECK(f.s().view == "canvas" && !f.s().drawn.empty() && (f.s().drawn[0] == std::make_pair(std::string("PUSH/B1"), std::string("return"))));
         f.press(51);
+        // A drawn cell's own name and value under it, as the module gives them, never in the device's words (an
+        // envelope's "Release" is no key, nor a value "Click").
+        f.answers["env"] = "Click";
+        f.touch(3, true);
+        f.press(3);
+        f.touch(3, false);
+        CHECK(f.s().view == "canvas" && (f.s().drawn == Pairs {{"PUSH/B1", "return"}, {"Click", ""}, {"Release", ""}}));
+        f.press(51);
+        f.answers.clear();
+        // One with no footer of its own: its hint alone, however many frames it is drawn.
+        f.touch(4, true);
+        f.press(3);
+        f.touch(4, false);
+        f.frames(5);
+        const size_t first = f.s().drawn.size();
+        f.frames(30);
+        CHECK(f.s().view == "canvas" && first == 1 && f.s().drawn.size() == 1);
+        f.press(51);
+    }
+    // A card's own footer (Delete List's confirm: Schwung's "CLK=Yes  BACK=No", printed by the card past the
+    // footer) in the same words.
+    {
+        OwnSchwung own("test-schwung-card");
+        std::ofstream(own.root + "/module_lists.json") << R"({"version": 1, "lists": [{"name": "Favorites", "modules": []},
+          {"name": "Mine", "modules": []}]})";
+        Run d;
+        if (!start(files[0], d)) { schwung::use_device(tests_device()); return; }
+        CHECK(d.to("Module"));
+        d.press(3);
+        d.press(3);
+        CHECK(d.s().view == "modulelists" && d.s().rows.size() == 4 && d.s().rows[3].first == "Edit Lists...");
+        for (int n = 0; n < 3; ++n) d.cc(14, 1);
+        d.press(3);
+        d.cc(14, 1);
+        d.press(3);
+        CHECK(d.s().view == "modulelistsact" && d.s().title == "Mine" && d.s().rows.size() == 3 && d.s().rows[1].first == "Delete");
+        CHECK(d.s().card.empty());
+        d.cc(14, 1);
+        d.press(3);
+        CHECK(d.s().card == "PUSH=Yes  B1=No" && (d.s().drawn == Pairs {{"PUSH", "YES"}, {"B1", "NO"}}));
+        d.press(51);
+        CHECK(d.s().view == "modulelistsact" && d.s().card.empty());
     }
     schwung::use_device(tests_device());
 

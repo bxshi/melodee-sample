@@ -95,10 +95,13 @@ function deviceKeys(key) { // a hint's keys in the device's words; null where no
     });
     return any ? out.join("") : null;
 }
-let drawnFooter = []; // the last footer drawn, in the words it was drawn in (the status's, for the tests); also ownHint()'s
+let drawnFooter = []; // the footers of the last screen drawn, in the words they were drawn in (the status's, for the tests)
+let drawnCard = "";   // the footer a card printed over it, the same
+// A footer of the module's own names and values (a drawn cell's under its page): drawn as they are, never a key.
+let footerVerbatim = false;
 globalThis.melodee_footer = (hints) => {
     if (!Array.isArray(hints)) return hints;
-    const out = !footerWords ? hints : hints.map((h) => {
+    const out = !footerWords || footerVerbatim ? hints : hints.map((h) => {
         if (!Array.isArray(h)) return h;
         const keys = deviceKeys(h[0]);
         if (keys === null) return h;
@@ -109,12 +112,16 @@ globalThis.melodee_footer = (hints) => {
     drawnFooter = out.filter(Array.isArray).map((h) => [String(h[0]), String(h[1])]);
     return out;
 };
-// A hint these pages print themselves ("Click/Back: return"), in the same words.
+// Hints these pages print themselves, one ("Click/Back: return") or more two spaces apart ("CLK=Yes  BACK=No"), each
+// "key: action" or "key=action": in the same words.
 function ownHint(text) {
-    const s = String(text), colon = s.indexOf(":");
-    if (!footerWords || colon <= 0) return s;
-    const keys = deviceKeys(s.slice(0, colon));
-    return keys === null ? s : keys + s.slice(colon);
+    const s = String(text);
+    if (!footerWords) return s;
+    return s.split(/(\s{2,})/).map((part, i) => {
+        const m = i % 2 ? null : /^([^:=]+)([:=].*)$/.exec(part);
+        const keys = m ? deviceKeys(m[1]) : null;
+        return keys === null ? part : keys + m[2];
+    }).join("");
 }
 
 globalThis.shadow_get_shift_held = () => (seam("shift") === "1" ? 1 : 0);
@@ -1558,9 +1565,12 @@ function drawCanvasPreview() {
         const rawValue = getSlotParam(hierSlot, buildHierarchyParamKey(canvasParamKey));
         if (rawValue !== null && rawValue !== undefined && rawValue !== "") valueText = formatHierDisplayValue(canvasParamKey, rawValue);
     }
-    if (!canvasParamMeta || canvasParamMeta.show_footer !== false)
-        drawFooter([truncateText(String(valueText || "-"), 20), truncateText(title, 12)]);
-    if (printed) drawnFooter = [printed, ...drawnFooter];
+    if (!canvasParamMeta || canvasParamMeta.show_footer !== false) {
+        footerVerbatim = true; // its value and name, the module's own
+        try { drawFooter([truncateText(String(valueText || "-"), 20), truncateText(title, 12)]); }
+        finally { footerVerbatim = false; }
+    }
+    if (printed) drawnFooter = [printed, ...drawnFooter]; // drawnFooter: this screen's alone (drawView())
 }
 
 // ---------------------------------------------------------------- the entry gate
@@ -2265,7 +2275,7 @@ function drawModuleListsActions() {
                                                   : [["CLK", "DO"], ["BACK", "EDIT"]]),
     });
     if (moduleListsConfirmDelete) // drawn last, so fed first
-        drawConfirmOverlay("Delete List", [fitText(c, moduleListsTarget + "?", CONFIRM_TEXT_W)], "CLK=Yes  BACK=No");
+        drawConfirmOverlay("Delete List", [fitText(c, moduleListsTarget + "?", CONFIRM_TEXT_W)], drawnCard = ownHint("CLK=Yes  BACK=No"));
 }
 function moduleListsSelectAction() {
     if (moduleListsConfirmDelete) {
@@ -2852,6 +2862,8 @@ function drawView() {
     if (view === VIEWS.CHAIN_EDIT) maybeReturnToComponentGrid();
     serviceComponentLoadHold(); // a probe that lands changes the view: drawn now
     if (view === VIEWS.CHAIN_EDIT) { tell("exit", ""); return; } // Schwung's chain editor: Melodee's Device View
+    drawnFooter = []; // this screen's, from nothing
+    drawnCard = "";
     try {
         switch (view) {
         case VIEWS.PARAM_PAGES:
@@ -2955,6 +2967,7 @@ function status() {
         index,
         footer,
         drawn: drawnFooter,
+        card: drawnCard,
         rows,
         said: lastSaid,
         deep,
