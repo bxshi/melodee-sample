@@ -222,6 +222,23 @@ class PrivateViewTests(unittest.TestCase):
             "$VIEW_TESTS" --card "$T/view" "$T/code" $S
             echo "again: $(cat "$T/view/schwung/cache/in/f" "$T/view/pianoteq/in/f" "$T/view/schwung/forge_kits.dat" \
                 "$T/view/war_bells_loop.wav" | tr '\n' ' ')"
+            # Saved by a temporary file renamed over the name (mv), which no module of the catalog does for these files
+            # (2026-12-16: Forge and Weird Dreams write theirs with fopen alone, War Bells its loop with fopen and
+            # removes only its slots, Webstream renames into config/ and only reads these two): as it is today, the
+            # link gives way to a file in RAM and the card's file stays as it was; at the next card pass, the same card
+            # or another, the link is back and what was saved is gone.
+            "$VIEW_TESTS" "$T/view" /data/UserData sh -c 'cd /data/UserData/schwung && echo renamed > forge_kits.dat.tmp \
+                && mv forge_kits.dat.tmp forge_kits.dat && echo "renamed inside: $(cat forge_kits.dat)"'
+            state() {
+                test -L "$T/view/schwung/forge_kits.dat" && echo "$1: a link" || echo "$1: $(cat "$T/view/schwung/forge_kits.dat") in RAM"
+                echo "$1: card $(cat $S/forge_kits.dat)"
+            }
+            state renamed
+            "$VIEW_TESTS" --card "$T/view" "$T/code" $S
+            state "same card"
+            "$VIEW_TESTS" --card "$T/view" "$T/code" /media/other
+            "$VIEW_TESTS" --card "$T/view" "$T/code" $S
+            state "card again"
             rm $S/yt_search_history.json
             "$VIEW_TESTS" --card "$T/view" "$T/code" /media/other
             "$VIEW_TESTS" --card "$T/view" "$T/code" $S
@@ -235,7 +252,9 @@ class PrivateViewTests(unittest.TestCase):
         expected = ["shown", "outside: same", "card: loop loop", "view: eucalypso.log", "inside: eucalypso.log",
                     "inside: move-anything/shared", "again: cache pianoteq forge_kits.dat loop ",
                     "linked: /media/card/Melodee/Schwung/yt_search_history.json schwung", "mount point holds: 0",
-                    "lent inside: eucalypso.log"]
+                    "lent inside: eucalypso.log", "renamed inside: renamed", "renamed: renamed in RAM",
+                    "renamed: card forge_kits.dat", "same card: a link", "same card: card forge_kits.dat",
+                    "card again: a link", "card again: card forge_kits.dat"]
         expected += [f"inside: {d}" for d in self.DATA_FOLDERS + ["pianoteq", "war_bells_presets"] + self.DATA_FILES]
         expected += [f"card: {d} {d}" for d in self.DATA_FOLDERS + ["pianoteq", "war_bells_presets"] + self.DATA_FILES]
         for line in expected:
