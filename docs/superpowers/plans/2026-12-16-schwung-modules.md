@@ -13,6 +13,7 @@
 ## Global Constraints
 
 - Nothing on the MPC's internal storage is changed. `/data/UserData/schwung` is never written, moved or removed.
+- Kerem, 2026-12-16: "no module should be written to internal storage. They need to be on the SD like any other plugin we have". Modules, their data, presets, downloads and caches go to the card; without a card nothing is installed. RAM (`/run`) holds only working copies.
 - The audio thread never allocates, locks, waits or touches files for a module.
 - A module's fault in loading never stops Melodee or loses a project.
 - melodee.local, SSH and file sharing keep answering at 192.168.155.1 where the computer still uses that address.
@@ -150,6 +151,23 @@ Decisions: each block, notes in frame order through `process_midi()` (at most 16
 - [ ] **Step 2:** Run: fail. Implement. Run: pass.
 - [ ] **Step 3:** `./build.sh`; melodee-move `./build.sh quick`. Commit: `feat(schwung): MIDI effects`.
 
+### Task 10: Nothing of a module's reaches internal storage (done before Task 4)
+
+**Files:**
+- Modify: `src/melodee/schwung/{mpc_device,private_view}.*`, `src/main.cpp`, `tests/test_schwung_view.py`, `tests/schwung/{host_tests,view_tests}.cpp`
+
+Why: Schwung's code and modules also name folders beside Schwung's own, such as `/data/UserData/UserLibrary` and `/data/UserData/breakbeat-samples`. Where `/data/UserData` exists, the view of `/data/UserData/schwung` alone lets a module write those on internal storage.
+
+Decisions:
+- The view is shown at `/data/UserData` as a whole, with `schwung` in it as it is now. What is really there is unseen in Melodee and stays as it is. `held_back()` checks this place.
+- `<card>/Melodee/Schwung/UserData/` on the card holds what modules keep beside Schwung's folder: each entry there is linked into the view. `UserLibrary` and `breakbeat-samples` always lead there; the rest by what the card has.
+- Melodee's own code uses nothing under `/data/UserData` on the MPC: check it, and say what was found.
+- A name a module makes anew at the view's top lands in RAM and is gone at the next start. That is the safe side; it never reaches internal storage.
+
+- [ ] **Step 1:** Tests, shown failing first: a program in the view that writes `/data/UserData/new/x`, `/data/UserData/UserLibrary/Samples/y` and `/data/UserData/schwung/z` leaves the real `/data/UserData` byte for byte and time for time as it was, with the folder there, missing, and with `schwung` missing in it; `y` is on the card; with the card away none of it is on internal storage.
+- [ ] **Step 2:** Implement. View tests (SYS_ADMIN), host tests, `test_layout`, `./build.sh`, melodee-move `./build.sh quick`: pass.
+- [ ] **Step 3:** Commit: `fix(schwung): nothing a module writes reaches internal storage`.
+
 ### Task 4: Catalog, versions and installing
 
 **Files:**
@@ -232,7 +250,7 @@ public:
 
 Decisions: catalog and metadata kept 5 minutes; 15 s timeout for them, 120 s for a module, at most 8 MB and 1 GB; last good copies and the download in progress under `<card folder>/manager-cache/`. A failed fetch first tries the network hook, then once more. `state_json()` holds `catalog {live, at, error}`, `network {state, why}`, `card`, `job {id, step, done, total}`, `queue`, `last {id, ok, why}`, `host_version`, and for each module the catalog's fields with `installed`, `installed_version`, `update`, `support`, `why_not`, `needed_by`. Plain http is accepted only for an address set through the environment for tests.
 
-- [ ] **Step 1:** `catalog_server.py` serves the fixtures, small real archives, redirects, a 404, a stall and a cut connection. Tests: live fetch; five minutes not fetched again, `refresh()` does; server gone: the saved copy with its age; no copy and no server: `network` says so; install with a dependency in order; `release.json` missing falls to the latest asset; a cut download leaves the old version and the reason; `set_card("")` during a download ends it within a second and nothing is written after; a wrong certificate is refused (a self-signed local https server); `stop()` during a stall returns within two seconds.
+- [ ] **Step 1:** `catalog_server.py` serves the fixtures, small real archives, redirects, a 404, a stall and a cut connection. Tests: live fetch; five minutes not fetched again, `refresh()` does; server gone: the saved copy with its age; no copy and no server: `network` says so; install with a dependency in order; `release.json` missing falls to the latest asset; a cut download leaves the old version and the reason; `set_card("")` during a download ends it within a second and nothing is written after; without a card an install is refused with the reason and nothing is fetched or written anywhere; a wrong certificate is refused (a self-signed local https server); `stop()` during a stall returns within two seconds.
 - [ ] **Step 2:** Run: fail. Implement. Run: pass.
 - [ ] **Step 3:** Start it in `melodee_app.cpp`, `set_card()` beside `schwung::set_card()`, `plugins.card_changed()` on `take_changed()`. Lending the card waits for `busy_with_card()` to clear, as it does for what else uses the card; if lending has no such wait, `set_card("")` comes first and returns only once the card is let go.
 - [ ] **Step 4:** `./build.sh`. Commit: `feat(schwung): the catalog and modules are fetched by the MPC`.

@@ -135,10 +135,12 @@ address:
 
 - On the card: `Melodee/Schwung/modules/<kind>/<id>`, with `presets` and the
   manager's cache beside `modules`.
+- Never on internal storage, as Melodee's other plug-ins (Kerem, 2026-12-16).
+  Without a card nothing is installed.
 - The card is `noexec`, so libraries run from a copy in RAM, with the module's
   data linked to the card, as Melodee's other plug-ins do.
-- Modules name `/data/UserData/schwung` in their code. Melodee shows its card
-  folder there in a mount namespace of its own, made before its first thread.
+- Modules name `/data/UserData/schwung` in their code, and folders beside it
+  (`UserLibrary`, `breakbeat-samples`). Melodee shows its card folder there in a mount namespace of its own, made before its first thread.
   No other program sees it and nothing is written to internal storage. What
   another app left there stays as it is, unseen by Melodee.
 - Lending the card to a computer lets go of it as it does today.
