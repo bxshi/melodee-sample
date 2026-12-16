@@ -1791,7 +1791,8 @@ void test_mpc_device() {
     CHECK(link_of(own / "presets") == schwung / "presets" && !there(schwung / "presets"));
     CHECK(link_of(view / "Extra") == schwung / "UserData/Extra");
     CHECK(link_of(view / "UserLibrary") == schwung / "UserData/UserLibrary" && !there(schwung / "UserData/UserLibrary"));
-    CHECK(link_of(view / "breakbeat-samples") == schwung / "UserData/breakbeat-samples");
+    // Breakbeat's folder (where it makes links) one in RAM, linking to what the card's has (none yet).
+    CHECK(fs::is_directory(fs::symlink_status(view / "breakbeat-samples")) && fs::is_empty(view / "breakbeat-samples"));
     CHECK(schwung::schwung_path("/data/UserData/schwung/modules/sound_generators/fake/module.json") == (own / "modules/sound_generators/fake/module.json").string());
     CHECK(fs::is_regular_file(schwung::schwung_path("/data/UserData/schwung/modules/sound_generators/fake/module.json")));
     schwung::set_card(other.string()); // another card: its folder, and none of the first's; nothing made on it
@@ -1800,7 +1801,7 @@ void test_mpc_device() {
     CHECK(link_of(view / "UserLibrary") == other / "Melodee/Schwung/UserData/UserLibrary" && fs::is_empty(other));
     CHECK(card_kept());
     schwung::set_card(""); // none, or lent: nothing of a card
-    CHECK(schwung::card_folder().empty() && names(view) == bare && names(own) == code);
+    CHECK(schwung::card_folder().empty() && names(view) == with(bare, {"breakbeat-samples"}) && names(own) == code);
     CHECK(card_kept());
     // Without one a module makes names of its own in RAM. The card back, those it has lead to it again; the rest stay.
     fs::create_directories(view / "UserLibrary/Samples");

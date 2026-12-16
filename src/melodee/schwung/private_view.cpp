@@ -13,6 +13,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <sched.h>
 #include <set>
@@ -229,6 +230,11 @@ constexpr const char* wanted_files[] = {"forge_kits.dat", "weird_dreams_kits.dat
 // (<card>/Melodee/Schwung/UserData).
 constexpr const char* beside[] = {"UserLibrary", "breakbeat-samples", "pianoteq", "war_bells_presets"};
 constexpr const char* beside_files[] = {"war_bells_loop.wav"};
+// Of those beside it, folders a module makes links in (Breakbeat: Built-in to its own samples, User Library to
+// UserLibrary's, each time it starts, and its breaks read through them): the card can hold no link (exFAT) and its
+// mount follows none, so in the view each is a folder in RAM, holding the module's links and one to each entry of the
+// card's (what the user keeps there).
+constexpr const char* in_ram_beside[] = {"breakbeat-samples"};
 constexpr const char* beside_folder = "UserData";
 // Schwung's folder by its old name (Move Anything's: eucalypso writes its log there, nusaw and slicer import its code
 // from there): a link in the view to Schwung's folder in it, always, never to the card.
@@ -240,6 +246,10 @@ bool code_name(const std::string& name) {
 }
 // Beside Schwung's folder, names a card's UserData does not give: Schwung's folder, and it by its old name.
 bool own_name_beside(const std::string& name) { return name == own_name() || name == old_name; }
+bool in_ram(const std::string& name) {
+    for (const char* n : in_ram_beside) if (name == n) return true;
+    return false;
+}
 // A card's entry the view shows: not hidden (a computer's .Trashes, ._ files).
 bool shown(const std::string& name) { return !name.empty() && name[0] != '.'; }
 
@@ -266,14 +276,20 @@ bool link(const fs::path& at, const fs::path& to) {
 // Schwung's folder in the view, `own`, a folder of its own in RAM holding its code's links to `code`'s. What else a
 // module left there (a link to the card made through /data/UserData/schwung, a file) goes first, as itself, never
 // what it leads to: what is made and removed in it after never reaches the card. False with `e`.
-bool own_folder(const fs::path& own, const std::string& code, std::error_code& e) {
-    if (!fs::is_directory(fs::symlink_status(own, e))) {
+// A folder in RAM at `folder`: what is there made one if it is not (a link removed, never followed).
+bool ram_folder(const fs::path& folder, std::error_code& e) {
+    if (!fs::is_directory(fs::symlink_status(folder, e))) {
         e.clear();
-        fs::remove(own, e); // a link, never followed; nothing there: no error
-        if (!e) fs::create_directory(own, e);
+        fs::remove(folder, e); // a link, never followed; nothing there: no error
+        if (!e) fs::create_directory(folder, e);
         if (e) return false;
     }
     e.clear();
+    return true;
+}
+
+bool own_folder(const fs::path& own, const std::string& code, std::error_code& e) {
+    if (!ram_folder(own, e)) return false;
     for (const char* name : code_names)
         if (!link(own / name, fs::path(code) / name)) e = std::make_error_code(std::errc::io_error);
     // Relative: what it leads to is the view's own folder wherever the view is seen (its place, /data/UserData).
@@ -407,6 +423,7 @@ bool show_card(const std::string& view, const std::string& card, const std::stri
     }
     bool listed = true;
     std::set<std::string> in_own, at_top; // linked to the card now
+    std::map<std::string, std::set<std::string>> in_folders; // in each folder in RAM beside it
     auto link_to = [](const fs::path& folder, std::set<std::string>& linked, const std::string& name, const fs::path& to) {
         if (linked.insert(name).second) link(folder / name, to);
     };
@@ -427,26 +444,49 @@ bool show_card(const std::string& view, const std::string& card, const std::stri
         const fs::path from = card, user_data = from / beside_folder;
         for (const char* name : wanted) link_to(own, in_own, name, from / name);
         for (const char* name : wanted_files) link_to(own, in_own, name, from / name);
-        for (const char* name : beside) link_to(top, at_top, name, user_data / name);
+        for (const char* name : beside)
+            if (!in_ram(name)) link_to(top, at_top, name, user_data / name);
         for (const char* name : beside_files) link_to(top, at_top, name, user_data / name);
         list(from, [&](const std::string& name, const fs::path& path) {
             if (shown(name) && name != beside_folder && !code_name(name)) link_to(own, in_own, name, path);
         });
         list(user_data, [&](const std::string& name, const fs::path& path) {
-            if (shown(name) && !own_name_beside(name)) link_to(top, at_top, name, path);
+            if (shown(name) && !own_name_beside(name) && !in_ram(name)) link_to(top, at_top, name, path);
         });
+    }
+    for (const char* name : in_ram_beside) {
+        std::error_code made;
+        if (!ram_folder(top / name, made)) {
+            std::fprintf(stderr, "schwung: no folder %s: %s\n", (top / name).c_str(), made.message().c_str());
+            continue;
+        }
+        auto& linked = in_folders[name];
+        if (!card.empty())
+            list(fs::path(card) / beside_folder / name, [&](const std::string& entry, const fs::path& path) {
+                if (shown(entry)) link_to(top / name, linked, entry, path);
+            });
     }
     // Links to a card no longer there go (the code's and the old name's stay); what a module made that is no link stays till Melodee
     // starts again. The card not read whole, none goes: what it was not read for may be there still.
     if (!listed) return false;
-    for (const auto& [folder, linked] : {std::make_pair(own, &in_own), std::make_pair(top, &at_top)}) {
+    std::vector<std::pair<fs::path, std::set<std::string>*>> folders {{own, &in_own}, {top, &at_top}};
+    for (auto& [name, linked] : in_folders) folders.emplace_back(top / name, &linked);
+    for (const auto& [folder, linked] : folders) {
         std::vector<fs::path> gone;
         e.clear();
         for (auto it = fs::directory_iterator(folder, e); !e && it != fs::directory_iterator(); it.increment(e)) {
             const std::string name = it->path().filename().string();
             std::error_code kind;
-            if (it->is_symlink(kind) && !linked->count(name) && !(folder == own && code_name(name)) && !(folder == top && name == old_name))
-                gone.push_back(it->path());
+            if (!it->is_symlink(kind) || linked->count(name) || (folder == own && code_name(name)) || (folder == top && name == old_name))
+                continue;
+            // In a folder in RAM beside it, only the links made here (to <a card's UserData>/<folder>/<name>) go: the
+            // module's own (to its samples, to UserLibrary) stay.
+            const fs::path to = fs::read_symlink(it->path(), kind);
+            if (folder != own && folder != top
+                && !(to.filename() == name && to.parent_path().filename() == folder.filename()
+                     && to.parent_path().parent_path().filename() == beside_folder))
+                continue;
+            gone.push_back(it->path());
         }
         for (const auto& path : gone) fs::remove(path, e);
     }

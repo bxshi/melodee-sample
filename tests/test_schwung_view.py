@@ -95,12 +95,12 @@ class PrivateViewTests(unittest.TestCase):
         "without schwung": "touch -d '2020-01-02 03:04:05' /data/UserData /data\n",
         "not there": "rm -r /data/UserData\ntouch -d '2020-01-02 03:04:05' /data\n",
     }
-    # What a module writes: a name of its own at the top, in UserLibrary and breakbeat-samples as Schwung's modules do,
+    # What a module writes: a name of its own at the top, in UserLibrary and war_bells_presets as Schwung's modules do,
     # in Schwung's folder; and whether it sees what another app keeps there.
     WRITES = r"""
         mkdir -p /data/UserData/new && echo x > /data/UserData/new/x && echo "inside: x"
         mkdir -p /data/UserData/UserLibrary/Samples && echo y > /data/UserData/UserLibrary/Samples/y && echo "inside: y"
-        mkdir -p /data/UserData/breakbeat-samples/Loops && echo w > /data/UserData/breakbeat-samples/Loops/w \
+        mkdir -p /data/UserData/war_bells_presets/Loops && echo w > /data/UserData/war_bells_presets/Loops/w \
             && echo "inside: w"
         echo z > /data/UserData/schwung/z && echo "inside: z"
         for theirs in UserLibrary/a.txt schwung/theirs.txt breakbeat-samples/b.wav; do
@@ -111,7 +111,7 @@ class PrivateViewTests(unittest.TestCase):
 
     def test_what_a_module_writes_stays_off_internal_storage(self):
         # The view laid out as Melodee lays it out, a module loaded from the card: /data byte for byte and time for
-        # time as it was, whatever /data/UserData there is; what went to UserLibrary and breakbeat-samples is on the
+        # time as it was, whatever /data/UserData there is; what went to UserLibrary and war_bells_presets is on the
         # card, the rest in the view in RAM, gone when Melodee starts again. Nothing another app keeps there is seen.
         for name, setup in self.USER_DATA.items():
             with self.subTest(user_data=name):
@@ -127,12 +127,12 @@ class PrivateViewTests(unittest.TestCase):
                     snapshot > "$T/after"
                     cmp -s "$T/before" "$T/after" && echo "outside: same" || diff "$T/before" "$T/after"
                     C=/media/card/Melodee/Schwung/UserData
-                    echo "card: $(cat $C/UserLibrary/Samples/y) $(cat $C/breakbeat-samples/Loops/w)"
+                    echo "card: $(cat $C/UserLibrary/Samples/y) $(cat $C/war_bells_presets/Loops/w)"
                     echo "view: $(cat "$T/view/new/x") $(cat "$T/view/schwung/z")"
                     "$VIEW_TESTS" --start "$T/view" "$T/code"
                     echo "started again: $(ls -A "$T/view" | tr '\n' ' ')/ $(ls -A "$T/view/schwung" | tr '\n' ' ')"
                     test -d /media/card/Melodee/Schwung/modules/sound_generators/synth && synth=synth
-                    echo "card kept: $(cat $C/UserLibrary/Samples/y) $(cat $C/breakbeat-samples/Loops/w) $synth"
+                    echo "card kept: $(cat $C/UserLibrary/Samples/y) $(cat $C/war_bells_presets/Loops/w) $synth"
                     """, inner=self.WRITES)
                 for line in ("shown", "inside: x", "inside: y", "inside: w", "inside: z", "outside: same",
                              "card: y w", "view: x z", "started again: move-anything schwung / host shadow shared ",
@@ -278,6 +278,43 @@ class PrivateViewTests(unittest.TestCase):
                     self.assertIn(line + "\n", out, out)
                 self.assertRegex(out, r"view: /\S+/code/shared /media/card/Melodee/Schwung/modules\n")
                 self.assertNotIn("card: a link made on it", out, out)
+
+    def test_links_a_module_makes_in_breakbeat_samples(self):
+        # Breakbeat links its own samples (Built-in) and UserLibrary's (User Library) into breakbeat-samples each time
+        # it starts, and reads its breaks through them. The card (exFAT on the MPC, here nosymfollow) can hold no link
+        # and follow none, so that folder is one in RAM in the view: the module's links there, and one to each entry
+        # of the card's (the user's own breaks), made again for each card. Nothing is made on the card.
+        out = self.model(r"""
+            mkdir -p /media/card
+            mount -t tmpfs card /media/card
+            S=/media/card/Melodee/Schwung
+            mkdir -p $S/modules/sound_generators/breakbeat/samples $S/UserData/breakbeat-samples/Mine \
+                $S/UserData/UserLibrary/Samples
+            echo amen > $S/modules/sound_generators/breakbeat/samples/amen.wav
+            echo mine > $S/UserData/breakbeat-samples/Mine/m.wav
+            mount -o remount,nosymfollow /media/card 2>/dev/null || echo "no nosymfollow"
+            "$VIEW_TESTS" --start "$T/view" "$T/code"
+            "$VIEW_TESTS" --card "$T/view" "$T/code" $S
+            "$VIEW_TESTS" "$T/view" /data/UserData sh -c '
+                B=/data/UserData/breakbeat-samples
+                ln -s /data/UserData/schwung/modules/sound_generators/breakbeat/samples "$B/Built-in" && echo "inside: linked"
+                ln -s /data/UserData/UserLibrary/Samples "$B/User Library" && echo "inside: linked library"
+                echo "inside: $(cat "$B/Built-in/amen.wav") $(cat "$B/Mine/m.wav")"
+                test -d "$B/User Library" && echo "inside: library seen"'
+            find $S/UserData/breakbeat-samples | sort | sed "s/^/card: /"
+            # A new card's entries, and the module's links kept till Melodee starts again.
+            mkdir -p $S/UserData/breakbeat-samples/More
+            "$VIEW_TESTS" --card "$T/view" "$T/code" /media/other
+            "$VIEW_TESTS" --card "$T/view" "$T/code" $S
+            ls "$T/view/breakbeat-samples" | tr '\n' ' ' | sed "s/^/view: /"; echo
+            """)
+        for line in ("inside: linked", "inside: linked library", "inside: amen mine", "inside: library seen",
+                     "view: Built-in Mine More User Library "):
+            self.assertIn(line + "\n", out, out)
+        self.assertEqual([l for l in out.splitlines() if l.startswith("card: ")],
+                         ["card: /media/card/Melodee/Schwung/UserData/breakbeat-samples",
+                          "card: /media/card/Melodee/Schwung/UserData/breakbeat-samples/Mine",
+                          "card: /media/card/Melodee/Schwung/UserData/breakbeat-samples/Mine/m.wav"], out)
 
     def test_names_beside_their_new_names(self):
         # A card holding X and X.new, in Schwung's folder and in UserData, whichever its folder lists first: both

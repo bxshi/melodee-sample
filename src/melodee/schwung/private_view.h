@@ -52,8 +52,11 @@ bool make_view(const std::string& view, const std::string& code, std::string& wh
 // beside it one to each entry of the card's UserData (<card>/Melodee/Schwung/UserData) but schwung and move-anything.
 // What Schwung and its modules keep there by name leads to the card whether it holds it or not (private_view.cpp
 // lists them): in Schwung's folder modules, presets and the folders and files modules keep their data in (cache,
-// config, surge-config, forge_kits.dat ...), beside it UserLibrary, breakbeat-samples, pianoteq, war_bells_presets
-// and war_bells_loop.wav; the folders among them make_card_folders() makes, a file the module makes through its link. `card` empty (none in, or lent): none. Links to a card no longer there go; what a
+// config, surge-config, forge_kits.dat ...), beside it UserLibrary, pianoteq, war_bells_presets and
+// war_bells_loop.wav; the folders among them make_card_folders() makes, a file the module makes through its link.
+// breakbeat-samples, where Breakbeat makes links each time it starts (the card can hold none), is a folder in RAM in
+// the view, with a link to each entry of the card's (UserData/breakbeat-samples, made as the others are) and the
+// module's own links, which stay till Melodee starts again. `card` empty (none in, or lent): none. Links to a card no longer there go; what a
 // module made in the view under a name that leads to the card now gives way to it; the rest stays. Schwung's folder
 // made a link or a file by a module is a folder in RAM again first, with `code`'s links: nothing done in it reaches
 // what it led to. False: the card not read whole (going while it is read), and then no link removed: to be tried
