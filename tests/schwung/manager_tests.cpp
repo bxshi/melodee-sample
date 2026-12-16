@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -52,6 +53,16 @@ std::string replaced(std::string text, const std::string& from, const std::strin
     return text;
 }
 std::string archive(const std::string& name) { return archives + "/" + name; }
+double seconds_since(std::chrono::steady_clock::time_point start) {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+// Whether any file under `folder` holds `content`: what was kept, wherever it was kept.
+bool holds(const fs::path& folder, const std::string& content) {
+    std::error_code error;
+    for (fs::recursive_directory_iterator it(folder, error), end; !error && it != end; it.increment(error))
+        if (it->is_regular_file(error) && read(it->path()) == content) return true;
+    return false;
+}
 
 // The manifests the archives carry (test_schwung_manager.py).
 const std::string v1_manifest = R"({
@@ -414,6 +425,7 @@ struct Unpacked { bool ok = false; std::string why; fs::path folder; };
 Unpacked unpack_one(const std::string& name, uint64_t free_bytes = 0, const std::atomic<bool>* stop = nullptr) {
     Unpacked out;
     out.folder = fs::path(work) / "unpack" / name;
+    fs::create_directories(out.folder.parent_path()); // unpack() makes `into` alone
     schwung::UnpackLimits limits;
     limits.free_bytes = free_bytes;
     limits.stop = stop;
@@ -456,7 +468,7 @@ void test_unpack() {
         {"twins", {"fake/Readme.txt", "fake/README.TXT"}}, {"twin-folders", {"fake/Data", "fake/data"}},
         {"twins-accent", {"fake/\xc3\xa9t\xc3\xa9.txt", "fake/\xc3\x89T\xc3\x89.txt"}}, {"colon", {"fake/a:b.txt"}},
         {"question", {"fake/what?.txt"}}, {"dot-end", {"fake/name."}}, {"control", {"fake/a?b"}},
-        {"long-name", {"fake/nnnn"}}, {"long-path", {"fake/dddd"}}, {"deep", {"fake/d/d/d"}}, {"link-loop", {"fake/"}},
+        {"long-name", {"fake/nnnn"}}, {"long-path", {"fake/dddd"}}, {"deep", {"fake/d/d/d"}}, {"link-loop", {"fake/", "circle"}},
         {"link-missing", {"fake/m"}}, {"link-into-itself", {"fake/sub/up"}}, {"file-and-folder", {"fake/thing"}},
         {"many", {"entries"}}, {"truncated", {"ends early"}}, {"trailer", {"ends early"}}, {"not-gzip", {"gzip"}},
         {"not-tar", {"damaged"}}, {"empty", {"ends early"}},
@@ -477,6 +489,60 @@ void test_unpack() {
     CHECK(!fs::exists(big.folder));
     big = unpack_one("big.tar.gz", schwung::unpack_reserve + (4u << 20));
     CHECK(big.ok && fs::file_size(big.folder / "fake/big.bin") == (1u << 20));
+
+    // Sizes no file has (base-256 near 2^64, negative, pax's): refused at the header, named, nothing past the limit.
+    for (const auto& [name, entry] : std::vector<std::pair<std::string, std::string>> {
+             {"bad-b256-huge", "fake/huge"}, {"bad-b256-negative", "fake/negative"}, {"bad-pax-size", "fake/pax-huge"}}) {
+        auto bad = unpack_one(name + ".tar.gz", schwung::unpack_reserve + (1u << 20));
+        CHECK(!bad.ok);
+        CHECK_SAYS(bad.why, entry);
+        CHECK_SAYS(bad.why, "size");
+        CHECK(!fs::exists(bad.folder));
+    }
+    // A link target of 64 KB, one deeper than a module: refused at once.
+    auto started = std::chrono::steady_clock::now();
+    auto bad = unpack_one("bad-long-link.tar.gz");
+    CHECK(!bad.ok && seconds_since(started) < 5);
+    CHECK_SAYS(bad.why, "fake/long");
+    bad = unpack_one("bad-deep-link.tar.gz");
+    CHECK(!bad.ok);
+    CHECK_SAYS(bad.why, "fake/deep");
+    // Hard links: naming itself, refused plainly; over a file written before it, the file it names.
+    bad = unpack_one("bad-hard-self.tar.gz");
+    CHECK(!bad.ok);
+    CHECK_SAYS(bad.why, "fake/a");
+    CHECK_SAYS(bad.why, "itself");
+    auto over = unpack_one("hard-over.tar.gz");
+    CHECK(over.ok && read(over.folder / "fake/x") == "new" && read(over.folder / "fake/y") == "new");
+    // A link to a link that comes later, to a folder that comes later still.
+    auto later = unpack_one("later.tar.gz");
+    CHECK(later.ok && !has_link(later.folder));
+    CHECK(read(later.folder / "fake/first/inner.txt") == "inner" && read(later.folder / "fake/first/sub/deep.txt") == "deep");
+    CHECK(read(later.folder / "fake/second/sub/deep.txt") == "deep");
+    // Copies of a link are charged as files: past the free space, refused, the link named.
+    bad = unpack_one("copies.tar.gz", schwung::unpack_reserve + (4u << 20));
+    CHECK(!bad.ok);
+    CHECK_SAYS(bad.why, "fake/copy");
+    CHECK(!fs::exists(bad.folder));
+    // Only `into` is made: its parent must be there (a card that has gone leaves its mount point, the MPC's own).
+    schwung::UnpackLimits plain;
+    std::string missing_why;
+    CHECK(!schwung::unpack(archive("good-1.tar.gz"), work + "/no-card/Melodee/into", plain, missing_why));
+    CHECK(!fs::exists(fs::path(work) / "no-card"));
+    // The card's own check behind Melodee's folding: where the filesystem takes two names for one (exFAT), with the
+    // folding off, the second is still refused when it is made.
+    write(fs::path(work) / "case-probe/a", "a");
+    if (fs::exists(fs::path(work) / "case-probe/A")) {
+        setenv("MELODEE_SCHWUNG_FOLD", "off", 1);
+        auto twins = unpack_one("bad-twins.tar.gz");
+        unsetenv("MELODEE_SCHWUNG_FOLD");
+        CHECK(!twins.ok);
+        CHECK_SAYS(twins.why, "same one on the card");
+        CHECK(!fs::exists(twins.folder));
+    } else {
+        std::cout << "the O_EXCL and mkdir check is made on a filesystem that compares names without case (exFAT)\n";
+    }
+    fs::remove_all(fs::path(work) / "case-probe");
 
     // Stopped: ends at once, the folder left for the caller.
     std::atomic<bool> stop {true};
@@ -650,10 +716,62 @@ void test_cuts() {
             CHECK(read(fake / "dsp.so") == "dsp one" && !fs::exists(fake / "presets/b.json") && !fs::exists(fake / "MIDI/readme.txt"));
         }
         if (installed.size() == 1) CHECK(installed[0].version == (cut.new_one ? "2.0.0" : "1.0.0"));
+        CHECK(!fs::exists(fake / ".melodee-new"));
         schwung::finish_interrupted(root); // twice: nothing more
         CHECK(schwung::installed_in(root).size() == 1 && user_files_kept(fake));
         fs::remove_all(fs::path(work) / (std::string("cut-") + cut.step));
     }
+
+    // A cut, then the next change is another module's install, or a removal: the cut is finished first.
+    const auto cut_at = [&](const std::string& root, const char* step, const char* finishing) {
+        std::string id, why;
+        fs::create_directories(fs::path(root).parent_path());
+        CHECK(schwung::install_archive(archive("good-1.tar.gz"), root, "fake", "1.0.0", id, why));
+        add_user_files(fs::path(root) / "sound_generators/fake");
+        const pid_t child = fork();
+        if (child == 0) {
+            setenv("MELODEE_SCHWUNG_CUT", step, 1);
+            schwung::install_archive(archive("good-2.tar.gz"), root, "fake", "2.0.0", id, why);
+            _exit(0);
+        }
+        int status = 0;
+        waitpid(child, &status, 0);
+        CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 75);
+        if (!finishing) return;
+        // finish_interrupted() itself cut once it has handled the aside: run again, one whole version.
+        const pid_t again = fork();
+        if (again == 0) {
+            setenv("MELODEE_SCHWUNG_CUT", finishing, 1);
+            schwung::finish_interrupted(root);
+            _exit(0);
+        }
+        waitpid(again, &status, 0);
+        CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 75);
+    };
+    {
+        const std::string root = work + "/cut-then/a/modules";
+        std::string id, why;
+        cut_at(root, "aside", nullptr);
+        CHECK(schwung::install_archive(archive("two.tar.gz"), root, "two", "", id, why));
+        const fs::path fake = fs::path(root) / "sound_generators/fake";
+        CHECK(read(fake / "dsp.so") == "dsp one" && user_files_kept(fake) && !fs::exists(fs::path(root) / ".installing"));
+    }
+    {
+        const std::string root = work + "/cut-then/b/modules";
+        std::string id, why;
+        cut_at(root, "placed", nullptr);
+        CHECK(schwung::remove_module(root, "fake", why));
+        CHECK(schwung::installed_in(root).empty() && !fs::exists(fs::path(root) / ".installing"));
+    }
+    for (const auto& [step, new_one] : std::vector<std::pair<const char*, bool>> {{"aside", false}, {"placed", true}}) {
+        const std::string root = work + "/cut-then/finish-" + step + "/modules";
+        cut_at(root, step, "finishing");
+        schwung::finish_interrupted(root);
+        const fs::path fake = fs::path(root) / "sound_generators/fake";
+        CHECK(schwung::installed_in(root).size() == 1 && user_files_kept(fake) && !fs::exists(fs::path(root) / ".installing"));
+        CHECK(read(fake / "dsp.so") == (new_one ? "dsp two" : "dsp one") && !fs::exists(fake / ".melodee-new"));
+    }
+    fs::remove_all(fs::path(work) / "cut-then");
 
     // A removal cut once the module is set apart: gone at the next arrival.
     const std::string root = work + "/cut-remove/modules";
@@ -679,6 +797,216 @@ void test_cuts() {
     fs::remove_all(fs::path(work) / "cut-remove");
 }
 
+// A catalog under the download's cap, as large or as deep as it can be made: read in time, kept within bounds, and
+// its dependencies followed only so far.
+std::string chain(int length) {
+    std::string json = "{\"modules\": [";
+    for (int n = 0; n < length; ++n)
+        json += std::string(n ? "," : "") + "{\"id\":\"m" + std::to_string(n) + "\",\"component_type\":\"audio_fx\""
+              + (n + 1 < length ? ",\"requires_modules\":[\"m" + std::to_string(n + 1) + "\"]" : std::string()) + "}";
+    return json + "]}";
+}
+void test_catalog_limits() {
+    std::string json = "{\"modules\": [";
+    for (int n = 0; n < 100000; ++n) json += std::string(n ? "," : "") + "{\"id\":\"m" + std::to_string(n) + "\"}";
+    json += "]}";
+    schwung::Catalog catalog;
+    std::string why;
+    auto started = std::chrono::steady_clock::now();
+    CHECK(schwung::read_catalog(json, "", catalog, why));
+    CHECK(catalog.modules.size() == 4096);
+    CHECK(seconds_since(started) < 10);
+    // One id said over and over: looked up, not searched for.
+    json = "{\"modules\": [";
+    for (int n = 0; n < 4096; ++n) json += "{\"id\":\"m" + std::to_string(n) + "\"},";
+    for (int n = 0; n < 300000; ++n) json += std::string(n ? "," : "") + "{\"id\":\"m4095\"}";
+    json += "]}";
+    started = std::chrono::steady_clock::now();
+    CHECK(schwung::read_catalog(json, "", catalog, why) && catalog.modules.size() == 4096);
+    CHECK(seconds_since(started) < 10);
+
+    // Needs followed 64 deep, no further: a plain reason, never a crash.
+    std::vector<std::string> order;
+    CHECK(schwung::read_catalog(chain(65), "", catalog, why));
+    CHECK(schwung::install_order(catalog, "m0", {}, order, why) && order.size() == 65 && order.front() == "m64");
+    CHECK(schwung::read_catalog(chain(66), "", catalog, why));
+    CHECK(!schwung::install_order(catalog, "m0", {}, order, why) && order.empty());
+    CHECK_SAYS(why, "64");
+    CHECK(why.size() < 300);
+    started = std::chrono::steady_clock::now();
+    CHECK(schwung::read_catalog(chain(60000), "", catalog, why));
+    CHECK(!schwung::install_order(catalog, "m0", {}, order, why));
+    CHECK_SAYS(why, "64");
+    CHECK(seconds_since(started) < 10);
+
+    // A module that needs more than 64: not one Melodee follows. Lists and texts kept within bounds.
+    std::string needs, tags, releases;
+    for (int n = 0; n < 100; ++n) needs += std::string(n ? "," : "") + "\"n" + std::to_string(n) + "\"";
+    for (int n = 0; n < 1000; ++n) tags += std::string(n ? "," : "") + "\"tag" + std::to_string(n) + "\"";
+    for (int n = 0; n < 10000; ++n) releases += std::string(n ? "," : "") + "{\"tag\":\"v1." + std::to_string(n) + ".0\",\"published_at\":\"2026-01-01T00:00:00Z\"}";
+    json = "{\"modules\": [{\"id\":\"wide\",\"component_type\":\"audio_fx\",\"name\":\"" + std::string(10000, 'N') + "\",\"description\":\""
+         + std::string(100000, 'd') + "\",\"requires_modules\":[" + needs + "],\"tags\":[" + tags + "]}";
+    for (int n = 0; n < 100; ++n) json += ",{\"id\":\"n" + std::to_string(n) + "\",\"component_type\":\"audio_fx\"}";
+    json += "]}";
+    CHECK(schwung::read_catalog(json, "{\"wide\": {\"version\": \"v1.0.0\", \"releases\": [" + releases + "]}}", catalog, why));
+    const auto* wide = schwung::find_module(catalog, "wide");
+    CHECK(wide && wide->tags.size() <= 32 && wide->description.size() <= 4096 && wide->name.size() <= 128 && wide->releases.size() <= 256);
+    if (wide) {
+        CHECK(schwung::support_of(*wide, why) == schwung::Support::NotWorking);
+        CHECK_SAYS(why, "64");
+    }
+    CHECK(!schwung::install_order(catalog, "wide", {}, order, why));
+    CHECK_SAYS(why, "64");
+}
+
+// Ids as the card sees them, and links in modules_root's way: never another module's folder, never outside it.
+void test_ids_and_links() {
+    CHECK(!schwung::valid_id("fake.") && !schwung::valid_id("fake..") && schwung::valid_id("fake.v2"));
+    const fs::path card = fs::path(work) / "ids", root = card / "Melodee/Schwung/modules", outside = fs::path(work) / "outside";
+    fs::create_directories(card / "Melodee");
+    std::string id, why;
+    // The folder named for the id holds another module's module.json: refused, left as it is.
+    write(root / "sound_generators/fake/module.json", R"({"id": "other", "component_type": "sound_generator"})");
+    CHECK(!schwung::install_archive(archive("good-1.tar.gz"), root.string(), "fake", "1.0.0", id, why));
+    CHECK_SAYS(why, "other");
+    CHECK(!schwung::remove_module(root.string(), "fake", why));
+    CHECK_SAYS(why, "other");
+    CHECK(read(root / "sound_generators/fake/module.json").find("other") != std::string::npos);
+    fs::remove_all(root / "sound_generators/fake");
+    // Ids that differ only in case are one name on the card: neither takes the other's folder.
+    write(root / "sound_generators/Fake/module.json", R"({"id": "Fake", "component_type": "sound_generator"})");
+    CHECK(!schwung::install_archive(archive("good-1.tar.gz"), root.string(), "fake", "1.0.0", id, why));
+    CHECK_SAYS(why, "Fake");
+    CHECK(!schwung::remove_module(root.string(), "fake", why));
+    CHECK_SAYS(why, "Fake");
+    std::vector<std::string> names; // by listing: on a card, "fake" names "Fake" too
+    for (const auto& entry : fs::directory_iterator(root / "sound_generators")) names.push_back(entry.path().filename().string());
+    CHECK(read(root / "sound_generators/Fake/module.json").find("Fake") != std::string::npos && names == std::vector<std::string> {"Fake"});
+    fs::remove_all(root / "sound_generators/Fake");
+
+    // A kind folder that is a link: not modules_root's, never listed or removed.
+    write(outside / "afx/fake/module.json", R"({"id": "fake", "component_type": "audio_fx"})");
+    write(outside / "afx/fake/keep.txt", "keep");
+    fs::create_directory_symlink(outside / "afx", root / "audio_fx");
+    CHECK(schwung::installed_in(root.string()).empty());
+    CHECK(!schwung::remove_module(root.string(), "fake", why));
+    CHECK(read(outside / "afx/fake/keep.txt") == "keep");
+    fs::remove(root / "audio_fx");
+    // .installing a link, and .installing/aside one: nothing followed out of modules_root.
+    for (const char* part : {"unpack/x", "aside/sound_generators/fake", "gone/sound_generators/fake"}) write(outside / "work" / part / "keep.txt", "keep");
+    fs::create_directory_symlink(outside / "work", root / ".installing");
+    schwung::finish_interrupted(root.string());
+    CHECK(!schwung::install_archive(archive("good-1.tar.gz"), root.string(), "fake", "1.0.0", id, why));
+    CHECK(!schwung::remove_module(root.string(), "fake", why));
+    fs::remove(root / ".installing");
+    fs::create_directories(root / ".installing");
+    fs::create_directory_symlink(outside / "work/aside", root / ".installing/aside");
+    schwung::finish_interrupted(root.string());
+    fs::remove(root / ".installing/aside");
+    schwung::finish_interrupted(root.string());
+    for (const char* part : {"unpack/x", "aside/sound_generators/fake", "gone/sound_generators/fake"}) CHECK(read(outside / "work" / part / "keep.txt") == "keep");
+    CHECK(!fs::exists(root / "sound_generators/fake"));
+    fs::remove_all(card);
+    fs::remove_all(outside);
+}
+
+// Two names for one folder (a rename cut inside exFAT's own update, or a put-back cut half-way) look like an old and a
+// new version, and removing one would remove what both hold: only a marker proves the live folder another one. In
+// doubt nothing is removed, and the next change of that module says to check the card on a computer.
+void test_doubt() {
+    const fs::path card = fs::path(work) / "doubt", root = card / "Melodee/Schwung/modules";
+    const fs::path fake = root / "sound_generators/fake", installing = root / ".installing";
+    std::string id, why;
+    const auto fresh = [&](const char* release) {
+        fs::remove_all(card);
+        fs::create_directories(card / "Melodee");
+        CHECK(schwung::install_archive(archive("good-1.tar.gz"), root.string(), "fake", "1.0.0", id, why));
+        if (std::string(release) == "2.0.0") CHECK(schwung::install_archive(archive("good-2.tar.gz"), root.string(), "fake", "2.0.0", id, why));
+        add_user_files(fake);
+    };
+    const auto copy_to = [&](const fs::path& to) {
+        fs::create_directories(to.parent_path());
+        fs::copy(fake, to, fs::copy_options::recursive);
+    };
+    const auto held = [&] {
+        CHECK(!schwung::install_archive(archive("good-2.tar.gz"), root.string(), "fake", "2.0.0", id, why));
+        CHECK_SAYS(why, "computer");
+        CHECK_SAYS(why, card.string());
+        CHECK(!schwung::remove_module(root.string(), "fake", why));
+        CHECK_SAYS(why, "computer");
+        CHECK(schwung::install_archive(archive("two.tar.gz"), root.string(), "two", "", id, why)); // another module: as ever
+        CHECK(schwung::remove_module(root.string(), "two", why));
+    };
+
+    // The old version set aside and still in place, no marker in either: both kept.
+    fresh("1.0.0");
+    copy_to(installing / "aside/sound_generators/fake");
+    schwung::finish_interrupted(root.string());
+    CHECK(user_files_kept(fake) && read(fake / "dsp.so") == "dsp one" && holds(installing, "user key"));
+    held();
+    fs::remove_all(installing); // the card checked on a computer, the held folder deleted
+    CHECK(schwung::install_archive(archive("good-2.tar.gz"), root.string(), "fake", "2.0.0", id, why) && user_files_kept(fake));
+
+    // The new version placed and still in the unpack folder, the same marker in both: the unpack folder kept.
+    fresh("2.0.0");
+    write(fake / ".melodee-new", "token");
+    copy_to(installing / "unpack/fake");
+    schwung::finish_interrupted(root.string());
+    CHECK(user_files_kept(fake) && read(fake / "dsp.so") == "dsp two" && holds(installing, "user key"));
+    held();
+
+    // A removal's folder set apart and still in place, the same marker in both: kept.
+    fresh("1.0.0");
+    write(fake / ".melodee-gone", "token");
+    copy_to(installing / "gone/sound_generators/fake");
+    schwung::finish_interrupted(root.string());
+    CHECK(user_files_kept(fake) && holds(installing, "user key"));
+    held();
+
+    // The live folder proven the new one, but the old one's x is a file where the new one has a folder: what can be
+    // carried is, the rest kept, nothing lost.
+    fresh("2.0.0");
+    write(fake / "x/user.txt", "user data");
+    write(fake / ".melodee-new", "token");
+    write(installing / "aside/sound_generators/fake/x", "a file named x");
+    write(installing / "aside/sound_generators/fake/roms2/r.bin", "rom two");
+    schwung::finish_interrupted(root.string());
+    CHECK(read(fake / "x/user.txt") == "user data" && read(fake / "roms2/r.bin") == "rom two" && holds(installing, "a file named x"));
+    held();
+
+    // The old version set aside and still in place under its own kind, a new version proven in another kind: the one
+    // in place may be the aside under a second name, so neither is removed.
+    fresh("1.0.0");
+    copy_to(installing / "aside/audio_fx/fake");
+    copy_to(root / "audio_fx/fake");
+    write(fake / ".melodee-new", "token");
+    schwung::finish_interrupted(root.string());
+    CHECK(user_files_kept(root / "audio_fx/fake") && user_files_kept(fake) && holds(installing, "user key"));
+    held();
+
+    // A removal cut between its two kinds: the one set apart is removed, the other is still installed, unmarked.
+    fresh("1.0.0");
+    write(root / "audio_fx/fake/module.json", R"({"id": "fake", "component_type": "audio_fx"})");
+    write(root / "audio_fx/fake/.melodee-gone", "token");
+    copy_to(installing / "gone/sound_generators/fake");
+    write(installing / "gone/sound_generators/fake/.melodee-gone", "token");
+    fs::remove_all(fake);
+    schwung::finish_interrupted(root.string());
+    CHECK(!fs::exists(installing) && fs::exists(root / "audio_fx/fake/module.json") && !fs::exists(root / "audio_fx/fake/.melodee-gone"));
+    CHECK(schwung::remove_module(root.string(), "fake", why) && !fs::exists(root / "audio_fx/fake"));
+
+    // Installed in two kinds whose files clash: refused before anything moves.
+    fresh("1.0.0");
+    write(fake / "x/user.txt", "user data");
+    write(root / "audio_fx/fake/module.json", R"({"id": "fake", "component_type": "audio_fx"})");
+    write(root / "audio_fx/fake/x", "a file named x");
+    CHECK(!schwung::install_archive(archive("good-2.tar.gz"), root.string(), "fake", "2.0.0", id, why));
+    CHECK_SAYS(why, "x");
+    CHECK(read(fake / "x/user.txt") == "user data" && read(root / "audio_fx/fake/x") == "a file named x" && read(fake / "dsp.so") == "dsp one");
+    CHECK(!fs::exists(installing));
+    fs::remove_all(card);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -697,6 +1025,9 @@ int main(int argc, char** argv) {
     test_unpack();
     test_install();
     test_cuts();
+    test_ids_and_links();
+    test_doubt();
+    test_catalog_limits();
     std::cout << "schwung-manager: " << checks - failures << " of " << checks << " checks passed\n";
     return failures ? 1 : 0;
 }

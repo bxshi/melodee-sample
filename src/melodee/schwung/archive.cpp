@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -265,7 +266,11 @@ private:
 class Unpacker {
 public:
     Unpacker(const std::string& archive, const std::string& into, const UnpackLimits& limits)
-        : in(archive), root(into), limits(limits), buffer(1 << 16) {}
+        : in(archive), root(into), limits(limits), buffer(1 << 16) {
+        // MELODEE_SCHWUNG_FOLD=off (the tests, on exFAT): names not folded, so the card's own refusal is what is seen.
+        const char* fold_setting = std::getenv("MELODEE_SCHWUNG_FOLD");
+        fold = !(fold_setting && !std::strcmp(fold_setting, "off"));
+    }
     bool run();
     std::string why;
     bool stopped = false, made_root = false;
@@ -305,6 +310,7 @@ private:
     uint64_t allowed = 0, used = 0, cluster = 4096, skipped = 0;
     unsigned entries_made = 0;
     size_t name_bytes = 0;
+    bool fold = true;
     std::string last; // the entry being read, for a reason
     std::map<std::string, Entry> entries;                 // each path the archive holds, exact
     std::unordered_map<std::string, std::string> by_fold; // as the card compares names: the exact path
@@ -332,7 +338,7 @@ bool Unpacker::parts_of(const std::string& name, std::vector<std::string>& parts
 // something else; `again` where it has this one already (a folder named twice, a file written again, as tar does).
 bool Unpacker::claim(const std::string& path, Kind kind, bool& again) {
     again = false;
-    const auto key = folded(path);
+    const auto key = fold ? folded(path) : path;
     if (const auto known = by_fold.find(key); known != by_fold.end()) {
         if (known->second != path) return fail(shown(known->second) + " and " + shown(path) + ": two names that are one on the card");
         const auto& entry = entries[path];
@@ -350,7 +356,8 @@ bool Unpacker::claim(const std::string& path, Kind kind, bool& again) {
 
 // The room a file takes on the card (whole clusters), against what the card can spare.
 bool Unpacker::charge(const std::string& path, uint64_t bytes) {
-    const uint64_t taken = (bytes + cluster - 1) / cluster * cluster;
+    // Each sum checked before it is made: a size near 2^64 would wrap to nothing.
+    const uint64_t taken = bytes > allowed ? allowed + 1 : (bytes + cluster - 1) / cluster * cluster;
     if (taken > allowed || used > allowed - taken)
         return fail(shown(path) + " does not fit: the module needs more than the card's free space less "
                     + std::to_string(unpack_reserve >> 20) + " MB");
@@ -376,6 +383,7 @@ bool Unpacker::make_folders(const std::vector<std::string>& parts, size_t count_
 }
 
 bool Unpacker::skip_data(uint64_t size) {
+    if (size > most_skipped) return fail("more in the archive than its files (at " + shown(last) + ")");
     const uint64_t padded = (size + block - 1) / block * block;
     skipped += padded;
     if (skipped > most_skipped) return fail("more in the archive than its files (at " + shown(last) + ")");
@@ -467,9 +475,12 @@ bool Unpacker::copy_folder(const std::string& from, const std::string& to, const
 
 // Where a link leads, followed through the links on its way as the system would: a file or folder of the archive,
 // outside neither the archive nor itself.
+// Each target is at most most_path bytes and most_depth parts (checked as its header is read), and at most most_hops
+// are followed: the walk is short, whatever the archive.
 bool Unpacker::resolve(const std::string& link, std::string& target) {
-    auto parts = split(link);
-    parts.pop_back();
+    const auto slash = link.rfind('/');
+    std::string at = slash == std::string::npos ? std::string() : link.substr(0, slash); // where the walk is
+    size_t depth = at.empty() ? 0 : size_t(std::count(at.begin(), at.end(), '/')) + 1;
     std::deque<std::string> todo;
     const auto lead = [&](const std::string& to) {
         if (to.empty() || to[0] == '/') return false;
@@ -477,26 +488,33 @@ bool Unpacker::resolve(const std::string& link, std::string& target) {
         todo.insert(todo.begin(), more.begin(), more.end());
         return true;
     };
+    const auto up = [&] {
+        const auto last_slash = at.rfind('/');
+        at.erase(last_slash == std::string::npos ? 0 : last_slash);
+        --depth;
+    };
     const auto self = entries.find(link);
     if (self == entries.end() || !lead(self->second.target)) return fail(shown(link) + ": a link leading outside the archive");
     unsigned hops = 0;
     while (!todo.empty()) {
+        if (stopping()) return stop();
         const auto part = todo.front();
         todo.pop_front();
         if (part.empty() || part == ".") continue;
         if (part == "..") {
-            if (parts.empty()) return fail(shown(link) + ": a link leading outside the archive");
-            parts.pop_back();
+            if (at.empty()) return fail(shown(link) + ": a link leading outside the archive");
+            up();
             continue;
         }
-        parts.push_back(part);
-        const auto found = entries.find(joined(parts, parts.size()));
+        at += (at.empty() ? "" : "/") + part;
+        if (++depth > most_depth) return fail(shown(link) + ": a link leading deeper than a module's folders");
+        const auto found = entries.find(at);
         if (found == entries.end() || found->second.kind != Kind::Link) continue;
         if (++hops > most_hops) return fail(shown(link) + ": a link that leads round in a circle");
-        parts.pop_back();
+        up();
         if (!lead(found->second.target)) return fail(shown(link) + ": a link leading outside the archive");
     }
-    target = joined(parts, parts.size());
+    target = at;
     if (target.empty() || target == link || link.compare(0, target.size() + 1, target + "/") == 0)
         return fail(shown(link) + ": a link that leads into itself");
     if (!entries.count(target)) return fail(shown(link) + ": a link to " + shown(target) + ", which is not in the archive");
@@ -513,8 +531,10 @@ bool Unpacker::materialize(const std::string& link, const std::string& at, unsig
 bool Unpacker::run() {
     std::error_code error;
     if (fs::exists(root, error) && !fs::is_empty(root, error)) return fail(shown(root) + " is not empty");
-    made_root = fs::create_directories(root, error) || fs::is_directory(root, error);
-    if (error || !made_root) return fail(shown(root) + ": " + (error ? error.message() : std::string("cannot be made")));
+    // `into` alone is made, in a folder that is there: a card that has gone leaves its mount point, the MPC's own.
+    if (::mkdir(root.c_str(), 0755) != 0 && !(errno == EEXIST && fs::is_directory(fs::symlink_status(root, error))))
+        return fail(shown(root) + " cannot be made: " + std::strerror(errno));
+    made_root = true;
     uint64_t free_bytes = limits.free_bytes;
     struct statvfs disk {};
     if (::statvfs(root.c_str(), &disk) == 0) {
@@ -541,12 +561,12 @@ bool Unpacker::run() {
             break;
         }
         if (++headers > most_headers) return fail("more than " + std::to_string(most_entries) + " entries, more than a module has");
+        if (!checksum_ok(header)) return fail("the archive is damaged" + (last.empty() ? std::string() : " (after " + shown(last) + ")"));
         uint64_t size = 0;
-        if (!checksum_ok(header) || !number(header + 124, 12, size))
-            return fail("the archive is damaged" + (last.empty() ? std::string() : " (after " + shown(last) + ")"));
+        const bool sized = number(header + 124, 12, size);
         const char type = char(header[156]);
         if (type == 'x' || type == 'g' || type == 'L' || type == 'K') {
-            if (size > most_meta) return fail("a header larger than any (after " + shown(last) + ")");
+            if (!sized || size > most_meta) return fail("a header larger than any (after " + shown(last) + ")");
             std::string data(size_t((size + block - 1) / block * block), '\0');
             if ((skipped += data.size()) > most_skipped) return fail("more headers in the archive than its files have (after " + shown(last) + ")");
             if (!in.read(reinterpret_cast<unsigned char*>(data.data()), data.size())) return fail_stream();
@@ -568,7 +588,11 @@ bool Unpacker::run() {
             if (given.empty() || given.size() > 19 || !std::all_of(given.begin(), given.end(), [](char c) { return c >= '0' && c <= '9'; }))
                 return fail(shown(name) + ": the archive is damaged");
             size = std::stoull(given);
+        } else if (!sized) {
+            return fail(shown(name) + ": a size no file has (negative, or more than a header holds)");
         }
+        // Refused as soon as it is known, before any sum is made with it.
+        if (size > most_bytes) return fail(shown(name) + ": a size of " + std::to_string(size) + " bytes, more than a module's files can be");
         const bool sparse = std::any_of(pax.begin(), pax.end(), [](const auto& record) { return record.first.rfind("GNU.sparse.", 0) == 0; });
         pax.clear();
         long_name.clear();
@@ -599,12 +623,15 @@ bool Unpacker::run() {
                 return fail(shown(name) + ": a link leading outside the archive");
             if (!parts_of(link, to, name)) return false;
             const auto target = joined(to, to.size());
+            if (target == path) return fail(shown(name) + ": a link to itself");
             const auto found = entries.find(target);
             if (found == entries.end() || found->second.kind != Kind::File) return fail(shown(name) + ": a link to " + shown(target) + ", which is not a file before it in the archive");
             if (!make_folders(parts, parts.size() - 1) || !claim(path, Kind::File, again) || !skip_data(size)) return false;
             if (again) ::unlink((root + "/" + path).c_str());
             if (!copy_file(target, path, name)) return false;
         } else if (type == '2') { // a link: copied once the whole archive is out, as what it leads to may come later
+            if (link.size() > most_path) return fail(shown(name) + ": a link longer than a module's paths");
+            if (split(link).size() > most_depth) return fail(shown(name) + ": a link deeper than a module's folders");
             if (!make_folders(parts, parts.size() - 1) || !claim(path, Kind::Link, again) || !skip_data(size)) return false;
             entries[path].target = link;
             links.push_back(path);

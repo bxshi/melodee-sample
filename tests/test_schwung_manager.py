@@ -85,6 +85,45 @@ def manifest(id, kind, version=None):
     return ("{" + ", ".join(fields) + "}\n").encode()
 
 
+def raw_header(name, kind, size_field, link=b""):
+    """A ustar header written by hand, for sizes and links tarfile will not write."""
+    h = bytearray(512)
+    h[0:len(name)] = name
+    h[100:108] = b"0000644\0"
+    h[108:116] = h[116:124] = b"0000000\0"
+    h[124:136] = size_field
+    h[136:148] = b"00000000000\0"
+    h[156] = ord(kind)
+    h[157:157 + len(link)] = link
+    h[257:263] = b"ustar\0"
+    h[263:265] = b"00"
+    h[148:156] = b"        "
+    h[148:156] = b"%06o\0 " % sum(h)
+    return bytes(h)
+
+
+def pax_header(records):
+    """A pax 'x' header carrying `records` (key, value bytes) for the entry after it."""
+    data = b""
+    for key, value in records:
+        body = b" " + key + b"=" + value + b"\n"
+        n = len(body) + 1
+        while len(str(n)) + len(body) != n:
+            n = len(str(n)) + len(body)
+        data += str(n).encode() + body
+    return raw_header(b"PaxHeader", "x", b"%011o\0" % len(data)) + data + b"\0" * ((512 - len(data) % 512) % 512)
+
+
+def raw_archive(folder, name, *blocks):
+    module = V1_MANIFEST
+    head = raw_header(b"fake/module.json", "0", b"%011o\0" % len(module)) + module + b"\0" * (512 - len(module))
+    with gzip.open(folder / name, "wb") as out:
+        out.write(head)
+        for b in blocks:
+            out.write(b)
+        out.write(b"\0" * 1024)
+
+
 def make_archives(folder):
     """The module archives manager_tests.cpp reads, good and hostile."""
     D, S, L = tarfile.DIRTYPE, tarfile.SYMTYPE, tarfile.LNKTYPE
@@ -136,6 +175,26 @@ def make_archives(folder):
     for name, entries in bad.items():
         archive(folder, f"bad-{name}.tar.gz", [module] + entries)
     archive(folder, "bad-many.tar.gz", [module] + [(f"fake/f/{n}", b"") for n in range(20001)])
+    # Sizes no file has: base-256 near 2^64 (then 1 MB that is not 2^64 bytes), negative, and pax's.
+    raw_archive(folder, "bad-b256-huge.tar.gz", raw_header(b"fake/huge", "0", bytes([0x80, 0, 0, 0]) + b"\xff" * 8),
+                bytes(1 << 20))
+    raw_archive(folder, "bad-b256-negative.tar.gz", raw_header(b"fake/negative", "0", b"\xff" * 12))
+    raw_archive(folder, "bad-pax-size.tar.gz", pax_header([(b"size", b"9" * 19)]),
+                raw_header(b"fake/pax-huge", "0", b"%011o\0" % 0))
+    # A link target of 64 KB, and one deeper than a module (both pax linkpaths).
+    raw_archive(folder, "bad-long-link.tar.gz", raw_header(b"fake/a", "5", b"%011o\0" % 0),
+                pax_header([(b"linkpath", b"a/" * 32700 + b"x")]), raw_header(b"fake/long", "2", b"%011o\0" % 0))
+    raw_archive(folder, "bad-deep-link.tar.gz", pax_header([(b"linkpath", b"./" * 40 + b"module.json")]),
+                raw_header(b"fake/deep", "2", b"%011o\0" % 0))
+    # Hard links: one naming itself; one over a file written before it.
+    archive(folder, "bad-hard-self.tar.gz", [module, ("fake/a", b"x"), ("fake/a", b"", L, "fake/a")])
+    archive(folder, "hard-over.tar.gz", [module, ("fake/x", b"old"), ("fake/y", b"new"), ("fake/x", b"", L, "fake/y")])
+    # A link whose target comes later, a link to a folder that comes later still.
+    archive(folder, "later.tar.gz", [module, ("fake/first", b"", S, "second"), ("fake/second", b"", S, "dir"),
+                                     ("fake/dir/inner.txt", b"inner"), ("fake/dir/sub/deep.txt", b"deep")])
+    # Copies of links charged like files: 1 MB and eight links to it.
+    archive(folder, "copies.tar.gz", [module, ("fake/big.bin", bytes(1 << 20))]
+            + [(f"fake/copy{n}", b"", S, "big.bin") for n in range(8)])
     archive(folder, "big.tar.gz", [module, ("fake/big.bin", bytes(1 << 20))])
     whole = (folder / "good-2.tar.gz").read_bytes()
     (folder / "bad-truncated.tar.gz").write_bytes(whole[:len(whole) // 2])
@@ -168,6 +227,13 @@ class HostVersionTests(unittest.TestCase):
             sys.path.pop(0)
         header = (ROOT / "src/melodee/schwung/catalog.h").read_text()
         self.assertIn(f'host_version = "{dependencies.SCHWUNG_VERSION}"', header)
+
+    def test_folder_listings_survive_a_read_error(self):
+        # A range-for over a directory_iterator throws when reading fails part-way (a card pulled), which ends
+        # Melodee: each listing of the card's folders steps with increment(error) instead.
+        for name in ("installer.cpp", "module_host.cpp", "archive.cpp", "catalog.cpp"):
+            text = (ROOT / "src/melodee/schwung" / name).read_text()
+            self.assertIsNone(re.search(r"for\s*\([^;{]*:\s*fs::(recursive_)?directory_iterator", text), name)
 
 
 @unittest.skipUnless(runnable(), "needs make's aarch64 objects")

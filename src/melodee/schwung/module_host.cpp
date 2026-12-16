@@ -175,7 +175,10 @@ void set_module_transport(bool playing, double beats, unsigned upper, unsigned l
 std::vector<ModuleInfo> scan_modules(const std::string& modules_root, const std::string& kind) {
     std::vector<ModuleInfo> found;
     std::error_code error;
-    for (const auto& folder : fs::directory_iterator(fs::path(modules_root) / kind, fs::directory_options::skip_permission_denied, error)) {
+    // Stepped with increment(error): a range-for throws when reading fails part-way (a card pulled), which ends Melodee.
+    for (fs::directory_iterator it(fs::path(modules_root) / kind, fs::directory_options::skip_permission_denied, error), end; !error && it != end;
+         it.increment(error)) {
+        const auto& folder = *it;
         auto manifest_path = folder.path() / "module.json";
         std::ifstream in(manifest_path);
         if (!in) continue;
@@ -194,7 +197,8 @@ std::vector<ModuleInfo> scan_modules(const std::string& modules_root, const std:
         info.dsp = (folder.path() / (has(manifest, "dsp") ? text_of(field(manifest, "dsp")) : std::string("dsp.so"))).string();
         if (kind == "audio_fx") { // Signal Chain ignores "dsp": <id>/<id>.so, where there is one
             auto chain_library = folder.path() / (info.id + ".so");
-            if (fs::exists(chain_library, error)) info.dsp = chain_library.string();
+            std::error_code missing; // its own: the listing's error ends the listing
+            if (fs::exists(chain_library, missing)) info.dsp = chain_library.string();
         }
         if (kind == "midi_fx") info.dsp = (folder.path() / "dsp.so").string(); // and loads a MIDI effect's from dsp.so
         found.push_back(std::move(info));

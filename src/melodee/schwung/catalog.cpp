@@ -8,6 +8,7 @@
 #include <cctype>
 #include <climits>
 #include <cstdint>
+#include <unordered_set>
 #include <utility>
 
 namespace schwung {
@@ -15,6 +16,10 @@ namespace {
 
 // Modules found not to work in Melodee on the MPC, with why: none yet.
 constexpr std::array<std::pair<const char*, const char*>, 0> not_working {};
+
+// What one module's entry keeps at the most: a catalog of 8 MB could otherwise fill memory with one module's tags.
+constexpr size_t most_text = 128, most_description = 4096, most_requires = 1024, most_word = 64, most_tags = 32,
+                 most_releases = 256, most_taxonomy = 256 << 10;
 
 juce::var parse(const std::string& text) {
     juce::var value;
@@ -25,11 +30,25 @@ const juce::var& field(const juce::var& object, const char* name) { return objec
 // A string field; anything else (a number, an object, nothing) as no text.
 std::string text_of(const juce::var& value) { return value.isString() ? value.toString().toStdString() : std::string(); }
 std::string text(const juce::var& object, const char* name) { return text_of(field(object, name)); }
-std::vector<std::string> texts(const juce::var& value) {
+// At most `most` bytes, cut where a character begins.
+std::string capped(std::string text, size_t most) {
+    if (text.size() <= most) return text;
+    size_t at = most;
+    while (at > 0 && (static_cast<unsigned char>(text[at]) & 0xc0) == 0x80) --at;
+    text.resize(at);
+    return text;
+}
+// A list's strings, the first `most` of them that are at most `longest` bytes and pass `keep`.
+template <typename Keep>
+std::vector<std::string> texts(const juce::var& value, size_t most, size_t longest, Keep keep) {
     std::vector<std::string> out;
     if (auto* list = value.getArray())
-        for (const auto& item : *list)
-            if (item.isString() && !item.toString().isEmpty()) out.push_back(item.toString().toStdString());
+        for (const auto& item : *list) {
+            if (out.size() >= most) break;
+            if (!item.isString() || item.toString().isEmpty() || size_t(item.toString().getNumBytesAsUTF8()) > longest) continue;
+            auto one = item.toString().toStdString();
+            if (keep(one)) out.push_back(std::move(one));
+        }
     return out;
 }
 
@@ -103,7 +122,7 @@ bool version_newer(const std::string& a, const std::string& b) {
 } // namespace
 
 bool valid_id(const std::string& id) {
-    if (id.empty() || id.size() > 100 || id[0] == '.') return false;
+    if (id.empty() || id.size() > 100 || id[0] == '.' || id.back() == '.') return false; // Linux's exFAT drops a last '.'
     for (unsigned char c : id)
         if (!(std::isalnum(c) || c == '.' || c == '_' || c == '-')) return false;
     return true;
@@ -118,37 +137,44 @@ bool read_catalog(const std::string& json, const std::string& metadata_json, Cat
     const auto& version = field(catalog, "catalog_version");
     out.version = version.isInt() || version.isInt64() || version.isDouble() ? int(version) : 0;
     if (field(catalog, "taxonomy").isObject()) out.taxonomy_json = juce::JSON::toString(field(catalog, "taxonomy"), true).toStdString();
+    if (out.taxonomy_json.size() > most_taxonomy) out.taxonomy_json.clear();
     // Best-effort, as Schwung Manager fetches it: without it, no latest version and no dates.
     const auto metadata = parse(metadata_json);
+    std::unordered_set<std::string> ids; // the first entry of an id is the one kept
     for (const auto& entry : *modules) {
+        if (out.modules.size() >= most_modules) break; // Schwung's has some 200
         if (!entry.isObject()) continue;
         CatalogModule m;
         m.id = text(entry, "id");
-        if (!valid_id(m.id) || find_module(out, m.id)) continue;
-        m.name = text(entry, "name");
-        m.description = text(entry, "description");
-        m.author = text(entry, "author");
-        m.type = text(entry, "component_type");
-        m.subcategory = text(entry, "subcategory"); // a slug the taxonomy may not list: kept, shown as it is
+        if (!valid_id(m.id) || !ids.insert(m.id).second) continue;
+        m.name = capped(text(entry, "name"), most_text);
+        m.description = capped(text(entry, "description"), most_description);
+        m.author = capped(text(entry, "author"), most_text);
+        m.type = capped(text(entry, "component_type"), most_word);
+        m.subcategory = capped(text(entry, "subcategory"), most_word); // a slug the taxonomy may not list: kept, shown as it is
         m.repo = text(entry, "github_repo");
         m.branch = text(entry, "default_branch");
         m.asset = text(entry, "asset_name");
         if (!repository(m.repo)) m.repo.clear();
         if (!url_part(m.branch, true)) m.branch.clear();
         if (!url_part(m.asset, false)) m.asset.clear();
-        m.min_host = text(entry, "min_host_version");
-        m.requires_text = text(entry, "requires");
-        m.tags = texts(field(entry, "tags"));
-        for (auto& need : texts(field(entry, "requires_modules")))
-            if (valid_id(need)) m.needs.push_back(std::move(need));
+        m.min_host = capped(text(entry, "min_host_version"), most_word);
+        m.requires_text = capped(text(entry, "requires"), most_requires);
+        m.tags = texts(field(entry, "tags"), most_tags, most_word, [](const std::string&) { return true; });
+        // One more than Melodee follows, to know there are more (support_of()).
+        m.needs = texts(field(entry, "requires_modules"), most_needs + 1, 100, valid_id);
         const auto& release = metadata.isObject() ? field(metadata, m.id.c_str()) : juce::var();
         if (release.isObject()) {
             // The stable channel's version (module_channel.go channelStableVersion()); Melodee offers no other.
             const auto& stable = field(field(release, "channels"), "stable");
             m.latest = without_v(stable.isObject() && !text(stable, "version").empty() ? text(stable, "version") : text(release, "version"));
+            if (m.latest.size() > most_word) m.latest.clear();
             if (auto* list = field(release, "releases").getArray())
-                for (const auto& r : *list)
-                    if (r.isObject() && !text(r, "tag").empty()) m.releases.push_back({without_v(text(r, "tag")), text(r, "published_at")});
+                for (const auto& r : *list) {
+                    if (m.releases.size() >= most_releases) break;
+                    const auto tag = r.isObject() ? text(r, "tag") : std::string(), published = r.isObject() ? text(r, "published_at") : std::string();
+                    if (!tag.empty() && tag.size() <= most_word && published.size() <= most_word) m.releases.push_back({without_v(tag), published});
+                }
             m.published = published_at(m, m.latest);
         }
         out.modules.push_back(std::move(m));
@@ -221,6 +247,10 @@ Support support_of(const CatalogModule& module, std::string& why) {
             return Support::MoveOnly;
         }
         why = module.type.empty() ? "the catalog names no kind for it" : "Melodee does not host " + module.type + " modules";
+        return Support::NotWorking;
+    }
+    if (module.needs.size() > most_needs) {
+        why = "it needs more than " + std::to_string(most_needs) + " other modules, more than Melodee follows";
         return Support::NotWorking;
     }
     // main.go checkHostCompat(), against the Schwung whose code Melodee carries.
