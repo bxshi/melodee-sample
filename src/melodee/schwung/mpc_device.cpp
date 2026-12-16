@@ -5,6 +5,7 @@
 #include "melodee/schwung/module_plugin.h"
 #include "melodee/schwung/private_view.h"
 #include "melodee/plugin/plugin_support.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -13,6 +14,7 @@
 #include <fstream>
 #include <mutex>
 #include <set>
+#include <string>
 #include <vector>
 
 // Schwung's screen code (shared/, shadow/, host/ and its licence), linked in by the build (schwung_pack.S); absent (a
@@ -108,6 +110,38 @@ Made made_of(const fs::path& file) {
     return Made::Library;
 }
 
+// The libraries an ELF file names for its loader (DT_NEEDED), as they are written there (a file name: libfoo.so.1).
+template <class Ehdr, class Shdr, class Dyn>
+void needed_of(std::ifstream& in, std::set<std::string>& out) {
+    Ehdr h {};
+    in.seekg(0);
+    if (!in.read(reinterpret_cast<char*>(&h), sizeof h) || h.e_shentsize != sizeof(Shdr) || h.e_shnum == 0 || h.e_shnum > 4096) return;
+    std::vector<Shdr> sections(h.e_shnum);
+    in.seekg(std::streamoff(h.e_shoff));
+    if (!in.read(reinterpret_cast<char*>(sections.data()), std::streamsize(sections.size() * sizeof(Shdr)))) return;
+    for (const auto& dynamic : sections) {
+        if (dynamic.sh_type != SHT_DYNAMIC || dynamic.sh_link >= sections.size() || dynamic.sh_size > (1u << 20)) continue;
+        const auto& strings = sections[dynamic.sh_link];
+        if (strings.sh_size > (16u << 20)) continue;
+        std::vector<Dyn> entries(dynamic.sh_size / sizeof(Dyn));
+        std::string text(strings.sh_size, '\0');
+        in.clear();
+        in.seekg(std::streamoff(dynamic.sh_offset));
+        if (!in.read(reinterpret_cast<char*>(entries.data()), std::streamsize(entries.size() * sizeof(Dyn)))) continue;
+        in.seekg(std::streamoff(strings.sh_offset));
+        if (!in.read(text.data(), std::streamsize(text.size()))) continue;
+        for (const auto& entry : entries)
+            if (entry.d_tag == DT_NEEDED && entry.d_un.d_val < text.size()) out.insert(text.c_str() + entry.d_un.d_val);
+    }
+}
+void needed_of(const fs::path& file, std::set<std::string>& out) {
+    std::ifstream in(file, std::ios::binary);
+    unsigned char ident[EI_NIDENT] {};
+    if (!in.read(reinterpret_cast<char*>(ident), sizeof ident) || std::memcmp(ident, ELFMAG, SELFMAG) != 0) return;
+    if (ident[EI_CLASS] == ELFCLASS64) needed_of<Elf64_Ehdr, Elf64_Shdr, Elf64_Dyn>(in, out);
+    else needed_of<Elf32_Ehdr, Elf32_Shdr, Elf32_Dyn>(in, out);
+}
+
 // One build of a module laid out in RAM. A build is its folder with each copied file's place, size and time: a new
 // one copied onto the card is a new build, in a folder of its own, so dlopen() is given a path it has not opened and
 // loads it, never the build still open. The same build again (a second track, or the module opened again) is given
@@ -190,6 +224,7 @@ bool stage(const ModuleInfo& info, std::string& library, std::string& folder, st
         std::fprintf(stderr, "schwung: no folders for modules in %s: %s\n", card.c_str(), made.message().c_str());
     // Every ELF file and script copied (the card is noexec), by its place in the folder.
     std::set<fs::path> copied, holding;
+    std::set<std::string> needed, libraries; // the libraries named for the loader; the module's own, but its dsp
     std::string key = info.dir;
     bool program = false;
     uintmax_t bytes = 0;
@@ -204,6 +239,8 @@ bool stage(const ModuleInfo& info, std::string& library, std::string& folder, st
         copied.insert(inside);
         for (fs::path up = inside.parent_path(); !up.empty(); up = up.parent_path()) holding.insert(up);
         program = program || made == Made::Program;
+        needed_of(it->path(), needed);
+        if (made == Made::Library && inside != dsp) libraries.insert(inside.filename().string());
         bytes += size;
         key += "\n" + inside.string() + " " + std::to_string(size) + " " + std::to_string(time);
     }
@@ -226,7 +263,11 @@ bool stage(const ModuleInfo& info, std::string& library, std::string& folder, st
     ++build->users;
     build->library = (to / dsp).string();
     library = build->library;
-    folder = program ? to.string() : told_folder(info);
+    // A program of its own, or a library its code does not name for the loader (one it opens itself from its folder,
+    // as Clap's plug-ins, Omega's and Frodhes' engines): told the RAM copy, where those can run. Else its folder as
+    // Schwung names it.
+    const bool opens_itself = std::any_of(libraries.begin(), libraries.end(), [&](const std::string& l) { return !needed.count(l); });
+    folder = program || opens_itself ? to.string() : told_folder(info);
     return true;
 }
 

@@ -1712,7 +1712,8 @@ bool mapped(const std::string& path) {
 // made again for another card and gone with none, what a module made in RAM under a name of the card's giving way to
 // it, the rest gone at the next start; no folder made on a card put in, those modules want made when one is loaded; the
 // module's ELF files copied into RAM, the rest linked to the card; a module with a program of its own (a script, an ELF
-// program) told the copy as its folder, one without its folder on the card; one copy however many times it is open,
+// program) or a library it opens itself told the copy as its folder, one without its folder on the card; one copy
+// however many times it is open,
 // gone when the last one goes or the load fails; a new build copied onto the card while the old one plays loaded as
 // itself.
 void test_mpc_device() {
@@ -1729,9 +1730,9 @@ void test_mpc_device() {
     fs::create_directories(schwung / "UserData/schwung"); // not over Schwung's own
     fs::create_directories(schwung / ".hidden");
     fs::create_directories(other);
-    fs::copy_file("build/test-modules/sound_generators/fake/dsp.so", module / "dsp.so");
+    fs::copy_file("build/test-builds/dsp-needs.so", module / "dsp.so"); // naming lib/libextra.so
     fs::copy_file("build/test-modules/sound_generators/fake/module.json", module / "module.json");
-    fs::copy_file("build/test-modules/audio_fx/fake-fx/fake-fx.so", module / "lib/libextra.so");
+    fs::copy_file("build/test-builds/libextra.so", module / "lib/libextra.so");
     std::ofstream(module / "presets/one.json") << "{}";
     schwung::use_device(schwung::mpc_device());
     CHECK(fs::path(schwung::schwung_folder).parent_path() == schwung::view_at); // the view holds Schwung's folder
@@ -1849,7 +1850,8 @@ void test_mpc_device() {
     CHECK(fs::is_directory(copy / "lib") && !fs::is_symlink(copy / "lib") && !fs::is_symlink(copy / "lib/libextra.so")
           && fs::file_size(copy / "lib/libextra.so") == fs::file_size(module / "lib/libextra.so"));
     CHECK(fs::read_symlink(copy / "module.json") == module / "module.json" && fs::read_symlink(copy / "presets") == module / "presets");
-    // A module with no program of its own is told its folder as Schwung names it: through the view, to the card.
+    // A module with no program of its own, its libraries named by its code, is told its folder as Schwung names it:
+    // through the view, to the card.
     const std::string told = (own / "modules/sound_generators/fake").string();
     CHECK(first && first->get_now("dir") == told && fs::equivalent(told, found[0].dir));
     auto second = schwung::LoadedModule::load(found[0], error); // a second track: the same copy
@@ -1879,6 +1881,16 @@ void test_mpc_device() {
     helped.reset();
     CHECK(!fs::exists(run / "stage/3"));
     fs::remove_all(module / "bin");
+    // A library its code does not name, one it opens itself by its place in its folder (as Clap's plug-ins): told the
+    // RAM copy, as the card's cannot be mapped.
+    fs::create_directories(module / "plugins");
+    fs::copy_file("build/test-modules/audio_fx/fake-fx/fake-fx.so", module / "plugins/one.clap");
+    auto plugged = schwung::LoadedModule::load(found[0], error);
+    CHECK(plugged && plugged->get_now("dir") == (run / "stage/4").string() && fs::is_regular_file(run / "stage/4/plugins/one.clap")
+          && !fs::is_symlink(run / "stage/4/plugins/one.clap"));
+    plugged.reset();
+    CHECK(!fs::exists(run / "stage/4"));
+    fs::remove_all(module / "plugins");
 
     // A load that fails after the copy (a synth whose library is not one: the effect's) leaves none.
     const fs::path broken = schwung / "modules/sound_generators/broken";
@@ -1889,7 +1901,7 @@ void test_mpc_device() {
     const auto at = std::find_if(found.begin(), found.end(), [](const schwung::ModuleInfo& m) { return m.id == "broken"; });
     CHECK(at != found.end());
     if (at != found.end()) {
-        CHECK(!schwung::LoadedModule::load(*at, error) && error == "no move_plugin_init_v2" && !fs::exists(run / "stage/4"));
+        CHECK(!schwung::LoadedModule::load(*at, error) && error == "no move_plugin_init_v2" && !fs::exists(run / "stage/5"));
         found.erase(at);
     }
     fs::remove_all(broken);
@@ -1902,7 +1914,7 @@ void test_mpc_device() {
     fs::copy_file("build/test-builds/dsp-50.so", module / "dsp.so", fs::copy_options::overwrite_existing);
     fs::last_write_time(module / "dsp.so", fs::last_write_time(module / "dsp.so") + std::chrono::seconds(10));
     auto new_build = schwung::LoadedModule::load(found[0], error);
-    CHECK(new_build && fs::exists(run / "stage/5/dsp.so") && mapped((run / "stage/5/dsp.so").string()));
+    CHECK(new_build && fs::exists(run / "stage/6/dsp.so") && mapped((run / "stage/6/dsp.so").string()));
     CHECK(new_build && period_of(*new_build) == 50 && old_build && period_of(*old_build) == 100);
     new_build.reset();
     old_build.reset();

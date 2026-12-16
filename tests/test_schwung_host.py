@@ -55,6 +55,11 @@ def stand_ins(folder):
     builds.mkdir(parents=True)
     subprocess.run([cc, *MODULE_FLAGS, "-DFAKE_PERIOD=50", str(tests / "fake_module/dsp.c"), "-o", str(builds / "dsp-50.so")], check=True)
     subprocess.run([cc, "-x", "c", "-", "-o", str(builds / "helper")], input=b"int main(void) { return 0; }\n", check=True)
+    # The synth again, naming a library of its own in lib/ (as a module linked against one: its loader finds it there).
+    subprocess.run([cc, *MODULE_FLAGS, "-Wl,-soname,libextra.so", "-x", "c", "-", "-o", str(builds / "libextra.so")],
+                   input=b"int fake_extra(void) { return 1; }\n", check=True)
+    subprocess.run([cc, *MODULE_FLAGS, str(tests / "fake_module/dsp.c"), "-L" + str(builds), "-Wl,--no-as-needed", "-lextra",
+                    "-Wl,-rpath,$ORIGIN/lib", "-o", str(builds / "dsp-needs.so")], check=True)
     for name in ("module.json", "page.js"):
         (synth / name).write_bytes((tests / "fake_module" / name).read_bytes())
     (effect / "module.json").write_bytes((tests / "fake_fx/module.json").read_bytes())
