@@ -1793,6 +1793,13 @@ void button_remap() {
         p->tracks[0].pattern = 4; CHECK(sequence_playing(*p, *b, 0) == -1);  // half way: none
         p->tracks[1].pattern = 4; CHECK(sequence_playing(*p, *b, 0) == 4);   // NEXT on both: SEQ 5
         p->tracks[1].in_scene[4] = scene_off; CHECK(sequence_playing(*p, *b, 0) == -1 && sequence_playing(*p, *b, 2) == 4); // kept off: stopped
+        { // issue 190: FOLLOW TO ALL takes a clip with notes, and a silent one the scene in hand keeps
+            auto q = std::make_unique<Project>(*p);
+            q->scene = 4; q->tracks[0].pattern = 4; q->tracks[1].pattern = 6; q->tracks[1].in_scene[4] = 7; // clip 7, silent
+            CHECK(follow_lands(*q, *b, 0, true) && follow_lands(*q, *b, 1, true) && !follow_lands(*q, *b, 1, false));
+            q->tracks[1].in_scene[4] = 6; CHECK(!follow_lands(*q, *b, 1, true)); // silent, and not the scene's
+            q->tracks[0].off = true; CHECK(!follow_lands(*q, *b, 0, true) && !follow_lands(*q, *b, 2, true)); // off; not used
+        }
         // Issue 186: track 1 empty, with no follow action: it stays on P4 and does not hold SEQ 4 in hand.
         p->tracks[1].in_scene[4] = 5; p->tracks[1].pattern = 3; b->at[1][4] = Pattern {};
         CHECK(b->at[1][3].empty() && sequence_playing(*p, *b, 0) == 4);
@@ -13693,6 +13700,31 @@ void scenes_p5() {
             r.launch(50); r.bars(1); r.launch(51); r.bars(1); CHECK(r.host->pattern_of(0) == 51);
             r.bars(1); CHECK(r.host->pattern_of(0) == 9);
             r.bars(2); CHECK(r.host->pattern_of(0) == 9);
+        }
+        { // issue 190: NEXT stops at a silent pattern with a follow action of its own, for as long as that says; one without is passed over
+            Rig r;
+            for (int p : {0, 1, 3}) r.bank->at[0][size_t(p)].follow.action = uint8_t(FollowAction::Next);
+            r.bank->at[0][1].follow.count = 2; // P2 and P4 silent, P3 and P5 to P9 silent with no follow action
+            r.start(); r.bars(1); CHECK(r.host->pattern_of(0) == 1 && !r.stopped());
+            r.bars(1); CHECK(r.host->pattern_of(0) == 1);
+            r.bars(1); CHECK(r.host->pattern_of(0) == 3);
+            r.bars(1); CHECK(r.host->pattern_of(0) == 9);
+        }
+        { // issue 195: a pattern launched again waits for its bar as any other, and the scene's pad blinks till then
+            Rig r; r.start(); CHECK(!r.host->launches_waiting());
+            UiState ui; ui.page = PageId::Scenes;
+            r.project->tracks[0].in_scene[0] = 1; // scene 1 keeps P1
+            TrackTaps taps;
+            auto level = [&](uint32_t now) {
+                std::array<pad_light::Look, 16> looks;
+                pad_looks(PadScene {ui, *r.project, *r.bank, *r.host, taps, PadFacts {}, now, nullptr, 0}, looks);
+                return looks[0].level;
+            };
+            CHECK(level(0) == level(150));
+            r.launch(0); r.bars(0.01);
+            CHECK(r.host->pattern_of(0) == 0 && r.host->launches_waiting() == 1 && level(0) != level(150));
+            r.bars(1); CHECK(!r.host->launches_waiting() && level(0) == level(150));
+            r.launch(0); r.bars(0.01); r.host->send({Command::Type::Stop}); r.bars(0.01); CHECK(!r.host->launches_waiting());
         }
         { // nothing before it: it plays on. Stopped in a fill: Play goes on to the pattern before it
             Rig r; r.project->tracks[0].pattern = 50; r.start();

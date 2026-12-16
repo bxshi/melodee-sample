@@ -81,6 +81,15 @@ inline uint32_t sequence_length(const Project& project, const PatternBank& patte
     return longest ? longest : fallback;
 }
 
+// FOLLOW TO ALL: whether used track t's pattern takes the follow action: one with notes, or (`sequences`: they are on) a
+// silent one the sequence in hand keeps, so it lasts as long as the others and the track stays with them (issue 190).
+inline bool follow_lands(const Project& project, const PatternBank& patterns, unsigned t, bool sequences) {
+    const auto& track = project.tracks[t];
+    if (!track.used() || track.off) return false;
+    const unsigned at = track.pattern % pattern_count;
+    return !patterns.at[t][at].empty() || (sequences && scene_target(track, project.scene % pattern_count) == int(at));
+}
+
 // The sequence the tracks now play, after follow actions moved their patterns (issue 132): one keeping a pattern or
 // off for at least one used track, where each used track it keeps one for is on it (`stopped`: a follow action's STOP,
 // a bit a track). A track that is silent both here and there (no notes and no Motion, or stopped) is on it whatever

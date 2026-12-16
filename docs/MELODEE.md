@@ -770,8 +770,9 @@ hold to steer, Shift + Seq to zoom in**.
   on every used track in each scene with notes, a name, tempo or colour.
 - **Follow actions** (Clips' Shift + B2 FOLLOW cards): what the selected track's clip
   does once it has played a while, as melodee-ios's clips. K1 FOLLOW Next,
-  Previous (round the track's clips with notes), Any (another at
-  random), Again (from its top), Stop (the track silent until a launch or
+  Previous (round the track's clips with notes, and its empty clips that
+  have a follow action of their own: silent for their time), Any (another
+  of those at random), Again (from its top), Stop (the track silent until a launch or
   Play); K2 AFTER 1-64 bars or 1-64 plays of itself (at its track's
   speed); K3 CHANCE, the first action's odds; Shift + K1 OR, the second,
   on the odds the first leaves (with none, the clip plays on another
@@ -781,7 +782,8 @@ hold to steer, Shift + Seq to zoom in**.
   none come. A track playing a **clip chain** plays the chain: its
   clips' follow actions wait while it is chained (the chain is the
   order asked for). Push puts the follow action on every track's
-  clip with notes in its column (one undo); each turn is one undo of
+  clip with notes in its column, and on the empty ones the scene in hand
+  keeps (one undo); each turn is one undo of
   the clip. Files keep them in FOLW. `status`: `melodee_follows`,
   `melodee_stopped`.
 - **Seq Record**: arm and Play, or record at once; again stops recording.
@@ -2177,7 +2179,8 @@ the file holds, to the bit.
   **Post FX** (after its chain, level and pan, before mute: a muted track
   still records) or **Pre FX** (the engine alone). B1 monitor Off / Auto / On (its LED amber on Auto, green on On;
   the speaker goes quiet while the mic is monitored; a monitored track
-  leaves the mix and is heard through the input instead, so once), B2 Rec
+  leaves the mix and is heard through the input instead, so once; muted, or
+  with another track soloed, it is not heard there either), B2 Rec
   Input FX (Shift + B2 KNOB FX on Record, its LED lit while Knob FX is heard there; it turns Knob FX on; Record's
   B2 is FX, the input's effect chain, B1 RECORD back from it). The picture is the
   back panel: the sources as the sockets they are (mic, rear jacks, USB-C,

@@ -1193,6 +1193,7 @@ void Shell::snapshot(Snapshot& out, uint32_t now) {
         out.positions[t] = host.position_of(t);
         out.playing_patterns[t] = uint8_t(host.pattern_of(t));
     }
+    out.launches_waiting = host.launches_waiting();
     out.position = unsigned(std::max(out.positions[ui_.track], 0));
     out.pass = host.pass_of(ui_.track);
     out.ticks = host.ticks();

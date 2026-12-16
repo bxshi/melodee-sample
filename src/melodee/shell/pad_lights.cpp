@@ -399,7 +399,8 @@ Look scenes_look(const PadScene& s, unsigned pad) {
         kept |= target != scene_plays_on;
         if (target < 0) continue;
         with += !s.patterns.at[t][unsigned(target)].empty();
-        waiting += hand && rolling && !tr.off && tr.pattern == unsigned(target) && int(s.host.pattern_of(t)) != target;
+        waiting += hand && rolling && !tr.off && tr.pattern == unsigned(target) &&
+                   (int(s.host.pattern_of(t)) != target || (s.host.launches_waiting() >> t & 1)); // or the same again (issue 195)
     }
     if (s.ui.erase) return s.project.scenes[n].plain() && !kept ? Look {} : red(dim);
     if (s.ui.copying == UiState::Copying::Scenes) { // Shift + Erase on Sequences: the one to copy, then where

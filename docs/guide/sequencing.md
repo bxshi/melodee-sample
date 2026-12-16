@@ -775,6 +775,9 @@ clip: what the clip does after it has played for a while.
   by itself. A fill launched from another clip set to Return goes back to
   the clip before both. If the track was off or stopped before, it goes
   silent again. With nothing played before, the clip plays on.
+  Next, Previous and Any go through the track's clips with notes. An empty
+  clip counts too when it has a follow action of its own: the track is
+  silent for as long as **AFTER** says.
 - **K2** (**AFTER**): after 1–64 bars, or 1–64 plays.
 - **K3** (**CHANCE**): the chance of the first action. **SHIFT** + **K1**
   (**OR**) sets the second action.

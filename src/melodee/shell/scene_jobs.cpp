@@ -236,8 +236,8 @@ void Context::set_follow(Binding::Kind kind, int value) {
     if (f != was) sync_pattern(ui.track, track().pattern);
 }
 
-// B3 ALL on SCENES: the pattern in hand's follow action onto the pattern every other used track is on (with
-// notes, not off); one undo.
+// B3 ALL on SCENES: the pattern in hand's follow action onto the pattern every other used track is on (follow_lands());
+// one undo.
 void Context::follow_to_column() {
     PatternFollow f = pattern().follow;
     Edit edit;
@@ -247,7 +247,7 @@ void Context::follow_to_column() {
         const auto& tr = project.tracks[t];
         const unsigned at = tr.pattern % pattern_count;
         const auto& p = patterns.at[t][at];
-        if (t == ui.track % track_count || !tr.used() || tr.off || p.empty() || p.follow == f) continue;
+        if (t == ui.track % track_count || !follow_lands(project, patterns, t, sequences_on(ui)) || p.follow == f) continue;
         Pattern after = p;
         after.follow = f;
         edit.patterns_before.push_back({uint8_t(t), uint8_t(at), p});

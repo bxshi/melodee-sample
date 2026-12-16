@@ -74,7 +74,8 @@ void draw(Paint& p, const Snapshot& s) {
             if (target < 0) continue;
             with += s.sketches[t][unsigned(target)].notes;
             // in hand: a launch of it still waiting for its bar
-            waiting += n == hand && s.playing && !tr.off && tr.pattern == unsigned(target) && s.playing_patterns[t] != unsigned(target);
+            waiting += n == hand && s.playing && !tr.off && tr.pattern == unsigned(target) &&
+                       (s.playing_patterns[t] != unsigned(target) || (s.launches_waiting >> t & 1));
         }
         const PadCell at = grid.at(k);
         const float x = at.x, y = at.y;
