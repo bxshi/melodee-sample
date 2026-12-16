@@ -1716,6 +1716,66 @@ bool mapped(const std::string& path) {
 // however many times it is open,
 // gone when the last one goes or the load fails; a new build copied onto the card while the old one plays loaded as
 // itself.
+// A sound generator played by Move's clock and transport, as Breakbeat is (it plays its breaks from them alone), where
+// the device says so (the MPC's): Start as the play head starts, the clock's 24 pulses a quarter while it plays (from
+// the song's top, before the block they fall in is made), Stop as it stops. The Move's: none, as before. Through the
+// plug-in kind, the stand-in synth echoing what it takes; 44.1 kHz at 120 BPM, a pulse every 918.75 frames.
+void test_sound_clock() {
+    for (const bool clocked : {true, false}) {
+        schwung::Device device = tests_device();
+        device.send_midi = [](const uint8_t* bytes, int size, int cable) {
+            sent_midi.push_back({std::vector<uint8_t>(bytes, bytes + size), cable, schwung::plays_modules()});
+            return 1;
+        };
+        device.sounds_clocked = clocked;
+        schwung::use_device(device);
+        schwung::register_modules();
+        const auto* kind = melodee::plugin_kind("SCHWUNG");
+        melodee::PluginFile file;
+        file.path = "build/test-modules/sound_generators/fake";
+        CHECK(kind && kind->describe(file.path, file) && file.instrument == 1);
+        std::string why;
+        setenv("FAKE_MODULE_ECHO", "1", 1);
+        auto plugin = kind ? kind->open(file, 44100.0, 128, why) : nullptr;
+        unsetenv("FAKE_MODULE_ECHO");
+        CHECK(plugin && why.empty());
+        if (!plugin) continue;
+        plugin->prepareToPlay(44100.0, 128);
+        Head head;
+        head.info.setBpm(120.0);
+        head.info.setTimeSignature(juce::AudioPlayHead::TimeSignature {4, 4});
+        plugin->setPlayHead(&head);
+        juce::AudioBuffer<float> buffer(2, 128);
+        juce::MidiBuffer midi;
+        sent_midi.clear();
+        std::thread([&] { // as the rack's audio thread: stopped, 140 blocks played (17920 frames), stopped
+            double quarters = 0;
+            for (unsigned b = 0; b < 200; ++b) {
+                const bool playing = b >= 10 && b < 150;
+                head.info.setIsPlaying(playing);
+                head.info.setPpqPosition(quarters);
+                buffer.clear();
+                plugin->processBlock(buffer, midi);
+                if (playing) quarters += 128.0 / 22050.0;
+            }
+        }).join();
+        std::vector<uint8_t> heard;
+        for (const auto& m : sent_midi)
+            if (m.bytes.size() == 1) heard.push_back(m.bytes[0]);
+        std::vector<uint8_t> expected;
+        if (clocked) {
+            expected.push_back(0xfa);
+            expected.insert(expected.end(), 20, 0xf8);
+            expected.push_back(0xfc);
+        }
+        CHECK(heard == expected);
+        if (heard != expected) std::cerr << "clocked " << clocked << ": " << heard.size() << " heard\n";
+        plugin.reset();
+        sent_midi.clear();
+    }
+    schwung::use_device(tests_device());
+}
+
 void test_mpc_device() {
     namespace fs = std::filesystem;
     const fs::path run = fs::absolute("build/test-mpc-run"), card = fs::absolute("build/test-mpc-card"),
@@ -2054,6 +2114,7 @@ int main(int argc, char** argv) {
     test_old_effect_tables();
     test_midi_fx();
     test_midi_fx_clock();
+    test_sound_clock();
     test_module_pages_shown();
     test_schwung_display();
     test_schwung_pages();

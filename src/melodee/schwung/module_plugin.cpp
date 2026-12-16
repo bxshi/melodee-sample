@@ -21,7 +21,8 @@
 //   - what the project keeps of it: each value, its preset, its whole state where it serves one, its drawn pages'
 //     state and the user preset it is on (the plug-in's state, saved with the project);
 //   - Melodee's tempo and transport (get_bpm(), get_clock_status(), the move_info), from the rack's play head; a MIDI
-//     effect its clock, Start, Continue and Stop too, as Move's MIDI brings them to Signal Chain (midi_fx.h);
+//     effect its clock, Start, Continue and Stop too, as Move's MIDI brings them to Signal Chain (midi_fx.h), and a
+//     sound generator where the device plays them by it (Device::sounds_clocked: Breakbeat's breaks);
 //   - its MIDI out (midi_send_external) where the device sends it (Device::send_midi: the Move's MIDI port).
 //
 //   - the Move's knob touches (Schwung's knob overlay) and pads on its pages, the pads its keyboard's keys while it
@@ -172,7 +173,10 @@ public:
         d.numInputChannels = instrument || midi_fx ? 0 : 2;
         d.numOutputChannels = midi_fx ? 0 : 2;
     }
-    void prepareToPlay(double rate, int) override { if (midi_fx && rate > 0) device_rate = rate; } // the rack's thread, before it plays
+    void prepareToPlay(double rate, int) override { // the rack's thread, before it plays
+        if (midi_fx && rate > 0) device_rate = rate;
+        if (rate > 0) sound_rate = rate;
+    }
     void releaseResources() override {}
     double getTailLengthSeconds() const override { return instrument ? 2.0 : midi_fx ? 0.0 : 0.5; }
     bool acceptsMidi() const override { return instrument || midi_fx || (module->fx_api && module->fx_api->on_midi); }
@@ -330,6 +334,24 @@ public:
         }
         void* instance = module->instance;
         set_values();
+        // Move's clock and transport, where the device plays sound generators by them: the change first, each pulse
+        // before the block of the module's it falls in is made (the rest of the buffer's at its end).
+        const bool clocked = instrument && module->api && module->api->on_midi && schwung::device().sounds_clocked;
+        if (clocked) {
+            schwung::MidiFxTransport now;
+            if (auto* head = getPlayHead())
+                if (auto at = head->getPosition()) {
+                    now.playing = at->getIsPlaying();
+                    now.quarters = at->getPpqPosition().orFallback(0.0);
+                    now.bpm = at->getBpm().orFallback(120.0);
+                }
+            if (const uint8_t change = sound_clock.begin(unsigned(std::max(buffer.getNumSamples(), 0)), sound_rate, now))
+                module->api->on_midi(instance, &change, 1, 0);
+        }
+        auto pulses_to = [&](long last) {
+            unsigned at;
+            while (clocked && sound_clock.next(last, at)) module->api->on_midi(instance, &schwung::TransportClock::pulse, 1, 0);
+        };
         for (const auto meta : midi) {
             const auto m = meta.getMessage();
             const int size = std::min(m.getRawDataSize(), 3);
@@ -344,6 +366,7 @@ public:
         if (instrument && module->api) {
             for (int f = 0; f < frames; ++f) {
                 if (used >= app_frames) {
+                    pulses_to(f + long(app_frames) - 1);
                     module->api->render_block(instance, made.data(), int(app_frames));
                     used = 0;
                 }
@@ -351,6 +374,7 @@ public:
                 right[f] = made[2 * used + 1] * scale;
                 ++used;
             }
+            pulses_to(frames - 1);
         } else if (module->fx_api) {
             for (int at = 0; at < frames; at += int(app_frames)) {
                 const int n = std::min(frames - at, int(app_frames));
@@ -820,6 +844,8 @@ private:
     const bool midi_fx;        // a MIDI effect (play_notes())
     const bool pages_possible; // Schwung's shared code is there (Device::code_root)
     double device_rate;        // a MIDI effect's: the device's, as the rack prepared it
+    double sound_rate = 44100.0; // a sound generator's, as the rack prepared it (Schwung's 44.1 kHz)
+    schwung::TransportClock sound_clock; // the audio thread's
     struct MidiFx {
         schwung::MidiFxPlayer player;
         melodee::NoteOutput notes; // what it sent in a block

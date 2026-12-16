@@ -7,14 +7,13 @@
 namespace schwung {
 
 namespace {
-constexpr uint8_t clock_pulse = 0xf8, start = 0xfa, resume = 0xfb, stop = 0xfc; // Move's, as Signal Chain passes them
+constexpr uint8_t start = 0xfa, resume = 0xfb, stop = 0xfc; // Move's, as Signal Chain passes them
 constexpr double pulses_a_quarter = 24;
 } // namespace
 
-void MidiFxPlayer::begin(unsigned block_frames, double block_rate, const MidiFxTransport& now, melodee::NoteOutput& into) {
-    out = &into;
+uint8_t TransportClock::begin(unsigned block_frames, double rate, const MidiFxTransport& now) {
     frames = block_frames;
-    rate = block_rate;
+    uint8_t change = 0;
     const double per_quarter = now.bpm > 0 && rate > 0 ? rate * 60.0 / now.bpm : 0;
     per_pulse = now.playing ? per_quarter / pulses_a_quarter : 0;
     pulses_at_start = now.quarters * pulses_a_quarter;
@@ -27,8 +26,7 @@ void MidiFxPlayer::begin(unsigned block_frames, double block_rate, const MidiFxT
         // Where it stopped is where its last block played to, wherever the play head says it is now.
         const double off_by = std::abs(now.quarters - stopped_at);
         const bool there = stopped_somewhere && (per_quarter > 0 ? off_by * per_quarter < 0.5 : off_by < 1e-9);
-        const uint8_t change = now.playing ? (there ? resume : start) : stop;
-        send(0, &change, 1);
+        change = now.playing ? (there ? resume : start) : stop;
         playing = now.playing;
         if (!playing) { stopped_at = expected; stopped_somewhere = true; }
         next_pulse = first_pulse();
@@ -36,6 +34,23 @@ void MidiFxPlayer::begin(unsigned block_frames, double block_rate, const MidiFxT
         next_pulse = first_pulse();
     }
     expected = per_quarter > 0 ? now.quarters + frames / per_quarter : now.quarters;
+    return change;
+}
+
+bool TransportClock::next(long last, unsigned& at) {
+    if (per_pulse <= 0) return false;
+    const long due = std::max(0L, std::lround((double(next_pulse) - pulses_at_start) * per_pulse));
+    if (due > last || due >= long(frames)) return false;
+    at = unsigned(due);
+    ++next_pulse;
+    return true;
+}
+
+void MidiFxPlayer::begin(unsigned block_frames, double block_rate, const MidiFxTransport& now, melodee::NoteOutput& into) {
+    out = &into;
+    frames = block_frames;
+    rate = block_rate;
+    if (const uint8_t change = clock.begin(frames, rate, now)) send(0, &change, 1);
     // What came for a block it was not called in.
     for (unsigned n = 0; n < kept_count; ++n) message(0, kept[n].bytes.data(), kept[n].size);
     kept_count = 0;
@@ -85,13 +100,8 @@ void MidiFxPlayer::keep(const uint8_t* bytes, int size) {
 
 // The clock's pulses due by frame `last` of the block, each at its frame.
 void MidiFxPlayer::pulses_to(long last) {
-    if (per_pulse <= 0) return;
-    while (true) {
-        const long at = std::max(0L, std::lround((double(next_pulse) - pulses_at_start) * per_pulse));
-        if (at > last || at >= long(frames)) return;
-        send(unsigned(at), &clock_pulse, 1);
-        ++next_pulse;
-    }
+    unsigned at;
+    while (clock.next(last, at)) send(at, &TransportClock::pulse, 1);
 }
 
 // Through process_midi; an effect without one lets a channel message past, as Schwung's chain skips it.

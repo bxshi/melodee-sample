@@ -55,6 +55,7 @@ void use_device(const Device& given) {
     d.lock_code = given.lock_code ? given.lock_code : nothing;
     d.prefault_stack = given.prefault_stack ? given.prefault_stack : nothing;
     d.midi_fx = given.midi_fx;
+    d.sounds_clocked = given.sounds_clocked;
 }
 
 const Device& device() { return current(); }

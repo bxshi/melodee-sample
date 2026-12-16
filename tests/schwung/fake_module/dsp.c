@@ -10,7 +10,8 @@
  * schwung_move_info() says, "bpm" what get_bpm() says, "clock" what
  * get_clock_status() says. With FAKE_MODULE_ECHO set in its environment,
  * each note on and off it takes goes out again on midi_send_external (a
- * USB-MIDI packet, cable 0), as a module's MIDI out. Built with
+ * USB-MIDI packet, cable 0), as a module's MIDI out, and each clock pulse,
+ * Start, Continue and Stop. Built with
  * FAKE_SOURCE it is a source instead (tests/fake_source, as Webstream): it
  * takes no MIDI and sounds a held note on its own. set_param("stall",
  * milliseconds) holds the caller up that long. "table" is chosen from
@@ -109,13 +110,22 @@ static void destroy(void *instance) { free(instance); }
 static void on_midi(void *instance, const uint8_t *msg, int len, int source) {
     (void)source;
     fake_t *fake = instance;
-    if (len < 3) return;
-    uint8_t kind = msg[0] & 0xf0;
 #ifdef FAKE_SOURCE
-    (void)kind;
     (void)fake;
+    (void)msg;
+    (void)len;
     return; /* a source takes no MIDI */
 #endif
+    /* The clock and transport (pulse, Start, Continue, Stop), as a module played by them takes them: echoed too. */
+    if (len >= 1 && msg[0] >= 0xf8) {
+        if (fake->echo && host && host->midi_send_external) {
+            const uint8_t packet[4] = {0x0f, msg[0], 0, 0};
+            host->midi_send_external(packet, 4);
+        }
+        return;
+    }
+    if (len < 3) return;
+    uint8_t kind = msg[0] & 0xf0;
     if (fake->echo && (kind == 0x90 || kind == 0x80) && host && host->midi_send_external) {
         const uint8_t packet[4] = {(uint8_t)(kind >> 4), msg[0], msg[1], msg[2]};
         host->midi_send_external(packet, 4);

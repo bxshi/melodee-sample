@@ -46,6 +46,10 @@ struct Device {
     // The app puts Schwung's MIDI effects in a track's MIDI FX slots (the MPC's): they are listed for them. Off (the
     // Move's, which shows no MIDI FX): none is listed.
     bool midi_fx = false;
+    // Sound generators are played Move's clock and transport as Schwung's MIDI effects are (midi_fx.h: Start, Continue
+    // and Stop as the play head starts and stops, the clock's 24 pulses a quarter while it plays), through on_midi,
+    // before the block they fall in is made: Breakbeat plays its breaks from them alone. Off (the Move's): none.
+    bool sounds_clocked = false;
     // Modules are kept on a card the app shows them through (the MPC's, mpc_device.h set_card()): Melodee fetches and
     // installs them there itself (manager.h). Off (the Move's, where Schwung Manager does): Melodee's manager is never
     // started.

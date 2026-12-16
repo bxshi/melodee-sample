@@ -34,6 +34,29 @@ struct MidiFxTransport {
     double quarters = 0, bpm = 120;
 };
 
+// Move's clock and transport from the play head, a block at a time, as Signal Chain hands them on: the transport's
+// change at the block's first frame (Continue where it stopped, else Start; Stop), then the clock's 24 pulses a quarter
+// at their frames while it plays, counted from the song's top. For MidiFxPlayer, and a sound generator where the
+// device plays them by it (Device::sounds_clocked). Nothing allocated.
+class TransportClock {
+public:
+    static constexpr uint8_t pulse = 0xf8;
+    // A block of `frames` at `rate`: the change to send at its first frame (Start, Continue or Stop), 0 when none.
+    uint8_t begin(unsigned frames, double rate, const MidiFxTransport& now);
+    // The next pulse due by frame `last` of the block (its last frame at most): true, its frame in `at`.
+    bool next(long last, unsigned& at);
+
+private:
+    unsigned frames = 0;
+    bool playing = false;
+    bool stopped_somewhere = false; // and where: the place its last block played to (quarter notes)
+    double stopped_at = 0;
+    double pulses_at_start = 0; // the block's first frame, in the clock's pulses from the song's top
+    double per_pulse = 0;       // frames between pulses; 0: none (stopped, no tempo)
+    long long next_pulse = 0;   // the next pulse to send, counted from the song's top
+    double expected = 0;        // where the next block starts if the song plays on (quarter notes)
+};
+
 class MidiFxPlayer {
 public:
     MidiFxPlayer(const midi_fx_api_v1_t& api, void* instance) : api(api), instance(instance) {}
@@ -65,13 +88,7 @@ private:
     melodee::NoteOutput* out = nullptr;
     unsigned frames = 0;
     double rate = 0;
-    bool playing = false;
-    bool stopped_somewhere = false; // and where: the place its last block played to (quarter notes)
-    double stopped_at = 0;
-    double pulses_at_start = 0; // the block's first frame, in the clock's pulses from the song's top
-    double per_pulse = 0;       // frames between pulses; 0: none (stopped, no tempo)
-    long long next_pulse = 0;   // the next pulse to send, counted from the song's top
-    double expected = 0;        // where the next block starts if the song plays on (quarter notes)
+    TransportClock clock;
     std::array<std::bitset<128>, 16> held {}; // the keys the effect was sent and holds, by channel
     std::array<Message, melodee::NoteOutput::room> kept {};
     unsigned kept_count = 0;
