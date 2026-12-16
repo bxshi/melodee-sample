@@ -14,6 +14,7 @@
 
 - Nothing on the MPC's internal storage is changed. `/data/UserData/schwung` is never written, moved or removed.
 - Kerem, 2026-12-16: "no module should be written to internal storage. They need to be on the SD like any other plugin we have". Modules, their data, presets, downloads and caches go to the card; without a card nothing is installed. RAM (`/run`) holds only working copies.
+- Kerem, 2026-12-16: "Just ignore that data/userdata fully, we will never store modules there or read from there". The MPC's real `/data/UserData` is never read or written. A module that names that path gets Melodee's view (RAM and links to the card) in its place.
 - The audio thread never allocates, locks, waits or touches files for a module.
 - A module's fault in loading never stops Melodee or loses a project.
 - melodee.local, SSH and file sharing keep answering at 192.168.155.1 where the computer still uses that address.
