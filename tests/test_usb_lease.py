@@ -13,7 +13,9 @@ rights to make namespaces and BusyBox, and is skipped with the reason without th
         apt-get install -y --no-install-recommends busybox iproute2 && python3 -m unittest tests.test_usb_lease -v'
 
 The lease looks every 30 s; here every 4 s, and the waits of 40 s and 90 s are cut to match. $MELODEE_LEASE_REAL=1
-runs them at the real interval. The tests print nothing of their own: what they measure is in what they assert."""
+runs them at the real interval. The tests print nothing of their own: what they measure is in what they assert.
+One more namespace, "other", stands for a device the computer bridges to (its Wi-Fi shared too): a macvlan on the
+computer's end of the cable, with a hardware address of its own."""
 import json
 import os
 from pathlib import Path
@@ -34,12 +36,12 @@ from sources import source  # noqa: E402
 
 REAL = os.environ.get("MELODEE_LEASE_REAL") == "1"
 EVERY = 30.0 if REAL else 4.0
-EARLY, SELDOM = (180.0, 300.0) if REAL else (120.0, 300.0)  # asks at each look for EARLY, then once each SELDOM
-# What the lease promises (usb_lease.h): a computer that stops answering in the MPC's range and shares its internet has
-# a lease within a look, three ARP requests a second apart and its DHCP answer (BusyBox's udhcpd offers after its own
-# two-second ARP check).
-PROMISED = EVERY + 7
+# What the lease promises (usb_lease.h): a computer that shares its internet and answers nobody in the MPC's range has a
+# lease within a look, the look's one ARP wait (a second) and its DHCP answer, which the ask waits three seconds for
+# (BusyBox's udhcpd offers after its own ARP check of the address, about two).
+PROMISED = EVERY + 5
 SLACK = 1.0
+OWN_RANGE = {f"192.168.155.{n}" for n in range(2, 15)}  # every address of the MPC's /28 but its own, .1
 LEASED = "192.168.2."  # what the stand-in server offers: .100 to .110
 
 
@@ -94,8 +96,8 @@ class OfferTests(unittest.TestCase):
 
 
 # Notes, on an interface of a namespace for SECONDS, what comes in: DHCP (to port 67), ARP requests (with the address
-# they ask from) and mDNS (from port 5353, with its source), each with its time from the start. Prints "counting" once
-# it listens, then all of it as JSON.
+# they ask from and the one they ask for) and mDNS (from port 5353, with its source), each with its time from the start.
+# Prints "counting" once it listens, then all of it as JSON.
 SNIFF = r"""
 import json, socket, struct, sys, time
 s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
@@ -114,7 +116,7 @@ while time.time() < end:
     at = round(time.time() - start, 2)
     kind = frame[12:14]
     if kind == b"\x08\x06" and frame[20:22] == b"\x00\x01":
-        seen["arp"].append([at, socket.inet_ntoa(frame[28:32])])
+        seen["arp"].append([at, socket.inet_ntoa(frame[28:32]), socket.inet_ntoa(frame[38:42])])
     elif kind == b"\x08\x00" and frame[23] == 17:
         head = 14 + (frame[14] & 15) * 4
         source, dest = struct.unpack("!HH", frame[head:head + 4])
@@ -187,6 +189,7 @@ class LeaseTests(unittest.TestCase):
         self.run_folder = self.work / "melodee-net"
         self.processes = []
         self.driver = None
+        self.other = f"ot{n}"
         for ns in (self.mpc, self.pc):
             self.sh(["ip", "netns", "add", ns])
             self.addCleanup(subprocess.run, ["ip", "netns", "del", ns], capture_output=True)
@@ -251,17 +254,18 @@ class LeaseTests(unittest.TestCase):
                 self.fail(f"{what}: not within {seconds:g} s")
             time.sleep(0.1)
 
-    def start_driver(self, every=EVERY, early=EARLY, seldom=SELDOM, verify=2000, udhcpc=None, ip=None):
+    def start_driver(self, every=EVERY, verify=2000, udhcpc=None, ip=None, raw=True):
+        """`raw` False: the lease's thread without CAP_NET_RAW, so no packet socket of its own opens (udhcpc and ip,
+        programs it runs, have it again)."""
         if self.driver:
             self.processes.append(self.driver)
         log = open(self.work / "driver.log", "a")
         self.addCleanup(log.close)
         self.driver = subprocess.Popen(
             ["ip", "netns", "exec", self.mpc, str(self.binary), "m0", str(self.run_folder),
-             udhcpc or str(self.bin / "udhcpc"), ip or str(self.bin / "ip"),
-             str(int(every * 1000)), str(int(early * 1000)), str(int(seldom * 1000)), str(verify)],
+             udhcpc or str(self.bin / "udhcpc"), ip or str(self.bin / "ip"), str(int(every * 1000)), str(verify)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True)
-        self.assertEqual(self.say("start"), "started")
+        self.assertEqual(self.say("start" if raw else "start noraw"), "started")
 
     def looked(self):
         """Once the lease's thread has looked (and taken away what an earlier run left): it says off until then."""
@@ -313,6 +317,33 @@ class LeaseTests(unittest.TestCase):
         server.kill()
         server.wait()
         self.plain_computer(talks=False)
+
+    def asleep(self, server):
+        """The computer suspended: it answers nothing (no ARP, its DHCP server stopped), and the cable keeps its carrier
+        (the MPC's USB gadget does not drop it for a host's suspend)."""
+        self.inside(self.pc, "ip link set c0 arp off")
+        server.send_signal(signal.SIGSTOP)
+
+    def awake(self, server):
+        self.inside(self.pc, "ip link set c0 arp on")
+        server.send_signal(signal.SIGCONT)
+
+    def other_device(self, address):
+        """A device the computer bridges to, at `address` in the MPC's range (from the MPC's own server), which talks to
+        the MPC: its own namespace, its own hardware address."""
+        self.sh(["ip", "netns", "add", self.other])
+        self.addCleanup(subprocess.run, ["ip", "netns", "del", self.other], capture_output=True)
+        self.inside(self.pc, f"ip link add o0 link c0 type macvlan mode bridge && ip link set o0 netns {self.other}")
+        self.inside(self.other, f"ip link set lo up && ip link set o0 up && ip addr add {address}/28 dev o0"
+                                " && ping -c 1 -W 2 192.168.155.1")
+
+    def hardware(self, ns, device):
+        return self.inside(ns, f"cat /sys/class/net/{device}/address").strip()
+
+    def neighbour(self, address):
+        """The MPC's kernel's entry for `address`: its hardware address and state."""
+        words = self.inside(self.mpc, f"ip neigh show {address} dev m0").split()
+        return (words[words.index("lladdr") + 1] if "lladdr" in words else "", words[-1] if words else "")
 
     def mpc_network(self):
         """What the MPC's namespace has: its addresses and routes (every table), and its resolver's file."""
@@ -376,31 +407,66 @@ class LeaseTests(unittest.TestCase):
 
     def test_who_may_ask_while_the_lease_changes(self):
         # The web page answers the computer joined by the cable alone (WebApp::only_from(), from UsbLease::may_ask()).
-        always = {"192.168.155.3": "yes", "192.168.155.14": "yes", "127.0.0.1": "yes", "192.168.155.17": "no",
-                  "192.168.2.50": "no", "10.0.0.1": "no", "0.0.0.0": "no"}
+        always = {"127.0.0.1": "yes", "192.168.155.17": "no", "192.168.2.50": "no", "10.0.0.1": "no", "0.0.0.0": "no"}
+        own = {"192.168.155.3": "yes", "192.168.155.14": "yes"}  # no lease: one cable, one computer
         server = self.sharing()
         self.start_driver(every=EVERY)
-        for peer, answer in {**always, "192.168.2.1": "no"}.items():  # no lease yet: no router
+        for peer, answer in {**always, **own, "192.168.2.1": "no"}.items():  # no lease yet: no router
             self.assertEqual(self.say(f"peer {peer}"), f"peer {answer}", peer)
         self.held()
-        for peer, answer in {**always, "192.168.2.1": "yes"}.items():  # the lease's router: the computer itself
+        # The lease's router: the computer itself. In the MPC's range, no one the MPC has no hardware address for.
+        for peer, answer in {**always, "192.168.155.3": "no", "192.168.155.14": "no", "192.168.2.1": "yes"}.items():
             self.assertEqual(self.say(f"peer {peer}"), f"peer {answer}", peer)
         self.stops_sharing(server)
         self.poll(lambda: self.state()[0] != "held", 3 * (EVERY + 3) + 3, "the lease ended")
-        self.assertEqual(self.say("peer 192.168.2.1"), "peer no")
+        for peer, answer in {**always, **own, "192.168.2.1": "no"}.items():
+            self.assertEqual(self.say(f"peer {peer}"), f"peer {answer}", peer)
+
+    def test_in_the_own_range_only_the_computer_passes_while_a_lease_is_held(self):
+        # The computer shares its internet and keeps an address in the MPC's range too; another device it bridges to
+        # took one from the MPC's own server. With a lease held, only the computer passes there, by its hardware
+        # address: the router's.
+        self.sharing()
+        self.inside(self.pc, "ip addr add 192.168.155.3/28 dev c0 && ping -c 1 -W 2 192.168.155.1")
+        self.other_device("192.168.155.9")
+        self.assertNotEqual(self.hardware(self.other, "o0"), self.hardware(self.pc, "c0"))
+        self.start_driver(every=EVERY)
+        for peer in ("192.168.155.3", "192.168.155.9", "192.168.155.14"):  # no lease: the whole range
+            self.assertEqual(self.say(f"peer {peer}"), "peer yes", peer)
+        self.held()  # asked by need(): someone answers in the range, so no look asks
+        # Just after the lease began: the router's hardware address is known before its address is added.
+        self.assertEqual(self.say("peer 192.168.155.3"), "peer yes")
+        self.assertEqual(self.say("peer 192.168.155.9"), "peer no")  # a hardware address of its own
+        self.assertEqual(self.say("peer 192.168.155.14"), "peer no")  # none known
+        self.assertEqual(self.say("peer 192.168.2.1"), "peer yes")
+        # The computer's entry gone stale (its hardware address kept, the kernel's to check again): it still passes.
+        mac = self.hardware(self.pc, "c0")
+        self.inside(self.mpc, f"ip neigh change 192.168.155.3 dev m0 lladdr {mac} nud stale")
+        self.assertEqual(self.neighbour("192.168.155.3"), (mac, "STALE"))
+        self.assertEqual(self.say("peer 192.168.155.3"), "peer yes")
+        # The router's hardware address is the lease's own (its ARP answers), not the kernel's: the kernel's entry for
+        # it changed to another's lets no one else in.
+        other = self.hardware(self.other, "o0")
+        self.inside(self.mpc, f"ip neigh replace 192.168.2.1 dev m0 lladdr {other} nud stale")
+        self.assertEqual(self.say("peer 192.168.155.9"), "peer no")
+        self.assertEqual(self.say("peer 192.168.155.3"), "peer yes")
+        # The lease gone with the cable: the whole range again.
+        self.inside(self.pc, "ip link set c0 down")
+        self.wait_for("no_cable", 5)
+        for peer in ("192.168.155.3", "192.168.155.9", "192.168.155.14"):
+            self.assertEqual(self.say(f"peer {peer}"), "peer yes", peer)
 
     def test_an_offer_in_the_own_range_is_refused(self):
         self.inside(self.pc, "ip addr add 192.168.155.3/28 dev c0")
         server = self.serve("192.168.155.5", "192.168.155.10", "255.255.255.240", "192.168.155.3")
-        self.start_driver(every=2)  # asked again at each look meanwhile: nobody answers in the range
-        self.assertFalse(self.need(20000)[0])
+        self.start_driver(every=600)  # it answers in the MPC's range: only need() asks
+        for _ in range(3):  # offered and refused each time
+            self.assertFalse(self.need(20000)[0])
         self.assertEqual(self.state(), ["none", "-", "-"])
         self.assertEqual(self.ours(), ("", ""))
         self.assertNotIn("default", self.inside(self.mpc, "ip -4 route show table all"))
         self.assertEqual(self.inside(self.mpc, "ip -4 -o addr show dev m0").count("inet "), 1)
         self.assertIsNone(server.poll())  # it did offer
-        dhcp = self.heard(self.sniff(12), 12)["dhcp"]
-        self.assertGreaterEqual(len(dhcp), 4, dhcp)  # offered and refused again meanwhile
         self.assertEqual(self.log().count("refused"), 1, self.log())  # the same refusal said once
 
     def test_a_server_started_late_is_found_with_nobody_asking(self):
@@ -418,27 +484,71 @@ class LeaseTests(unittest.TestCase):
         sniffer = self.sniff(seconds)
         self.start_driver()
         heard = self.heard(sniffer, seconds)
-        looks = [at for at, sender in heard["arp"] if sender == "192.168.155.1"]
+        asked = [(at, target) for at, sender, target in heard["arp"] if sender == "192.168.155.1"]
+        looks = [at for at, target in asked if target == "192.168.155.3"]
         self.assertEqual(heard["dhcp"], [])
         self.assertGreaterEqual(len(looks), 2, heard)
-        self.assertLessEqual(len(looks), seconds / EVERY + 1, heard)  # one ARP request a look: it answers the first
+        self.assertLessEqual(len(looks), seconds / EVERY + 1, heard)  # one ARP request each a look: it answers the first
+        self.assertEqual({target for _, target in asked}, OWN_RANGE)  # every other address of the /28, at once
         self.assertEqual(self.state()[0], "none")
 
     def test_quiet_without_a_word_from_the_computer(self):
-        # A computer that took its address from the MPC's server and never sent the MPC a packet leaves no ARP entry:
-        # nothing tells it is there. Asked at each look at first, then seldom; at once again for need().
+        # A computer that took its address from the MPC's server and never sent the MPC a packet leaves no ARP entry;
+        # each look asks every address of the range, and it answers: no DHCP at all. need() asks at once all the same.
         self.plain_computer(talks=False)
-        every, early, seldom, seconds = 1, 8, 20, 40
+        seconds = 3 * EVERY + 2
         sniffer = self.sniff(seconds)
-        self.start_driver(every=every, early=early, seldom=seldom)
-        dhcp = self.heard(sniffer, seconds)["dhcp"]
-        self.assertGreaterEqual(len([at for at in dhcp if at < early + 4]), 3, dhcp)  # the first ask: three DISCOVERs
-        self.assertLessEqual(len([at for at in dhcp if at >= early + 4]), (seconds - early) // seldom + 1, dhcp)
+        self.start_driver()
+        heard = self.heard(sniffer, seconds)
+        self.assertEqual(heard["dhcp"], [])
+        self.assertGreaterEqual(len([1 for _, _, target in heard["arp"] if target == "192.168.155.3"]), 3, heard)
         sniffer = self.sniff(10)
         held, took = self.need(15000)
         self.assertFalse(held)
         dhcp = self.heard(sniffer, 10)["dhcp"]
         self.assertTrue(dhcp and dhcp[0] < 2, dhcp)  # asked at once
+
+    def asleep_until_the_lease_ends(self, server):
+        """A lease held, then the computer asleep for longer than three looks: the lease ends, and a look asks by DHCP
+        while it sleeps (nobody answers in the range)."""
+        self.start_driver()
+        self.held()
+        self.asleep(server)
+        self.poll(lambda: self.state()[0] != "held", 3 * (EVERY + 3) + 3, "the lease ended")
+        sniffer = self.sniff(EVERY + 5)
+        self.assertTrue(self.heard(sniffer, EVERY + 5)["dhcp"], "asked while it sleeps")
+
+    def test_a_computer_back_from_sleep_still_sharing_has_its_lease(self):
+        server = self.sharing()
+        self.asleep_until_the_lease_ends(server)
+        self.awake(server)
+        self.wait_for("held", PROMISED + SLACK)
+        self.assertTrue(self.state()[1].startswith(LEASED))
+
+    def test_a_computer_back_from_sleep_not_sharing_is_sent_no_dhcp(self):
+        server = self.sharing()
+        self.asleep_until_the_lease_ends(server)
+        server.send_signal(signal.SIGCONT)
+        self.stops_sharing(server)  # back as one that does not share: in the MPC's range, never talking to it
+        self.inside(self.pc, "ip link set c0 arp on")
+        seconds = 3 * EVERY + 5
+        heard = self.heard(self.sniff(seconds), seconds)
+        answered = [at for at, _, target in heard["arp"] if target == "192.168.155.3"]
+        self.assertGreaterEqual(len(answered), 3, heard)
+        # Once a look's ARP request reaches it, it answers: no DHCP from then on (an ask begun while it slept may end).
+        self.assertEqual([at for at in heard["dhcp"] if at > answered[0]], [], heard)
+        self.assertEqual(self.state()[0], "none")
+
+    def test_need_is_not_told_yes_without_an_answer(self):
+        # No packet socket of its own (no CAP_NET_RAW): whether the computer answers cannot be told. Asked anyway at a
+        # look, the lease is held and kept; need(), whose fetch failed, is told no, and why is said once.
+        self.sharing()
+        self.start_driver(every=600, raw=False)
+        self.wait_for("held", 20)
+        for _ in range(3):
+            self.assertFalse(self.need(10000)[0])
+        self.assertEqual(self.state()[0], "held")
+        self.assertEqual(self.log().count("no ARP request of its own"), 1, self.log())
 
     def test_stop_leaves_everything_as_it_was(self):
         self.sharing()
@@ -596,7 +706,7 @@ class LeaseTests(unittest.TestCase):
         # A look the router does not answer (three ARP requests) is not enough to end it.
         self.inside(self.pc, "ip link set c0 arp off")
         sniffer = self.sniff(EVERY + 3.5)  # at least one look, at most two, unanswered
-        asked = [at for at, sender in self.heard(sniffer, EVERY + 3.5)["arp"] if sender == address]
+        asked = [at for at, sender, _ in self.heard(sniffer, EVERY + 3.5)["arp"] if sender == address]
         self.inside(self.pc, "ip link set c0 arp on")
         self.assertGreaterEqual(len(asked), 3, asked)
         self.assertEqual(self.state()[:2], ["held", address])

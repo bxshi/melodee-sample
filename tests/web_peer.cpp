@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+// The web page (src/melodee/web/web_app.h) as the app runs it, given a rule of who may ask (WebApp::only_from(), which
+// the MPC takes from its lease, net/usb_lease.h may_ask()): one the rule refuses is answered 403 before any route,
+// page or upload body. Run by tests/test_web_server.py, linked with the objects make built:
+//
+//   web_peer CARD      the checks; CARD an empty folder, the card
+//
+// The page takes port 80, or 8080 where that is held (web_app.h); here on loopback, where 127.0.0.1 may ask and
+// 127.0.0.2 may not. Exits 77 where it gets neither port.
+#include "melodee/web/web_app.h"
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <string>
+
+namespace fs = std::filesystem;
+using namespace melodee::web;
+
+namespace {
+
+int checks = 0, failures = 0;
+#define CHECK(condition) do { ++checks; if (!(condition)) { ++failures; std::cerr << __FILE__ << ':' << __LINE__ << ": " #condition "\n"; } } while (0)
+
+uint32_t address(const char* text) {
+    in_addr out {};
+    inet_pton(AF_INET, text, &out);
+    return out.s_addr;
+}
+
+// What the page answered a request sent from `from`: its head, then `body` (none of it where `body` is empty, whatever
+// the head says); read until the page closes. `seconds`: how long the answer took.
+std::string ask(const char* from, uint16_t port, const std::string& head, const std::string& body, double& seconds) {
+    const auto start = std::chrono::steady_clock::now();
+    const int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    sockaddr_in here {}, there {};
+    here.sin_family = there.sin_family = AF_INET;
+    here.sin_addr.s_addr = address(from);
+    there.sin_addr.s_addr = address("127.0.0.1");
+    there.sin_port = htons(port);
+    timeval limit {30, 0};
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    std::string out;
+    if (::bind(fd, reinterpret_cast<sockaddr*>(&here), sizeof here) == 0
+        && ::connect(fd, reinterpret_cast<sockaddr*>(&there), sizeof there) == 0) {
+        const std::string sent = head + body;
+        ::send(fd, sent.data(), sent.size(), MSG_NOSIGNAL);
+        char buffer[4096];
+        for (ssize_t n; (n = ::recv(fd, buffer, sizeof buffer, 0)) > 0;) out.append(buffer, size_t(n));
+    }
+    ::close(fd);
+    seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    return out;
+}
+
+bool status_is(const std::string& reply, int status) { return reply.rfind("HTTP/1.1 " + std::to_string(status) + " ", 0) == 0; }
+
+std::string upload(const std::string& name, uint64_t length) {
+    return "POST /upload?path=&name=" + name + " HTTP/1.1\r\nHost: localhost\r\nX-Melodee: 1\r\nContent-Length: "
+        + std::to_string(length) + "\r\n\r\n";
+}
+
+const std::string status = "GET /status HTTP/1.1\r\nHost: localhost\r\n\r\n";
+const std::string refusal = "Only the computer joined to the MPC by its cable";
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc != 2) {
+        std::cerr << "usage: web_peer CARD\n";
+        return 2;
+    }
+    const fs::path card = argv[1];
+    WebApp app;
+    app.only_from([](uint32_t peer) { return peer == address("127.0.0.1"); });
+    std::string error;
+    if (!app.start(error)) {
+        std::cout << "skipped: the page has neither of its ports: " << error << std::endl;
+        return 77;
+    }
+    Facts facts;
+    facts.version = "test";
+    facts.card = card.string();
+    app.publish(facts);
+    double took = 0;
+    uint16_t port = 80;
+    if (ask("127.0.0.1", port, status, "", took).empty()) port = 8080;
+
+    // The one it answers: the page, and an upload whose body is read and written to the card.
+    std::string reply = ask("127.0.0.1", port, status, "", took);
+    CHECK(status_is(reply, 200));
+    CHECK(reply.find("\"version\":\"test\"") != std::string::npos);
+    reply = ask("127.0.0.1", port, upload("asked.txt", 5), "hello", took);
+    CHECK(status_is(reply, 200));
+    std::ifstream written(card / "asked.txt");
+    CHECK(std::string(std::istreambuf_iterator<char>(written), {}) == "hello");
+
+    // Anyone else: refused, the page's own words and nothing of it.
+    reply = ask("127.0.0.2", port, status, "", took);
+    CHECK(status_is(reply, 403));
+    CHECK(reply.find(refusal) != std::string::npos);
+    CHECK(reply.find("version") == std::string::npos);
+    reply = ask("127.0.0.2", port, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", "", took);
+    CHECK(status_is(reply, 403));
+    // An upload's body unread: 100 MB announced and none of it sent, the refusal comes at once (the server waits 15 s
+    // for a body a handler reads), and nothing reaches the card.
+    reply = ask("127.0.0.2", port, upload("refused.txt", uint64_t(100) << 20), "", took);
+    CHECK(status_is(reply, 403));
+    CHECK(reply.find(refusal) != std::string::npos);
+    CHECK(took < 3);
+    CHECK(!fs::exists(card / "refused.txt"));
+    CHECK(!fs::exists(card / ".melodee-upload.part"));
+    reply = ask("127.0.0.2", port, upload("refused.txt", 5), "hello", took);
+    CHECK(status_is(reply, 403));
+    CHECK(!fs::exists(card / "refused.txt"));
+
+    // No rule (melodee-move, where nothing else reaches the page): whoever reaches it.
+    app.only_from({});
+    CHECK(status_is(ask("127.0.0.2", port, status, "", took), 200));
+    app.stop();
+    std::cout << "web-peer: " << checks - failures << " of " << checks << " checks passed" << std::endl;
+    return failures ? 1 : 0;
+}

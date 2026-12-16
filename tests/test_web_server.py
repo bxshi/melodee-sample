@@ -5,7 +5,8 @@
 the objects make built, as tests/test_schwung_manager.py links its own); and the page's bundle as tools/web_bundle.py
 makes it: the tab in every menu, the Modules page's script its own file, nothing fetched from the internet; and that
 script's decisions, run on its own HTML in QuickJS (the engine make builds for Schwung's pages) by tests/page_script.cpp
-with a stand-in for the browser (tests/page_document.js, tests/modules_page.js)."""
+with a stand-in for the browser (tests/page_document.js, tests/modules_page.js); and the page itself (WebApp, by
+tests/web_peer.cpp) answering only whom its rule lets ask."""
 import os
 from pathlib import Path
 import platform
@@ -26,6 +27,8 @@ from test_schwung_manager import FLAGS, OBJ, OBJECTS, make_archives  # noqa: E40
 WEB_OBJECTS = OBJECTS + ["melodee/web/schwung_routes.o", "melodee/web/web_server.o", "melodee/web/web_bundle.o",
                          "melodee/ui/font_data.o"]
 QUICKJS = [f"quickjs/{n}.o" for n in ("quickjs", "dtoa", "libregexp", "libunicode", "cutils")]
+PEER_OBJECTS = WEB_OBJECTS + ["melodee/web/web_app.o", "melodee/web/card_files.o", "melodee/web/mdns.o",
+                              "melodee/plugin/plugin_files.o"]
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "the server uses Linux socket calls")
@@ -214,24 +217,37 @@ class ModulesPageTests(unittest.TestCase):
 class PeerTests(unittest.TestCase):
     """With the computer's shared internet (net/usb_lease.h) the MPC has an address in a network others share too: the
     page answers the computer joined by the cable alone. What may ask is the lease's (UsbLease::may_ask(), whose
-    answers tests/test_usb_lease.py checks as the lease changes); here, that the page refuses the rest before anything
-    else and that the app gives it the rule before the lease can add an address."""
+    answers tests/test_usb_lease.py checks as the lease changes); here, the page itself (tests/web_peer.cpp, WebApp
+    linked as make built it) given a rule, and that the app gives it the rule before the page opens."""
 
+    @unittest.skipUnless(runnable() and all((OBJ / o).is_file() for o in PEER_OBJECTS), "needs make's aarch64 objects")
     def test_the_page_answers_the_joined_computer_alone(self):
-        app = (ROOT / "src/melodee/web/web_app.cpp").read_text()
-        handle = app[app.index("Reply WebApp::handle("):]
-        handle = handle[:handle.index("\n}\n")]
-        first = handle.index("request.peer")
-        self.assertLess(first, handle.index("modules_request("))  # before any route, page or upload body
-        self.assertIn("403", handle[:handle.index("modules_request(")])
-        melodee = (ROOT / "src/melodee/melodee_app.cpp").read_text()
-        service = melodee[melodee.index("void MelodeeApp::modules_service("):]
-        service = service[:service.index("\n}\n")]
-        shared = service[service.index("schwung::device().shared_internet"):]
-        self.assertLess(shared.index("web.only_from("), shared.index("lease->start()"))
-        self.assertIn("may_ask(", shared[shared.index("web.only_from("):shared.index("lease->start()")])
-        self.assertEqual(melodee.count("only_from("), 1)
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            binary, card = temp / "web_peer", temp / "card"
+            card.mkdir()
+            subprocess.run([os.environ.get("CXX", "g++"), *FLAGS, "-I" + str(ROOT / "core/src"), str(ROOT / "tests/web_peer.cpp"),
+                            *[str(OBJ / o) for o in PEER_OBJECTS], "-ldl", "-pthread", "-o", str(binary)], check=True)
+            result = subprocess.run([str(binary), str(card)], capture_output=True, text=True, timeout=120)
+            if result.returncode == 77:
+                self.skipTest(result.stdout.strip())
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertRegex(result.stdout, r"web-peer: (\d+) of \1 checks passed")
 
+    def test_the_rule_is_given_before_the_page_opens(self):
+        # Whatever an earlier run left on the interface (a lease's address, until the lease's first look takes it
+        # away) never finds the page open to all.
+        melodee = (ROOT / "src/melodee/melodee_app.cpp").read_text()
+        def body(head):
+            text = melodee[melodee.index(head):]
+            return text[:text.index("\n}\n")]
+        lease = body("melodee::net::UsbLease* MelodeeApp::usb_lease()")
+        self.assertLess(lease.index("web.only_from("), lease.index("lease->start()"))
+        self.assertIn("may_ask(", lease[lease.index("web.only_from("):lease.index("lease->start()")])
+        web = body("void MelodeeApp::web_service(")
+        self.assertLess(web.index("usb_lease()"), web.index("web.start("))
+        self.assertIn("usb_lease()", body("void MelodeeApp::modules_service("))
+        self.assertEqual(melodee.count("only_from("), 1)
 
 if __name__ == "__main__":
     unittest.main()

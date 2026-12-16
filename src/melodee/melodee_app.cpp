@@ -906,17 +906,10 @@ void MelodeeApp::modules_service(Hardware& hardware) {
             schwung::set_card(card);
             return card.empty() ? std::string() : schwung::card_folder();
         });
-        if (const char* shared = schwung::device().shared_internet) {
-            lease = std::make_unique<melodee::net::UsbLease>(shared);
-            melodee::net::UsbLease* asked = lease.get();
-            // The page answers the computer joined by the cable alone, from before the lease can add an address that
-            // others on its shared network reach too (the lease outlives the page).
-            web.only_from([asked](uint32_t peer) { return asked->may_ask(peer); });
-            lease->start(); // here too: its thread starts where this one is kept
-            // Twenty seconds at the most: the router asked (three seconds), or a patient ask (three DISCOVERs two
-            // seconds apart), ends well before.
+        // Twenty seconds at the most: the router asked (three seconds), or a patient ask (three DISCOVERs two seconds
+        // apart), ends well before.
+        if (melodee::net::UsbLease* asked = usb_lease())
             modules.set_network([asked](const std::atomic<bool>& stop) { return asked->need(20000, stop); });
-        }
         web.use_manager(&modules); // the page's Modules tab: only here, where the modules are Melodee's to manage
         modules.start(); // here, after keep_rest_off(): its thread starts where this one is kept
     }
@@ -1114,11 +1107,28 @@ bool MelodeeApp::update_ready() {
     return !update_setup.key.empty() && std::filesystem::is_regular_file(update_setup.script, error);
 }
 
+// The computer's internet (Device::shared_internet: the MPC's usb0, net/usb_lease.h), made and started at the first
+// pass that asks, on the service thread after keep_rest_off() (its thread starts where this one is kept). The page is
+// told who may ask first, and before it opens (web_service()): the computer joined by the cable alone, whatever address
+// others on the computer's shared network may reach it at (the lease's, or one an earlier run left, until the lease's
+// first look takes it away). The lease outlives the page.
+melodee::net::UsbLease* MelodeeApp::usb_lease() {
+    if (!lease)
+        if (const char* shared = schwung::device().shared_internet) {
+            lease = std::make_unique<melodee::net::UsbLease>(shared);
+            melodee::net::UsbLease* asked = lease.get();
+            web.only_from([asked](uint32_t peer) { return asked->may_ask(peer); });
+            lease->start();
+        }
+    return lease.get();
+}
+
 // The web page (web/web_app.h): started with the first pass (every ten seconds again while the port will not open),
 // then told each pass what it shows. The card's folder is looked up once a second, and only while the card is home.
 void MelodeeApp::web_service(Hardware& hardware) {
     const uint32_t now = now_ms();
     if (!web_running && (!web_tried_at || now - web_tried_at >= 10000)) {
+        usb_lease(); // who may ask, before the page opens
         if (!web_tried_at) stop_stock_web_server();
         web_tried_at = now ? now : 1;
         std::string error;

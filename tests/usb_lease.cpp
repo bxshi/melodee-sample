@@ -3,21 +3,25 @@
 // The lease on the MPC's USB-C network (src/melodee/net/usb_lease.h), for tests/test_usb_lease.py:
 //
 //   usb_lease --checks       what an offer, a program's path and a name server list may be (plain C++)
-//   usb_lease IFACE RUN UDHCPC IP EVERY_MS EARLY_MS SELDOM_MS VERIFY_MS
+//   usb_lease IFACE RUN UDHCPC IP EVERY_MS VERIFY_MS
 //                            a UsbLease on IFACE (UDHCPC and IP each a comma-separated list of where to look), driven
 //                            by lines on stdin:
 //
-//     start | stop | need MS | need MS stop | state | names | peer A.B.C.D | mdns | quit
+//     start | start noraw | stop | need MS | need MS stop | state | names | peer A.B.C.D | mdns | quit
 //
-// each answered with one line on stdout: "started", "stopped", "need yes|no MS" (with "stop": the stop flag set
-// before it asks), "state NAME ADDRESS DNS" ("-" for none), "names LIST" (https.h name_servers(), "-" none),
-// "peer yes|no" (UsbLease::may_ask()), "mdns ok" (melodee.local answered, web/mdns.h). It holds RUN.marker open, as
-// Melodee holds its files, without O_CLOEXEC: no child of the lease's may have it.
+// each answered with one line on stdout: "started" (with "noraw": its thread started without CAP_NET_RAW, as Melodee
+// would run without it, so no packet socket of its own opens; udhcpc and ip, programs it runs as root, have it again),
+// "stopped", "need yes|no MS" (with "stop": the stop flag set before it asks), "state NAME ADDRESS DNS" ("-" for none),
+// "names LIST" (https.h name_servers(), "-" none), "peer yes|no" (UsbLease::may_ask()), "mdns ok" (melodee.local
+// answered, web/mdns.h). It holds RUN.marker open, as Melodee holds its files, without O_CLOEXEC: no child of the
+// lease's may have it.
 #include "melodee/net/https.h"
 #include "melodee/net/usb_lease.h"
 #include "melodee/web/mdns.h"
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <linux/capability.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include <atomic>
 #include <chrono>
@@ -52,6 +56,15 @@ std::vector<std::string> list_of(const std::string& text) {
         at = end + 1;
     }
     return out;
+}
+// CAP_NET_RAW in or out of this thread's effective set (it stays permitted): a thread started meanwhile has it or not.
+bool raw_sockets(bool on) {
+    __user_cap_header_struct head {_LINUX_CAPABILITY_VERSION_3, 0};
+    __user_cap_data_struct data[2] {};
+    if (::syscall(SYS_capget, &head, data) != 0) return false;
+    const unsigned word = CAP_NET_RAW / 32, bit = 1u << (CAP_NET_RAW % 32);
+    data[word].effective = on ? data[word].effective | bit : data[word].effective & ~bit;
+    return ::syscall(SYS_capset, &head, data) == 0;
 }
 std::string names_of(const std::vector<uint32_t>& list) {
     std::string out;
@@ -134,8 +147,8 @@ int run_checks() {
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--checks") return run_checks();
-    if (argc != 9) {
-        std::cerr << "usage: usb_lease --checks | IFACE RUN UDHCPC IP EVERY_MS EARLY_MS SELDOM_MS VERIFY_MS\n";
+    if (argc != 7) {
+        std::cerr << "usage: usb_lease --checks | IFACE RUN UDHCPC IP EVERY_MS VERIFY_MS\n";
         return 2;
     }
     LeaseSetup setup;
@@ -143,9 +156,7 @@ int main(int argc, char** argv) {
     setup.udhcpc = list_of(argv[3]);
     setup.ip = list_of(argv[4]);
     setup.every_ms = unsigned(std::atoi(argv[5]));
-    setup.early_ms = unsigned(std::atoi(argv[6]));
-    setup.seldom_ms = unsigned(std::atoi(argv[7]));
-    setup.verify_ms = unsigned(std::atoi(argv[8]));
+    setup.verify_ms = unsigned(std::atoi(argv[6]));
     const int marker = ::open((setup.run + ".marker").c_str(), O_RDWR | O_CREAT, 0600); // inherited by any child not closing it
     if (marker < 0) {
         std::perror("marker");
@@ -156,8 +167,14 @@ int main(int argc, char** argv) {
     const std::atomic<bool> never {false}, stopped {true};
     const auto shown = [](const std::string& text) { return text.empty() ? std::string("-") : text; };
     for (std::string line; std::getline(std::cin, line);) {
-        if (line == "start") {
+        if (line == "start" || line == "start noraw") {
+            const bool raw = line == "start";
+            if (!raw && !raw_sockets(false)) {
+                std::cout << "no capabilities to change" << std::endl;
+                continue;
+            }
             lease.start();
+            if (!raw) raw_sockets(true);
             std::cout << "started" << std::endl;
         } else if (line == "stop") {
             lease.stop();

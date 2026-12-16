@@ -222,6 +222,29 @@ std::vector<uint32_t> neighbours(const std::string& interface, const std::vector
     return out;
 }
 
+// The hardware address the kernel has for `address` on `interface`: an entry it resolved (ATF_COM: reachable, stale,
+// delayed or probed again), not one that is still asked or failed.
+bool kernel_hardware(const std::string& interface, uint32_t address, std::array<uint8_t, 6>& out) {
+    std::istringstream table(read_file("/proc/net/arp", 64 << 10));
+    std::string line;
+    std::getline(table, line); // the heading
+    while (std::getline(table, line)) {
+        std::istringstream fields(line);
+        std::string ip, kind, flags, hardware, mask, device;
+        uint32_t at = 0;
+        if (!(fields >> ip >> kind >> flags >> hardware >> mask >> device) || device != interface || !ipv4_text(ip, at) || at != address)
+            continue;
+        unsigned b[6];
+        char end = 0;
+        if (!(std::strtoul(flags.c_str(), nullptr, 16) & ATF_COM)
+            || std::sscanf(hardware.c_str(), "%2x:%2x:%2x:%2x:%2x:%2x%c", &b[0], &b[1], &b[2], &b[3], &b[4], &b[5], &end) != 6)
+            return false;
+        for (int n = 0; n < 6; ++n) out[size_t(n)] = uint8_t(b[n]);
+        return true;
+    }
+    return false;
+}
+
 std::string places_of(const std::vector<std::string>& places) {
     std::string out;
     for (size_t n = 0; n < places.size(); ++n) out += (n ? n + 1 == places.size() ? " or " : ", " : "") + places[n];
@@ -370,7 +393,14 @@ bool UsbLease::need(unsigned wait_ms, const std::atomic<bool>& halt) {
     // In slices: `halt` is not one to wake on.
     while (answered == mark && now != LeaseState::NoCable && !stopping && !halt.load() && Clock::now() < until)
         changed.wait_for(held, std::chrono::milliseconds(100));
-    return answered != mark && now == LeaseState::Held;
+    return answered != mark && answered_yes && now == LeaseState::Held;
+}
+
+void UsbLease::answer_need(bool yes) {
+    std::lock_guard<std::mutex> held(lock);
+    answered_yes = yes;
+    ++answered;
+    changed.notify_all();
 }
 
 LeaseState UsbLease::state() const {
@@ -385,12 +415,24 @@ std::string UsbLease::address() const {
 
 bool UsbLease::may_ask(uint32_t peer) const {
     if ((ntohl(peer) >> 24) == 127) return true; // the MPC itself
-    for (const auto& range : setup.kept)
-        if (in_range(peer, range)) return true;
     // The computer as it is on its own shared network: set before the lease's address is added, cleared before it is
-    // taken away, so it holds whatever the lease does meanwhile.
-    std::lock_guard<std::mutex> held(lock);
-    return peer && peer == router_now;
+    // taken away, so it holds whatever the lease does meanwhile; its hardware address with it.
+    uint32_t router = 0;
+    Hardware router_at {};
+    bool heard = false;
+    {
+        std::lock_guard<std::mutex> held(lock);
+        router = router_now;
+        router_at = router_hardware;
+        heard = router_heard;
+    }
+    if (peer && peer == router) return true;
+    if (!kept_address(peer, setup.kept)) return false;
+    if (!router) return true; // no lease: the cable's one computer, whatever address it took
+    // A lease held: others the computer bridges to may have taken an address in the range from the MPC's own server.
+    // Only the computer passes, by the hardware address the kernel resolved for the peer (its request was answered).
+    Hardware peer_at {};
+    return heard && kernel_hardware(interface, peer, peer_at) && peer_at == router_at;
 }
 
 std::string program_at(const std::vector<std::string>& places) {
@@ -423,9 +465,14 @@ void UsbLease::publish(LeaseState state, const Offer* held) {
     changed.notify_all();
 }
 
-void UsbLease::set_router(uint32_t router) {
+void UsbLease::set_router(uint32_t router, const Hardware* heard) {
     std::lock_guard<std::mutex> guard(lock);
+    if (router != router_now) router_heard = false;
     router_now = router;
+    if (heard && router) {
+        router_hardware = *heard;
+        router_heard = true;
+    }
 }
 
 void UsbLease::say(std::string& said, const std::string& text) {
@@ -447,7 +494,7 @@ void UsbLease::run() {
     sched_setscheduler(0, SCHED_OTHER, &normal);
     setpriority(PRIO_PROCESS, id_t(syscall(SYS_gettid)), 5);
     child = {};
-    have = cable = cable_known = asked_once = false;
+    have = cable = cable_known = false;
     misses = 0;
     event_seen.clear();
     refusal_said.clear();
@@ -502,13 +549,15 @@ void UsbLease::look() {
     }
     const bool came = cable_known && !cable, first = !cable_known;
     cable = cable_known = true;
-    if (came || first) quiet_since = at;
+    if (came || first) next_look = at; // looked at once
     if (!usable) { // nothing is asked, and need() is told at once
+        bool asked = false;
         {
             std::lock_guard<std::mutex> held(lock);
-            if (wanted) ++answered;
+            asked = wanted;
             wanted = false;
         }
+        if (asked) answer_need(false);
         return publish(LeaseState::None);
     }
     // udhcpc: what it said, and its end (with -n, where it found no lease).
@@ -519,11 +568,7 @@ void UsbLease::look() {
             take_event(read_file(setup.run + "/" + event_name));
             child.pid = -1;
             ::unlink((setup.run + "/" + pid_name).c_str());
-            if (child.for_need) {
-                std::lock_guard<std::mutex> held(lock);
-                ++answered;
-                changed.notify_all();
-            }
+            if (child.for_need) answer_need(false);
             drop(); // no one renews it now
         }
     }
@@ -544,7 +589,7 @@ void UsbLease::look() {
             }
         }
         // Its router, the computer itself: asked every look, and at once for need(). Three looks unanswered in a row
-        // (one for need(), whose fetch failed already) end the lease; one that cannot tell keeps it.
+        // (one for need(), whose fetch failed already) end the lease; one that cannot tell keeps it, and tells need() no.
         bool for_need = false;
         {
             std::lock_guard<std::mutex> held(lock);
@@ -553,54 +598,47 @@ void UsbLease::look() {
         }
         if (have && (for_need || at >= next_router)) {
             next_router = at + every;
-            if (arp_answers({{offer.router, offer.address}}) != 0) misses = 0;
-            else if (++misses >= 3 || for_need) {
+            Hardware heard {};
+            const int answer = arp_answers({{offer.router, offer.address}}, 3, &heard);
+            if (answer > 0) {
+                misses = 0;
+                set_router(offer.router, &heard); // as it answers now (may_ask())
+            } else if (answer == 0 && (++misses >= 3 || for_need)) {
                 std::fprintf(stderr, "melodee: %s: the computer at %s no longer answers: the lease ends\n", interface.c_str(),
                              ipv4_name(offer.router).c_str());
                 end_child();
                 drop();
                 misses = 0;
-                quiet_since = next_look = Clock::now(); // looked at again at once
+                next_look = Clock::now(); // looked at again at once
                 if (for_need) { // need()'s ask follows, below
                     std::lock_guard<std::mutex> held(lock);
                     wanted = true;
                     for_need = false;
                 }
             }
-            if (for_need) { // it answered: need() has its yes
-                std::lock_guard<std::mutex> held(lock);
-                ++answered;
-                changed.notify_all();
-            }
+            if (for_need) answer_need(answer > 0); // it answered: need() has its yes; it cannot tell: no
         }
         if (have) return publish(LeaseState::Held, &offer);
     }
     if (child.pid >= 0) return publish(LeaseState::Asking);
     publish(LeaseState::None);
-    // An ask: for need(), when the cable came, and at a look nobody in the MPC's range answers: at each such look a
-    // while after the cable came, need() asked or a computer stopped answering, then seldom.
+    // An ask: for need() at once; at a look (at once when the cable came), where no one answers in the MPC's range.
     bool asked = false;
     {
         std::lock_guard<std::mutex> held(lock);
         asked = wanted;
     }
-    if (asked || came) {
-        quiet_since = at;
+    if (asked) {
         next_look = at + every;
         return ask(true);
     }
     if (at < next_look) return;
     next_look = at + every;
-    if (someone_answers()) {
-        quiet_since = Clock::now();
-        return;
-    }
-    if (first || at - quiet_since < std::chrono::milliseconds(setup.early_ms) || !asked_once
-        || at - last_ask >= std::chrono::milliseconds(setup.seldom_ms))
-        ask(first);
+    if (someone_answers() > 0) return;
+    ask(first || came);
 }
 
-int UsbLease::arp_answers(const std::vector<ArpAsk>& asked) {
+int UsbLease::arp_answers(const std::vector<ArpAsk>& asked, int rounds, Hardware* heard) {
     if (asked.empty()) return 0;
     // A packet socket of ARP alone on the interface (few packets, all of them small), as arping's.
     const unsigned index = if_nametoindex(interface.c_str());
@@ -614,7 +652,8 @@ int UsbLease::arp_answers(const std::vector<ArpAsk>& asked) {
     if (fd < 0 || ::bind(fd, reinterpret_cast<sockaddr*>(&here), sizeof here) != 0 || ::ioctl(fd, SIOCGIFHWADDR, &hardware) != 0
         || hardware.ifr_hwaddr.sa_family != ARPHRD_ETHER) {
         say(arp_said, std::string("no ARP request of its own (") + std::strerror(errno ? errno : EINVAL)
-                          + "): whether a computer answers is not known");
+                          + "): whether a computer answers is not known; asked by DHCP at each look, and need() is told no"
+                            " while a lease is held");
         if (fd >= 0) ::close(fd);
         return -1;
     }
@@ -622,8 +661,8 @@ int UsbLease::arp_answers(const std::vector<ArpAsk>& asked) {
     sockaddr_ll to = here;
     to.sll_halen = 6;
     std::memset(to.sll_addr, 0xff, 6);
-    for (int round = 0; round < 3; ++round) {
-        // Ethernet, IPv4, a request: from the MPC's hardware and its address in the range, for the address asked.
+    for (int round = 0; round < rounds; ++round) {
+        // Ethernet, IPv4, a request: from the MPC's hardware and its address, for each address asked.
         for (const auto& one : asked) {
             uint8_t packet[28] = {0, 1, 8, 0, 6, 4, 0, 1};
             std::memcpy(packet + 8, hardware.ifr_hwaddr.sa_data, 6);
@@ -631,7 +670,7 @@ int UsbLease::arp_answers(const std::vector<ArpAsk>& asked) {
             std::memcpy(packet + 24, &one.target, 4);
             ::sendto(fd, packet, sizeof packet, 0, reinterpret_cast<sockaddr*>(&to), sizeof to);
         }
-        // Any ARP packet from an address asked (an answer, or its own request) says it is there.
+        // Any ARP packet from an address asked (an answer, or its own request) says it is there, and its hardware.
         const auto until = Clock::now() + std::chrono::milliseconds(setup.arp_ms);
         for (;;) {
             {
@@ -653,6 +692,7 @@ int UsbLease::arp_answers(const std::vector<ArpAsk>& asked) {
             std::memcpy(&sender, reply + 14, 4);
             for (const auto& one : asked)
                 if (sender == one.target) {
+                    if (heard) std::memcpy(heard->data(), reply + 8, 6);
                     ::close(fd);
                     return 1;
                 }
@@ -664,19 +704,31 @@ int UsbLease::arp_answers(const std::vector<ArpAsk>& asked) {
     return 0;
 }
 
-bool UsbLease::someone_answers() {
-    // Each computer the kernel lists in the MPC's range, asked from the MPC's own address there.
+int UsbLease::someone_answers() {
+    // Every other address of each range the MPC has in its own (192.168.155.0/28: thirteen), asked from its own address
+    // there; a wider range (none on the MPC) only where the kernel lists a computer.
     const auto mine = own_on_interface();
     std::vector<uint32_t> own;
     for (const auto& range : mine) own.push_back(range.address);
     std::vector<ArpAsk> asked;
+    const auto add = [&](uint32_t one, uint32_t from) {
+        if (std::find(own.begin(), own.end(), one) == own.end()
+            && std::none_of(asked.begin(), asked.end(), [&](const ArpAsk& a) { return a.target == one; }))
+            asked.push_back({one, from});
+    };
+    for (const auto& range : mine) {
+        const int prefix = prefix_of(range.mask);
+        if (!kept_address(range.address, setup.kept) || prefix < 24 || prefix > 30) continue;
+        const uint32_t first = host(range.address) & host(range.mask), last = first | ~host(range.mask);
+        for (uint32_t one = first + 1; one < last; ++one) add(htonl(one), range.address);
+    }
     for (uint32_t one : neighbours(interface, kept_now(), own))
         for (const auto& range : mine)
             if (in_range(one, range)) {
-                asked.push_back({one, range.address});
+                add(one, range.address);
                 break;
             }
-    return arp_answers(asked) == 1;
+    return arp_answers(asked, 1);
 }
 
 void UsbLease::ask(bool patient) {
@@ -687,8 +739,6 @@ void UsbLease::ask(bool patient) {
         wanted = false;
     }
     patient = patient || for_need;
-    last_ask = Clock::now();
-    asked_once = true;
     ::unlink((setup.run + "/" + event_name).c_str());
     event_seen.clear();
     // In the foreground, until it has no lease (-n) or Melodee ends it; the lease given back as it does (-R). Patient
@@ -701,9 +751,7 @@ void UsbLease::ask(bool patient) {
     if (out >= 0) ::close(out);
     if (pid < 0) {
         say(start_said, udhcpc_at + " would not start: " + std::strerror(error));
-        std::lock_guard<std::mutex> held(lock);
-        if (for_need) ++answered;
-        changed.notify_all();
+        if (for_need) answer_need(false);
         return;
     }
     start_said.clear();
@@ -718,11 +766,8 @@ void UsbLease::end_child() {
     finish(child.pid, 3000);
     child.pid = -1;
     ::unlink((setup.run + "/" + pid_name).c_str());
-    if (child.for_need) {
-        std::lock_guard<std::mutex> held(lock);
-        ++answered;
-        changed.notify_all();
-    }
+    if (child.for_need) answer_need(false);
+    child.for_need = false;
 }
 
 void UsbLease::take_event(const std::string& text) {
@@ -756,7 +801,11 @@ void UsbLease::take_event(const std::string& text) {
         return publish(LeaseState::Held, &offer);
     }
     drop();
-    if (!apply(given, why)) {
+    // Its router's hardware address, from the address it gave (it just answered, so one request), for may_ask(): known
+    // before the address is there for anyone to reach.
+    Hardware heard {};
+    const bool router_heard_now = arp_answers({{given.router, given.address}}, 1, &heard) > 0;
+    if (!apply(given, why, router_heard_now ? &heard : nullptr)) {
         std::fprintf(stderr, "melodee: %s: the lease could not be added: %s\n", interface.c_str(), why.c_str());
         end_child();
         drop();
@@ -769,17 +818,19 @@ void UsbLease::take_event(const std::string& text) {
                  names.empty() ? "(none)" : names.c_str());
     refusal_said.clear();
     misses = 0;
-    next_router = Clock::now() + std::chrono::milliseconds(setup.every_ms);
+    // Its router looked at again a look from now, or at once where it did not answer just now.
+    next_router = router_heard_now ? Clock::now() + std::chrono::milliseconds(setup.every_ms) : Clock::now();
     publish(LeaseState::Held, &offer);
     // need() has its answer, however the lease came (its own ask, or a look's while it waited); the child renews it
     // from now on and answers nothing more when it ends.
-    std::lock_guard<std::mutex> held(lock);
-    if (wanted || child.for_need) {
+    bool answer = child.for_need;
+    {
+        std::lock_guard<std::mutex> held(lock);
+        answer = answer || wanted;
         wanted = false;
-        ++answered;
-        changed.notify_all();
     }
     child.for_need = false;
+    if (answer) answer_need(true);
 }
 
 namespace {
@@ -793,14 +844,14 @@ int run_ip(const std::string& ip, const std::vector<std::string>& words) {
 }
 } // namespace
 
-bool UsbLease::apply(const Offer& given, std::string& why) {
+bool UsbLease::apply(const Offer& given, std::string& why, const Hardware* router_at) {
     const std::string address = ipv4_name(given.address) + "/" + std::to_string(prefix_of(given.mask));
     const std::string router = ipv4_name(given.router);
     // Written down first, so what is added is named in run/held whatever happens next (Melodee killed in between).
     if (!write_file(setup.run + "/" + held_name, address + " " + router + "\n")) return why = "run/held could not be written", false;
     have = true;
     offer = given;
-    set_router(given.router); // the computer may ask through it as soon as it is there
+    set_router(given.router, router_at); // the computer may ask through it as soon as it is there
     run_ip(ip_at, {"addr", "add", address, "dev", interface, "label", label});
     run_ip(ip_at, {"route", "add", "default", "via", router, "dev", interface, "metric", route_metric, "proto", route_protocol,
                       "src", ipv4_name(given.address)});
