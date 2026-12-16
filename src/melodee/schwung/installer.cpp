@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -26,9 +28,11 @@ namespace fs = std::filesystem;
 constexpr const char* kinds[] {"sound_generators", "audio_fx", "midi_fx"};
 constexpr const char* work_folder = ".installing"; // a dot first: no kind's, and hidden in a file browser
 // The proof that a folder is the one this code moved (installer.h): written into a new version before it is put in
-// place, and into a module before it is set apart to be removed; each holds a token of that one change.
+// place, and into a module before it is set apart to be removed; each holds a token of that one change. The carry
+// list is written into an old version before what is the user's is carried out of it (carry()).
 constexpr const char* new_marker = ".melodee-new";
 constexpr const char* gone_marker = ".melodee-gone";
+constexpr const char* carry_list = ".melodee-carry";
 constexpr uintmax_t most_manifest = 1 << 20;
 
 // MELODEE_SCHWUNG_CUT=<step>: the process ends here, as a pulled card or a power cut would end it (the tests).
@@ -144,35 +148,116 @@ std::string token() {
     return std::to_string(::getpid()) + "-" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count()) + "-"
          + std::to_string(count++);
 }
-std::string marker_of(const fs::path& folder, const char* name) {
-    std::string text;
-    return read_text(folder / name, text) && text.size() <= 256 ? text : std::string();
+// At a module's top, the installer's own names (its markers, its carry list and write_whole()'s temporaries of them):
+// an archive that ships one is refused, and one found in an old version is never carried.
+bool reserved(const std::string& name) { return name.rfind(".melodee-", 0) == 0; }
+
+// A marker or a carry list as written: its text, then on a line of its own the FNV-1a hash of it, so one that is there
+// but not whole (damaged on the card) is never taken for one. write_whole() puts it in place by a rename.
+std::string hash_of(const std::string& text) {
+    uint64_t hash = 14695981039346656037ull;
+    for (unsigned char c : text) {
+        hash ^= c;
+        hash *= 1099511628211ull;
+    }
+    char hex[17];
+    std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(hash));
+    return hex;
 }
-bool mark(const fs::path& folder, const char* name, const std::string& token) {
-    return melodee::write_whole((folder / name).string(), token.data(), token.size());
+bool seal(const fs::path& path, const std::string& body) {
+    const auto text = body + "\n" + hash_of(body) + "\n";
+    return melodee::write_whole(path.string(), text.data(), text.size());
+}
+// A marker's or a list's file: not there, or its bytes. `known` false where that cannot be told (it cannot be read).
+struct Mark { bool known = true, there = false; std::string bytes; };
+Mark mark_at(const fs::path& path) {
+    std::error_code error;
+    const auto status = fs::symlink_status(path, error);
+    if (status.type() == fs::file_type::not_found) return {};
+    Mark out;
+    out.there = true;
+    out.known = !error && fs::is_regular_file(status) && read_text(path, out.bytes);
+    return out;
+}
+// The text seal() wrote, where the file is there and whole.
+bool unsealed(const Mark& mark, std::string& body) {
+    constexpr size_t tail = 18; // "\n", 16 hex digits, "\n"
+    if (!mark.known || !mark.there || mark.bytes.size() < tail) return false;
+    const size_t split = mark.bytes.size() - tail;
+    if (mark.bytes[split] != '\n' || mark.bytes.back() != '\n') return false;
+    body = mark.bytes.substr(0, split);
+    return mark.bytes.compare(split + 1, 16, hash_of(body)) == 0;
+}
+// A new version's marker there and whole; where `token` is given, the one this install wrote (an install's token is
+// the name of the folder it unpacks into, which no archive can know beforehand).
+bool marked(const fs::path& folder, const std::string& token = {}) {
+    std::string body;
+    return unsealed(mark_at(folder / new_marker), body) && (token.empty() || body == token);
+}
+// Two folders proven two, not one under two names: their `name` files differ, there in one and not the other, or with
+// other bytes (one folder under two names shows one file through both). Not proven where either cannot be read.
+bool apart(const fs::path& a, const fs::path& b, const char* name) {
+    const auto x = mark_at(a / name), y = mark_at(b / name);
+    return x.known && y.known && (x.there != y.there || x.bytes != y.bytes);
 }
 
-// A change of `id` left in doubt, or files of it that could not be put anywhere, are kept in .installing/held/<id>
-// until a person has looked: every later install or removal of it says so.
-bool held(const fs::path& root, const std::string& id) { return is_there(root / work_folder / "held" / id); }
+// A change of `id` left in doubt is kept in .installing/held/<id> until a person has looked: every later install or
+// removal of it says so. One left empty (a hold whose rename failed) holds nothing.
+fs::path held_at(const fs::path& root, const std::string& id) { return root / work_folder / "held" / id; }
+bool held(const fs::path& root, const std::string& id) {
+    std::vector<fs::path> entries;
+    return !list(held_at(root, id), entries) || !entries.empty();
+}
 std::string held_reason(const fs::path& root, const std::string& id) {
     const auto card = card_of(root);
-    return id + " was left half-changed on the card at " + shown(card.string(), 300)
-         + " (cut off part-way, or old files that clash with new ones): check the card on a computer (its disk check), then delete "
-         + shown((root / work_folder / "held" / id).lexically_relative(card).generic_string(), 300);
+    return id + " was left half-changed on the card at " + shown(card.string(), 300) + ". Check the card on a computer with its disk check, delete "
+         + shown(held_at(root, id).lexically_relative(card).generic_string(), 300) + ", then install " + id + " again.";
 }
-// `folder` moved into held/<id> as `as`: a rename, which removes nothing (one folder with two names keeps both).
+// `folder` moved into held/<id> as `as`, and on the card before anything else is done: a rename removes nothing (one
+// folder with two names keeps both), and what is done next may rely on it being gone from where it was.
 bool hold(const fs::path& root, const fs::path& folder, const std::string& id, const std::string& as) {
-    const auto into = root / work_folder / "held" / id;
+    const auto into = held_at(root, id);
     if (!valid_id(id) || !make_below(root, into)) return false;
+    std::error_code error;
     for (int n = 1; n < 100; ++n) {
         const auto to = into / (n == 1 ? as : as + "-" + std::to_string(n));
         if (is_there(to)) continue;
-        std::error_code error;
         fs::rename(folder, to, error);
-        return !error;
+        if (!error) {
+            settle(root);
+            return true;
+        }
+        break;
     }
+    fs::remove(into, error); // each only when empty
+    fs::remove(into.parent_path(), error);
     return false;
+}
+
+// Why a change of `id` must wait, or "": one of it that could not be finished (a rename that failed, a folder that
+// could not be read) is left as it was, and the next change of it waits for it; others do not. Only an unpack folder
+// that cannot be read at all, whose module cannot be told, holds up every install.
+std::string unfinished(const fs::path& root, const std::string& id) {
+    const auto work = root / work_folder;
+    const auto card = shown(card_of(root).string(), 300);
+    const auto reason = "the last change of " + id + " on the card at " + card
+                      + " could not be finished, as part of the card could not be read. Check the card on a computer, then try again.";
+    for (const char* kind : kinds) {
+        if (is_there(work / "aside" / kind / id) || is_there(work / "gone" / kind / id)) return reason;
+        if (is_there(root / kind / id / new_marker) || is_there(root / kind / id / gone_marker)) return reason;
+    }
+    const auto unreadable = "an earlier install on the card at " + card
+                          + " could not be finished, as part of the card could not be read. Check the card on a computer, then try again.";
+    std::vector<fs::path> attempts;
+    if (!list(work / "unpack", attempts)) return unreadable;
+    for (const auto& attempt : attempts) {
+        std::vector<fs::path> tops;
+        if (!list(attempt, tops)) return unreadable;
+        tops.insert(tops.begin(), attempt);
+        for (const auto& top : tops)
+            if (is_there(top / new_marker) && id_in(top) == id) return reason;
+    }
+    return {};
 }
 
 // The work folder's empty folders removed, and the work folder itself once nothing is left in it: what is held, and
@@ -182,9 +267,11 @@ void tidy(const fs::path& root) {
     const auto work = root / work_folder;
     if (!inside(root, work)) return;
     std::error_code error;
-    for (const char* part : {"unpack", "aside", "gone"}) {
-        if (is_folder(work / part))
-            for (const char* kind : kinds) fs::remove(work / part / kind, error);
+    for (const char* part : {"unpack", "aside", "gone", "held"}) {
+        std::vector<fs::path> entries;
+        if (is_folder(work / part) && list(work / part, entries))
+            for (const auto& entry : entries)
+                if (is_folder(entry)) fs::remove(entry, error);
         fs::remove(work / part, error);
     }
     fs::remove(work, error);
@@ -365,77 +452,159 @@ bool kinds_agree(const fs::path& a, const std::string& a_is, const fs::path& b, 
     return !error;
 }
 
-// What the old version has that the new one does not (the user's banks, ROMs, MIDI files, presets) moved into it;
-// what both have as files stays the new version's. Each a rename on the one card, `moved` after each. What stays
-// behind is said: `clash`, a file where the other has a folder (it can never be carried); `unread`, a listing not read
-// whole or a rename that failed (a card going: tried again at its next arrival).
-struct Carried { bool clash = false, unread = false; };
-void carry(const fs::path& from, const fs::path& to, const std::function<void()>& moved, Carried& out) {
+// What carrying the old version `from` into the new one `to` moves (Schwung's merge): each entry the new one does not
+// have, in the folders both have, as a path below `from`; what both have as files stays the new one's. False where a
+// folder cannot be read, or where the two disagree on what a name is (a file in one, a folder in the other): `clash`.
+bool to_carry(const fs::path& from, const fs::path& to, const fs::path& below, std::vector<std::string>& out, bool& clash) {
     std::vector<fs::path> entries;
-    if (!list(from, entries)) out.unread = true;
+    if (!list(from / below, entries)) return false;
     for (const auto& entry : entries) {
-        const auto name = entry.filename().string();
-        if (name == new_marker || name == gone_marker) continue; // an old change's, gone with the old version
-        const auto there = to / name;
+        const auto name = entry.filename();
+        if (below.empty() && reserved(name.string())) continue; // the installer's own, at the top only
+        const auto there = to / below / name;
         if (!is_there(there)) {
-            std::error_code error;
-            fs::rename(entry, there, error);
-            if (error) out.unread = true;
-            else moved();
+            out.push_back((below / name).generic_string());
         } else if (is_folder(entry) != is_folder(there)) {
-            out.clash = true;
-        } else if (is_folder(entry)) {
-            carry(entry, there, moved, out);
+            clash = true;
+            return false;
+        } else if (is_folder(entry) && !to_carry(from, to, below / name, out, clash)) {
+            return false;
         }
     }
+    return true;
+}
+std::vector<std::string> split(const std::string& body) {
+    std::vector<std::string> out;
+    for (size_t at = 0; !body.empty() && at <= body.size();) {
+        const auto end = std::min(body.find('\0', at), body.size());
+        out.push_back(body.substr(at, end - at));
+        at = end + 1;
+    }
+    return out;
 }
 
-// The old version `aside` and the live folder of its id. Only a live folder proven another one (its new version's
-// marker in it, not in the aside: one folder under two names would show it in both) takes what is the user's, and
-// the aside is then removed. In doubt, or with files that clash, the aside is held; what could not be read or moved
-// stays where it is for the next arrival. Never removed unless all of it is carried. False unless it is gone.
-bool settle_aside(const fs::path& root, const fs::path& aside, const fs::path& live, const std::string& id, bool cut_after_first) {
-    const auto token = marker_of(live, new_marker);
-    if (token.empty() || marker_of(aside, new_marker) == token) {
+// The old version `aside` settled with the new one `live`: what is the user's carried over, the rest removed. Before
+// its first rename the list of what is carried is written into the aside, whole, and settled; the list is removed
+// last, once the rest of the aside is removed and settled. So an aside with no list and anything else in it never
+// began its carry. One with a list shows where each listed rename got to: in the new version alone (done), in the old
+// one alone (to do), in both or in neither (a rename torn by a power cut: both names sharing what they hold, or none).
+// Those, and a list that is there but not whole, hold the aside: nothing carried or removed. False when not done
+// (held, or left for the next arrival as the card could not be read or written).
+bool carry(const fs::path& root, const fs::path& aside, const fs::path& live, const std::string& id) {
+    const auto listed_at = aside / carry_list;
+    const auto listed = mark_at(listed_at);
+    std::string body;
+    bool doubt = listed.there && !unsealed(listed, body);
+    for (const auto& path : split(body)) {
+        const fs::path below(path);
+        const bool safe = below.is_relative() && std::none_of(below.begin(), below.end(), [](const fs::path& part) { return part == ".."; });
+        doubt = doubt || !safe || is_there(aside / below) == is_there(live / below);
+    }
+    std::vector<std::string> moving;
+    bool clash = false;
+    if (!doubt && !to_carry(aside, live, {}, moving, clash) && !clash) return false;
+    if (doubt || clash) {
         hold(root, aside, id, "old");
         return false;
     }
-    bool first = true;
-    Carried carried;
-    carry(aside, live, [&] {
-        if (first && cut_after_first) {
+    if (!listed.there && !moving.empty()) {
+        std::string text;
+        for (const auto& path : moving) text += (text.empty() ? "" : std::string(1, '\0')) + path;
+        if (!seal(listed_at, text)) return false;
+        settle(root);
+        cut("listed");
+    }
+    std::error_code error;
+    for (size_t n = 0; n < moving.size(); ++n) {
+        fs::rename(aside / moving[n], live / moving[n], error);
+        if (error) return false;
+        if (n == 0) {
             settle(root);
             cut("carrying");
         }
-        first = false;
-    }, carried);
-    if (carried.unread) return false;
-    if (carried.clash) {
-        hold(root, aside, id, "old");
-        return false;
     }
-    std::error_code error;
-    fs::remove_all(aside, error);
-    return true;
+    settle(root);
+    cut("carried");
+    std::vector<fs::path> rest; // the new version's own, in their old versions
+    if (!list(aside, rest)) return false;
+    for (const auto& entry : rest) {
+        if (entry != listed_at) fs::remove_all(entry, error);
+        if (error) return false;
+    }
+    settle(root);
+    cut("dropping");
+    fs::remove(listed_at, error);
+    fs::remove(aside, error);
+    return !is_there(aside);
 }
 
-// An aside of `kind` against what is installed now: settled with the live folder that carries a new version's marker.
-// In doubt it is held: no such folder, or a folder at the aside's own place that is not that one (the aside itself
-// under a second name, from a rename cut inside the card's update, would be there and hold what the aside holds).
-// False unless the aside is gone; a folder that cannot be read leaves it for the next arrival.
-bool settle_with_live(const fs::path& root, const fs::path& aside, const std::string& kind, const std::string& id, bool cut_after_first) {
-    std::vector<fs::path> live;
-    std::string why;
-    if (!where(root, id, live, why)) return false;
-    fs::path to;
-    for (const auto& folder : live)
-        if (!marker_of(folder, new_marker).empty()) to = folder;
+// An old version set aside, against what is in place now, found by name (never by listing a kind folder: one that
+// cannot be read changes nothing here). The new version in place (its marker whole, not in the aside): settled with
+// it. None in place, and its own place free: put back. Anything else (two new ones, or its own place taken by a
+// folder that may be the aside under a second name: a rename torn by a power cut): held.
+void settle_aside(const fs::path& root, const fs::path& aside, const char* kind, const std::string& id) {
     const auto own = root / kind / id;
-    if (to.empty() || (is_there(own) && own != to)) {
+    std::vector<fs::path> placed;
+    for (const char* each : kinds)
+        if (inside(root, root / each / id) && marked(root / each / id)) placed.push_back(root / each / id);
+    std::error_code error;
+    if (placed.empty() && !is_there(own)) {
+        if (make_below(root, own.parent_path())) fs::rename(aside, own, error);
+    } else if (placed.size() != 1 || (is_there(own) && own != placed[0]) || !apart(aside, placed[0], new_marker)) {
         hold(root, aside, id, "old");
-        return false;
+    } else {
+        carry(root, aside, placed[0], id);
     }
-    return settle_aside(root, aside, to, id, cut_after_first);
+}
+
+// A version of `id` anywhere: in place in a kind folder, or set aside.
+bool anywhere(const fs::path& root, const std::string& id) {
+    for (const char* kind : kinds)
+        if (is_there(root / kind / id) || is_there(root / work_folder / "aside" / kind / id)) return true;
+    return false;
+}
+
+// One install's unpack folder (its module at its top, or in a folder of it). A version never marked was never put in
+// place: removed. A marked one whose place is taken is removed too where that folder is proven another one; else it
+// may be that folder under a second name (the rename that placed it torn): held. A marked, whole one with no version
+// of its module anywhere (none, or the old one lost to a rename torn with neither name left) is put in place: never
+// one an archive shipped marked, as the token is the attempt's name, made up as it was unpacked. Where a
+// rename fails, the attempt stays and its module goes in `pending`; false where what stays is no known module's (the
+// attempt, or a module.json in it, cannot be read).
+bool settle_unpacked(const fs::path& root, const fs::path& attempt, std::set<std::string>& pending) {
+    std::vector<fs::path> tops;
+    if (!list(attempt, tops)) return false;
+    tops.insert(tops.begin(), attempt);
+    bool done = true, known = true;
+    for (const auto& top : tops) {
+        if (!is_folder(top) || !is_there(top / new_marker)) continue;
+        const bool ours = marked(top, attempt.filename().string());
+        std::string manifest_text;
+        read_text(top / "module.json", manifest_text);
+        const auto manifest = parse(manifest_text);
+        const auto id = text(manifest, "id");
+        const char* kind = folder_of(type_of(manifest));
+        if (!valid_id(id) || !kind) { // ours was marked once its module.json was read whole: it cannot be read now
+            if (ours) done = known = false;
+            continue;
+        }
+        const auto live = root / kind / id;
+        std::error_code error;
+        if (is_there(live)) {
+            if (!apart(top, live, new_marker) && !hold(root, top, id, "new")) error = std::make_error_code(std::errc::io_error);
+        } else if (ours && !anywhere(root, id)) {
+            if (make_below(root, live.parent_path())) fs::rename(top, live, error);
+            else error = std::make_error_code(std::errc::io_error);
+            if (!error) settle(root);
+        }
+        if (error) {
+            done = false;
+            pending.insert(id);
+        }
+    }
+    std::error_code error;
+    if (done) fs::remove_all(attempt, error); // what is left is never in place under another name
+    return known;
 }
 
 // A module.json of the archive's: its folder, the id it gives.
@@ -549,7 +718,6 @@ std::vector<std::string> needing(const std::string& id, const std::vector<Instal
     std::sort(out.begin(), out.end());
     return out;
 }
-
 bool install_archive(const std::string& archive, const std::string& modules_root, const std::string& id, const std::string& version,
                      std::string& installed_id, std::string& why, const std::atomic<bool>* stop) {
     installed_id.clear();
@@ -559,7 +727,7 @@ bool install_archive(const std::string& archive, const std::string& modules_root
         return false;
     }
     const auto root = normal(modules_root);
-    const fs::path work = root / work_folder, unpacked = work / "unpack", card = root.parent_path().parent_path();
+    const fs::path work = root / work_folder, card = root.parent_path().parent_path();
     std::error_code error;
     if (!fs::is_regular_file(archive, error)) {
         why = "no archive to install: " + shown(archive);
@@ -571,31 +739,33 @@ bool install_archive(const std::string& archive, const std::string& modules_root
         return false;
     }
     finish_interrupted(root.string());
-    if (is_there(unpacked)) { // kept by finish_interrupted(): it could not tell what it is
-        why = "an earlier install on this card is not finished yet (part of the card cannot be read)";
-        return false;
-    }
-    const auto refuse = [&](const std::string& reason) { // what was unpacked is this call's own, never placed
+    const auto attempt = work / "unpack" / token(); // this install's own: one left by another never stands in its way
+    const auto refuse = [&](const std::string& reason) { // what was unpacked, never marked
         why = reason;
         std::error_code ignored;
-        if (is_folder(unpacked)) fs::remove_all(unpacked, ignored);
+        if (is_folder(attempt)) fs::remove_all(attempt, ignored);
         tidy(root);
         return false;
     };
-    if (!id.empty() && held(root, id)) return refuse(held_reason(root, id));
-    if (!make_below(root, work)) return refuse("the card cannot be written: " + shown(work.string(), 300));
+    const auto waits = [&](const std::string& module) { // a change of it left held, or not finished
+        const auto reason = held(root, module) ? held_reason(root, module) : unfinished(root, module);
+        if (!reason.empty()) refuse(reason);
+        return !reason.empty();
+    };
+    if (!id.empty() && waits(id)) return false;
+    if (!make_below(root, attempt.parent_path())) return refuse("the card cannot be written: " + shown(work.string(), 300));
 
     // 1. Unpacked beside, on the same card, so each later step is a rename.
     UnpackLimits limits;
     limits.stop = stop;
-    if (!unpack(archive, unpacked.string(), limits, why)) {
+    if (!unpack(archive, attempt.string(), limits, why)) {
         if (stop && stop->load()) return false; // the card may be going: left for finish_interrupted()
         return refuse(why);
     }
     cut("unpacked");
 
     // 2. Its module: the archive's top, or the folder holding the module asked for (Schwung's are <id>/...).
-    const auto found = modules_in(unpacked);
+    const auto found = modules_in(attempt);
     if (found.empty()) return refuse("the archive holds no module.json");
     const Found* chosen = nullptr;
     for (const auto& f : found)
@@ -610,12 +780,19 @@ bool install_archive(const std::string& archive, const std::string& modules_root
     if (!manifest.isObject()) return refuse("its module.json is not a JSON object");
     if (module_id.empty()) return refuse("its module.json gives no id");
     if (!valid_id(module_id)) return refuse("its module.json's id '" + shown(module_id) + "' is not one a folder can be named");
-    if (held(root, module_id)) return refuse(held_reason(root, module_id));
     CatalogModule as_listed;
     as_listed.id = module_id;
     as_listed.type = type_of(manifest);
     std::string reason;
     if (support_of(as_listed, reason) != Support::Yes) return refuse(module_id + ": " + reason);
+    for (const auto& module : found) { // each module's top in the archive, not only this one's: none left marked
+        std::vector<fs::path> shipped;
+        if (!list(module.folder, shipped)) return refuse("what was unpacked cannot be read");
+        for (const auto& entry : shipped)
+            if (reserved(entry.filename().string()))
+                return refuse(shown(entry.lexically_relative(attempt).generic_string()) + ": a name Melodee keeps for its own use at a module's top");
+    }
+    if (waits(module_id)) return false; // after: a marker it ships is not taken for one of an install left unfinished
     const fs::path live = root / folder_of(as_listed.type) / module_id;
 
     // 3. The user's files: what the update cannot take the place of, and what it must not overwrite.
@@ -638,50 +815,47 @@ bool install_archive(const std::string& archive, const std::string& modules_root
             return refuse("its module.json cannot be written");
     }
     cut("versioned");
-    // The marker that proves the live folder the new one once it is placed (settle_aside()).
-    if (!mark(chosen->folder, new_marker, token())) return refuse("the card cannot be written: " + shown(chosen->folder.string(), 300));
-    settle(root);
-    if (stop && stop->load()) {
+    if (stop && stop->load()) { // the last moment it stops: once marked, it is finished
         why = "stopped";
         return false;
     }
+    // 5. Marked, once all of it is on the card: the marker proves the folder in place the new version, and a marked
+    // one whole (settle_unpacked(), settle_aside()).
+    settle(root);
+    if (!seal(chosen->folder / new_marker, attempt.filename().string())) return refuse("the card cannot be written: " + shown(chosen->folder.string(), 300));
+    settle(root);
+    cut("marked");
 
-    // 5. The swap: the old version set aside, the new one put in its place, the user's files moved over. Each step
-    // reaches the card before the next, so finish_interrupted() finds one whole version, or the parts to make it.
-    std::vector<std::pair<fs::path, fs::path>> moved; // live, aside
-    const auto put_back = [&] {
-        for (const auto& [was, at] : moved) fs::rename(at, was, error);
-        settle(root);
+    // 6. The swap: the old version set aside, the new one put in its place, each step on the card before the next.
+    // The rest (the user's files carried over, the old version and the marker removed) is finish_interrupted()'s, as
+    // after a cut; so is undoing a rename that failed.
+    const auto failed = [&](const fs::path& folder, const std::string& what) {
+        why = shown(folder.lexically_relative(root).generic_string()) + " cannot be " + what + ": " + error.message();
+        finish_interrupted(root.string());
+        if (old.empty() && is_folder(live) && !is_there(chosen->folder)) { // put in place by it after all
+            installed_id = module_id;
+            why.clear();
+            return true;
+        }
+        return false;
     };
     for (const auto& folder : old) {
         const auto aside = work / "aside" / folder.parent_path().filename() / module_id;
-        if (!make_below(root, aside.parent_path())) error = std::make_error_code(std::errc::io_error);
-        else fs::rename(folder, aside, error);
-        if (error) {
-            why = shown(folder.lexically_relative(root).generic_string()) + " cannot be set aside: " + error.message();
-            put_back();
-            return refuse(why);
-        }
-        moved.emplace_back(folder, aside);
+        if (make_below(root, aside.parent_path())) fs::rename(folder, aside, error);
+        else error = std::make_error_code(std::errc::io_error);
+        if (error) return failed(folder, "set aside");
     }
     settle(root);
     cut("aside");
-    if (!make_below(root, live.parent_path())) error = std::make_error_code(std::errc::io_error);
-    else fs::rename(chosen->folder, live, error);
-    if (error) {
-        why = shown(live.lexically_relative(root).generic_string()) + " cannot be put in place: " + error.message();
-        put_back();
-        return refuse(why);
-    }
+    if (make_below(root, live.parent_path())) fs::rename(chosen->folder, live, error);
+    else error = std::make_error_code(std::errc::io_error);
+    if (error) return failed(live, "put in place");
     settle(root);
     cut("placed");
-    for (size_t n = 0; n < moved.size(); ++n)
-        settle_with_live(root, moved[n].second, moved[n].first.parent_path().filename().string(), module_id, n == 0);
-    settle(root);
-    cut("carried");
-    finish_interrupted(root.string()); // the marker, the work folder, an aside left by a card that went part-way
+    finish_interrupted(root.string());
     installed_id = module_id;
-    if (held(root, module_id)) why = held_reason(root, module_id); // installed; what could not be carried is held
+    if (held(root, module_id)) why = held_reason(root, module_id); // installed; part of the old version held
+    else why = unfinished(root, module_id);
     return true;
 }
 
@@ -697,6 +871,7 @@ bool remove_module(const std::string& modules_root, const std::string& id, std::
         why = held_reason(root, id);
         return false;
     }
+    if (why = unfinished(root, id); !why.empty()) return false;
     std::vector<fs::path> old;
     if (!where(root, id, old, why)) return false;
     if (old.empty()) {
@@ -704,19 +879,20 @@ bool remove_module(const std::string& modules_root, const std::string& id, std::
         return false;
     }
     // Marked, then set apart in one rename, then removed: a cut between leaves no half a module where scan_modules()
-    // looks, and the marker tells the set-apart folder from the module still in place should a cut leave both.
+    // looks, and the marker tells the set-apart folder from the module still in place should a torn rename leave both.
     const auto taken = token();
+    std::error_code error;
     for (const auto& folder : old)
-        if (!mark(folder, gone_marker, taken)) {
+        if (!seal(folder / gone_marker, taken)) {
             why = shown(folder.lexically_relative(root).generic_string()) + " cannot be written";
+            finish_interrupted(root.string());
             return false;
         }
     settle(root);
-    std::error_code error;
     for (const auto& folder : old) {
-        const auto apart = root / work_folder / "gone" / folder.parent_path().filename() / id;
-        if (!make_below(root, apart.parent_path())) error = std::make_error_code(std::errc::io_error);
-        else fs::rename(folder, apart, error);
+        const auto apart_at = root / work_folder / "gone" / folder.parent_path().filename() / id;
+        if (make_below(root, apart_at.parent_path())) fs::rename(folder, apart_at, error);
+        else error = std::make_error_code(std::errc::io_error);
         if (error) {
             why = shown(folder.lexically_relative(root).generic_string()) + " cannot be removed: " + error.message();
             finish_interrupted(root.string());
@@ -733,38 +909,16 @@ void finish_interrupted(const std::string& modules_root) {
     const auto root = normal(modules_root);
     const auto work = root / work_folder;
     if (!inside(root, work)) return; // none, or a link: never followed
-    std::string why;
+    bool whole = true;              // every module left in the work folder known: the markers of what is done can go
+    std::set<std::string> pending;  // ids with something left: their markers stay
 
-    // 1. A version never put in place is removed, unless the live folder of its id carries its marker: the rename
-    // that placed it was cut inside the card's own update, and the two are one folder under two names.
-    const auto unpacked = work / "unpack";
-    bool whole = true; // every folder read: the markers of what is done can go
-    if (is_folder(unpacked)) {
-        std::vector<fs::path> tops;
-        bool sure = list(unpacked, tops);
-        tops.insert(tops.begin(), unpacked);
-        for (const auto& top : tops) {
-            const auto token = is_folder(top) ? marker_of(top, new_marker) : std::string();
-            const auto id = token.empty() ? std::string() : id_in(top);
-            std::vector<fs::path> live;
-            if (token.empty() || !valid_id(id)) continue;
-            if (!where(root, id, live, why)) {
-                sure = false; // cannot tell: kept for the next arrival
-                continue;
-            }
-            for (const auto& folder : live)
-                if (marker_of(folder, new_marker) == token) {
-                    sure = hold(root, top, id, "new") && sure;
-                    break;
-                }
-        }
-        std::error_code error;
-        if (sure) fs::remove_all(unpacked, error);
-        whole = sure;
-    }
+    // 1. What installs unpacked (settle_unpacked()).
+    std::vector<fs::path> attempts;
+    if (inside(root, work / "unpack") && !list(work / "unpack", attempts)) whole = false;
+    for (const auto& attempt : attempts)
+        if (!settle_unpacked(root, attempt, pending)) whole = false;
 
-    // 2. Old versions set aside: put back where the new one is not in place, else settled with it (settle_aside()).
-    std::set<std::string> pending; // ids whose change is not done: their markers stay
+    // 2. Old versions set aside (settle_aside()).
     for (const char* kind : kinds) {
         const auto folder = work / "aside" / kind;
         std::vector<fs::path> asides;
@@ -773,59 +927,42 @@ void finish_interrupted(const std::string& modules_root) {
         for (const auto& aside : asides) {
             const auto id = aside.filename().string();
             if (!valid_id(id) || !is_folder(aside)) continue; // not one this code set aside: left as it is
-            std::vector<fs::path> live;
-            std::error_code error;
-            if (!where(root, id, live, why)) {
-                pending.insert(id); // cannot tell: left for the next arrival
-                continue;
-            }
-            if (live.empty()) { // the new version is not in place: the old one put back
-                if (make_below(root, root / kind)) fs::rename(aside, root / kind / id, error);
-                else error = std::make_error_code(std::errc::io_error);
-            } else {
-                settle_with_live(root, aside, kind, id, false);
-            }
-            if (is_there(aside)) pending.insert(id); // not put back, settled or held: left for the next arrival
+            settle_aside(root, aside, kind, id);
+            if (is_there(aside)) pending.insert(id);
             settle(root);
             cut("finishing");
         }
     }
 
-    // 3. A removal's folders are removed, unless the module still in place carries the same marker (one folder under
-    // two names).
+    // 3. A removal's folders: removed, unless the folder at their own place may be the same one (its marker the same).
     for (const char* kind : kinds) {
         const auto folder = work / "gone" / kind;
         std::vector<fs::path> gone;
         if (!inside(root, folder)) continue;
         if (!list(folder, gone)) whole = false;
-        for (const auto& apart : gone) {
-            const auto id = apart.filename().string();
-            const auto token = marker_of(apart, gone_marker);
-            std::vector<fs::path> live;
-            if (!valid_id(id) || !where(root, id, live, why)) {
-                pending.insert(id);
-                continue;
-            }
-            // Only the folder at its own place can be it under a second name; one in another kind was marked by
-            // the same removal, cut before it was set apart.
-            const bool same = !token.empty() && is_there(root / kind / id) && marker_of(root / kind / id, gone_marker) == token;
+        for (const auto& apart_at : gone) {
+            const auto id = apart_at.filename().string();
+            if (!valid_id(id)) continue;
+            const auto own = root / kind / id;
             std::error_code error;
-            if (same) hold(root, apart, id, "removed");
-            else fs::remove_all(apart, error);
-            if (is_there(apart)) pending.insert(id);
+            if (!is_there(own) || apart(apart_at, own, gone_marker)) fs::remove_all(apart_at, error);
+            else hold(root, apart_at, id, "removed");
+            if (is_there(apart_at)) pending.insert(id);
         }
     }
 
-    // 4. The markers of changes that are done. Not while a folder of the work folder could not be read, nor for an id
-    // whose change is not settled: the marker is all that tells a folder from itself under a second name.
+    // 4. The markers of changes that are done, once every rename above is on the card (a marker removed before a hold
+    // that may not be would leave a folder with two names, one unmarked, for the next arrival to remove).
+    settle(root);
     for (const char* kind : kinds) {
         std::vector<fs::path> modules;
         if (!whole || !inside(root, root / kind) || !list(root / kind, modules)) continue;
         for (const auto& module : modules) {
             if (pending.count(module.filename().string()) || !is_folder(module)) continue;
             std::error_code error;
-            for (const char* name : {new_marker, gone_marker})
-                if (is_there(module / name)) fs::remove(module / name, error);
+            for (const std::string name : {new_marker, gone_marker})
+                for (const auto& file : {module / name, module / (name + ".new")})
+                    if (fs::is_regular_file(fs::symlink_status(file, error))) fs::remove(file, error);
         }
     }
     settle(root);

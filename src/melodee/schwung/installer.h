@@ -12,21 +12,29 @@
 // <modules_root>/.installing, which no kind folder holds, so scan_modules() never takes it for a module. The manager's
 // thread, one call at a time, never the audio thread.
 //
-// A new version is unpacked beside the old one, checked, and swapped in whole: the old folder is set aside, the new
-// one put in its place, then what the user keeps in the old one (config.json, secrets/, and every file the new
-// version does not ship: banks, ROMs, MIDI files) moved into it. finish_interrupted() completes or undoes what a cut
-// left. MELODEE_SCHWUNG_CUT=<step> (the tests) ends the process at a step of it, as a pulled card or a power cut
-// would: unpacked, kept, versioned, aside, placed, carrying, carried, taken (a removal), finishing.
+// A new version is unpacked beside the old one (.installing/unpack/<one per install>), checked, marked, and swapped in
+// whole: the old folder is set aside, the new one put in its place, then what the user keeps in the old one
+// (config.json, secrets/, and every file the new version does not ship: banks, ROMs, MIDI files) moved into it and the
+// rest of the old one removed. After the two renames of the swap, install_archive() leaves the rest to
+// finish_interrupted(), which does it the same way after a cut: one path, proved once. MELODEE_SCHWUNG_CUT=<step> (the
+// tests) ends the process at a step, as a pulled card or a power cut would: unpacked, kept, versioned, marked, aside,
+// placed, listed, carrying, carried, dropping, finishing, taken (a removal).
 //
-// Nothing is removed on a guess. exFAT keeps no journal: a power cut inside a rename can leave the folder under both
-// names, sharing its contents, and removing one removes the other's. So a new version carries a marker (.melodee-new)
-// before it is placed, and a module one (.melodee-gone) before it is set apart to be removed; an old version is
-// removed only once the live folder is proven another one (its marker in it, not in the old one), and each marker
-// goes once its change is done. In doubt, or where the old version's files clash with the new one's (a file where
-// the other has a folder), both are left and the old one is moved to .installing/held/<id>: every install or removal
-// of that id is then refused, saying which card to check on a computer, until a person deletes it. A listing that
-// cannot be read whole (a card going) is never taken for all there is. Kind folders and .installing are never
-// followed through a link.
+// Nothing is removed on a guess. exFAT keeps no journal: a power cut inside one rename can leave both names, sharing
+// what they hold (removing one frees what the other holds), or neither. So:
+// - A new version is marked (.melodee-new, sealed with a hash so a damaged one is never taken for one) once all of it
+//   is on the card, before it is placed; a module is marked (.melodee-gone) before it is set apart to be removed. An
+//   old or unplaced copy is removed only where the folder at the place a torn rename would leave its twin is proven
+//   another one (their markers differ); each marker goes once its change is done and every rename is on the card.
+// - The old version's carry list (.melodee-carry) is written into it, whole, before anything is carried, and removed
+//   last: a listed name found in both folders or in neither is a torn rename. No list in an aside that holds anything
+//   else proves its carry never began.
+// - An ordinary cut never ends held. What is in doubt (a torn rename, a damaged marker or list, a file where the other
+//   version has a folder) is renamed into .installing/held/<id>; nothing is removed, and every install or removal of
+//   that id is refused, saying to check that card on a computer, delete the held folder, then install it again (files
+//   two names shared may be damaged). What could not be finished as the card could not be read refuses that id only.
+// A listing that cannot be read whole is never taken for all there is. Kind folders and .installing are never
+// followed through a link. A module's top may not ship a name starting ".melodee-": the archive is refused.
 namespace schwung {
 
 struct Installed { std::string id, name, version, type, folder, installed_at; std::vector<std::string> needs; };
@@ -46,13 +54,14 @@ std::vector<std::string> needing(const std::string& id, const std::vector<Instal
 // card left as it is for finish_interrupted(); once the swap has begun it is finished. Schwung/modules is made only in
 // the card's Melodee folder (<modules_root>/../..): without it, "no card", as where a card that has gone was mounted
 // is the MPC's own storage. Refused where the folder for the id holds another module's module.json, where another
-// name is the same one on the card (case), or where the id is held. True with `why` set: installed, and what of the
-// old version could not be carried over is held.
+// name is the same one on the card (case), where the module ships a name the installer keeps, or where a change of
+// the id is held or not finished. True with `why` set: installed, and part of the old version held or not finished.
 bool install_archive(const std::string& archive, const std::string& modules_root, const std::string& id, const std::string& version,
                      std::string& installed_id, std::string& why, const std::atomic<bool>* stop = nullptr);
 bool remove_module(const std::string& modules_root, const std::string& id, std::string& why); // refused as install is
-// At a card's arrival, and before each install and removal: half-made folders gone, an old version put back when the
-// new one is not in place or settled with it when it is, a removal finished; what is in doubt held.
+// At a card's arrival, and before each install and removal: an unplaced version removed (or put in place where it is
+// marked whole and no version of it is left), an old version put back when the new one is not in place or settled with
+// it when it is, a removal finished; what is in doubt held.
 void finish_interrupted(const std::string& modules_root);
 
 } // namespace schwung

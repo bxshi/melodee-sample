@@ -182,6 +182,10 @@ def make_archives(folder):
     for name, entries in bad.items():
         archive(folder, f"bad-{name}.tar.gz", [module] + entries)
     archive(folder, "bad-many.tar.gz", [module] + [(f"fake/f/{n}", b"") for n in range(20001)])
+    # Names the installer keeps for itself at a module's top (its markers, its carry list): unpacked, then refused.
+    archive(folder, "reserved-new.tar.gz", [module, ("fake/.melodee-new", b"shipped")])
+    archive(folder, "reserved-gone.tar.gz", [module, ("fake/.melodee-gone/x", b"shipped")])
+    archive(folder, "reserved-carry.tar.gz", [module, ("fake/.melodee-carry", b"shipped")])
     # Sizes no file has: base-256 near 2^64 (then 1 MB that is not 2^64 bytes), negative, and pax's.
     raw_archive(folder, "bad-b256-huge.tar.gz", raw_header(b"fake/huge", "0", bytes([0x80, 0, 0, 0]) + b"\xff" * 8),
                 bytes(1 << 20))
