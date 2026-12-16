@@ -535,6 +535,9 @@ def mpc_faults(r):
     if m.get("knobs_held", 0) < m.get("knobs_on", 0):
         faults.append(f"knobs out of reach {m['knobs_on'] - m['knobs_held']} of {m['knobs_on']}: "
                       + ", ".join(m.get("short_of", []))[:80])
+    if m.get("pushed_knobs_held", 0) < m.get("pushed_knobs_on", 0):
+        faults.append(f"knobs out of reach in views a push opens {m['pushed_knobs_on'] - m['pushed_knobs_held']} of "
+                      f"{m['pushed_knobs_on']}: " + ", ".join(m.get("pushed_short", []))[:80])
     if m.get("stuck"):
         faults.append("B1 does not get back: " + "; ".join(m["stuck"])[:120])
     if m.get("left"):
@@ -557,6 +560,9 @@ def mpc_cell(r):
     pushes = f"{m.get('paths')} pushes, {m.get('below')} below the top (deepest {m.get('most_deep')})" if m.get("pushes") \
         else "no push (internet)"
     said = f"{len(m.get('pages_plus', []))} pages, {m.get('knobs_held')}/{m.get('knobs_on')} knobs, {pushes}"
+    if m.get("pushed_views"):
+        said += (f", {m.get('pushed_knobs_held')}/{m.get('pushed_knobs_on')} knobs in {m['pushed_views']} views pushes open"
+                 f" ({m.get('dives', 0)} cells dived)")
     if m.get("names"):
         said += f", {m['names']} names asked (cancelled)"
     if m.get("asked"):

@@ -587,11 +587,12 @@ juce::var walk_pages(juce::AudioPluginInstance& instance) {
 // them on: Plus (ScreenKey::Step) from the first page to the last, a set of three knobs at a time and on to the next
 // page, every page the encoder reaches and each knob of each in hand on K1-K3 at some point; then on each page the
 // push, and the push again further in (on the first row, and on the second), three levels at the most (two on the
-// Module page), and B1 (ScreenKey::Up) until the pages are at their top again: never more presses than pushes went
-// in, never out of the page. The second row at the most, so My Presets' Delete (its fourth, and there only with a
-// preset loaded) and the Module page's Swap and Remove are never reached. A name a page asks for is cancelled, as
-// Melodee's naming screen's CANCEL; nothing else it asks of the host is done (a swap, a removal). `pushes` false (a
-// module that uses the internet): the pages and the knobs alone, no push, so that nothing is fetched. Within `limit`.
+// Module page), and each cell with no value of its own dived into (its pot moved, then the push); the knobs of each
+// view a push opens in hand too (Plus over its sets); B1 (ScreenKey::Up) until the pages are at their top again: never
+// more presses than pushes went in, never out of the page. The second row at the most, so My Presets' Delete (its
+// fourth, and there only with a preset loaded) and the Module page's Swap and Remove are never reached. A name a page asks for is cancelled, as Melodee's naming screen's CANCEL; nothing else it asks
+// of the host is done (a swap, a removal). `pushes` false (a module that uses the internet): the pages and the knobs
+// alone, no push, so that nothing is fetched. Within `limit`.
 juce::var walk_mpc(juce::AudioPluginInstance& instance, bool pushes, std::chrono::milliseconds limit) {
     auto* o = new juce::DynamicObject();
     auto* source = dynamic_cast<melodee::ScreenSource*>(&instance);
@@ -720,8 +721,34 @@ juce::var walk_mpc(juce::AudioPluginInstance& instance, bool pushes, std::chrono
 
     // On each page: the push, further in, then B1 to the top. The chain host's Module page two levels at the most
     // (its rows past the second, and its lists' rows, are the host's jobs: removing, swapping the module).
-    unsigned paths = 0, below = 0, most_deep = 0;
-    juce::Array<juce::var> stuck, lost;
+    unsigned paths = 0, below = 0, most_deep = 0, pushed_views = 0, pushed_on = 0, pushed_held = 0, dives = 0;
+    juce::Array<juce::var> stuck, lost, pushed_short;
+    // The knobs of a view a push opened (a drawn page, a list): each in hand at some point, Plus over its sets (never
+    // past its last, where Plus hands the jog over).
+    auto pushed_knobs = [&](const std::string& where) {
+        auto k = knobs();
+        if (!k.on) return;
+        ++pushed_views;
+        for (unsigned n = 0; n < 3 && k.set > 0 && !out_of_time(); ++n) { // its first set (Minus never past it)
+            const auto was = k.set;
+            input(melodee::ScreenKey::Step, -1);
+            k = knobs();
+            if (k.set == was) break;
+        }
+        std::set<unsigned> got;
+        auto take = [&] { for (unsigned c = 0; c < 3; ++c) if (k.cells[c].kind != melodee::ScreenKnobs::empty) got.insert(k.set * 3u + c); };
+        take();
+        for (unsigned n = 0; n + 1 < k.sets && n < 3 && !out_of_time(); ++n) {
+            const auto was = k.set;
+            input(melodee::ScreenKey::Step, 1);
+            k = knobs();
+            if (k.set == was) break;
+            take();
+        }
+        pushed_on += k.on;
+        pushed_held += unsigned(std::min<size_t>(got.size(), k.on));
+        if (got.size() < k.on) pushed_short.add(text(where + ": " + std::to_string(got.size()) + " of " + std::to_string(k.on)));
+    };
     if (pushes) {
         auto missing = [&](size_t page) { // where it is instead
             return text(by_wheel[page] + " (on " + std::string(knobs().page) + (deep() ? ", below the top)" : ")"));
@@ -753,6 +780,7 @@ juce::var walk_mpc(juce::AudioPluginInstance& instance, bool pushes, std::chrono
                     if (in > 0 && second) input(melodee::ScreenKey::Wheel, 1);
                     input(melodee::ScreenKey::Push, 1);
                     if (!deep()) break;
+                    pushed_knobs(by_wheel[page] + (second ? " (2nd row)" : "") + " " + std::to_string(in + 1) + " in");
                 }
                 if (in > 0 || deep()) ++below;
                 most_deep = std::max(most_deep, in);
@@ -761,6 +789,41 @@ juce::var walk_mpc(juce::AudioPluginInstance& instance, bool pushes, std::chrono
                 if (deep() || left || ups > std::max(in, 1u) + 1)
                     stuck.add(text(by_wheel[page] + (second ? " (2nd row)" : "") + ": " + std::to_string(in) + " in, " +
                                    std::to_string(ups) + " B1" + (deep() ? ", still below the top" : "") + (left ? ", out" : "")));
+            }
+            // Each cell with no value of its own (ScreenKnobs::turn: a drawn page's, a file's), dived into as on the MPC:
+            // its pot moved, then the push. The knobs of the view that opens counted as a push's; B1 back out.
+            for (unsigned set = 0; set < 3 && !out_of_time() && !left; ++set) {
+                if (!at_page(page) && !to_page(page)) break;
+                auto k = knobs();
+                if (set >= k.sets) break;
+                for (unsigned n = 0; n < 3 && k.set != set && !out_of_time(); ++n) {
+                    input(melodee::ScreenKey::Step, k.set < set ? 1 : -1);
+                    k = knobs();
+                }
+                if (k.set != set || !at_page(page)) break;
+                for (unsigned c = 0; c < 3 && !out_of_time() && !left; ++c) {
+                    if (k.cells[c].kind != melodee::ScreenKnobs::turn) continue;
+                    melodee::ScreenInput turn;
+                    turn.key = melodee::ScreenKey::Pot;
+                    turn.index = uint8_t(c);
+                    turn.value = 1;
+                    bool used = false;
+                    for (int tries = 0; tries < 100 && !source->screenEvent(turn, used); ++tries) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                    draw(2);
+                    if (deep()) { // its pot alone opened a view (a file's list): out of it first
+                        for (unsigned ups = 0; ups < 3 && deep() && !out_of_time(); ++ups) input(melodee::ScreenKey::Up, 1);
+                        continue;
+                    }
+                    input(melodee::ScreenKey::Push, 1);
+                    const std::string where = by_wheel[page] + " K" + std::to_string(set * 3 + c + 1) + " dived";
+                    if (deep()) { ++dives; pushed_knobs(where); }
+                    unsigned ups = 0;
+                    while (deep() && ups < 4 && !out_of_time()) { input(melodee::ScreenKey::Up, 1); ++ups; }
+                    if (deep() || left) stuck.add(text(where + ": " + std::to_string(ups) + " B1" + (deep() ? ", still below the top" : ", out")));
+                    if (!at_page(page)) break;
+                    k = knobs();
+                    if (k.set != set) break;
+                }
             }
         }
     }
@@ -781,6 +844,11 @@ juce::var walk_mpc(juce::AudioPluginInstance& instance, bool pushes, std::chrono
     o->setProperty("below", int(below));
     o->setProperty("most_deep", int(most_deep));
     o->setProperty("stuck", stuck);
+    o->setProperty("pushed_views", int(pushed_views));
+    o->setProperty("dives", int(dives));
+    o->setProperty("pushed_knobs_on", int(pushed_on));
+    o->setProperty("pushed_knobs_held", int(pushed_held));
+    o->setProperty("pushed_short", pushed_short);
     o->setProperty("lost", lost);
     o->setProperty("names", int(names));
     o->setProperty("asked", asked_list);
