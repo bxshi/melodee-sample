@@ -13,6 +13,7 @@
 #include "melodee/plugin/plugin_pages.h"
 #include "melodee/plugin/plugin_skin.h"
 #include "melodee/shell/app_profile.h"
+#include "melodee/shell/key_marks.h"
 #include "melodee/shell/screen_view.h"
 #include "melodee/shell/stage_map.h"
 #include "melodee/ui/knobs.h"
@@ -510,17 +511,68 @@ bool plugin_page_shown(const Snapshot& s, unsigned entry) {
     return std::none_of(cards.begin(), cards.end(), [](const ui::KnobCard& c) { return c.knob_fx; });
 }
 
+void plugin_up_key(SoftKeys& keys, const Snapshot& s) {
+    if (s.ui.shift || !plugin_screen_below(s.project, s.ui)) return;
+    keys.labels[0] = "BACK";
+    keys.icons[0] = KeyIcon::Back;
+    keys.glyphs[0] = keys.after[0] = Icon::None;
+    keys.dots[0] = 0;
+    keys.dot_at[0] = no_dot;
+    keys.toggles &= uint8_t(~1u); keys.lit &= uint8_t(~1u);
+    if (keys.active == 0) keys.active = -1;
+}
+
+void draw_plugin_screen(Paint& p, const Snapshot& s) {
+    const auto& picture = *s.plugin_picture;
+    const int scale = screen_picture_scale(picture);
+    if (scale == 1) { // its own page, all of it, down to the screen's bottom (its rows are the app's: shell/app_profile.h)
+        draw_screen_picture(p, picture, 0, float(zone::height) - float(picture.height));
+        return;
+    }
+    // One drawn for a smaller screen (a Schwung module's), shown larger at the top of the page's room; under it, on a
+    // device that takes its knobs a set at a time, which three are in hand: the sets, the one in hand filled, then
+    // the three cards over the pots (nothing over the picture itself).
+    const float top = float(zone::height - app_profile().plugin_page_rows);
+    draw_screen_picture(p, picture, 0, top);
+    const auto& set = s.ui.plugin_panel.screen_set;
+    if (!set.sets) return;
+    const auto c = colour_of(s);
+    const float y = top + float(picture.height * scale) + 8, h = 17, gap = 6;
+    auto style = caps_text(colour::text);
+    std::array<juce::String, 3> names;
+    float w = 0;
+    for (unsigned n = 0; n < set.sets && n < 3; ++n) {
+        const unsigned first = n * 3 + 1, last = std::min<unsigned>(n * 3 + 3, std::max<unsigned>(set.count, first));
+        names[n] = first == last ? juce::String(first) : juce::String(first) + juce::String::fromUTF8("\xe2\x80\x93") + juce::String(last);
+        w += std::max(36.0f, p.width(names[n], style) + 16) + (n ? gap : 0);
+    }
+    float x = (zone::width - w) / 2;
+    for (unsigned n = 0; n < set.sets && n < 3; ++n) {
+        const float pw = std::max(36.0f, p.width(names[n], style) + 16);
+        const bool here = n == set.set;
+        if (here) p.fill(x, y, pw, h, c, h / 2);
+        else p.ring(x + 0.5f, y + 0.5f, pw - 1, h - 1, colour::mid, h / 2);
+        p.text(names[n], x, y, pw, h, caps_text(here ? colour::bg : colour::mid), juce::Justification::centred);
+        x += pw + gap;
+    }
+    knob_strip(p, cards_of(s));
+}
+
 void draw_plugin_page(Paint& p, const Snapshot& s, unsigned entry, const SoftKeys& keys) {
-    frame_keys(p, s, keys);
+    const bool own = plugin_screen_shown(s) && s.plugin_picture->entry == entry; // its own page under B1-B3
+    if (own) {
+        auto up = keys;
+        plugin_up_key(up, s); // below its top: B1 BACK
+        frame_keys(p, s, up);
+    } else frame_keys(p, s, keys);
     const auto& panel = s.ui.plugin_panel;
     auto cards = cards_of(s);
     if (auto* seen = controls_sink()) { // the preview's controls audit: the arcs are this page's pots
         seen->knobs_drawn = true;
         for (unsigned k = 0; k < 3; ++k) seen->knobs[k] = panel.params[k].used ? juce::String::fromUTF8(panel.params[k].name) : juce::String();
     }
-    if (plugin_screen_shown(s) && s.plugin_picture->entry == entry) {
-        // Its own page under B1-B3, all of it, down to the screen's bottom (its rows are the app's: shell/app_profile.h).
-        draw_screen_picture(p, *s.plugin_picture, 0, float(zone::height) - float(s.plugin_picture->height));
+    if (own) {
+        draw_plugin_screen(p, s);
         return;
     }
     if (s.ui.settings.plugin_skins && panel.skin_page >= 0) // the maker's skin, under B1-B3; Melodee's dots over it

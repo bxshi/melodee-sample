@@ -743,6 +743,7 @@ void Shell::press(Button b, bool pressed) {
         else if (ui.shift && ui.page == PageId::Mixer && ui.mixer_bank == 0 && context_.track().used()) page.push(context_); // the Name sheet (pages/mixer_page.cpp)
         else if (ui.shift && stock_controls() && ui.page == PageId::Stage) page.push(context_); // the stock app: the card before
         else if (ui.shift && note_fx_hand(*project_, ui) >= 0 && !ui.sheet_open) page.push(context_); // a MIDI FX's sheet (pages/note_fx_page.cpp)
+        else if (ui.shift && plugin_screen_sets(*project_, ui)) page.push(context_); // a module's own page: its push, Shift and all
         else if (ui.shift) context_.back();
         else encoder_press(enc, context_.now); // its job waits for the release: held, it opens the MENU (shell/menu.h)
         break;
@@ -794,6 +795,16 @@ void Shell::pot(unsigned n, int position, bool syncing) {
         static const char* const knobs[] {"K1", "K2", "K3"};
         context_.usage.nojob(context_.now, knobs[n % 3], ui_.page);
         release(pot); // it moved and its value did not (a MIDI FX under Shift or its sheet): it picks it up again
+        return;
+    }
+    if (b.kind == Binding::Kind::PluginTurn) { // a knob of a plug-in's own page that is no value: turned by the pot's
+        pot.bound = b.key(ui_.track);         // movement, a detent each three steps of it; nothing to pick up
+        pot.engaged = true;
+        ui_.turning = int8_t(n); ui_.turned_at = context_.now; ui_.last_pot = int8_t(n); ui_.last_pot_shift = ui_.shift;
+        ui_.last_pot_page = ui_.page;
+        if (ui_.shift) ui_.shift_used = true;
+        if (ui_.ask != UiState::Ask::None) return;
+        if (const int detents = before < 0 ? 0 : position / 3 - before / 3) context_.plugin_screen_pot(n, detents);
         return;
     }
     check_pickup(n, b);
@@ -862,7 +873,12 @@ void Shell::pot(unsigned n, int position, bool syncing) {
     }
     learn_fader(context_, b, n); // fader C: the fader follows the pot turned last, unless PIN holds it
     int value = 0;
-    if (takeover_move(pot_takeover(b), pot, before, position, b, value)) context_.apply(b, value);
+    if (takeover_move(pot_takeover(b), pot, before, position, b, value)) {
+        context_.apply(b, value);
+        // A value of a module's page taken a set at a time: its knob touched too, as Schwung shows one being turned.
+        if (b.kind == Binding::Kind::PluginParam && plugin_binding_shown(b.id) >= plugin_screen_slot && plugin_screen_sets(*project_, ui_))
+            context_.plugin_screen_pot(n, 0);
+    }
 }
 
 void Shell::wheel(int delta) {

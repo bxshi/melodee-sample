@@ -89,6 +89,22 @@ public:
         // the one set (the browser: the row's kind).
         std::vector<std::pair<std::string, std::string>> rows;
         std::string said;             // Schwung's screen reader's last words
+        // Below the pages' top (Back goes up a level there, never out): the
+        // section picker, an entered menu or list, a screen a row opened
+        // (an option list, a file browser, a drawn page entered, presets,
+        // module lists), the keyboard, a warning; or a name asked of the
+        // device's naming screen (`asking`), not yet answered.
+        bool deep = false, asking = false;
+        std::string at;               // the view and page shown, as one name: another, another page
+        // The knobs of what is shown, where the device takes them a set at a
+        // time (Device::knob_sets): up to eight, holes empty. A value of the
+        // module's (`key` one of its parameters), or a knob of the page's own
+        // turned by detents (a list, a file list, a drawn page's).
+        struct Knob {
+            bool on = false;
+            std::string key, name, value;
+        };
+        std::vector<Knob> knobs;
     };
     const Status& status() const { return shown; }
     // The knob rings Schwung's pages lit: its colour each, -1 where it left
@@ -101,6 +117,11 @@ public:
     const std::array<int, 32>& pad_colours() const { return pads; }
     // The screen gone with the pads still the keyboard's: given back.
     void release_pads();
+    // The answer to the name the pages asked of the device's naming screen
+    // (CanvasPage::Host::text_entry, where Device::own_naming): the text,
+    // or cancelled.
+    void text_entered(const std::string& text, bool cancelled) { page->text_entered(text, cancelled); }
+    void revalue() { page->revalue(); } // values set on the module from outside its pages: shown as it now has them
     // The drawn pages' state, to keep with the project (JSON; empty: none).
     const std::string& page_states() const { return states; }
     // The user preset the module is on, to keep with the project (Schwung's

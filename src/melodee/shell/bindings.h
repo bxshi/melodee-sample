@@ -69,6 +69,10 @@ struct Binding {
         // shares; on MIX the loop track's strip (id: the loop).
         LoopPick, LoopLength, LoopLevel, LoopFeedback, LoopQuantize, LoopThen, LoopPan, LoopSend, LoopBus,
         PluginParam,                               // a plug-in's parameter (docs/MELODEE.md), id: plugin_binding(), 0..plugin_param_max
+        // A knob of a plug-in's own page that is none of its parameters (a Schwung module's list, file list, drawn
+        // page: plugin/plugin_screen.h ScreenKnobs), turned by the pot's detents (Context::plugin_screen_pot()); never
+        // applied as a value. id: plugin_binding(entry, plugin_screen_slot + k).
+        PluginTurn,
         // Ratchets (roadmap P1), on the TRIG row of Steps (B1 again) and Roll (B2 again): Steps' step in hand (on a
         // kit its lane's notes), Roll's note in focus; the pitch ramp a kit pad's (Shift + K2).
         StepRatchet, StepRamp, StepPitchRamp, EventRatchet, EventRamp, EventPitchRamp,

@@ -66,6 +66,12 @@ public:
     virtual bool screenAction(ScreenAction&) { return false; }
     // Issue 99: the pads' colours it set last (pad 1 first, 0xRRGGBB, 0 dark); false while it leaves them to Melodee.
     virtual bool screenPads(std::array<uint32_t, 16>&) const { return false; }
+    // Its page's knobs three at a time (ScreenKnobs), as it last told (any thread); false: its page has no more than
+    // K1-K3, as screenControls() names them.
+    virtual bool screenKnobs(ScreenKnobs&) const { return false; }
+    // The answer to a name its page asked for (ScreenAction::Kind::Name): the text typed, or cancelled. The rack's
+    // screen thread; false, nothing done, while another call holds it (handed again a tick later).
+    virtual bool screenText(const std::string& text, bool cancelled) { (void)text; (void)cancelled; return true; }
     // Its next block should run although the rack let it sleep (plugin/idle_gate.h): it asked to be run (a screen
     // input its audio side takes; CLAP's request_process), or a value waits for it. Any thread.
     virtual bool wantsProcess() const = 0;

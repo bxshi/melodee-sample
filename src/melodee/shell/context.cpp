@@ -1050,6 +1050,7 @@ void Context::apply(const Binding& b, int value) {
     case Kind::ModAttack: case Kind::ModRelease: case Kind::ModDepth: case Kind::MacroPick: case Kind::MacroValue: case Kind::MacroLow:
     case Kind::MacroHigh: case Kind::MidiPort: case Kind::MidiSysexFile: break; // roadmap P4: mod_binding() and midi_binding() took them, above
     case Kind::PluginParam: set_plugin_param(b.id, value); break;
+    case Kind::PluginTurn: break; // turned by detents, never set (Shell::pot)
     case Kind::SendBus: ui.sends_bus = uint8_t(unsigned(value) % bus_count); break; // the bus in view on Sends
     case Kind::BusReturn: set_return(unsigned(b.id), value); record_motion(int(motion_return(unsigned(b.id))), value); break; // roadmap P4
     case Kind::PadPitch: pad().pitch = int8_t(value); send_pad(ui.track, t.last_pad); record_pad_motion(PadParam::Pitch, value); break;
@@ -1693,9 +1694,22 @@ void Context::save_kit() {
     open_name(NameTarget::Kit, t.name[0] ? t.name : "KIT", name_length - 1, true);
 }
 
+void Context::cancel_name() {
+    if (ui.name.target == NameTarget::Plugin && plugins && name_plugin_entry != no_plugin) // its page told: cancelled
+        plugins->screen_text(name_plugin_entry, {}, true);
+    ui.name.target = NameTarget::None;
+    name_plugin_entry = no_plugin;
+}
+
 void Context::finish_name() {
     auto& e = ui.name;
     if (e.target == NameTarget::ProjectFind) { if (find_go()) cancel_name(); return; } // nothing found: the sheet stays
+    if (e.target == NameTarget::Plugin) { // its page has the name as typed, empty or not
+        e.target = NameTarget::None;
+        if (plugins && name_plugin_entry != no_plugin) plugins->screen_text(name_plugin_entry, std::string(e.text, e.length), false);
+        name_plugin_entry = no_plugin;
+        return;
+    }
     std::string text(e.text, e.length);
     while (!text.empty() && text.back() == ' ') text.pop_back();
     while (!text.empty() && text.front() == ' ') text.erase(text.begin());
@@ -1731,7 +1745,7 @@ void Context::finish_name() {
         save_named({folder, name_project_text, true, target});
         break;
     }
-    case NameTarget::ProjectFind: break; // above
+    case NameTarget::ProjectFind: case NameTarget::Plugin: break; // above
     case NameTarget::ProjectRename:
         if (name_path.empty()) std::snprintf(project.name, sizeof(project.name), "%s", text.c_str());
         else if (store) {

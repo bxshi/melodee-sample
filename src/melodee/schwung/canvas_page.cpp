@@ -76,8 +76,65 @@ char* module_name(JSContext* context, const char* base, const char* name, void*)
     return js_strdup(context, out.c_str());
 }
 
-// quickjs-libc's loader, and the moved "os" from its source above.
+// Two seams in Schwung's own code (MIT, Charles Vestal), put in as it is read, the files themselves left as they are:
+// its footers name a device's own controls where Device::page_keys gives words (host.js's melodee_footer() maps the
+// pairs, its BACK pair marked so it keeps its place at the right), and its grid's page described, cell by cell, as its
+// controller describes it (host.js counts a page's knobs from it). Each anchor must be there once, or the file is
+// read as it is and the log says which: the pages work as before, with Schwung's words and the knobs counted from the
+// page's keys alone.
+struct Seam {
+    const char* file;            // the end of its path
+    const char* anchor;          // replaced, once; empty: `with` goes at the end
+    const char* with;
+};
+constexpr Seam seams[] {
+    {"/shared/param_pages/render_page_movy.mjs", "const list = hints.filter(Boolean);",
+     "const list = (typeof globalThis.melodee_footer === \"function\" ? globalThis.melodee_footer(hints) : hints).filter(Boolean);"},
+    {"/shared/param_pages/render_page_movy.mjs", "return !!h && /^back$/i.test(String(h[0]).trim());",
+     "return !!h && (h.melodeeBack === true || /^back$/i.test(String(h[0]).trim()));"},
+    {"/shadow/shadow_ui_param_pages.mjs", "",
+     "\nexport function melodeeDescribePage() {\n"
+     "    return controller && typeof controller.describePage === \"function\" ? controller.describePage() : null;\n}\n"},
+};
+
+bool ends_with(const std::string& text, const char* end) {
+    const size_t n = std::strlen(end);
+    return text.size() >= n && text.compare(text.size() - n, n, end) == 0;
+}
+
+// The source of `name` with its seams in; false where it has none (read as quickjs-libc reads it).
+bool seamed_source(const std::string& name, std::string& source) {
+    bool any = false;
+    for (const auto& s : seams) any = any || ends_with(name, s.file);
+    if (!any) return false;
+    std::ifstream in(name, std::ios::binary);
+    if (!in) return false;
+    source.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    std::string out = source;
+    for (const auto& s : seams) {
+        if (!ends_with(name, s.file)) continue;
+        if (!*s.anchor) { out += s.with; continue; }
+        const size_t at = out.find(s.anchor);
+        if (at == std::string::npos || out.find(s.anchor, at + 1) != std::string::npos) {
+            std::fprintf(stderr, "schwung: %s changed: no seam at \"%s\", read as it is\n", name.c_str(), s.anchor);
+            return true; // the file as it is
+        }
+        out.replace(at, std::strlen(s.anchor), s.with);
+    }
+    source = std::move(out);
+    return true;
+}
+
+// quickjs-libc's loader, the moved "os" from its source above, and Schwung's files with their seams.
 JSModuleDef* module_loader(JSContext* context, const char* name, void* opaque) {
+    if (std::string source; std::strcmp(name, schwung_os_name) != 0 && seamed_source(name, source)) {
+        JSValue compiled = JS_Eval(context, source.c_str(), source.size(), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+        if (JS_IsException(compiled)) return nullptr;
+        js_module_set_import_meta(context, compiled, 1, 0);
+        auto* module = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(compiled));
+        JS_FreeValue(context, compiled);
+        return module;
+    }
     if (std::strcmp(name, schwung_os_name) != 0) return js_module_loader(context, name, opaque);
     JSValue compiled = JS_Eval(context, schwung_os_source, std::strlen(schwung_os_source), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
     if (JS_IsException(compiled)) return nullptr;
@@ -403,6 +460,11 @@ void CanvasPage::text_entered(const std::string& text, bool cancelled) {
     JS_SetPropertyStr(context, answer, "cancelled", JS_NewBool(context, cancelled));
     JS_FreeValue(context, engine->call("onTextEntry", {engine->ctx, answer}));
     JS_FreeValue(context, answer);
+    if (host.changed) host.changed();
+}
+
+void CanvasPage::revalue() {
+    JS_FreeValue(engine->context, engine->call("onRevalue", {engine->ctx}));
     if (host.changed) host.changed();
 }
 

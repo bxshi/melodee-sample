@@ -170,7 +170,7 @@ public:
     // The Name sheet: what is named, its first text and how long it may be.
     void open_name(NameTarget target, const std::string& initial, unsigned limit, bool capitals);
     void finish_name();                                     // Done: the name goes where it was asked for
-    void cancel_name() { ui.name.target = NameTarget::None; }
+    void cancel_name();                                     // CANCEL: a plug-in's page that asked is told so
     void name_project(bool as_new);                         // Save (no file yet) or Save as new: a name first
     void rename_project(const std::string& path, const std::string& name); // Rename on the file sheet
     void file_moved(const std::string& path); // its file is there now (ProjectStore::take_moves)
@@ -557,6 +557,14 @@ public:
     // (screen_key_back), which goes up a level or, at its top, has the shell leave it (plugins_tick()); elsewhere the
     // page is left at once. False: no such page in view.
     bool plugin_screen_back();
+    // The MPC's B1 on a plug-in's own page below its top (screen_key_up, asked now): up a level of it. False at its
+    // top (or no such page): B1's own job.
+    bool plugin_screen_up();
+    // A pot over a page that takes its knobs a set at a time (plugin/plugin_screen.h ScreenKnobs): its knob `k` of the
+    // set in hand touched, and turned `detents` where it is no parameter. False: no such page in view.
+    bool plugin_screen_pot(unsigned k, int detents);
+    // The name a plug-in's page asked for (ScreenAction::Kind::Name), on the naming screen; its answer to that page.
+    uint8_t name_plugin_entry = no_plugin;
     void plugin_screen_leave(); // out of the plug-in's own page: Stage's EDIT (the Device View's sound), or the chain
     void sync_plugins();         // the rack told what the project uses now (PluginRack::sync)
     void split_shared_plugins(); // a copy's second user of an entry gets one of its own

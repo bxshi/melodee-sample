@@ -43,6 +43,17 @@ inline ScreenPlace plugin_screen_place(const Project& project, const UiState& ui
     return {};
 }
 
+// A page that takes its knobs three at a time in view (screen_key_sets: a Schwung module's on the MPC), under B1-B3:
+// Shift with the encoder's push and the pots reaches it too. `up`: below its top too (screen_key_up, as last read),
+// B1 BACK there.
+inline bool plugin_screen_sets(const Project& project, const UiState& ui) {
+    const auto at = plugin_screen_place(project, ui);
+    return at.entry >= 0 && at.area == 0 && ui.plugin_panel.screen && (ui.plugin_panel.screen_keys & screen_key_sets);
+}
+inline bool plugin_screen_below(const Project& project, const UiState& ui) {
+    return plugin_screen_sets(project, ui) && (ui.plugin_panel.screen_keys & screen_key_up);
+}
+
 // A plug-in just picked onto the track from Stage (Context::choose_plugin sets ui.plugin_screen_due) opens on EDIT;
 // once it is open, one that draws its own screen moves to PANEL, its first page, unless another page was chosen
 // meanwhile. Awaited no longer once it is open or failed, or once the track or page changed. After each panel refresh.

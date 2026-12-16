@@ -1126,6 +1126,7 @@ void PluginRack::panel(unsigned entry, unsigned row, PluginPanel& out) const {
     if (h->has_screen && h->screen_drawn && in_view) {
         out.screen = true;
         out.screen_keys = uint8_t(h->screen_source ? h->screen_source->screenKeys() : 0u);
+        if (h->screen_source && !h->screen_source->screenKnobs(out.screen_set)) out.screen_set = {}; // its knobs a set at a time
         if (h->screen_source) { // its page's own lights and words (a Schwung module's), for the device's lights and voice
             ScreenLights lights;
             if (h->screen_source->screenLights(lights)) {
@@ -2357,7 +2358,7 @@ uint8_t PluginRack::screen_keys(unsigned entry) const {
     std::lock_guard<std::mutex> held(lock);
     const auto& e = entries[entry];
     if (!e.live || e.status != PluginStatus::Ready || !e.live->has_screen || !e.live->screen_source) return 0;
-    return uint8_t(e.live->screen_source->screenKeys() & (screen_key_mute | screen_key_erase | screen_key_back | screen_key_knobs | screen_key_pads));
+    return uint8_t(e.live->screen_source->screenKeys() & (screen_key_mute | screen_key_erase | screen_key_back | screen_key_knobs | screen_key_pads | screen_key_up | screen_key_sets));
 }
 
 void PluginRack::set_unheard(unsigned entry, bool on) {
@@ -2402,6 +2403,15 @@ void PluginRack::screen_input(unsigned entry, const ScreenInput& input) {
     screen_wake.notify_one();
 }
 
+void PluginRack::screen_text(unsigned entry, const std::string& text, bool cancelled) {
+    {
+        std::lock_guard<std::mutex> held(screen_lock);
+        if (screen_texts.size() >= 4) screen_texts.pop_front();
+        screen_texts.push_back({entry, text, cancelled});
+    }
+    screen_wake.notify_one();
+}
+
 ScreenPicturePtr PluginRack::screen_picture() const {
     std::lock_guard<std::mutex> held(screen_lock);
     if (!screen_latest || screen_latest->entry != screen_now.entry || screen_latest->area != screen_now.area) return nullptr;
@@ -2420,6 +2430,7 @@ void PluginRack::screen_run() {
     std::vector<uint32_t> canvas(size_t(picture_width) * picture_rows_most, 0);
     std::array<std::shared_ptr<ScreenPicture>, 3> pool {};
     std::deque<std::pair<unsigned, ScreenInput>> inputs;
+    std::deque<ScreenText> texts;
     const PluginHandle* drawn = nullptr;
     unsigned drawn_entry = no_plugin;
     uint8_t drawn_area = 0;
@@ -2439,15 +2450,18 @@ void PluginRack::screen_run() {
         ScreenView view;
         {
             std::unique_lock<std::mutex> held(screen_lock);
-            screen_wake.wait_for(held, wait, [&] { return screen_stop || screen_poked || !screen_inputs.empty(); });
+            screen_wake.wait_for(held, wait, [&] { return screen_stop || screen_poked || !screen_inputs.empty() || !screen_texts.empty(); });
             if (screen_stop) return;
             owed = owed || screen_poked;
             screen_poked = false;
             view = screen_now;
             for (auto& in : screen_inputs) inputs.push_back(in);
             screen_inputs.clear();
+            for (auto& t : screen_texts) texts.push_back(std::move(t));
+            screen_texts.clear();
         }
         inputs.erase(std::remove_if(inputs.begin(), inputs.end(), [&](const auto& in) { return in.first != view.entry; }), inputs.end());
+        texts.erase(std::remove_if(texts.begin(), texts.end(), [&](const auto& t) { return t.entry != view.entry; }), texts.end());
         if (view.entry >= max_plugins) { wait = rest; drawn = nullptr; companions_idle(); continue; }
         wait = tick;
         PluginHandle* h = nullptr;
@@ -2490,6 +2504,10 @@ void PluginRack::screen_run() {
             whole = owed = ask_controls = true;
         }
         if (source->takeRedraw()) owed = true;
+        while (!texts.empty() && source->screenText(texts.front().text, texts.front().cancelled)) { // a name it asked for
+            texts.pop_front();
+            owed = ask_controls = true;
+        }
         while (!inputs.empty()) {
             const auto& in = inputs.front().second;
             static_assert(uint32_t(ScreenKey::Mute) == SAMPLE_SCREEN_MUTE && uint32_t(ScreenKey::Erase) == SAMPLE_SCREEN_ERASE

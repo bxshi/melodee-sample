@@ -168,9 +168,10 @@ void draw(Paint& p, const Snapshot& s) {
         h.left.push_back(pill("SLOT " + juce::String(cursor + 1), c));
         keys.glyphs = {}; keys.after = {};
     }
-    if (s.ui.fx_panel && plugin_screen_shown(s)) { // the plug-in's full page under the hub's keys
+    if (s.ui.fx_panel && plugin_screen_shown(s)) { // the plug-in's full page under the hub's keys (below its top: B1 BACK)
+        plugin_up_key(keys, s);
         frame_keys(p, s, keys);
-        draw_screen_picture(p, *s.plugin_picture, 0, float(zone::height) - float(s.plugin_picture->height));
+        draw_plugin_screen(p, s);
         return;
     }
     frame(p, s, keys, h);
@@ -303,6 +304,7 @@ void soft(Context& c, int key) {
         if (key == 0) ui.sheet_open = false;
         return;
     }
+    if (ui.fx_panel && key == 0 && !ui.shift && c.plugin_screen_up()) return; // a module's page below its top: B1 BACK, up a level
     if (key == 0 && ui.shift && ui.page == PageId::PadFx && c.track().engine == EngineKind::Sampler) { // Shift + B1 FLATTEN
         c.flatten_pad();
         return;

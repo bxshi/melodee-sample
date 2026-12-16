@@ -30,7 +30,8 @@ void draw_name_sheet(Paint& p, const Snapshot& s) {
     const bool find = e.target == NameTarget::ProjectFind; // what is found beside the pads
     auto accent = sound ? colour_of(s) : colour::text;
     p.fill(0, 0, zone::width, zone::knobs_y, colour::bg);
-    SoftKeys keys {{"CANCEL", e.caps_only ? "" : e.letter_case == LetterCase::Title ? "Abc" : e.letter_case == LetterCase::Capitals ? "ABC" : "abc", find ? "OPEN" : "SAVE"}, -1, accent, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}};
+    const bool asked = e.target == NameTarget::Plugin; // a plug-in's page asked: the name goes back to it
+    SoftKeys keys {{"CANCEL", e.caps_only ? "" : e.letter_case == LetterCase::Title ? "Abc" : e.letter_case == LetterCase::Capitals ? "ABC" : "abc", find ? "OPEN" : asked ? "OK" : "SAVE"}, -1, accent, {KeyIcon::Back, KeyIcon::None, KeyIcon::Check}};
     keys.bright = 4; // a Push does it too
     soft_keys(p, keys);
 
@@ -60,6 +61,7 @@ void draw_name_sheet(Paint& p, const Snapshot& s) {
     case NameTarget::ProjectFolder: what = "NEW FOLDER"; break;
     case NameTarget::ProjectFind: what = "FIND PROJECT"; break;
     case NameTarget::Kit: what = "SAVE KIT"; break;
+    case NameTarget::Plugin: what = e.title[0] ? juce::String::fromUTF8(e.title).toUpperCase() : juce::String("NAME"); break;
     case NameTarget::None: break;
     }
     Header h = header_of(s);

@@ -462,10 +462,14 @@ void Context::companion_requests() {
 }
 
 // An input on a plug-in's own screen: handed to it. False when the page in view is not one (the page's own job then).
+// On a page that takes its knobs a set at a time, the encoder, its push and Minus / Plus can put other knobs under the
+// pots: they pick up anew (the panel's next read releases them too, plugins_tick(); not soon enough for a pot turned
+// at once).
 bool Context::plugin_screen_input(ScreenKey key, int value) {
     const auto at = plugin_screen_place(project, ui);
     if (at.entry < 0 || !plugins || !ui.plugin_panel.screen) return false;
     plugins->screen_input(unsigned(at.entry), {key, int32_t(value), ui.shift});
+    if (ui.plugin_panel.screen_set.sets && (key == ScreenKey::Wheel || key == ScreenKey::Push || key == ScreenKey::Step)) release_pots(ui);
     return true;
 }
 
@@ -516,6 +520,16 @@ bool Context::plugin_screen_pad(bool pressure, unsigned index, int value) {
 // would wait for a module that does not come.
 void Context::plugin_page_action(unsigned entry, const ScreenAction& action) {
     const auto at = plugin_screen_place(project, ui);
+    if (action.kind == ScreenAction::Kind::Name) { // a name it asks for: the naming screen, over its page
+        if (at.entry < 0 || unsigned(at.entry) != entry || ui.name.open()) {
+            if (plugins) plugins->screen_text(entry, {}, true); // not its page now, or a name already open: cancelled
+            return;
+        }
+        open_name(NameTarget::Plugin, action.text, NameEntry::capacity - 1, false);
+        std::snprintf(ui.name.title, sizeof ui.name.title, "%s", action.title.c_str());
+        name_plugin_entry = uint8_t(entry);
+        return;
+    }
     if (at.entry < 0 || unsigned(at.entry) != entry || at.area != 0) return;
     if (note_fx_entry(project, ui) >= 0) {
         const unsigned slot = note_fx_at(project, ui);
@@ -569,8 +583,24 @@ void Context::plugin_page_action(unsigned entry, const ScreenAction& action) {
         plugin_screen_leave();
         open_auto_sheet();
         break;
-    case ScreenAction::Kind::None: break;
+    case ScreenAction::Kind::Name: case ScreenAction::Kind::None: break; // a name: above
     }
+}
+
+bool Context::plugin_screen_up() {
+    const auto at = plugin_screen_place(project, ui);
+    if (at.entry < 0 || at.area != 0 || !plugins || !ui.plugin_panel.screen) return false;
+    if (!(plugins->screen_keys(unsigned(at.entry)) & screen_key_up)) return false;
+    plugins->screen_input(unsigned(at.entry), {ScreenKey::Up, 1, ui.shift});
+    release_pots(ui);
+    return true;
+}
+
+bool Context::plugin_screen_pot(unsigned k, int detents) {
+    const auto at = plugin_screen_place(project, ui);
+    if (at.entry < 0 || !plugins || !ui.plugin_panel.screen || !ui.plugin_panel.screen_set.sets || k >= 3) return false;
+    plugins->screen_input(unsigned(at.entry), {ScreenKey::Pot, int32_t(detents), ui.shift, uint8_t(k)});
+    return true;
 }
 
 bool Context::plugin_screen_back() {
@@ -688,9 +718,11 @@ void Context::plugins_tick(uint32_t at) {
     if (entry < 0) { ui.plugin_panel = PluginPanel {}; ui.plugin_screen_due = no_plugin; return; }
     const PluginPanel was = ui.plugin_panel;
     plugins->panel(unsigned(entry), ui.plugin_row[size_t(entry)], ui.plugin_panel);
-    if (const auto& now_there = ui.plugin_panel; note_fx_entry(project, ui) == entry && was.entry == entry && was.screen && now_there.screen)
-        for (unsigned k = 0; k < 3; ++k) // a MIDI FX's screen puts another value on the knob
-            if (was.screen_params[k] != now_there.screen_params[k]) release(ui.pots[k]);
+    if (const auto& now_there = ui.plugin_panel; was.entry == entry && was.screen && now_there.screen)
+        for (unsigned k = 0; k < 3; ++k) // its screen puts another value on the knob (a MIDI FX's, another set of a module's)
+            if (was.screen_params[k] != now_there.screen_params[k] || was.screen_set.set != now_there.screen_set.set
+                || was.screen_set.cells[k].kind != now_there.screen_set.cells[k].kind)
+                release(ui.pots[k]);
     ui.plugin_row[size_t(entry)] = ui.plugin_panel.row; // clamped to its rows
     plugin_screen_first(project, ui); // a plug-in just picked: its own screen once it is open (shell/screen_view.h)
 }

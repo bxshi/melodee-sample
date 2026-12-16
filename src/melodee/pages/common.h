@@ -144,6 +144,11 @@ void draw_plugin_page(ui::Paint& p, const Snapshot& s, unsigned entry, const ui:
 // draws nothing over but its MENU, notices and questions.
 bool plugin_screen_shown(const Snapshot& s, uint8_t area = 0); // area 1: an effect's strip under its chain's slots
 void draw_screen_picture(ui::Paint& p, const ScreenPicture& picture, float x, float y);
+// A plug-in's own page under B1-B3 (plugin_screen_shown()): its picture; one drawn for a smaller screen shown twice as
+// large at the top, and under it, where it takes its knobs three at a time, which three are in hand and their cards.
+void draw_plugin_screen(ui::Paint& p, const Snapshot& s);
+// B1 on such a page while it is below its top (shell/screen_view.h plugin_screen_below()): BACK, up a level of it.
+void plugin_up_key(ui::SoftKeys& keys, const Snapshot& s);
 int screen_picture_scale(const ScreenPicture& picture); // 2 for one drawn for a smaller screen than the MPC's
 // An effect plug-in in a chain (pages/fx_drawing.cpp): its page line and its sound as it plays, from x, y over w x h.
 void draw_plugin_sound(ui::Paint& p, const Snapshot& s, float x, float y, float w, float h);

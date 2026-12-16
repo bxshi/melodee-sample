@@ -410,9 +410,12 @@ public:
         }
         if (!entered) enter_pages();
         if (stale || preset_sent.exchange(false, std::memory_order_acq_rel)) read_back();
+        if (outside_set.exchange(false, std::memory_order_acq_rel)) pages->revalue(); // a card turned it: shown so
+        let_go_knobs(false);
         juce::Graphics g(image);
         pages->frame(g);
         note_left();
+        follow_knobs();
         publish();
         const auto& lit = pages->screen().pixels;
         for (uint32_t y = 0; y < frame.height && y < uint32_t(schwung::SchwungDisplay::height); ++y)
@@ -434,6 +437,10 @@ public:
     // The Move's controls as Schwung's shim hands them to its shadow UI: the jog a relative CC a detent, the click
     // and Back pressed and let go, a knob a relative CC a detent (all eight).
     // Back used: it went up a layer; unused: Schwung's pages were at their top, and the shell leaves them.
+    // A device's own (Device::knob_sets, the MPC's): Up is Back while the pages are below their top, else nothing;
+    // Step (Minus / Plus) the next or the last set of three knobs, past the page's last (before its first) the next
+    // page (the one before, on its last set), and below the top a detent of the jog; Pot a pot over the set in hand,
+    // its knob touched while it moves (let go a second after: let_go_knobs()) and turned by its detents.
     bool screenEvent(const melodee::ScreenInput& in, bool& used) override {
         std::unique_lock<std::mutex> held(busy, std::try_to_lock);
         if (!held.owns_lock()) return false;
@@ -445,8 +452,39 @@ public:
         auto detents = [&](uint8_t number, int delta) {
             for (int n = 0; n < std::min(std::abs(delta), 16); ++n) cc(number, delta > 0 ? 1 : 127);
         };
+        const bool own = schwung::device().knob_sets;
+        if (own && (in.key == melodee::ScreenKey::Wheel || in.key == melodee::ScreenKey::Step || in.key == melodee::ScreenKey::Up))
+            let_go_knobs(true); // the encoder or a key: the pots' touches end
         switch (in.key) {
         case melodee::ScreenKey::Wheel: detents(main_knob_cc, in.value); used = true; break;
+        case melodee::ScreenKey::Up: // the device's key up a level: Back below the top, nothing at it
+            if (!own || !pages->status().deep) break;
+            cc(back_cc, 127);
+            cc(back_cc, 0);
+            used = true;
+            break;
+        case melodee::ScreenKey::Step: {
+            if (!own || !in.value) break;
+            used = true;
+            const int way = in.value > 0 ? 1 : -1;
+            if (pages->status().deep) { detents(main_knob_cc, way); break; } // a list, a menu: a row
+            int next = int(knob_set) + way;
+            while (next >= 0 && next < 3 && !set_used(unsigned(next))) next += way;
+            if (next >= 0 && next < 3) { knob_set = unsigned(next); break; }
+            last_set_wanted = way < 0; // the page before lands on its last set
+            detents(main_knob_cc, way);
+            break;
+        }
+        case melodee::ScreenKey::Pot: {
+            const unsigned knob = knob_set * 3 + in.index;
+            const auto& knobs = pages->status().knobs;
+            if (!own || in.index >= 3 || knob >= 8 || knob >= knobs.size() || !knobs[knob].on) break;
+            if (!touching[knob]) { pages->midi(0x90, uint8_t(knob), 127); touching[knob] = true; }
+            touched_at[knob] = Clock::now();
+            if (in.value) detents(uint8_t(knob_first_cc + knob), in.value);
+            used = true;
+            break;
+        }
         case melodee::ScreenKey::Push:
             cc(main_push_cc, 127);
             cc(main_push_cc, 0);
@@ -474,16 +512,34 @@ public:
             break;
         default: break;
         }
+        follow_knobs();
         publish();
         redraw.store(true, std::memory_order_release);
         ++inputs_taken;
         return true;
     }
+    // The name its pages asked for (ScreenAction::Kind::Name), typed on the device's naming screen or cancelled.
+    bool screenText(const std::string& text, bool cancelled) override {
+        std::unique_lock<std::mutex> held(busy, std::try_to_lock);
+        if (!held.owns_lock()) return false;
+        if (!pages) return true; // started over since: nothing waits for it
+        pages->text_entered(text, cancelled);
+        follow_knobs();
+        publish();
+        redraw.store(true, std::memory_order_release);
+        return true;
+    }
     // Back at the top of Schwung's pages, seen on a frame since the last call: out to the Device View. Shown
     // again, they start over.
     bool screenLeft() override { return left.exchange(false, std::memory_order_acq_rel); }
-    // K1-K3 on a device that turns them as values (not handed to the page): the first three of its box's knobs.
+    // K1-K3 on a device that turns them as values (not handed to the page): the first three of its box's knobs; a
+    // device that takes a page's knobs a set at a time (Device::knob_sets), the values of the set in hand.
     bool screenControls(std::array<int, 3>& indices) override {
+        if (schwung::device().knob_sets) {
+            std::lock_guard<std::mutex> held(shown_lock);
+            indices = set_params;
+            return true;
+        }
         indices = {-1, -1, -1};
         const auto keys = module->chain_knobs();
         for (size_t k = 0; k < 3 && k < keys.size(); ++k)
@@ -495,7 +551,15 @@ public:
         return redraw.exchange(false, std::memory_order_acq_rel) || Clock::now() - drawn_at > std::chrono::milliseconds(40);
     }
     uint32_t screenKeys() const override {
-        return melodee::screen_key_back | melodee::screen_key_knobs | (pads_taken.load(std::memory_order_acquire) ? melodee::screen_key_pads : 0u);
+        return melodee::screen_key_back | melodee::screen_key_knobs | (pads_taken.load(std::memory_order_acquire) ? melodee::screen_key_pads : 0u)
+             | (deep.load(std::memory_order_acquire) ? melodee::screen_key_up : 0u)
+             | (schwung::device().knob_sets ? melodee::screen_key_sets : 0u);
+    }
+    bool screenKnobs(melodee::ScreenKnobs& out) const override {
+        if (!schwung::device().knob_sets) return false;
+        std::lock_guard<std::mutex> held(shown_lock);
+        out = shown_knobs;
+        return true;
     }
     bool screenLights(melodee::ScreenLights& out) const override {
         std::lock_guard<std::mutex> held(shown_lock);
@@ -573,8 +637,11 @@ private:
             }
         }
         void set_text(const std::string& text) { setValue(fraction_of(text)); }
-        // What the module now holds (its pages set it, a preset or a state changed it): shown and kept, not sent.
-        void mirror(const std::string& text) { value.store(fraction_of(text), std::memory_order_relaxed); }
+        // What the module now holds (its pages set it, a preset or a state changed it): shown and kept, not sent. A
+        // value turned and not yet set on the module (dirty) is newer than any answer: kept.
+        void mirror(const std::string& text) {
+            if (!dirty.load(std::memory_order_acquire)) value.store(fraction_of(text), std::memory_order_relaxed);
+        }
         std::atomic<bool> dirty {false};
         const size_t index;
 
@@ -599,6 +666,7 @@ private:
     };
 
     // The values turned since (the rack's, the cards'), set on the module: the thread that plays it, in its block.
+    // Its pages are told on their next frame (outside_set: they read their page again).
     void set_values() {
         if (!dirty_any.exchange(false, std::memory_order_acq_rel)) return;
         void* instance = module->instance;
@@ -608,6 +676,7 @@ private:
                 own->text_into(text, sizeof text);
                 if (module->set_param) module->set_param(instance, module->params[own->index].key.c_str(), text);
                 if (int(own->index) == preset_index) preset_sent.store(true, std::memory_order_release); // read back after
+                outside_set.store(true, std::memory_order_release);
             }
     }
 
@@ -720,7 +789,70 @@ private:
         pages->enter();
         entered = true;
         left_seen = false;
+        touching.fill(false);
+        knob_set = 0;
+        set_at.clear();
+        last_set_wanted = false;
         publish();
+    }
+
+    // A device's pots over the page's knobs a set at a time (Device::knob_sets). Under `busy`.
+    // Whether the set holds a knob of what is shown.
+    bool set_used(unsigned set) const {
+        const auto& knobs = pages->status().knobs;
+        for (unsigned n = set * 3; n < set * 3 + 3 && n < knobs.size(); ++n)
+            if (knobs[n].on) return true;
+        return false;
+    }
+    // What is shown now, after a frame or an input: another view or page starts on its first set that holds a knob
+    // (the last one, coming back from the next page with Minus); the set in hand, its values (screenControls()) and
+    // what each cell shows (screenKnobs()), and whether the pages are below their top (screenKeys()).
+    void follow_knobs() {
+        const auto& st = pages->status();
+        deep.store(st.deep, std::memory_order_release);
+        if (!schwung::device().knob_sets) return;
+        if (st.at != set_at) {
+            set_at = st.at;
+            let_go_knobs(true);
+            knob_set = 0;
+            for (unsigned n = 0; n < 3; ++n)
+                if (set_used(last_set_wanted ? 2 - n : n)) { knob_set = last_set_wanted ? 2 - n : n; break; }
+            last_set_wanted = false;
+        } else if (!set_used(knob_set)) {
+            for (unsigned n = 0; n < 3; ++n) if (set_used(n)) { knob_set = n; break; }
+        }
+        melodee::ScreenKnobs shown;
+        std::snprintf(shown.page, sizeof shown.page, "%s", (st.page.empty() ? st.view : st.page).c_str());
+        std::array<int, 3> params {-1, -1, -1};
+        unsigned count = 0, on = 0;
+        for (unsigned n = 0; n < st.knobs.size() && n < 8; ++n)
+            if (st.knobs[n].on) { count = n + 1; ++on; }
+        shown.count = uint8_t(count);
+        shown.on = uint8_t(on);
+        shown.sets = uint8_t((count + 2) / 3);
+        shown.set = uint8_t(knob_set);
+        for (unsigned k = 0; k < 3; ++k) {
+            const unsigned n = knob_set * 3 + k;
+            if (n >= st.knobs.size() || !st.knobs[n].on) continue;
+            auto& cell = shown.cells[k];
+            Parameter* own = st.knobs[n].key.empty() ? nullptr : hosted(st.knobs[n].key);
+            cell.kind = own ? melodee::ScreenKnobs::param : melodee::ScreenKnobs::turn;
+            if (own) params[k] = own->getParameterIndex();
+            std::snprintf(cell.name, sizeof cell.name, "%s", st.knobs[n].name.c_str());
+            std::snprintf(cell.value, sizeof cell.value, "%s", st.knobs[n].value.c_str());
+        }
+        std::lock_guard<std::mutex> held(shown_lock);
+        shown_knobs = shown;
+        set_params = params;
+    }
+    // The knobs the pots touched, let go: each a second after it last moved, or all at once (`all`). Under `busy`.
+    void let_go_knobs(bool all) {
+        const auto now = Clock::now();
+        for (unsigned n = 0; n < touching.size(); ++n)
+            if (touching[n] && (all || now - touched_at[n] >= std::chrono::seconds(1))) {
+                touching[n] = false;
+                pages->midi(0x80, uint8_t(n), 0);
+            }
     }
 
     // Schwung's pages out (its chain editor, Melodee's Device View), once each time they are entered: told through
@@ -824,6 +956,15 @@ private:
             actions.push_back(std::move(action));
         };
         hooks.pad_block = [this](bool on) { pads_taken.store(on, std::memory_order_release); };
+        if (schwung::device().own_naming) // a name its pages ask for: the shell's naming screen
+            host.text_entry = [this](const std::string& title, const std::string& initial) {
+                melodee::ScreenAction action;
+                action.kind = melodee::ScreenAction::Kind::Name;
+                action.title = title;
+                action.text = initial;
+                std::lock_guard<std::mutex> held(shown_lock);
+                actions.push_back(std::move(action));
+            };
         hooks.page_states = kept_pages;
         hooks.preset_record = kept_record;
         std::string why;
@@ -854,6 +995,7 @@ private:
     std::array<int16_t, 2 * app_frames> made {};
     unsigned used = app_frames; // frames of `made` handed out
     std::atomic<bool> dirty_any {false};
+    std::atomic<bool> outside_set {false}; // set_values() set one since its pages' last frame
     int preset_index = -1;                 // its preset's parameter (module->params), -1 none
     std::atomic<bool> preset_sent {false}; // its preset set from its card in a block: its values to read back
     // The screen thread's (and the rack's, for presets and state): one at a time.
@@ -874,6 +1016,16 @@ private:
     uint32_t said_serial = 0;
     std::vector<melodee::ScreenAction> actions;
     std::atomic<bool> pads_taken {false}; // its keyboard has the pads
+    std::atomic<bool> deep {false};       // its pages below their top (screen_key_up)
+    // A device's pots over the page's knobs (Device::knob_sets): the screen thread's, under `busy`; what they show,
+    // under `shown_lock`.
+    unsigned knob_set = 0;                // the set in hand: knobs 3n + 1 to 3n + 3
+    std::string set_at;                   // the view and page it is for
+    bool last_set_wanted = false;         // Minus past the first set: the page before, on its last
+    std::array<bool, 8> touching {};      // a knob touched by a pot's moving
+    std::array<Clock::time_point, 8> touched_at {};
+    melodee::ScreenKnobs shown_knobs;
+    std::array<int, 3> set_params {-1, -1, -1};
     // A source's thread and the blocks it made ahead (render_ahead(), play_ahead()).
     static constexpr uint64_t ahead_blocks = 12; // 35 ms: Webstream was seen to stall 22 ms
     using Block = std::array<int16_t, 2 * app_frames>;

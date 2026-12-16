@@ -208,7 +208,7 @@ std::array<ui::KnobCard, 3> cards_of(const Snapshot& s) {
         const auto& b = bindings[n];
         auto& c = cards[n];
         if (!b.bound()) continue;
-        if (second[n].bound()) c.shift = s.ui.shift ? 2 : 1;
+        if (second[n].bound() && !(second[n].kind == b.kind && second[n].id == b.id)) c.shift = s.ui.shift ? 2 : 1; // Shift turns another
         if (s.ui.page == PageId::Stage) c.focus = int(n) == stage_focus(s.ui, s.track()); // the wheel's card
         if (s.ui.page == PageId::Samples && s.ui.browse.up()) c.focus = int(n) == 1 + s.ui.browse.focus; // the trim sheet: the wheel's end
         if (s.ui.page == PageId::FaderPage) c.focus = followed.bound() && followed.kind == b.kind && followed.id == b.id;
@@ -989,6 +989,15 @@ void describe_card(const Snapshot& s, const Binding& b, ui::KnobCard& c) {
         const auto& pi = effect_info(EffectKind(s.project.knob_fx.kind)).params[unsigned(b.id) % effect_params];
         auto shown = show(pi, b.value);
         c.label = pi.label; c.value = shown.value; c.unit = shown.unit; c.bipolar = bipolar(pi); c.fill = gauge_of(pi, b.value);
+        break;
+    }
+    case Kind::PluginTurn: { // a knob of a module's page that is no value: its name and what it shows, as the page says
+        const auto& cell = s.ui.plugin_panel.screen_set.cells[plugin_binding_k(b.id)];
+        auto name = juce::String::fromUTF8(cell.name).trim();
+        c.label = name.toUpperCase();
+        if (name.isNotEmpty()) c.label_mixed = name;
+        c.value = juce::String::fromUTF8(cell.value);
+        c.fill = 0;
         break;
     }
     case Kind::PluginParam: { // as the shell last read it from the plug-in (plugin/plugin_panel.h)

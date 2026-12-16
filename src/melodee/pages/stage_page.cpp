@@ -1389,6 +1389,8 @@ void soft(Context& c, int key) {
         if (key == 1) c.layer_clear(); // Shift + B2
         return;
     }
+    // B1 BACK on a module's own page below its top (a menu, a list, its picker): up a level of it, never out of PANEL.
+    if (key == 0 && !c.ui.shift && page.kind == StageKind::PluginScreen && c.plugin_screen_up()) return;
     c.stage_tick(UINT32_MAX); // a sound still waiting to load lands first
     if (c.ui.shift && c.track().engine == EngineKind::Plugin && stage_plugin_page(page.kind)) { // the plug-in's own jobs
         const auto& t = c.track();

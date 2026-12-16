@@ -655,7 +655,8 @@ std::array<Binding, 3> plugin_cards(const UiState& ui, unsigned entry) {
         if (panel.params[k].used) {
             unsigned shown = panel.screen ? plugin_screen_slot + k : panel.row * 3u + k; // its own screen's three
             out[k] = {Kind::PluginParam, plugin_binding(entry, shown), 0, plugin_param_max, panel.params[k].value};
-        }
+        } else if (panel.screen && panel.screen_set.sets && panel.screen_set.cells[k].kind == ScreenKnobs::turn) // a knob of its page's own
+            out[k] = {Kind::PluginTurn, plugin_binding(entry, plugin_screen_slot + k), 0, 1, 0};
     return out;
 }
 
@@ -663,7 +664,8 @@ std::array<Binding, 3> door_effect_cards(const Project& project, const UiState& 
     const auto& c = project.chain(chain);
     const unsigned at = UiState::cursor_of(chain), slot = ui.fx_cursor[at];
     if (slot >= c.count()) return {}; // the plus
-    if (c.slots[slot].kind == plugin_effect_kind) return shift_row ? std::array<Binding, 3> {} : plugin_cards(ui, unsigned(c.slots[slot].params[0]));
+    if (c.slots[slot].kind == plugin_effect_kind)
+        return shift_row && !plugin_takes_shift(ui.plugin_panel) ? std::array<Binding, 3> {} : plugin_cards(ui, unsigned(c.slots[slot].params[0]));
     return effect_row(chain * 64 + slot * 8, c.slots[slot], shift_row ? 1 - ui.fx_row[at] % 2 : ui.fx_row[at]);
 }
 
@@ -944,8 +946,8 @@ std::array<Binding, 3> stage_bindings(const Project& project, const UiState& ui,
         if (shift_row) return {};
         return {param(track, plugin_track::Macro1), param(track, plugin_track::Macro2), param(track, plugin_track::Macro3)};
     case SK::PluginEdit:   // the plug-in's own row of three
-    case SK::PluginScreen: // or the three its own screen names
-        if (shift_row) return {};
+    case SK::PluginScreen: // or the three its own screen names; with Shift too where its page takes its knobs a set at a time
+        if (shift_row && !(page.kind == SK::PluginScreen && plugin_takes_shift(ui.plugin_panel))) return {};
         return plugin_cards(ui, track.plugin);
     case SK::NewSynth: case SK::NewKit: case SK::NewMidi: return {}; // an empty track: the wheel and Push (shell/new_track.h)
     default: return {};

@@ -15,6 +15,7 @@
 #include "melodee/shell/app_profile.h"
 #include "melodee/shell/context.h"
 #include "melodee/shell/note_fx_view.h"
+#include "melodee/shell/screen_view.h"
 #include "melodee/shell/undo_scope.h"
 #include "melodee/ui/widgets.h"
 #include <algorithm>
@@ -239,6 +240,7 @@ bool note_fx_soft(Context& c, int key) {
         return true;
     }
     const bool full = note_fx_full(c.project, ui);
+    if (full && key == 0 && !ui.shift && c.plugin_screen_up()) return true; // a module's page below its top: B1 BACK, up a level
     ui.note_fx_panel = false;
     if (!full || key != 1) return false;
     ui.key_list_at = 0;
@@ -269,7 +271,7 @@ void note_fx_push(Context& c) {
     if (ui.picker_open) { pick(c); return; }
     if (ui.sheet_open) { sheet_job(c); return; }
     if (note_fx_hand(c.project, ui) < 0) { open_picker(ui, on_kit(c.track()), false, NoteFxKind::None); return; }
-    if (ui.shift) { // its cards, BYPASS lit (the likely job)
+    if (ui.shift && !plugin_screen_sets(c.project, ui)) { // its cards, BYPASS lit (the likely job); a module's full page: its push
         ui.note_fx_panel = false;
         ui.sheet_open = true;
         ui.sheet_row = device_bypass_row(ui.plugin_panel, note_fx_entry(c.project, ui));

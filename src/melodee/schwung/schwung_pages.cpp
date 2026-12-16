@@ -35,6 +35,17 @@ std::string text(const juce::var& value) { return value.isVoid() || value.isUnde
 
 std::atomic<uint64_t> loads {0}; // each SchwungPages its number
 
+// The device's words for Schwung's footer keys (Device::page_keys), as host.js reads them: {"JOG": "TURN", ...}, the
+// ones it keeps left out; "{}" none.
+std::string page_keys() {
+    auto* words = new juce::DynamicObject();
+    if (const PageKeys* k = device().page_keys)
+        for (const auto& [schwung_word, own] : {std::pair<const char*, const char*> {"JOG", k->jog}, {"CLK", k->click}, {"BACK", k->back},
+                                                {"SHFT", k->shift}, {"MUTE", k->mute}, {"KNB", k->knobs}})
+            if (own && *own) words->setProperty(schwung_word, juce::String(own));
+    return juce::JSON::toString(juce::var(words), true).toStdString();
+}
+
 } // namespace
 
 std::string SchwungPages::shared_folder() {
@@ -56,7 +67,8 @@ std::unique_ptr<SchwungPages> SchwungPages::load(CanvasPage::Host host, Hooks ho
     self->pads.fill(-1);
     auto read = host.read ? std::move(host.read) : [get = host.get](const std::string& key) { return std::optional<std::string>(get(key)); };
     auto set = std::move(host.set);
-    host.read = [read, self](const std::string& key) -> std::optional<std::string> { // Schwung's three answers
+    const bool naming = bool(host.text_entry); // the device's naming screen can be asked
+    host.read = [read, self, naming](const std::string& key) -> std::optional<std::string> { // Schwung's three answers
         if (key.rfind("melodee:", 0) != 0) return read(key);
         if (key == "melodee:entry") return std::exchange(self->entry, std::string());
         if (key == "melodee:shift") return std::string(self->hooks.shift && self->hooks.shift() ? "1" : "0");
@@ -64,6 +76,9 @@ std::unique_ptr<SchwungPages> SchwungPages::load(CanvasPage::Host host, Hooks ho
         if (key == "melodee:page_states") return self->states;
         if (key == "melodee:preset_record") return self->record;
         if (key == "melodee:modules") return self->hooks.modules ? self->hooks.modules() : std::string("[]");
+        if (key == "melodee:keys") return page_keys();
+        if (key == "melodee:sets") return std::string(device().knob_sets ? "1" : "0");
+        if (key == "melodee:naming") return std::string(device().own_naming && naming ? "1" : "0");
         return std::nullopt;
     };
     host.set = [set, self](const std::string& key, const std::string& value) {
@@ -148,6 +163,20 @@ void SchwungPages::take_status(const std::string& json) {
     next.title = text(parsed["title"]);
     next.said = text(parsed["said"]);
     next.index = parsed["index"].isVoid() ? -1 : int(parsed["index"]);
+    next.deep = bool(parsed["deep"]);
+    next.asking = bool(parsed["asking"]);
+    next.at = text(parsed["at"]);
+    if (auto* knobs = parsed["knobs"].getArray())
+        for (const auto& k : *knobs) {
+            Status::Knob knob;
+            if (k.isObject()) {
+                knob.on = true;
+                knob.key = text(k["key"]);
+                knob.name = text(k["name"]);
+                knob.value = text(k["value"]);
+            }
+            next.knobs.push_back(std::move(knob));
+        }
     if (auto* pairs = parsed["footer"].getArray())
         for (const auto& pair : *pairs)
             if (auto* two = pair.getArray(); two && two->size() == 2) next.footer.emplace_back(text((*two)[0]), text((*two)[1]));

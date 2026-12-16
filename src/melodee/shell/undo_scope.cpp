@@ -123,7 +123,7 @@ UndoScope binding_scope(const Project& project, const UiState& ui, const Binding
     // Of the project or a whole track, with no scope that holds them.
     case Kind::Root: case Kind::Scale: case Kind::Swing: case Kind::TimeSignature: case Kind::StockSignature: case Kind::StockDivision:
     case Kind::SceneTempo: case Kind::SceneColour: case Kind::TrackSpeed: case Kind::Engine: case Kind::StageSound: case Kind::PluginParam:
-    case Kind::Layout: case Kind::Transpose: case Kind::ProgKey: case Kind::ProgVoicing:
+    case Kind::PluginTurn: case Kind::Layout: case Kind::Transpose: case Kind::ProgKey: case Kind::ProgVoicing:
     case Kind::LevelsType: case Kind::LevelsLow: case Kind::LevelsHigh: case Kind::MidiPort: case Kind::MidiDrumNote:
     case Kind::ArpMode: case Kind::ArpRate: case Kind::ArpOctaves: case Kind::ArpGate: case Kind::ArpHold: case Kind::ArpOn:
     case Kind::ChordType: case Kind::ChordVoicing: case Kind::ChordInvert: case Kind::ChordOn:

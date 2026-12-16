@@ -118,8 +118,12 @@ public:
     // the screen in view, null none (any thread). panel() gives `screen` once the plug-in has drawn and named K1-K3.
     void screen_view(const ScreenView& view);
     void screen_input(unsigned entry, const ScreenInput& input);
+    // The answer to the name `entry`'s page asked for (ScreenAction::Kind::Name): handed to it by the screen thread
+    // while its page is the one in view, else dropped.
+    void screen_text(unsigned entry, const std::string& text, bool cancelled);
     // The printed buttons the page of `entry`'s screen takes now (screen_key_mute, screen_key_erase), and whether it
-    // takes Back and the knobs (screen_key_back, screen_key_knobs); 0 none. Any thread.
+    // takes Back and the knobs (screen_key_back, screen_key_knobs) and is below its top (screen_key_up); 0 none. Any
+    // thread.
     uint8_t screen_keys(unsigned entry) const;
     // An instrument bypassed (the Move's Mute + push on its module, as Schwung's bypass): it still takes its notes and
     // plays, so a tail rings on and nothing jumps when it comes back, but none of it is heard. Not kept with the
@@ -313,6 +317,8 @@ private:
     bool screen_stop = false, screen_poked = false;
     ScreenView screen_now;
     std::deque<std::pair<unsigned, ScreenInput>> screen_inputs;
+    struct ScreenText { unsigned entry; std::string text; bool cancelled; };
+    std::deque<ScreenText> screen_texts; // names typed for the pages (screen_text())
     uint32_t screen_left = 0; // a bit an entry: Back unused at its page's top (take_screens_left())
     std::vector<std::pair<unsigned, ScreenAction>> screen_actions; // asked by the pages (take_screen_actions())
     ScreenPicturePtr screen_latest;

@@ -328,6 +328,7 @@ void name_sheet(Screen& s, const Snapshot& snap) {
     case NameTarget::ProjectFolder: what = "New folder"; break;
     case NameTarget::ProjectFind: what = "Find project"; break;
     case NameTarget::Kit: what = "Save kit"; break;
+    case NameTarget::Plugin: what = e.title[0] ? e.title : "Name"; break;
     case NameTarget::None: break;
     }
     title(s, what);

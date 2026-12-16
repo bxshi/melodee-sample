@@ -78,6 +78,22 @@ function log(source, message) { globalThis.unified_log(source, message); }
 // set before Schwung's code is imported: some of it looks for them as it
 // loads (logger.mjs).
 
+// The device's own words for the keys Schwung's footers name (Device::page_keys: the MPC's TURN for JOG, PUSH for
+// CLK, B1 for BACK), read once a hook runs; render_page_movy.mjs's footer maps its pairs through melodee_footer()
+// (canvas_page.cpp's seam), the BACK pair marked so it keeps its place at the right. None: Schwung's words.
+let footerWords;
+globalThis.melodee_footer = (hints) => {
+    if (!footerWords || !Array.isArray(hints)) return hints;
+    return hints.map((h) => {
+        if (!Array.isArray(h)) return h;
+        const keys = String(h[0]).trim().toUpperCase().split("+");
+        if (!keys.some((k) => footerWords[k])) return h;
+        const pair = [keys.map((k) => footerWords[k] || k).join("+"), h[1]];
+        if (keys.length === 1 && keys[0] === "BACK") pair.melodeeBack = true;
+        return pair;
+    });
+};
+
 globalThis.shadow_get_shift_held = () => (seam("shift") === "1" ? 1 : 0);
 globalThis.shadow_get_display_mode = () => 1; // the shadow UI is what is on the screen
 globalThis.tts_get_enabled = () => seam("reader") === "1";
@@ -187,8 +203,20 @@ const { enterParamPages, exitParamPages, tickParamPages, drawParamPages, handleP
 const { drawMenuHeader: drawHeader, drawMenuFooter: drawFooter, drawMenuList, drawMessageOverlay,
         showOverlay, hideOverlay, tickOverlay, drawOverlay, drawConfirmOverlay } = menu;
 const { SCREEN_WIDTH, SCREEN_HEIGHT, LIST_TOP_Y, FOOTER_RULE_Y, truncateText } = lists;
-const { openTextEntry, closeTextEntry, isTextEntryActive, handleTextEntryMidi, drawTextEntry, tickTextEntry,
+const { openTextEntry: schwungTextEntry, closeTextEntry, isTextEntryActive, handleTextEntryMidi, drawTextEntry, tickTextEntry,
         setPadSelectGlobal, setTextPreviewGlobal, getTextEntryBuffer } = keyboard;
+// A name these pages ask for (a drawn page's search, a text value, a module list's name): on the device's own naming
+// screen where it has one (Device::own_naming: the MPC's), asked through the page's ctx.openTextEntry and answered
+// to canvas_overlay.onTextEntry below; else Schwung's keyboard. Schwung's My Presets opens its keyboard itself
+// (shadow_ui_presets.mjs imports text_entry.mjs): that one stays Schwung's.
+let asked = null; // Schwung's openTextEntry options, until the answer comes
+function openTextEntry(opts) {
+    if (!melo || seam("naming") !== "1") return schwungTextEntry(opts);
+    const o = opts || {};
+    asked = o;
+    melo.openTextEntry({ title: String(o.title == null ? "" : o.title), initial: String(o.initialText == null ? "" : o.initialText) });
+    needsRedraw = true;
+}
 const { drawEnumList } = enumList;
 const { listKnobInit, listKnobStep } = listKnob;
 const { buildFilepathBrowserState, refreshFilepathBrowser, moveFilepathBrowserSelection,
@@ -2729,6 +2757,7 @@ function enter(entry) {
 function takeEntry() {
     const text = seam("entry");
     if (!text) return;
+    asked = null; // entered anew: a name asked before is no longer waited for
     try { enter(JSON.parse(text)); } catch (e) { log("shadow", "entry: " + e + "\n" + (e && e.stack)); }
 }
 let statesRead = false;
@@ -2877,6 +2906,12 @@ function status() {
         index = helpDetailScrollState ? -1 : frame.selectedIndex;
         rows = helpDetailScrollState ? [] : frame.items.map((item) => [String(item.title || ""), ""]);
     }
+    const deep = deepNow(footer);
+    if (setsOn === undefined && melo) setsOn = seam("sets") === "1";
+    let described = null; // the grid's page, cell by cell (canvas_page.cpp's seam), for the knobs a set at a time
+    if (setsOn && view === VIEWS.PARAM_PAGES && typeof spp.melodeeDescribePage === "function") {
+        try { described = spp.melodeeDescribePage(); } catch (e) { described = null; }
+    }
     return JSON.stringify({
         view,
         page: (view === VIEWS.PARAM_PAGES && paramPagesPageName()) || "",
@@ -2891,7 +2926,49 @@ function status() {
         footer,
         rows,
         said: lastSaid,
+        deep,
+        asking: !!asked,
+        at: view + "|" + (view === VIEWS.PARAM_PAGES ? (described && described.bank ? described.bank.index : "") + "|" + (paramPagesPageName() || "") : ""),
+        knobs: knobsNow(page, deep, described),
     });
+}
+
+// Below the pages' top, where Back goes up a level and never out: a name asked, the keyboard, a warning; on the grid
+// wherever its footer has BACK (the section picker, an entered menu, list or preset page); and every screen a row
+// opens (an option list, a file browser or list, a drawn page entered, presets, module lists, help, the picker).
+function deepNow(footer) {
+    if (asked || isTextEntryActive() || warningActive) return true;
+    if (view === VIEWS.PARAM_PAGES) return footer.some((h) => Array.isArray(h) && /^back$/i.test(String(h[0]).trim()));
+    return view !== VIEWS.CHAIN_EDIT && view !== VIEWS.COMPONENT_EDIT && view !== VIEWS.COMPONENT_LOADING;
+}
+
+// The knobs of what is shown, for a device that takes them three at a time (Device::knob_sets): a knob page's eight
+// as its controller describes them (canvas_page.cpp's seam; else its keys alone), holes null; a list's one knob, on
+// the knob that opened it (letting go of that one loads a file); a drawn page's eight, its own. None in a menu, on a
+// door, in the picker, the keyboard or a warning: the encoder does it there.
+let setsOn;
+function knobsNow(page, deep, vm) {
+    if (!setsOn || asked || isTextEntryActive() || warningActive) return [];
+    const list = (name, value, at) => {
+        const out = new Array(8).fill(null);
+        out[Math.max(0, Math.min(7, at))] = { key: "", name: String(name || "LIST"), value: String(value == null ? "" : value) };
+        return out;
+    };
+    if (view === VIEWS.ENUM_PICKER) return list(enumPickerTitle, enumPickerOptions[enumPickerIndex], 0);
+    if (view === VIEWS.FILEPATH_BROWSER && filepathBrowserState) {
+        const it = (filepathBrowserState.items || [])[filepathBrowserState.selectedIndex];
+        return list(filepathBrowserState.title, it && it.label, 0);
+    }
+    if (view === VIEWS.FILE_FLAT) return list(fileFlatFolder, fileFlatRows[fileFlatIndex] && fileFlatRows[fileFlatIndex].label, fileFlatKnob);
+    if (view === VIEWS.CANVAS) return Array.from({ length: 8 }, (_, n) => ({ key: "", name: "KNOB " + (n + 1), value: "" }));
+    if (view !== VIEWS.PARAM_PAGES || deep || !page || page.kind !== "knobs") return [];
+    if (vm && vm.page && vm.page.kind === "knobs" && Array.isArray(vm.cells))
+        return vm.cells.map((c) => {
+            if (!c) return null;
+            const v = String(c.value == null ? "" : c.value), unit = c.unit ? String(c.unit) : "";
+            return { key: String(c.key || ""), name: String(c.name || c.key || ""), value: unit && !v.endsWith(unit) ? v + " " + unit : v };
+        });
+    return (Array.isArray(page.keys) ? page.keys : []).map((k) => k ? { key: String(k), name: String(k), value: "" } : null);
 }
 
 // ---------------------------------------------------------------- input
@@ -3063,6 +3140,7 @@ globalThis.canvas_overlay = {
     // would; the screen is what the last draw left.
     drawPage(c) {
         melo = c;
+        if (footerWords === undefined) footerWords = parseJson(seam("keys"));
         readStates();
         takeEntry();
         const now = Date.now();
@@ -3072,6 +3150,36 @@ globalThis.canvas_overlay = {
         while (n-- > 0) {
             try { tick(); } catch (e) { log("shadow", "tick: " + e + "\n" + (e && e.stack)); } // the next tick comes anyway
         }
+        keepStates();
+        tell("status", status());
+    },
+    // The device's naming screen answered the name asked (openTextEntry above): {text, cancelled}.
+    onTextEntry(c, answer) {
+        melo = c;
+        readStates();
+        takeEntry();
+        const o = asked;
+        asked = null;
+        if (o) {
+            try {
+                if (answer && !answer.cancelled) { if (o.onConfirm) o.onConfirm(String(answer.text == null ? "" : answer.text)); }
+                else if (o.onCancel) o.onCancel();
+            } catch (e) { log("shadow", "text: " + e + "\n" + (e && e.stack)); }
+        }
+        needsRedraw = true;
+        keepStates();
+        tell("status", status());
+    },
+    // Values set on the module from outside its pages (Melodee's cards: K1-K3 on the MPC): the grid reads its page's
+    // again, as it does after a snapshot's recall.
+    onRevalue(c) {
+        melo = c;
+        readStates();
+        takeEntry();
+        if (view === VIEWS.PARAM_PAGES) {
+            try { spp.paramPagesRevalue(); } catch (e) { log("shadow", "revalue: " + e + "\n" + (e && e.stack)); }
+        }
+        needsRedraw = true;
         keepStates();
         tell("status", status());
     },

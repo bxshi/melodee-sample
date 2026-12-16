@@ -114,7 +114,7 @@ inline std::array<Binding, 3> note_fx_cards(const Project& project, const UiStat
     std::array<Binding, 3> out;
     const int slot = note_fx_hand(project, ui);
     if (slot < 0 || ui.sheet_open) return out;
-    if (const int entry = note_fx_entry(project, ui); entry >= 0) return shift_row ? out : plugin_cards(ui, unsigned(entry));
+    if (const int entry = note_fx_entry(project, ui); entry >= 0) return shift_row && !plugin_takes_shift(ui.plugin_panel) ? out : plugin_cards(ui, unsigned(entry));
     const auto& track = project.tracks[ui.track % track_count];
     const auto& effect = track.note_fx.slots[size_t(slot)];
     for (unsigned k = 0; k < 3; ++k) {
@@ -132,7 +132,9 @@ inline bool note_fx_pots(const Project& project, const UiState& ui, const Patter
     if (note_fx_hand(project, ui) < 0 || ui.sheet_open) return false;
     const auto cards = page_bindings(project, ui, pattern, false);
     if (note_fx_entry(project, ui) >= 0)
-        return !ui.levels_sheet && std::all_of(cards.begin(), cards.end(), [](const Binding& b) { return !b.bound() || b.kind == Binding::Kind::PluginParam; });
+        return !ui.levels_sheet && std::all_of(cards.begin(), cards.end(), [](const Binding& b) {
+            return !b.bound() || b.kind == Binding::Kind::PluginParam || b.kind == Binding::Kind::PluginTurn;
+        });
     return std::any_of(cards.begin(), cards.end(), [](const Binding& b) { return b.kind == Binding::Kind::NoteFxValue; });
 }
 

@@ -19,7 +19,8 @@ namespace melodee {
 
 enum class NameTarget : uint8_t { None, ProjectSave, ProjectSaveAs, ProjectRename, Marker, Sound, Sample, Mixdown, Bank, Scene, Track, Kit,
                                   ProjectFolder,  // issue 168: the new folder SAVE AS makes, named after the project
-                                  ProjectFind };  // issue 94: FIND in the project list (shell/project_find.h)
+                                  ProjectFind,    // issue 94: FIND in the project list (shell/project_find.h)
+                                  Plugin };       // a name a plug-in's own page asks for (a search, a preset's name): answered to it
 
 // A typed name as a folder's: no spaces at its ends, no dot at either (hidden, or the folder above). "" when nothing is left.
 inline std::string folder_name(std::string text) {
@@ -68,6 +69,7 @@ struct NameEntry {
     // stock_projects, saving a project: the sheet has a place (K3), the internal drive's projects or the card's, as the
     // stock app's Save sheet has (set after start()).
     bool place = false, internal = false;
+    char title[capacity] {}; // NameTarget::Plugin: what its page asks for, as it says it (set after start())
 
     // Issue 168: where SAVE AS puts the project (K3): a place in SaveFolders, the one past its last a new folder. Only
     // numbers here: the interface's state is copied as bytes (Shell::usage_mark).

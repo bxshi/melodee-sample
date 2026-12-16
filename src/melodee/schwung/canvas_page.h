@@ -88,6 +88,7 @@ public:
     void midi(uint8_t status, uint8_t number, uint8_t value);
     bool back();
     void text_entered(const std::string& text, bool cancelled);
+    void revalue(); // values set on the module from outside its pages: its page's read again (the overlay's onRevalue)
 
     // What the page keeps in ctx.state (a provider picked, where its menus
     // are), as JSON, to save with the module; empty when there is nothing

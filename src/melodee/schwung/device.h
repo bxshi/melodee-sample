@@ -13,6 +13,17 @@ namespace schwung {
 
 struct ModuleInfo; // module_host.h
 
+// The words a module's page footers name a device's controls by (Device::page_keys), each in place of Schwung's: the
+// jog, its click, Back, Shift, Mute and the knobs. Null: Schwung's word stays.
+struct PageKeys {
+    const char* jog = nullptr;
+    const char* click = nullptr;
+    const char* back = nullptr;
+    const char* shift = nullptr;
+    const char* mute = nullptr;
+    const char* knobs = nullptr;
+};
+
 struct Device {
     const char* tag = "SCHWUNG";             // as the picker shows it (the Move: "MOVE")
     // Schwung's folder, as modules name it (schwung_folder) and where its own files are (its presets, module lists,
@@ -57,6 +68,17 @@ struct Device {
     // The interface a computer plugged in may share its internet on (the MPC's usb0: melodee/net/usb_lease.h), asked
     // by the manager when a fetch fails for the network's sake. Null (the Move's): none asked, nothing added.
     const char* shared_internet = nullptr;
+    // What a module's own pages call the device's controls in their footers, in place of Schwung's keys (the Move's:
+    // JOG, CLK, BACK, SHFT, MUTE, KNB), each null where Schwung's word stays. Null (the Move's): every one Schwung's.
+    const PageKeys* page_keys = nullptr;
+    // Three pots for a page's eight knobs (the MPC's K1-K3), with no touch: a module's own page hands its knobs three at
+    // a time (module_plugin.cpp: screenControls() and screenKnobs() the set in hand, Minus / Plus the next set and
+    // past the last the next page), a knob that is no value of the module's turned by detents, touched while it moves
+    // and let go a second after. Off (the Move's): its eight touch knobs, the box's first three as the cards.
+    bool knob_sets = false;
+    // A name a module's page asks for (a search, a list's name) typed on the app's own naming screen
+    // (ScreenAction::Kind::Name), where Schwung's pages let it. Off (the Move's): Schwung's keyboard on the pads.
+    bool own_naming = false;
 };
 constexpr uint32_t light_none = 0xffffffffu; // as melodee::ScreenLights::none
 
