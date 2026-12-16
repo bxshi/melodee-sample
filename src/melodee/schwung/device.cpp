@@ -20,7 +20,7 @@ void nothing() {}
 Device& current() {
     static Device made = [] {
         Device d;
-        d.data_root = d.modules_root = d.code_root = nowhere;
+        d.data_root = d.modules_root = d.code_root = d.held_back = nowhere;
         d.stage = where_it_is;
         d.unstage = nothing_to_undo;
         d.send_midi = refused;
@@ -44,6 +44,7 @@ void use_device(const Device& given) {
     d.data_root = given.data_root ? given.data_root : nowhere;
     d.modules_root = given.modules_root ? given.modules_root : nowhere;
     d.code_root = given.code_root ? given.code_root : nowhere;
+    d.held_back = given.held_back ? given.held_back : nowhere; // none: they may
     d.stage = given.stage ? given.stage : where_it_is;
     d.unstage = given.unstage ? given.unstage : nothing_to_undo;
     d.send_midi = given.send_midi ? given.send_midi : refused;

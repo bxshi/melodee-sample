@@ -19,6 +19,7 @@
 #include "melodee/shell/sample_library.h"
 #include "melodee/shell/sample_sound.h"
 #include "melodee/shell/xpm_write.h"
+#include "melodee/schwung/private_view.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -676,7 +677,7 @@ PrintResult PrintEngine::print_one(const PrintJob& job, unsigned pattern, std::a
     const auto& right = audio.right;
     r.record.frames = uint32_t(left.size());
     r.record.pass = model_frames_of(audio.pass, rate);
-    fs::create_directories(folder, e);
+    schwung::make_folders(folder, e);
     const fs::path part = fs::path(folder) / (r.record.file + ".part");
     WavStream wav;
     const unsigned channels = r.record.channels(); // the print's two, then a pair for each bus its pads send into
@@ -1244,7 +1245,7 @@ FlattenResult PrintEngine::flatten_one(const PrintJob& job, const std::array<con
     for (size_t f = 0; f < made.left.size(); ++f) peak = std::max({peak, std::fabs(made.left[f]), std::fabs(made.right[f])});
     if (peak < 0.000316f) { r.error = "silent"; return r; }
     std::error_code e;
-    fs::create_directories(fs::path(job.flatten_path).parent_path(), e);
+    schwung::make_folders(fs::path(job.flatten_path).parent_path(), e);
     WavStream wav;
     bool written = wav.open(job.flatten_path, unsigned(std::lround(rate)), peak > 1.0f ? 32 : 24, 0, 2);
     std::vector<float> interleaved(2 * EngineHost::block);
@@ -1299,7 +1300,7 @@ FlattenResult PrintEngine::normalize_one(const PrintJob& job) {
     const uint32_t first = job.extract ? from : 0, last = job.extract ? to : frames;
     if (last <= first) { r.error = "empty"; return r; }
     std::error_code e;
-    fs::create_directories(fs::path(job.flatten_path).parent_path(), e);
+    schwung::make_folders(fs::path(job.flatten_path).parent_path(), e);
     WavStream wav;
     bool written = wav.open(job.flatten_path, reader.rate(), 32, 0, channels);
     std::vector<float> interleaved(2 * EngineHost::block);

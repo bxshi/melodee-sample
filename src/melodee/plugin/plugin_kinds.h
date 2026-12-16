@@ -9,10 +9,11 @@ namespace juce { class AudioPluginInstance; }
 
 // A device's own kind of plug-in beside VST3, CLAP, LV2 and VST2 (plugin/plugin_files.h): Schwung's modules
 // (melodee/schwung/: the module host), which melodee-move registers for Ableton Move before the app starts and
-// Melodee's main() for the MPC (schwung/mpc_device.h). The picker lists them (PluginFormat::Device, the kind's tag), a
-// project names them by path as any, the rack opens them on its own thread through open() and plays them as any
-// plug-in (a juce::AudioPluginInstance, its parameters, state and programs; a page of its own through
-// plugin/screen_source.h). The Brick registers none.
+// Melodee's main() for the MPC (schwung/mpc_device.h), in the MPC's own build alone: the one that carries Schwung's
+// code for it. The picker lists them (PluginFormat::Device, the kind's tag), a project names them by path as any, the
+// rack opens them on its own thread through open() and plays them as any plug-in (a juce::AudioPluginInstance, its
+// parameters, state and programs; a page of its own through plugin/screen_source.h). The Brick, which builds the same
+// main() without that code, registers none.
 namespace melodee {
 
 struct PluginFile;

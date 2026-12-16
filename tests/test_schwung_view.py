@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 """Schwung's folder shown to Melodee alone (src/melodee/schwung/private_view.h), against a model of the MPC's mounts
-made in each test's own mount namespace: / and /media shared, /data a mount of its own (ext4 on the MPC, a tmpfs here)
-holding UserData, TempProjects, UserContent and Settings, a card a tmpfs under /media. tests/schwung/view_tests.cpp
-calls show_at() as Melodee's main() does and runs a command in the namespace it is in then, as a program Melodee starts
-would; the test's own shell is the rest of the MPC (edisksd lending the card, another app's files).
+made in each test's own mount namespace: / and /media shared, /data a mount of its own (ext4 on the MPC, a tmpfs here,
+named as a block device is so the storage list has it) holding UserData, TempProjects, UserContent and Settings, a card
+a tmpfs under /media. tests/schwung/view_tests.cpp calls show_at() as Melodee's main() does, makes folders as Melodee
+makes them, reads the storage list as Melodee reads it, and runs a command in the namespace it is in then, as a program
+Melodee starts would; the test's own shell is the rest of the MPC (edisksd lending the card, another app's files).
 
 It needs root and the right to make mount namespaces, which ./build.sh's container does not give, so there it is
 skipped. Run it in the build image with:
@@ -29,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODEL = r"""
 set -e
 mkdir -p /data /media
-mount -t tmpfs data /data
+mount -t tmpfs -o size=64m /dev/model-data /data
 mount -t tmpfs media /media
 mkdir -p /data/UserData/UserLibrary /data/TempProjects /data/UserContent /data/Settings
 echo kept > /data/UserData/UserLibrary/a.txt
@@ -59,8 +60,9 @@ class PrivateViewTests(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory()
         cls.binary = Path(cls.temp.name) / "view-tests"
         subprocess.run([os.environ.get("CXX", "g++"), "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
-                        "-I" + str(ROOT / "src"), str(ROOT / "tests/schwung/view_tests.cpp"),
-                        str(ROOT / "src/melodee/schwung/private_view.cpp"), "-o", str(cls.binary)], check=True)
+                        "-I" + str(ROOT / "src"), "-I" + str(ROOT / "base/src"), str(ROOT / "tests/schwung/view_tests.cpp"),
+                        str(ROOT / "src/melodee/schwung/private_view.cpp"), str(ROOT / "base/src/drivers/platform.cpp"),
+                        "-o", str(cls.binary)], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -142,6 +144,64 @@ class PrivateViewTests(unittest.TestCase):
                 self.assertIn("outside: autosave project\n", out, out)
                 if not setup:
                     self.assertIn("outside: child\n", out, out)
+
+    def test_folder_made_at_the_top_of_data(self):
+        # /data covered (no UserData) and no TempProjects: made as Melodee makes it (its autosave's folder), it is made
+        # on the disk, with the mode mkdir gives it outside, and is there inside at once: a file written and renamed
+        # in it (as the autosave is) is there outside. One that is there already is used as it is.
+        out = self.model(r"""
+            rm -r /data/UserData /data/TempProjects
+            "$VIEW_TESTS" - - --make /data/Control/inner
+            "$VIEW_TESTS" "$T/view" /data/UserData/schwung --make "/data/TempProjects/Temp-Project_[ProjectData]" \
+                --make /data/UserContent/Samples/User sh -c '
+                    test -d "/data/TempProjects/Temp-Project_[ProjectData]" && echo "inside: made"
+                    echo autosave > /data/TempProjects/Temp-Project.xpj.new
+                    mv /data/TempProjects/Temp-Project.xpj.new /data/TempProjects/Temp-Project.xpj && echo "inside: renamed"
+                    test -f /data/UserData/schwung/ours.txt && echo "inside: ours"'
+            test -d "/data/TempProjects/Temp-Project_[ProjectData]" && echo "outside: there"
+            echo "outside: $(cat /data/TempProjects/Temp-Project.xpj)"
+            test "$(stat -c %a /data/TempProjects)" = "$(stat -c %a /data/Control)" && echo "outside: mode as mkdir's"
+            test -d /data/UserContent/Samples/User && echo "outside: samples"
+            test -e /data/UserData && echo "outside: UserData made"
+            """)
+        for line in ("shown", "make /data/TempProjects/Temp-Project_[ProjectData]: made",
+                     "make /data/UserContent/Samples/User: made", "inside: made", "inside: renamed", "inside: ours",
+                     "outside: there", "outside: autosave", "outside: mode as mkdir's", "outside: samples"):
+            self.assertIn(line + "\n", out, out)
+        self.assertNotIn("outside: UserData made", out)
+
+    def test_storage_as_without_the_view(self):
+        # The storage list Melodee reads (each device, its place, kind, read-only flag, free and total space) the same
+        # with the view as without, whether the folder is there, UserData only, or neither (/data covered): the card it
+        # picks its projects and samples from, and the internal storage's figures.
+        for setup in ("mkdir -p /data/UserData/schwung", "", "rm -r /data/UserData"):
+            with self.subTest(setup=setup or "UserData there"):
+                out = self.model(setup + r"""
+                    mkdir -p /media/card
+                    mount -t tmpfs -o size=32m /dev/model-card /media/card
+                    "$VIEW_TESTS" - - --storage > "$T/outside"
+                    "$VIEW_TESTS" "$T/view" /data/UserData/schwung --storage > "$T/inside"
+                    head -n 1 "$T/inside"
+                    grep -c "^storage /dev/model-data /data tmpfs rw " "$T/outside" | sed "s/^/outside: data /"
+                    grep -c "^storage /dev/model-card /media/card tmpfs rw " "$T/outside" | sed "s/^/outside: card /"
+                    grep "^storage" "$T/inside" | cmp -s - "$T/outside" && echo "same list" || diff "$T/outside" "$T/inside"
+                    """)
+                for line in ("shown", "outside: data 1", "outside: card 1", "same list"):
+                    self.assertIn(line + "\n", out, out)
+
+    def test_folder_on_a_card_refused(self):
+        # A place on a card (a mount under /media): not made private, which would keep a card lent mounted here, so not
+        # shown, and still the namespace it started in.
+        out = self.model(r"""
+            mkdir -p /media/card
+            mount -t tmpfs card /media/card
+            mkdir -p /media/card/Schwung
+            readlink /proc/self/ns/mnt > "$T/outer"
+            "$VIEW_TESTS" "$T/view" /media/card/Schwung sh -c 'readlink /proc/self/ns/mnt > "$T/inner"'
+            cmp -s "$T/outer" "$T/inner" && echo "same namespace"
+            """)
+        self.assertIn("not shown: /media/card/Schwung is not on a mount of its own\n", out, out)
+        self.assertIn("same namespace\n", out, out)
 
     def test_card_can_be_unmounted(self):
         # The view holds no reference to the card: unmounted outside (edisksd lending it) it is gone inside too, and

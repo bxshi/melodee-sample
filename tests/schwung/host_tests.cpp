@@ -1219,6 +1219,80 @@ void test_null_device() {
             again->releaseResources();
         }
     }
+    // Its preset as the project keeps it, the one it plays with each value as it plays it, however it was picked: on
+    // its Preset card (the hosted parameter, set on the module in its block), then a value turned after it, or as a
+    // program; and a project saved before that was so (melodee-move's: the preset it was on before kept, the newer one
+    // among the values, read before it was picked). Opened again, each sounds as it did. The stand-in's preset sets
+    // its level: its loudness is the level's.
+    auto loudness = [&](juce::AudioPluginInstance& p) {
+        float heard = 0;
+        std::thread([&] {
+            juce::AudioBuffer<float> out(2, 128);
+            juce::MidiBuffer note;
+            note.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(100)), 0);
+            for (int block = 0; block < 8; ++block) {
+                out.clear();
+                p.processBlock(out, note);
+                note.clear();
+                heard = std::max(heard, out.getMagnitude(0, 0, 128));
+            }
+            note.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+            p.processBlock(out, note);
+        }).join();
+        std::this_thread::sleep_for(std::chrono::milliseconds(60)); // no block now: a call goes to the module itself
+        return heard;
+    };
+    auto at_level = [](double level) { return float(std::trunc(level * 100.0 / 127.0 * 12000.0) / 32768.0); };
+    auto kept_of = [](juce::AudioPluginInstance& p) {
+        juce::MemoryBlock block;
+        p.getStateInformation(block);
+        return block.toString().toStdString();
+    };
+    auto reopened = [&](const std::string& kept, int& program) {
+        std::string not_opened;
+        auto again = kind->open(file, 44100.0, 128, not_opened);
+        if (!again) return -1.0f;
+        again->setStateInformation(kept.data(), int(kept.size()));
+        again->prepareToPlay(44100.0, 128);
+        program = again->getCurrentProgram();
+        const float heard = loudness(*again);
+        again->releaseResources();
+        return heard;
+    };
+    auto card_of = [](juce::AudioPluginInstance& p, const juce::String& key) -> juce::AudioProcessorParameter* {
+        for (auto* each : p.getParameters())
+            if (auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*>(each); hosted && hosted->getParameterID() == key) return each;
+        return nullptr;
+    };
+    {
+        auto picked = kind->open(file, 44100.0, 128, why);
+        CHECK(picked != nullptr);
+        if (picked) {
+            picked->prepareToPlay(44100.0, 128);
+            int program = -1;
+            auto* preset_card = card_of(*picked, "preset");
+            auto* level_card = card_of(*picked, "level");
+            CHECK(preset_card && level_card);
+            if (preset_card && level_card) {
+                preset_card->setValue(3.0f / 9.0f); // its range: 0 to its count less one
+                const float played = loudness(*picked);
+                CHECK(std::abs(played - at_level(0.3)) < 0.002f);
+                CHECK(std::abs(reopened(kept_of(*picked), program) - played) < 0.002f && program == 3);
+                level_card->setValue(0.7f);
+                const float turned = loudness(*picked);
+                CHECK(std::abs(turned - at_level(0.7)) < 0.002f);
+                CHECK(std::abs(reopened(kept_of(*picked), program) - turned) < 0.002f && program == 3);
+            }
+            picked->setCurrentProgram(4);
+            const float programmed = loudness(*picked);
+            CHECK(std::abs(programmed - at_level(0.4)) < 0.002f);
+            CHECK(std::abs(reopened(kept_of(*picked), program) - programmed) < 0.002f && program == 4);
+            picked->releaseResources();
+        }
+        int program = -1;
+        const std::string older = R"({"values": {"level": "0.5", "wave": "1", "voices": "4", "preset": "3", "attack": "0.1"}, "preset": 0})";
+        CHECK(std::abs(reopened(older, program) - at_level(0.3)) < 0.002f && program == 3);
+    }
     plugin->releaseResources();
     plugin.reset();
     schwung::use_device(tests_device());
@@ -1296,17 +1370,37 @@ void test_mpc_device() {
     CHECK(found.size() == 1);
     if (found.size() != 1) return;
     std::string error;
+    // Schwung's folder not the view (show_at() could not show it, so a module's own paths would reach whatever is
+    // there): each module still listed, with why it cannot load, and its library never opened.
+    const fs::path mark = run / "opened";
+    setenv("FAKE_MODULE_LOADED", mark.c_str(), 1);
+    schwung::set_view_place(other.string());
+    {
+        const auto* kind = melodee::plugin_kind("SCHWUNG");
+        melodee::PluginFile file;
+        file.path = module.string();
+        CHECK(kind && kind->describe(module.string(), file) && file.why == "Schwung's folder is not set up" && !file.loadable());
+        CHECK(kind && kind->folders("").size() == 1);
+        std::string why;
+        CHECK(kind && !kind->open(file, 44100.0, 128, why) && why == "Schwung's folder is not set up");
+        CHECK(!schwung::LoadedModule::load(found[0], error) && error == "Schwung's folder is not set up");
+        CHECK(!fs::exists(mark) && !fs::exists(run / "stage") && !mapped((module / "dsp.so").string()));
+    }
+    schwung::set_view_place(view.string()); // shown: Schwung's folder is the view
+    error.clear();
     auto first = schwung::LoadedModule::load(found[0], error);
-    CHECK(first && error.empty());
+    CHECK(first && error.empty() && fs::exists(mark)); // the mark: made when a library is opened
+    unsetenv("FAKE_MODULE_LOADED");
     const fs::path copy = run / "stage/1";
     CHECK(fs::is_regular_file(copy / "dsp.so") && !fs::is_symlink(copy / "dsp.so") && mapped((copy / "dsp.so").string()));
     CHECK(fs::is_directory(copy / "lib") && !fs::is_symlink(copy / "lib") && !fs::is_symlink(copy / "lib/libextra.so")
           && fs::file_size(copy / "lib/libextra.so") == fs::file_size(module / "lib/libextra.so"));
     CHECK(fs::read_symlink(copy / "module.json") == module / "module.json" && fs::read_symlink(copy / "presets") == module / "presets");
-    // A module with no program of its own is told its folder on the card (the view is not shown here: as it is).
-    CHECK(first && first->get_now("dir") == found[0].dir);
+    // A module with no program of its own is told its folder as Schwung names it: through the view, to the card.
+    const std::string told = (view / "modules/sound_generators/fake").string();
+    CHECK(first && first->get_now("dir") == told && fs::equivalent(told, found[0].dir));
     auto second = schwung::LoadedModule::load(found[0], error); // a second track: the same copy
-    CHECK(second && !fs::exists(run / "stage/2") && second->get_now("dir") == found[0].dir);
+    CHECK(second && !fs::exists(run / "stage/2") && second->get_now("dir") == told);
 
     // the copy goes when the module is closed: with the last one, and again after it is opened again.
     first.reset();
@@ -1370,6 +1464,7 @@ void test_mpc_device() {
     CHECK(kind && kind->folders((schwung / "modules").string())
                       == (std::vector<std::pair<std::string, std::string>> {{(schwung / "modules/sound_generators").string(), "Synths"}}));
     schwung::set_card("");
+    schwung::set_view_place(schwung::schwung_folder);
     unsetenv("MELODEE_SCHWUNG_RUN");
     schwung::use_device(tests_device());
 }
@@ -1378,6 +1473,9 @@ void test_mpc_device() {
 
 int main(int argc, char** argv) {
     code_folder = argc > 1 ? std::filesystem::absolute(argv[1]).string() : std::string();
+    // A build without Schwung's code for the MPC linked in (this one, as the Brick's and melodee-move's): use_mpc(),
+    // called by every product's main(), leaves the device as it is, before any other was given.
+    CHECK(!schwung::use_mpc());
     schwung::use_device(tests_device());
     test_device_paths();
     test_null_device();

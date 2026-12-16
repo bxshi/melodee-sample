@@ -33,6 +33,7 @@ std::string run() {
 
 std::mutex card_lock;
 std::string card_top; // as set_card() last had it
+std::string view_place = schwung_folder; // where the view must be shown (set_view_place(): the tests')
 
 std::string modules_root() {
     const std::string folder = card_folder();
@@ -136,15 +137,31 @@ bool lay_out(const fs::path& from, const fs::path& to, const std::set<fs::path>&
     return !e;
 }
 
+// Whether what is at the view's place now is the view (show_at() showed it there, and nothing has covered it since),
+// looked at each time rather than taken from show_at()'s answer.
+bool view_shown() {
+    std::string place;
+    {
+        std::lock_guard<std::mutex> held(card_lock);
+        place = view_place;
+    }
+    std::error_code e;
+    return fs::equivalent(place, view_folder(), e);
+}
+
+// Device::held_back: no module's library is opened unless the view is shown where modules name Schwung's folder. Not
+// shown, what a module's own code writes there would reach internal storage (on some MPCs another app's folder).
+std::string held_back() { return view_shown() ? std::string() : "Schwung's folder is not set up"; }
+
 // What a module running no program of its own is told is its folder: its folder on the card as Schwung names it
-// (schwung_folder/modules/<kind>/<id>) where the view is shown there, so the paths it makes are a Schwung module's;
-// else where it is.
+// (schwung_folder/modules/<kind>/<id>, through the view), so the paths it makes are a Schwung module's; else where it
+// is.
 std::string told_folder(const ModuleInfo& info) {
     const std::string root = modules_root();
     const fs::path inside = fs::path(info.dir).lexically_relative(root);
-    std::error_code e;
-    if (root.empty() || inside.empty() || *inside.begin() == ".." || !fs::equivalent(schwung_folder, view_folder(), e)) return info.dir;
-    return (fs::path(schwung_folder) / "modules" / inside).string();
+    if (root.empty() || inside.empty() || *inside.begin() == ".." || !view_shown()) return info.dir;
+    std::lock_guard<std::mutex> held(card_lock);
+    return (fs::path(view_place) / "modules" / inside).string();
 }
 
 bool stage(const ModuleInfo& info, std::string& library, std::string& folder, std::string& why) {
@@ -261,19 +278,27 @@ void set_card(const std::string& top) {
     for (const auto& path : gone) fs::remove(path, e);
 }
 
+void set_view_place(const std::string& place) {
+    std::lock_guard<std::mutex> held(card_lock);
+    view_place = place;
+}
+
 Device mpc_device() {
     Device d;
     d.tag = "SCHWUNG";
     d.data_root = view_folder;
     d.modules_root = modules_root;
     d.code_root = code_root;
+    d.held_back = held_back;
     d.stage = stage;
     d.unstage = unstage;
     return d;
 }
 
 bool use_mpc() {
-    if (device_given()) return false;
+    // The MPC's own build alone: the one that carries Schwung's code for it (Melodee's Makefile links the pack in;
+    // melodee-move's and the Brick's builds do not). Another product's device, given first, stays.
+    if (device_given() || !melodee_schwung_code || !melodee_schwung_code_end) return false;
     use_device(mpc_device());
     register_modules();
     // The view, empty of the card until set_card(). Copies left by an earlier run go: nothing maps them now.

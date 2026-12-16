@@ -78,6 +78,13 @@ typedef struct {
 
 static const host_api_v1_t *host;
 
+/* Its library opened: FAKE_MODULE_LOADED names a file made then, so a test can tell that none was. */
+__attribute__((constructor)) static void opened(void) {
+    const char *mark = getenv("FAKE_MODULE_LOADED");
+    FILE *file = mark && *mark ? fopen(mark, "w") : NULL;
+    if (file) fclose(file);
+}
+
 static void *create(const char *module_dir, const char *json_defaults) {
     (void)json_defaults;
     fake_t *fake = calloc(1, sizeof *fake);

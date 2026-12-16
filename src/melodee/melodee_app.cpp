@@ -25,6 +25,7 @@
 #include "melodee/note_fx_screens/screens.h"
 #include "melodee/schwung/mpc_device.h"
 #include "melodee/ui/paint.h"
+#include "melodee/schwung/private_view.h"
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -104,8 +105,8 @@ MelodeeApp::MelodeeApp()
     // The card's settings now, not first on the service thread: the runtime opens the audio device with
     // audio_format() as it starts, and Settings' rate from that first open spares a reopen moments later
     // (the codec powered down and up again, its mute shut a second, and the USB-C gadget rebound twice).
-    const std::string projects = melodee::ProjectStore::projects_root(Platform().storage());
-    const std::string own = melodee::ProjectStore::own_root(Platform().storage());
+    const std::string projects = melodee::ProjectStore::projects_root(schwung::as_on_disk(Platform().storage()));
+    const std::string own = melodee::ProjectStore::own_root(schwung::as_on_disk(Platform().storage()));
     if (!own.empty()) melodee::crash_log::set_folder(own + "/Crashes");
     shell.start_settings(melodee::ProjectStore::read_settings_file(projects).settings);
     shell.load_engine();
@@ -762,7 +763,7 @@ void MelodeeApp::read_machine(Hardware& hardware) {
     if (card_at && now - card_at < 5000) return;
     card_at = now ? now : 1;
     const StorageSpace* card = nullptr; // the first card among the mounts, as ProjectStore picks it
-    auto storage = hardware.platform.storage();
+    auto storage = schwung::as_on_disk(hardware.platform.storage());
     for (const auto& space : storage) if (melodee::card_mount(space.path)) { card = &space; break; }
     machine.card.store(card != nullptr, std::memory_order_relaxed);
     machine.card_free.store(card ? card->free_bytes : 0, std::memory_order_relaxed);
@@ -874,7 +875,7 @@ bool MelodeeApp::warm_card(Hardware& hardware) {
         if (card_warmed.empty() && card_looked_at && now - card_looked_at < 250) return false; // no card: looked for four times a second
         card_looked_at = now ? now : 1;
         std::string card;
-        for (const auto& space : hardware.platform.storage())
+        for (const auto& space : schwung::as_on_disk(hardware.platform.storage()))
             if (melodee::card_mount(space.path)) { card = space.path; break; }
         if (card != card_warmed) { // a card found, another one, or the same one back
             card_warmed = card;
@@ -1033,7 +1034,7 @@ void MelodeeApp::card_update(Hardware& hardware) {
     update_looked_at = now ? now : 1;
     std::string card = update_override;
     if (card.empty())
-        for (const auto& space : hardware.platform.storage())
+        for (const auto& space : schwung::as_on_disk(hardware.platform.storage()))
             if (melodee::card_mount(space.path)) { card = space.path; break; }
     const uint64_t returns = hardware.card.status().returns;
     if (card == update_card && returns == update_returns && !update_rescan) return;
@@ -1086,7 +1087,7 @@ void MelodeeApp::web_service(Hardware& hardware) {
         web_card_at = now ? now : 1;
         web_card.clear();
         if (hardware.card.status().state == CardShareState::Home)
-            for (const auto& space : hardware.platform.storage())
+            for (const auto& space : schwung::as_on_disk(hardware.platform.storage()))
                 if (melodee::card_mount(space.path)) { web_card = space.path; break; }
     }
     auto& link = shell.updates();

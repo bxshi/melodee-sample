@@ -17,8 +17,10 @@ namespace schwung {
 constexpr const char* run_folder = "/run/melodee-schwung"; // MELODEE_SCHWUNG_RUN in the tests
 
 // main(), before the app and before show_at() (one thread): the MPC's device used, Schwung's modules registered as a
-// plug-in kind and the view made. False, nothing done, where a product gave its own device first (melodee-move's
-// Move): that one stays.
+// plug-in kind and the view made. False, nothing done, in a build that does not carry Schwung's code for the MPC
+// (every product's main() calls it: only Melodee's own Makefile links that code in, not melodee-move's or the
+// Brick's), or where a product gave its own device first (melodee-move's Move): that one stays. Its modules load only
+// while the view is shown at Schwung's folder (Device::held_back); until then each is listed with why it cannot.
 bool use_mpc();
 // What show_at() shows at schwung_folder.
 std::string view_folder();
@@ -27,6 +29,9 @@ std::string view_folder();
 void set_card(const std::string& top);
 // "<card>/Melodee/Schwung", empty without a card. Any thread.
 std::string card_folder();
+// Where the view must be shown for a module to load: schwung_folder; the tests, where they cannot show it, name the
+// view itself.
+void set_view_place(const std::string& place);
 // The device use_mpc() gives use_device() (the tests give it themselves).
 Device mpc_device();
 

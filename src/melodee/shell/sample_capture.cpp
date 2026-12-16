@@ -10,6 +10,7 @@
 #include "melodee/shell/notice.h"
 #include "melodee/shell/sample_library.h"
 #include "melodee/shell/sample_memory.h"
+#include "melodee/schwung/private_view.h"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -104,7 +105,7 @@ void SampleLibrary::drain_render() {
             } else if (render_job.to_file && render_job.path[0]) { // an app's own file (the stock app's Export): replaced
                 std::error_code error;
                 render_path = render_job.path;
-                fs::create_directories(fs::path(render_path).parent_path(), error);
+                schwung::make_folders(fs::path(render_path).parent_path(), error);
                 fs::remove(render_path, error);
                 render_file.set_dither(false);
                 bool opened = render_file.open(render_path, render_rate, render_job.bits);

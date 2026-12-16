@@ -9,10 +9,12 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <fstream>
+#include <mutex>
 #include <sched.h>
 #include <sstream>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include <vector>
 
@@ -84,10 +86,54 @@ int threads() {
     return count;
 }
 
-// `folder` (on a private mount) covered by a tmpfs holding what it held, each entry bound back in from below as it is
-// on the disk, and the folders of `rest` ("/schwung") made in it. Nothing is made on the disk.
-bool cover(const std::string& folder, const std::string& rest, std::string& why) {
-    const int below = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); // the folder under the tmpfs, after
+// What show_at() covered, for make_folders() and as_on_disk(): the folder, the disk's folder under the tmpfs (open
+// from then on), and the one entry of the tmpfs's own, the first folder of the place shown (UserData). Set before any
+// thread starts; used under `covering` after.
+struct Covered {
+    std::string folder;
+    int below = -1;
+    std::string own;
+};
+Covered covered;
+std::mutex covering;
+
+// The entry `name` of the folder on the disk under the tmpfs at `folder` (`below`) brought into the tmpfs as it is
+// there: a link made again (a link cannot be mounted on), else a stub of its kind with the entry bound onto it, what is
+// mounted under it with it (MS_REC). The tmpfs writable meanwhile.
+bool bring(const std::string& folder, int below, const std::string& name, std::string& why) {
+    struct stat st {};
+    const std::string here = folder + "/" + name;
+    // Through the descriptor the folder below the tmpfs is reached, not the tmpfs.
+    const std::string from = "/proc/self/fd/" + std::to_string(below) + "/" + name;
+    if (fstatat(below, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) { why = failed("cannot read " + here); return false; }
+    if (S_ISLNK(st.st_mode)) {
+        char target[PATH_MAX];
+        const ssize_t length = readlinkat(below, name.c_str(), target, sizeof(target) - 1);
+        if (length < 0 || symlink(std::string(target, size_t(length)).c_str(), here.c_str()) != 0) { why = failed("cannot keep the link " + here); return false; }
+        return true;
+    }
+    bool made = false;
+    if (S_ISDIR(st.st_mode)) made = mkdir(here.c_str(), 0700) == 0;
+    else {
+        const int file = open(here.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        made = file >= 0 && close(file) == 0;
+    }
+    if (!made) { why = failed("cannot make " + here); return false; }
+    if (mount(from.c_str(), here.c_str(), nullptr, MS_BIND | MS_REC, nullptr) != 0) {
+        why = failed("cannot keep " + here);
+        const int error = errno;
+        if (S_ISDIR(st.st_mode)) rmdir(here.c_str()); // no stub left to stand for it
+        else unlink(here.c_str());
+        errno = error;
+        return false;
+    }
+    return true;
+}
+
+// `folder` (on a private mount) covered by a tmpfs holding what it held, each entry brought in from below, and the
+// folders of `rest` ("/schwung") made in it. Nothing is made on the disk. `below`: the folder on the disk, open.
+bool cover(const std::string& folder, const std::string& rest, int& below, std::string& why) {
+    below = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); // the folder under the tmpfs, after
     if (below < 0) { why = failed("cannot open " + folder); return false; }
     struct stat own {};
     fstat(below, &own);
@@ -96,7 +142,6 @@ bool cover(const std::string& folder, const std::string& rest, std::string& why)
                   unsigned(own.st_gid));
     if (mount("melodee-schwung", folder.c_str(), "tmpfs", MS_NOSUID | MS_NODEV, options) != 0) {
         why = failed("cannot cover " + folder);
-        close(below);
         return false;
     }
     DIR* entries = fdopendir(dup(below));
@@ -107,30 +152,9 @@ bool cover(const std::string& folder, const std::string& rest, std::string& why)
         dirent* entry = readdir(entries);
         if (!entry) { ok = errno == 0; if (!ok) why = failed("cannot read " + folder); break; }
         const std::string name = entry->d_name;
-        if (name == "." || name == "..") continue;
-        struct stat st {};
-        const std::string here = folder + "/" + name;
-        // Through the descriptor the folder below the tmpfs is reached, not the tmpfs.
-        const std::string from = "/proc/self/fd/" + std::to_string(below) + "/" + name;
-        if (fstatat(below, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) { why = failed("cannot read " + here); ok = false; break; }
-        if (S_ISLNK(st.st_mode)) { // a link: the same link (a link cannot be mounted on)
-            char target[PATH_MAX];
-            const ssize_t length = readlinkat(below, name.c_str(), target, sizeof(target) - 1);
-            ok = length >= 0 && symlink(std::string(target, size_t(length)).c_str(), here.c_str()) == 0;
-            if (!ok) why = failed("cannot keep the link " + here);
-            continue;
-        }
-        if (S_ISDIR(st.st_mode)) ok = mkdir(here.c_str(), 0700) == 0;
-        else {
-            const int made = open(here.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-            ok = made >= 0 && close(made) == 0;
-        }
-        if (!ok) { why = failed("cannot make " + here); break; }
-        // MS_REC: what is mounted under it comes with it.
-        if (mount(from.c_str(), here.c_str(), nullptr, MS_BIND | MS_REC, nullptr) != 0) { why = failed("cannot keep " + here); ok = false; }
+        if (name != "." && name != "..") ok = bring(folder, below, name, why);
     }
     if (entries) closedir(entries);
-    close(below);
     for (size_t at = 1; ok && at <= rest.size(); at = rest.find('/', at) + 1) { // each folder of `rest` in the tmpfs
         const size_t end = rest.find('/', at);
         const std::string made = folder + rest.substr(0, end);
@@ -138,6 +162,27 @@ bool cover(const std::string& folder, const std::string& rest, std::string& why)
         if (end == std::string::npos) break;
     }
     return ok;
+}
+
+// A folder at the top of the covered folder, there on the disk now or made there (as mkdir() makes one: its mode
+// and the umask's), brought into the tmpfs; nothing for one in it already (bound, a link, the tmpfs's own). Under
+// `covering`. True: made on the disk.
+bool reach(const std::string& name, std::error_code& error) {
+    const std::string& folder = covered.folder;
+    struct stat st {};
+    if (name == covered.own || lstat((folder + "/" + name).c_str(), &st) == 0 || errno != ENOENT) return false;
+    const bool made = mkdirat(covered.below, name.c_str(), 0777) == 0;
+    if (!made && errno != EEXIST) { error.assign(errno, std::generic_category()); return false; } // EEXIST: made outside since
+    std::string why;
+    if (mount(nullptr, folder.c_str(), nullptr, MS_REMOUNT | MS_BIND | MS_NOSUID | MS_NODEV, nullptr) != 0) {
+        error.assign(errno, std::generic_category());
+        return made;
+    }
+    if (!bring(folder, covered.below, name, why)) error.assign(errno, std::generic_category());
+    // Read only again: nothing beside its entries stays in RAM unseen.
+    if (mount(nullptr, folder.c_str(), nullptr, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV, nullptr) != 0 && !error)
+        error.assign(errno, std::generic_category());
+    return made;
 }
 
 } // namespace
@@ -167,7 +212,7 @@ bool show_at(const std::string& view, const std::string& place, std::string& why
         why = "the mounts are not shared: a card lent would stay mounted here";
         return false;
     }
-    if (data < 0 || data == root || data == media || inside(all[size_t(data)].at, "/media")) {
+    if (data < 0 || data == root || data == media || inside("/media", all[size_t(data)].at)) {
         why = folder + " is not on a mount of its own";
         return false;
     }
@@ -189,8 +234,10 @@ bool show_at(const std::string& view, const std::string& place, std::string& why
     }
     // From here a failure goes back to the namespace it started in; the new one, nothing left in it, goes away with
     // all it mounted.
+    int below = -1;
     auto back = [&](const std::string& what) {
         why = what;
+        if (below >= 0) close(below);
         if (setns(started_in, CLONE_NEWNS) != 0) why += "; " + failed("still in its own namespace");
         if (fchdir(cwd) != 0) why += "; " + failed("not back in its folder");
         close(started_in);
@@ -201,7 +248,7 @@ bool show_at(const std::string& view, const std::string& place, std::string& why
     // That mount alone private: what is mounted on it here reaches no other program, and the others' none here.
     if (mount(nullptr, mount_at.c_str(), nullptr, MS_PRIVATE, nullptr) != 0) return back(failed("cannot make " + mount_at + " private"));
     std::string step;
-    if (!rest.empty() && !cover(folder, rest, step)) return back(step);
+    if (!rest.empty() && !cover(folder, rest, below, step)) return back(step);
     if (mount(view.c_str(), target.c_str(), nullptr, MS_BIND, nullptr) != 0) return back(failed("cannot show " + view));
     // A bind of a shared mount (/run) joins its peers: this one is Melodee's alone.
     if (mount(nullptr, target.c_str(), nullptr, MS_PRIVATE, nullptr) != 0) return back(failed("cannot make " + target + " private"));
@@ -210,7 +257,34 @@ bool show_at(const std::string& view, const std::string& place, std::string& why
         return back(failed("cannot make the cover of " + folder + " read only"));
     close(started_in);
     close(cwd);
+    if (below >= 0) covered = {folder, below, rest.substr(1, rest.find('/', 1) - 1)};
     return true;
+}
+
+bool make_folders(const std::filesystem::path& path, std::error_code& error) {
+    error.clear();
+    bool made = false;
+    {
+        std::lock_guard<std::mutex> held(covering);
+        const std::filesystem::path whole = path.lexically_normal(), in = whole.lexically_relative(covered.folder);
+        if (covered.below >= 0 && whole.is_absolute() && !in.empty() && *in.begin() != "." && *in.begin() != "..")
+            made = reach(in.begin()->string(), error);
+    }
+    if (error) return false;
+    const bool deeper = std::filesystem::create_directories(path, error);
+    return !error && (made || deeper);
+}
+
+std::vector<StorageSpace> as_on_disk(std::vector<StorageSpace> spaces) {
+    std::lock_guard<std::mutex> held(covering);
+    if (covered.below < 0) return spaces;
+    for (auto& space : spaces) {
+        struct statvfs stat {};
+        if (space.path != covered.folder || fstatvfs(covered.below, &stat) != 0) continue;
+        space.free_bytes = uint64_t(stat.f_bavail) * stat.f_frsize; // as Platform::storage() reads them
+        space.total_bytes = uint64_t(stat.f_blocks) * stat.f_frsize;
+    }
+    return spaces;
 }
 
 } // namespace schwung

@@ -22,6 +22,7 @@
 #include "melodee/engine/engine_host.h"
 #include "melodee/engine/quantum_find.h"
 #include "melodee/engine/root_find.h"
+#include "melodee/schwung/private_view.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -702,7 +703,7 @@ void SampleLibrary::service(const Platform& platform) {
         std::string root, top;
         if (const char* forced = std::getenv("MELODEE_SAMPLES")) root = top = forced;
         else
-            for (const auto& space : platform.storage())
+            for (const auto& space : schwung::as_on_disk(platform.storage()))
                 if (card_mount(space.path)) { top = space.path; root = samples_folder(space.path); break; }
         bool changed = root != root_seen;
         if (changed) { root_seen = root; std::lock_guard<std::mutex> guard(lock); card_top = top; known.root = root; }
@@ -989,7 +990,7 @@ void SampleLibrary::make(const SampleJob& job) {
     }
     if (stock_save && !stock_folder.empty()) {
         std::error_code made;
-        fs::create_directories(stock_folder, made);
+        schwung::make_folders(stock_folder, made);
         path = free_name(stock_folder, name);
         error = path.empty() ? std::string("no free name") : write_wav(path, *data);
         if (!error.empty()) path.clear();
@@ -1054,7 +1055,7 @@ void SampleLibrary::make_streamed(const SampleJob& job, const SampleData& source
     const WavLayout layout = in.layout();
     const std::string folder = stock_save ? stock_folder : job.folder[0] ? root + "/" + job.folder : root;
     std::error_code made;
-    fs::create_directories(folder, made);
+    schwung::make_folders(folder, made);
     const std::string path = free_name(folder, job.name);
     if (path.empty()) { fail("no free name"); return; }
     WavStream out;

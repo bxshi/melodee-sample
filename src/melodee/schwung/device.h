@@ -22,6 +22,10 @@ struct Device {
     // shared/, shadow/ and host/ (Schwung's screen code and font): schwung_folder's lead here. Empty: none (their paths
     // left as named), and a module's pages are not shown.
     std::string (*code_root)() = nullptr;
+    // Why no module may be opened now ("" when they may): each is still listed, with this as why it cannot load, and
+    // no library is opened while it says so. The MPC's: while its view is not shown where modules name Schwung's
+    // folder (mpc_device.h), as their own paths would reach internal storage.
+    std::string (*held_back)() = nullptr;
     // Opened elsewhere than where it is: `library` is what dlopen() gets, `folder` what the module is told is its own.
     // Null: where it is. False with `why`: not opened. Each `library` staged is handed back once with unstage(): when
     // the module did not load after all, or when it is closed. The library itself stays open (never dlclose()d: a

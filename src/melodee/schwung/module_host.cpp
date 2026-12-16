@@ -267,8 +267,10 @@ namespace {
 // A module's library, opened where the device has it (Device::stage: a copy elsewhere, `folder` then what the module
 // is told is its own, `staged` what was opened), its code in memory before the audio thread calls it. Never closed: a
 // module may have started threads of its own, and a library's own destructors run at dlclose() may not expect it.
-// What the device staged is handed back (Device::unstage) on every failure after it, and when the module goes.
+// What the device staged is handed back (Device::unstage) on every failure after it, and when the module goes. While
+// the device holds modules back (Device::held_back), nothing is staged or opened.
 void* open_library(const ModuleInfo& info, std::string& folder, std::string& staged, std::string& error) {
+    if (const std::string why = device().held_back(); !why.empty()) { error = why; return nullptr; } // nothing staged
     staged = info.dsp;
     folder = info.dir;
     if (!device().stage(info, staged, folder, error)) {

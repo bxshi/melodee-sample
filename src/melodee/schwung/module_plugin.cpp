@@ -53,6 +53,7 @@
 #include <memory>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <pthread.h>
 #include <sstream>
 #include <thread>
@@ -62,6 +63,13 @@ namespace fs = std::filesystem;
 namespace {
 
 using Clock = std::chrono::steady_clock;
+
+// A preset's number as a module gives it ("3", "3.0"); -1: not one.
+int preset_number(const std::string& text) {
+    char* end = nullptr;
+    const double number = std::strtod(text.c_str(), &end);
+    return !text.empty() && end && *end == 0 && number >= 0 && number < 1e6 && number == std::floor(number) ? int(number) : -1;
+}
 
 std::string modules_root() { return schwung::device().modules_root(); }
 
@@ -133,6 +141,8 @@ public:
             if (p.selector || p.trigger()) continue;
             addHostedParameter(std::make_unique<Parameter>(*this, n));
         }
+        for (size_t n = 0; n < module->params.size(); ++n)
+            if (!module->preset_param.empty() && module->params[n].key == module->preset_param) preset_index = int(n);
         if (!module->preset_name_param.empty() && module->preset_name.empty()) module->preset_name = module->get_now(module->preset_name_param);
         if (!module->preset_name.empty()) preset_names[module->preset] = module->preset_name;
         if (source) ahead = std::thread([this] { render_ahead(); });
@@ -181,6 +191,7 @@ public:
         std::lock_guard<std::mutex> held(busy);
         calls.set(*module, module->preset_param, std::to_string(program));
         module->preset = program;
+        if (Parameter* own = hosted(module->preset_param)) own->mirror(std::to_string(program)); // kept as it, answered or not
         read_back();
     }
     const juce::String getProgramName(int program) override {
@@ -197,6 +208,9 @@ public:
     // kind), its drawn pages' state and the user preset record (Schwung's My Presets).
     void getStateInformation(juce::MemoryBlock& out) override {
         std::lock_guard<std::mutex> held(busy);
+        // A preset picked since (on its card, set in its block; or on its pages, a state loaded, not yet drawn): every
+        // value read back first, so the values kept are those it plays with that preset, and the preset kept is that one.
+        if ((preset_sent.exchange(false, std::memory_order_acq_rel) || stale) && !read_back()) preset_sent.store(true, std::memory_order_release);
         auto* kept = new juce::DynamicObject();
         auto* values = new juce::DynamicObject();
         for (auto* p : getParameters())
@@ -217,19 +231,22 @@ public:
         const auto text = juce::JSON::toString(juce::var(kept), true).toStdString();
         out.replaceAll(text.data(), text.size());
     }
-    // Back as kept: its preset first (it sets every value), its state, its selectors, then each value. Its pages
-    // start again with their kept state on the next draw. Lines of key=value (the first cut's) are taken too.
+    // Back as kept: its preset first (it sets every value), its state, its selectors, then each value, the preset
+    // among them not set again (it would undo those after it). The preset among the values is the one it played: a
+    // project saved before a preset picked on its card was read back (melodee-move's, and Melodee's before) keeps the
+    // one before as its preset and the values as read before the newer one was picked, so there the values go first
+    // and the newer preset over them, then its state, as the module played them, and what it then has is read back.
+    // Its pages start again with their kept state on the next draw. Lines of key=value (the first cut's) are taken too.
     void setStateInformation(const void* data, int size) override {
         std::lock_guard<std::mutex> held(busy);
         const std::string text(static_cast<const char*>(data), size_t(std::max(size, 0)));
         std::vector<std::pair<std::string, std::string>> values;
         juce::var kept;
+        int preset = -1;                  // the preset kept
+        std::optional<std::string> state; // its whole state, where it kept one
         if (!text.empty() && text[0] == '{' && juce::JSON::parse(juce::String::fromUTF8(text.c_str()), kept).wasOk() && kept.isObject()) {
-            if (kept.hasProperty("preset") && !module->preset_param.empty()) {
-                module->preset = int(kept["preset"]);
-                calls.set(*module, module->preset_param, std::to_string(module->preset));
-            }
-            if (kept.hasProperty("state")) calls.set(*module, "state", kept["state"].toString().toStdString());
+            if (kept.hasProperty("preset")) preset = int(kept["preset"]);
+            if (kept.hasProperty("state")) state = kept["state"].toString().toStdString();
             if (auto* object = kept["values"].getDynamicObject())
                 for (const auto& v : object->getProperties()) values.emplace_back(v.name.toString().toStdString(), v.value.toString().toStdString());
             kept_pages = kept["pages"].toString().toStdString();
@@ -243,17 +260,37 @@ public:
             while (std::getline(in, line))
                 if (auto at = line.find('='); at != std::string::npos) values.emplace_back(line.substr(0, at), line.substr(at + 1));
         }
-        // The preset, set first, is not set again among the values: it would undo those after it.
-        const bool preset_first = !module->preset_param.empty() && kept.isObject() && kept.hasProperty("preset");
+        const bool presets = !module->preset_param.empty();
+        int listed = -1; // the preset among the values
+        for (const auto& [key, value] : values)
+            if (presets && key == module->preset_param) listed = preset_number(value);
+        const int played = listed >= 0 ? listed : preset;
+        const bool older = presets && preset >= 0 && listed >= 0 && listed != preset;
+        auto set_preset = [&] {
+            if (presets && played >= 0) {
+                module->preset = played;
+                calls.set(*module, module->preset_param, std::to_string(played));
+                if (Parameter* own = hosted(module->preset_param)) own->mirror(std::to_string(played));
+            }
+            if (state) calls.set(*module, "state", *state);
+        };
+        if (!older) set_preset();
         for (int selectors = 1; selectors >= 0; --selectors)
             for (const auto& [key, value] : values) {
                 const schwung::ModuleParam* p = module->param(key);
-                if (!p || p->selector != bool(selectors)) continue;
+                if (!p || p->selector != bool(selectors) || (presets && key == module->preset_param)) continue;
                 Parameter* own = hosted(key);
-                if (preset_first && key == module->preset_param) { if (own) own->mirror(value); }
-                else if (own) own->set_text(value);
-                else calls.set(*module, key, value);
+                if (own && !older) {
+                    own->set_text(value); // set in its next block, after the preset
+                } else {
+                    calls.set(*module, key, value); // now (before the preset, where it goes after)
+                    if (own) own->mirror(value);
+                }
             }
+        if (older) {
+            set_preset();
+            read_back();
+        }
         if (!module->preset_name_param.empty())
             if (auto name = calls.get(*module, module->preset_name_param, std::chrono::milliseconds(100)); name && !name->empty()) {
                 module->preset_name = *name;
@@ -339,7 +376,7 @@ public:
             return true;
         }
         if (!entered) enter_pages();
-        if (stale) read_back();
+        if (stale || preset_sent.exchange(false, std::memory_order_acq_rel)) read_back();
         juce::Graphics g(image);
         pages->frame(g);
         note_left();
@@ -539,6 +576,7 @@ private:
                 const char* key = module->params[own->index].key.c_str();
                 if (module->api) module->api->set_param(instance, key, text);
                 else if (module->fx_api) module->fx_api->set_param(instance, key, text);
+                if (int(own->index) == preset_index) preset_sent.store(true, std::memory_order_release); // read back after
             }
     }
 
@@ -646,23 +684,27 @@ private:
                 module->preset_count = std::atoi(count->c_str());
         return module->preset_count;
     }
-    // Every value, and the preset's name, as the module now has them (after a preset, a state): asked of it, shown
-    // and kept. Under `busy`.
-    void read_back() {
+    // Every value, its preset and the preset's name, as the module now has them (after a preset, a state): asked of
+    // it, shown and kept. Under `busy`. False: not every one answered in time.
+    bool read_back() {
         stale = false;
         std::vector<std::string> keys;
         for (const auto& p : module->params) keys.push_back(p.key);
         if (!module->preset_name_param.empty()) keys.push_back(module->preset_name_param);
         const auto answers = calls.get(*module, keys, std::chrono::milliseconds(100));
+        bool all = answers.size() == keys.size();
         for (size_t n = 0; n < keys.size() && n < answers.size(); ++n) {
+            all = all && answers[n];
             if (!answers[n] || answers[n]->empty()) continue;
             if (n == module->params.size()) {
                 module->preset_name = *answers[n];
                 preset_names[module->preset] = *answers[n];
                 continue;
             }
+            if (const int at = preset_number(*answers[n]); keys[n] == module->preset_param && at >= 0) module->preset = at;
             if (Parameter* own = hosted(keys[n])) own->mirror(*answers[n]);
         }
+        return all;
     }
 
     // Schwung's pages, started on the first draw (its imports take their time): the module's host for them, its
@@ -738,6 +780,8 @@ private:
     std::array<int16_t, 2 * app_frames> made {};
     unsigned used = app_frames; // frames of `made` handed out
     std::atomic<bool> dirty_any {false};
+    int preset_index = -1;                 // its preset's parameter (module->params), -1 none
+    std::atomic<bool> preset_sent {false}; // its preset set from its card in a block: its values to read back
     // The screen thread's (and the rack's, for presets and state): one at a time.
     std::mutex busy;
     std::unique_ptr<schwung::SchwungPages> pages;
@@ -779,6 +823,7 @@ bool describe(const std::string& path, melodee::PluginFile& out) {
     std::error_code e;
     if (info.api != 2) out.why = "Needs Schwung's v2 API";
     else if (!fs::exists(info.dsp, e)) out.why = "No dsp library";
+    else if (const std::string why = schwung::device().held_back(); !why.empty()) out.why = why; // listed, not opened
     return true;
 }
 
