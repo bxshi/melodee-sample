@@ -18,12 +18,15 @@
  * "table_list", an items list. Its page (page.js) sets "searched" to what
  * is typed into it. set_param("midi_out", hex) sends those bytes, USB-MIDI
  * packets as they are, on midi_send_external, get_param("midi_out") what
- * it answered; get_param("dir") is the folder it was created with. Its
+ * it answered; get_param("dir") is the folder it was created with;
+ * set_param("pipe") writes to a pipe whose reader is gone, get_param("pipe")
+ * the errno it got. Its
  * square's period is 100 frames (441 Hz at 44.1 kHz), or FAKE_PERIOD's when
  * built with it: a new build of it copied onto the card sounds as one.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,6 +77,7 @@ typedef struct {
     char searched[64];
     int echo;
     int midi_out;
+    int pipe_error;
     char dir[256];
 } fake_t;
 
@@ -152,6 +156,15 @@ static void set_param(void *instance, const char *key, const char *val) {
         for (const char *at = val; n < (int)sizeof packets && at[0] && at[1] && sscanf(at, "%2x", &byte) == 1; at += 2) packets[n++] = (uint8_t)byte;
         fake->midi_out = host && host->midi_send_external ? host->midi_send_external(packets, n) : -1;
     }
+    else if (!strcmp(key, "pipe")) { /* a write to a pipe whose reader is gone, as to a helper program that ended */
+        int ends[2];
+        fake->pipe_error = -1;
+        if (pipe(ends) == 0) {
+            close(ends[0]);
+            fake->pipe_error = write(ends[1], "x", 1) < 0 ? errno : 0;
+            close(ends[1]);
+        }
+    }
     else if (!strcmp(key, "state")) { /* its whole state, as a user preset keeps it: {"level":..,"wave":..,"table":..} */
         const char *at;
         if ((at = strstr(val, "\"level\":"))) fake->level = (float)atof(at + 8);
@@ -173,6 +186,7 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
     if (!strcmp(key, "searched")) return snprintf(buf, (size_t)buf_len, "%s", fake->searched);
     if (!strcmp(key, "midi_out")) return snprintf(buf, (size_t)buf_len, "%d", fake->midi_out);
     if (!strcmp(key, "dir")) return snprintf(buf, (size_t)buf_len, "%s", fake->dir);
+    if (!strcmp(key, "pipe")) return snprintf(buf, (size_t)buf_len, "%d", fake->pipe_error);
     if (!strcmp(key, "state")) return snprintf(buf, (size_t)buf_len, "{\"level\":%g,\"wave\":%d,\"table\":%d}", fake->level, fake->wave, fake->table);
     if (!strcmp(key, "table_list")) return snprintf(buf, (size_t)buf_len, "[{\"index\":0,\"label\":\"Sine\"},{\"index\":1,\"label\":\"Saw\"},{\"index\":2,\"label\":\"Organ\"}]");
     if (!strcmp(key, "preset_count")) return snprintf(buf, (size_t)buf_len, "10");

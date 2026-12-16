@@ -25,8 +25,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cerrno>
 #include <climits>
 #include <cmath>
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -1782,6 +1784,12 @@ void test_mpc_device() {
                    other = fs::absolute("build/test-mpc-other");
     for (const auto& folder : {run, card, other}) fs::remove_all(folder);
     setenv("MELODEE_SCHWUNG_RUN", run.c_str(), 1);
+    auto pipes_end_it = [] { // a write to a pipe with no reader would end the process (the default)
+        struct sigaction now {};
+        sigaction(SIGPIPE, nullptr, &now);
+        return now.sa_handler == SIG_DFL;
+    };
+    CHECK(pipes_end_it()); // as Melodee starts, and on any other device
     const fs::path schwung = card / "Melodee/Schwung", module = schwung / "modules/sound_generators/fake";
     fs::create_directories(module / "presets");
     fs::create_directories(module / "lib");
@@ -1899,6 +1907,13 @@ void test_mpc_device() {
     error.clear();
     auto first = schwung::LoadedModule::load(found[0], error);
     CHECK(first && error.empty() && fs::exists(mark)); // the mark: made when a library is opened
+    // A module opened on the MPC: a pipe its helper program closed (Webstream's daemon, gone) fails its write, and
+    // Melodee goes on.
+    CHECK(!pipes_end_it());
+    if (first && !pipes_end_it()) {
+        first->set_now("pipe", "1");
+        CHECK(first->get_now("pipe") == std::to_string(EPIPE));
+    }
     // The card's folders a module wants made with the first one loaded: what it makes through the view is on the card.
     CHECK(fs::is_directory(schwung / "presets") && fs::is_directory(schwung / "UserData/UserLibrary")
           && fs::is_directory(schwung / "UserData/breakbeat-samples") && fs::is_directory(view / "UserLibrary"));

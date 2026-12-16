@@ -6,6 +6,7 @@
 #include "melodee/schwung/private_view.h"
 #include "melodee/plugin/plugin_support.h"
 #include <algorithm>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -212,6 +213,10 @@ std::string told_folder(const ModuleInfo& info) {
 
 bool stage(const ModuleInfo& info, std::string& library, std::string& folder, std::string& why) {
     code_root(); // there before the module may read it through the view
+    // Modules start programs and talk to them through pipes (Webstream's yt-dlp daemon, Radio Garden's ffmpeg): one
+    // that ended leaves its pipe with no reader, and a module's write to it would end Melodee by SIGPIPE. From the
+    // first module opened, such a write fails (EPIPE) instead, as it does for Melodee's own sockets.
+    std::signal(SIGPIPE, SIG_IGN);
     const fs::path from = info.dir, dsp = fs::path(info.dsp).lexically_relative(from);
     if (from.empty() || dsp.empty() || *dsp.begin() == "..") { why = "Its library is not in its folder"; return false; }
     // The card's folders a module wants (presets, its data's folders, UserLibrary and the others beside Schwung's
