@@ -103,29 +103,34 @@ melodee-move, which gives it the Ableton Move as its device.
   (https://github.com/DimaDake/schwung-movy, MIT): its `host/vtable.c`,
   `engine/crates/movy-dsp/src/host_vtable.rs`, `move_info.rs` and
   `docs/module-state-support.md`. No code is copied.
-- A module's pages are Schwung's own screen code (its shadow UI's grid host
-  and My Presets, `src/shadow/shadow_ui_param_pages.mjs`,
-  `shadow_ui_presets.mjs`, `shadow_ui_settings.mjs`, and its shared
-  libraries, `src/shared`), run by `host.js` (`schwung_pages.*`).
-  `src/melodee/dependencies.py` fetches Schwung v1.10.0 (commit
+- A module's pages are Schwung's own screen code: its shadow UI's grid host
+  and My Presets (`src/shadow/shadow_ui_param_pages.mjs`,
+  `shadow_ui_presets.mjs`, `shadow_ui_settings.mjs`) and its shared
+  libraries (`src/shared`), run by `host.js` (`schwung_pages.*`).
+- Fetched: `src/melodee/dependencies.py` fetches Schwung v1.10.0 (commit
   `753ee1ab6c8b67743eabfe0a6583a5cd707d00aa`, checked against a pinned
   SHA-256) into ignored `build/deps/schwung/`: its `src/shared` and
   `src/shadow`, its `LICENSE`, and its screen font, drawn from Schwung's own
-  table of it (`tools/param-pages/font5x7.json`; Schwung's
-  `scripts/generate_font.py` says that font is adapted from
-  https://github.com/noopkat/oled-font-5x7, MIT). None of it is tracked
-  here. On the MPC, Melodee's binary carries those files unchanged
-  (`tools/schwung_pack.py`, `src/melodee/schwung/schwung_pack.S`) and
-  unpacks them into RAM the first time a module wants them; melodee-move
-  reads them from the Schwung installed on the Move. As two of them are read,
-  `canvas_page.cpp` puts in three seams of Melodee's own (footers in the
-  device's words, a page described as its controller describes it); the
-  files stay as they are. What Schwung's `src/shadow/shadow_ui.js` gives that
-  code (its `ctx`, views, input routing, tick and draw order) is adapted from
-  it in `host.js`; Schwung's screen, its shapes and font, is
-  `schwung_display.*`, adapted from its `src/host/js_display.c`. Both say so
-  at their top, with Schwung's copyright line. Release zips include
-  Schwung's `LICENSE` as `licenses/Schwung-LICENSE.txt`.
+  table of it (`tools/param-pages/font5x7.json`). None of it is tracked here.
+- The font: Schwung's `scripts/generate_font.py` says it is adapted from
+  oled-font-5x7 (https://github.com/noopkat/oled-font-5x7, Copyright (c)
+  2014 Suz Hinton, MIT). Its licence, as the npm package oled-font-5x7 1.0.3
+  has it, is kept in `release/licenses/oled-font-5x7-LICENSE.txt`.
+- Carried in the binary: on the MPC, Melodee's binary carries those files
+  unchanged (`tools/schwung_pack.py`, `src/melodee/schwung/schwung_pack.S`)
+  and unpacks them into RAM the first time a module wants them; melodee-move
+  reads them from the Schwung installed on the Move. As two of them are
+  read, `canvas_page.cpp` puts in three seams of Melodee's own (footers in
+  the device's words, a page described as its controller describes it); the
+  files stay as they are.
+- Adapted: what Schwung's `src/shadow/shadow_ui.js` gives that code (its
+  `ctx`, views, input routing, tick and draw order) is adapted from it in
+  `host.js`; Schwung's screen, its shapes and font, is `schwung_display.*`,
+  adapted from its `src/host/js_display.c`. Both say so at their top, with
+  Schwung's copyright line.
+- Release zips include Schwung's `LICENSE` as
+  `licenses/Schwung-LICENSE.txt` and oled-font-5x7's as
+  `licenses/oled-font-5x7-LICENSE.txt`.
 - Schwung's canvas page contract (`canvas_overlay` and its hooks, the `ctx`
   a page draws and reads through, `handleBack`'s true, the entering push
   kept by the host) and its bitmap font's file format are written in
@@ -158,8 +163,9 @@ melodee-move, which gives it the Ableton Move as its device.
   shipped or linked: the option numbers and codes Melodee uses are declared
   from its public `curl.h`.
 
-melodee-move's packages carry Schwung's and QuickJS's licences too
-(`licenses/Schwung-LICENSE.txt`, `licenses/QuickJS-LICENSE.txt`).
+melodee-move's packages carry Schwung's, QuickJS's and oled-font-5x7's
+licences too (`licenses/Schwung-LICENSE.txt`, `licenses/QuickJS-LICENSE.txt`,
+`licenses/oled-font-5x7-LICENSE.txt`).
 
 ## Stem separator
 

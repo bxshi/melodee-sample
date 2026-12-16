@@ -120,6 +120,7 @@ program, stems/melodee-stems, built on SpleeterRT (GPL 3.0) and OpenBLAS
 Record to notes on Guitar and Piano runs notes/melodee-notes on ONNX Runtime
 (MIT), with the guitar and piano networks Xavier Riley publishes (MIT) beside
 it; see licenses/notes/.
-Schwung modules' pages run Schwung's screen code (MIT) on QuickJS (MIT);
-see licenses/Schwung-LICENSE.txt and licenses/QuickJS-LICENSE.txt.
+Schwung modules' pages run Schwung's screen code (MIT) on QuickJS (MIT),
+with a font from oled-font-5x7 (MIT); see licenses/Schwung-LICENSE.txt,
+licenses/QuickJS-LICENSE.txt and licenses/oled-font-5x7-LICENSE.txt.
 Not affiliated with or endorsed by inMusic or Akai Professional.

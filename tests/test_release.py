@@ -78,6 +78,15 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn(b"Copyright (c) 2025-2026 Charles Vestal", files[licenses + "Schwung-LICENSE.txt"])
         self.assertIn(b"Fabrice Bellard", files[licenses + "QuickJS-LICENSE.txt"])
 
+    def test_the_font_of_schwungs_pages_ships_its_licence(self):
+        # Schwung's 5x7 font, carried with its screen code, is adapted from oled-font-5x7 (Schwung's
+        # scripts/generate_font.py): MIT, its LICENSE as the npm package 1.0.3 has it, kept in release/licenses/.
+        files = self.collect()
+        kept = (ROOT / "release/licenses/oled-font-5x7-LICENSE.txt").read_bytes()
+        self.assertEqual(hashlib.sha256(kept).hexdigest(), "0fe6de53277ab92801c85a53585187c02a6e0684348ae238e9568ef8916e5947")
+        self.assertEqual(files["autorun/melodee/licenses/oled-font-5x7-LICENSE.txt"], kept)
+        self.assertIn(b"Copyright (c) 2014 Suz Hinton", kept)
+
     def test_the_note_program_ships_in_a_folder_of_its_own(self):
         files = self.collect()
         self.assertEqual(files["autorun/melodee/notes/melodee-notes"], b"\x7fELF of notes") # where Melodee looks for it

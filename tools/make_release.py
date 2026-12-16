@@ -134,6 +134,8 @@ def collect(binary, version, commit, stems=ROOT / "build/stems", notes=ROOT / "b
     # and QuickJS, linked in, that runs it; both as src/melodee/dependencies.py fetched them at their pins.
     files[f"{licenses}/Schwung-LICENSE.txt"] = (ROOT / "build/deps/schwung/LICENSE").read_bytes()
     files[f"{licenses}/QuickJS-LICENSE.txt"] = (ROOT / "build/deps/quickjs/LICENSE").read_bytes()
+    # Schwung's 5x7 font, adapted from oled-font-5x7 (MIT, Suz Hinton): its licence kept in release/licenses/.
+    files[f"{licenses}/oled-font-5x7-LICENSE.txt"] = (ROOT / "release/licenses/oled-font-5x7-LICENSE.txt").read_bytes()
     # Stems (src/melodee/shell/stems.h): the separating program and its model stay on the card, in a folder of
     # their own; Melodee copies the program into RAM for a job. SpleeterRT, Deezer's Spleeter model and OpenBLAS:
     # their licences beside the others.
