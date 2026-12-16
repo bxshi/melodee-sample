@@ -466,7 +466,7 @@ In both modes:
 
 - **B1** steps through the card sets: **NOTE**, **LOCK** (the Motion lanes
   locked on the caret's step; **ERASE** + knob clears one), **TRIG**, on a
-  kit or keygroup **SOUND** (see [A step's own sound](#a-steps-own-sound)) and,
+  kit or keygroup **SOUND** (see **A step's own sound**, below) and,
   on a kit or Drums lane, **EUCLID**.
 - **TRIG**: **K1** ratchet (1–8 hits), **K2** ramp, **K3** trig condition
   (Always, n:m, Fill, First, Pre, Nei and their opposites). On a kit,
