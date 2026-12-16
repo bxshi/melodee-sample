@@ -39,6 +39,21 @@ constexpr uintmax_t most_manifest = 1 << 20;
 void cut(const char* step) {
     if (const char* at = std::getenv("MELODEE_SCHWUNG_CUT"); at && !std::strcmp(at, step)) _exit(75);
 }
+// MELODEE_SCHWUNG_CUT=removing:<n>: the process ends once the n-th entry it removes is gone, a cut inside a removal;
+// removing:<n>:reverse takes each folder's entries last name first, as a card lists them in the order they were
+// written (the tests). Counted only where it is set: a forked test starts from none.
+const char* removal_cut() {
+    const char* at = std::getenv("MELODEE_SCHWUNG_CUT");
+    return at && !std::strncmp(at, "removing:", 9) ? at + 9 : nullptr;
+}
+void removed_one() {
+    static unsigned long removed = 0;
+    if (const char* n = removal_cut(); n && std::strtoul(n, nullptr, 10) == ++removed) _exit(75);
+}
+bool reversed() {
+    const char* n = removal_cut();
+    return n && std::strstr(n, ":reverse");
+}
 // What is written so far on the card itself, not only in the kernel's memory: the next step relies on it.
 void settle(const fs::path& root) {
     const int folder = ::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -85,6 +100,31 @@ bool list(const fs::path& folder, std::vector<fs::path>& out) {
     std::sort(out.begin(), out.end());
     return !error;
 }
+// `path` and all in it removed, each entry before the folder holding it (a link itself, never what it leads to); false
+// where any could not be. A cut part-way leaves any part of it: what calls for the removal is kept for last by the
+// caller, or taken first, so that what is left still calls for it (drop_attempt(), drop_gone()).
+bool remove_tree(const fs::path& path) {
+    if (is_folder(path)) {
+        std::vector<fs::path> entries;
+        if (!list(path, entries)) return false;
+        if (reversed()) std::reverse(entries.begin(), entries.end());
+        for (const auto& entry : entries)
+            if (!remove_tree(entry)) return false;
+    }
+    std::error_code error;
+    if (fs::remove(path, error)) removed_one();
+    return !error;
+}
+
+// What a Mac leaves on a card (Finder's .DS_Store and ._ files beside what it showed; the trash's, Spotlight's and
+// fseventsd's folders): never the installer's, so passed over and never waited for. Its files are removed from the
+// work folder; its folders are left as they are (a trash may hold what the user deleted).
+bool mac_file(const std::string& name) { return name == ".DS_Store" || name.rfind("._", 0) == 0; }
+bool mac_folder(const std::string& name) {
+    return name == ".Trashes" || name == ".fseventsd" || name == ".Spotlight-V100" || name == ".TemporaryItems";
+}
+// An entry of the work folder the installer may have made there: a folder (it makes nothing else there), not a Mac's.
+bool installers(const fs::path& entry) { return is_folder(entry) && !mac_folder(entry.filename().string()); }
 // Each folder from `root` down to `path` a folder, none of them a link: what is done there stays in modules_root.
 bool inside(const fs::path& root, const fs::path& path) {
     const auto rel = path.lexically_relative(root);
@@ -126,6 +166,15 @@ std::string id_in(const fs::path& folder) {
     std::string manifest;
     return read_text(folder / "module.json", manifest) ? text(parse(manifest), "id") : std::string();
 }
+// The module whose module.json is in `folder`: its id and kind folder, both valid; false where that cannot be told.
+bool module_at(const fs::path& folder, std::string& id, const char*& kind) {
+    std::string manifest_text;
+    read_text(folder / "module.json", manifest_text);
+    const auto manifest = parse(manifest_text);
+    id = text(manifest, "id");
+    kind = folder_of(type_of(manifest));
+    return valid_id(id) && kind;
+}
 
 // `folder`, each part of it below `under` made where it is not there yet; never `under` itself or above it: a card that
 // has gone leaves its mount point, and that is the MPC's own storage.
@@ -164,9 +213,11 @@ std::string hash_of(const std::string& text) {
     std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(hash));
     return hex;
 }
+// Through: its bytes on the card before its name, so a power cut never leaves one named but not whole (taken for
+// doubt, it would hold what an ordinary cut leaves to finish).
 bool seal(const fs::path& path, const std::string& body) {
     const auto text = body + "\n" + hash_of(body) + "\n";
-    return melodee::write_whole(path.string(), text.data(), text.size());
+    return melodee::write_whole(path.string(), text.data(), text.size(), true);
 }
 // A marker's or a list's file: not there, or its bytes. `known` false where that cannot be told (it cannot be read).
 struct Mark { bool known = true, there = false; std::string bytes; };
@@ -202,16 +253,21 @@ bool apart(const fs::path& a, const fs::path& b, const char* name) {
 }
 
 // A change of `id` left in doubt is kept in .installing/held/<id> until a person has looked: every later install or
-// removal of it says so. One left empty (a hold whose rename failed) holds nothing.
+// removal of it says so. One left empty (a hold whose rename failed), or with only a Mac's files, holds nothing.
 fs::path held_at(const fs::path& root, const std::string& id) { return root / work_folder / "held" / id; }
 bool held(const fs::path& root, const std::string& id) {
     std::vector<fs::path> entries;
-    return !list(held_at(root, id), entries) || !entries.empty();
+    return !list(held_at(root, id), entries) || std::any_of(entries.begin(), entries.end(), installers);
 }
+// What is held may be the user's own (an old version's ROMs and banks), and the folder is hidden (a dot first): how to
+// see it, and to copy what is theirs out before deleting it.
 std::string held_reason(const fs::path& root, const std::string& id) {
     const auto card = card_of(root);
-    return id + " was left half-changed on the card at " + shown(card.string(), 300) + ". Check the card on a computer with its disk check, delete "
-         + shown(held_at(root, id).lexically_relative(card).generic_string(), 300) + ", then install " + id + " again.";
+    return id + " was left half-changed on the card at " + shown(card.string(), 300) + ". What was changed is kept in "
+         + shown(held_at(root, id).lexically_relative(card).generic_string(), 300)
+         + ". That folder is hidden: to see it, press Cmd-Shift-period in Finder, or turn on Hidden items in Explorer's View menu."
+           " It may hold your own files, such as ROMs and banks. Copy them to the computer first. Then check the card with the"
+           " computer's disk check, delete that folder, and install " + id + " again. Last, copy your files back into " + id + "'s folder.";
 }
 // `folder` moved into held/<id> as `as`, and on the card before anything else is done: a rename removes nothing (one
 // folder with two names keeps both), and what is done next may rely on it being gone from where it was.
@@ -234,47 +290,67 @@ bool hold(const fs::path& root, const fs::path& folder, const std::string& id, c
     return false;
 }
 
-// Why a change of `id` must wait, or "": one of it that could not be finished (a rename that failed, a folder that
-// could not be read) is left as it was, and the next change of it waits for it; others do not. Only an unpack folder
-// that cannot be read at all, whose module cannot be told, holds up every install.
+// Why a change of `id` must wait, or "": one of it that could not be finished (a rename the card did not take, a
+// folder that could not be read) is left as it was, and the next change of it waits for it; others do not. An unpack
+// folder that cannot be read, or a new version marked by its install whose module.json cannot be read, holds up
+// every install: which module it is cannot be told (settle_unpacked()).
 std::string unfinished(const fs::path& root, const std::string& id) {
     const auto work = root / work_folder;
     const auto card = shown(card_of(root).string(), 300);
-    const auto reason = "the last change of " + id + " on the card at " + card
-                      + " could not be finished, as part of the card could not be read. Check the card on a computer, then try again.";
-    for (const char* kind : kinds) {
-        if (is_there(work / "aside" / kind / id) || is_there(work / "gone" / kind / id)) return reason;
-        if (is_there(root / kind / id / new_marker) || is_there(root / kind / id / gone_marker)) return reason;
-    }
-    const auto unreadable = "an earlier install on the card at " + card
-                          + " could not be finished, as part of the card could not be read. Check the card on a computer, then try again.";
+    bool unread = false, waits = false;
     std::vector<fs::path> attempts;
-    if (!list(work / "unpack", attempts)) return unreadable;
+    if (is_folder(work / "unpack") && !list(work / "unpack", attempts)) unread = true;
     for (const auto& attempt : attempts) {
+        if (!installers(attempt)) continue;
         std::vector<fs::path> tops;
-        if (!list(attempt, tops)) return unreadable;
+        if (!list(attempt, tops)) unread = true;
         tops.insert(tops.begin(), attempt);
-        for (const auto& top : tops)
-            if (is_there(top / new_marker) && id_in(top) == id) return reason;
+        for (const auto& top : tops) {
+            std::string its;
+            const char* kind = nullptr;
+            if (!is_folder(top) || !is_there(top / new_marker) || !is_there(top / "module.json")) continue;
+            if (module_at(top, its, kind)) waits = waits || its == id;
+            else if (marked(top, attempt.filename().string())) unread = true;
+        }
     }
+    for (const char* kind : kinds) {
+        if (is_folder(work / "aside" / kind / id) || is_folder(work / "gone" / kind / id)) waits = true;
+        if (is_there(root / kind / id / new_marker) || is_there(root / kind / id / gone_marker)) waits = true;
+    }
+    if (unread)
+        return "Part of the card at " + card + " could not be read, so an earlier install there was not finished. Check the card on a"
+               " computer with its disk check, then try again.";
+    if (waits)
+        return "Melodee could not finish the last change of " + id + " on the card at " + card + ". Try again. If it fails again, check"
+               " the card on a computer with its disk check.";
     return {};
 }
 
-// The work folder's empty folders removed, and the work folder itself once nothing is left in it: what is held, and
-// what could not be settled yet, stay. fs::remove() takes a folder only when it is empty, and a link itself, never
-// what it leads to.
+// The work folder's empty folders removed, a Mac's files first, and the work folder itself once nothing is left in
+// it: what is held, and what could not be settled yet, stay. fs::remove() takes a folder only when it is empty, and a
+// link itself, never what it leads to.
 void tidy(const fs::path& root) {
     const auto work = root / work_folder;
     if (!inside(root, work)) return;
     std::error_code error;
-    for (const char* part : {"unpack", "aside", "gone", "held"}) {
+    const auto sweep = [&](const fs::path& folder) {
+        std::vector<fs::path> entries;
+        if (list(folder, entries))
+            for (const auto& entry : entries)
+                if (!is_folder(entry) && mac_file(entry.filename().string())) fs::remove(entry, error);
+        fs::remove(folder, error);
+    };
+    for (const std::string part : {"unpack", "aside", "gone", "held"}) {
         std::vector<fs::path> entries;
         if (is_folder(work / part) && list(work / part, entries))
-            for (const auto& entry : entries)
-                if (is_folder(entry)) fs::remove(entry, error);
-        fs::remove(work / part, error);
+            for (const auto& entry : entries) {
+                if (!installers(entry)) continue;
+                if (part == "unpack") fs::remove(entry, error); // what is in one is its archive's
+                else sweep(entry);
+            }
+        if (is_folder(work / part)) sweep(work / part);
     }
-    fs::remove(work, error);
+    sweep(work);
 }
 
 bool same_but_case(const std::string& a, const std::string& b) {
@@ -525,17 +601,14 @@ bool carry(const fs::path& root, const fs::path& aside, const fs::path& live, co
     }
     settle(root);
     cut("carried");
-    std::vector<fs::path> rest; // the new version's own, in their old versions
+    std::vector<fs::path> rest; // the new version's own, in their old versions: a cut part-way leaves only such
     if (!list(aside, rest)) return false;
-    for (const auto& entry : rest) {
-        if (entry != listed_at) fs::remove_all(entry, error);
-        if (error) return false;
-    }
+    if (reversed()) std::reverse(rest.begin(), rest.end());
+    for (const auto& entry : rest)
+        if (entry != listed_at && !remove_tree(entry)) return false;
     settle(root);
     cut("dropping");
-    fs::remove(listed_at, error);
-    fs::remove(aside, error);
-    return !is_there(aside);
+    return remove_tree(aside) && !is_there(aside);
 }
 
 // An old version set aside, against what is in place now, found by name (never by listing a kind folder: one that
@@ -564,27 +637,50 @@ bool anywhere(const fs::path& root, const std::string& id) {
     return false;
 }
 
+// An install's unpack folder removed: the markers of the versions in it first, and on the card before the rest, so a
+// cut part-way leaves only what no marker calls a new version, which the next arrival removes as never placed
+// (settle_unpacked()). On exFAT a marker is the last entry written to its folder, and a removal in the card's order
+// would take its module.json first. False where it could not be.
+bool drop_attempt(const fs::path& root, const fs::path& attempt) {
+    std::vector<fs::path> tops;
+    if (!list(attempt, tops)) return false;
+    tops.insert(tops.begin(), attempt);
+    for (const auto& top : tops)
+        if (is_folder(top) && !remove_tree(top / new_marker)) return false;
+    settle(root);
+    return remove_tree(attempt);
+}
+// A removal's folder removed, its marker last and the rest on the card before it: a cut part-way leaves it marked, so
+// still told from a module in its place, or empty, which no module in its place can be (finish_interrupted()).
+bool drop_gone(const fs::path& root, const fs::path& apart_at) {
+    std::vector<fs::path> entries;
+    if (!list(apart_at, entries)) return false;
+    if (reversed()) std::reverse(entries.begin(), entries.end());
+    for (const auto& entry : entries)
+        if (entry.filename() != gone_marker && !remove_tree(entry)) return false;
+    settle(root);
+    return remove_tree(apart_at);
+}
+
 // One install's unpack folder (its module at its top, or in a folder of it). A version never marked was never put in
 // place: removed. A marked one whose place is taken is removed too where that folder is proven another one; else it
 // may be that folder under a second name (the rename that placed it torn): held. A marked, whole one with no version
 // of its module anywhere (none, or the old one lost to a rename torn with neither name left) is put in place: never
 // one an archive shipped marked, as the token is the attempt's name, made up as it was unpacked. Where a
 // rename fails, the attempt stays and its module goes in `pending`; false where what stays is no known module's (the
-// attempt, or a module.json in it, cannot be read).
-bool settle_unpacked(const fs::path& root, const fs::path& attempt, std::set<std::string>& pending) {
+// attempt, or a module.json in it, cannot be read). One with no module.json is no module: a removal of it cut
+// part-way. What is left is removed only where `drop` (finish_interrupted() does it once old versions are put back).
+bool settle_unpacked(const fs::path& root, const fs::path& attempt, std::set<std::string>& pending, bool drop) {
     std::vector<fs::path> tops;
     if (!list(attempt, tops)) return false;
     tops.insert(tops.begin(), attempt);
     bool done = true, known = true;
     for (const auto& top : tops) {
-        if (!is_folder(top) || !is_there(top / new_marker)) continue;
+        if (!is_folder(top) || !is_there(top / new_marker) || !is_there(top / "module.json")) continue;
         const bool ours = marked(top, attempt.filename().string());
-        std::string manifest_text;
-        read_text(top / "module.json", manifest_text);
-        const auto manifest = parse(manifest_text);
-        const auto id = text(manifest, "id");
-        const char* kind = folder_of(type_of(manifest));
-        if (!valid_id(id) || !kind) { // ours was marked once its module.json was read whole: it cannot be read now
+        std::string id;
+        const char* kind = nullptr;
+        if (!module_at(top, id, kind)) { // ours was marked once its module.json was read whole: it cannot be read now
             if (ours) done = known = false;
             continue;
         }
@@ -602,8 +698,7 @@ bool settle_unpacked(const fs::path& root, const fs::path& attempt, std::set<std
             pending.insert(id);
         }
     }
-    std::error_code error;
-    if (done) fs::remove_all(attempt, error); // what is left is never in place under another name
+    if (drop && done) drop_attempt(root, attempt); // what is left is never in place under another name
     return known;
 }
 
@@ -740,10 +835,9 @@ bool install_archive(const std::string& archive, const std::string& modules_root
     }
     finish_interrupted(root.string());
     const auto attempt = work / "unpack" / token(); // this install's own: one left by another never stands in its way
-    const auto refuse = [&](const std::string& reason) { // what was unpacked, never marked
+    const auto refuse = [&](const std::string& reason) { // what was unpacked, never placed
         why = reason;
-        std::error_code ignored;
-        if (is_folder(attempt)) fs::remove_all(attempt, ignored);
+        if (is_folder(attempt)) drop_attempt(root, attempt);
         tidy(root);
         return false;
     };
@@ -912,11 +1006,13 @@ void finish_interrupted(const std::string& modules_root) {
     bool whole = true;              // every module left in the work folder known: the markers of what is done can go
     std::set<std::string> pending;  // ids with something left: their markers stay
 
-    // 1. What installs unpacked (settle_unpacked()).
+    // 1. What installs unpacked, placed or held (settle_unpacked()); what is left is removed in 3, once every old
+    // version put back is on the card: a put-back torn with neither name left still leaves the new version to place.
     std::vector<fs::path> attempts;
     if (inside(root, work / "unpack") && !list(work / "unpack", attempts)) whole = false;
+    attempts.erase(std::remove_if(attempts.begin(), attempts.end(), [](const fs::path& entry) { return !installers(entry); }), attempts.end());
     for (const auto& attempt : attempts)
-        if (!settle_unpacked(root, attempt, pending)) whole = false;
+        if (!settle_unpacked(root, attempt, pending, false)) whole = false;
 
     // 2. Old versions set aside (settle_aside()).
     for (const char* kind : kinds) {
@@ -934,7 +1030,13 @@ void finish_interrupted(const std::string& modules_root) {
         }
     }
 
-    // 3. A removal's folders: removed, unless the folder at their own place may be the same one (its marker the same).
+    // 3. What is left of each install's unpack folder: removed (drop_attempt()).
+    settle(root);
+    for (const auto& attempt : attempts)
+        if (!settle_unpacked(root, attempt, pending, true)) whole = false;
+
+    // 4. A removal's folders: removed, unless the folder at their own place may be the same one (its marker the same;
+    // one emptied by a removal cut part-way never is, drop_gone()).
     for (const char* kind : kinds) {
         const auto folder = work / "gone" / kind;
         std::vector<fs::path> gone;
@@ -942,16 +1044,17 @@ void finish_interrupted(const std::string& modules_root) {
         if (!list(folder, gone)) whole = false;
         for (const auto& apart_at : gone) {
             const auto id = apart_at.filename().string();
-            if (!valid_id(id)) continue;
+            if (!valid_id(id) || !is_folder(apart_at)) continue; // not one this code set apart: left as it is
             const auto own = root / kind / id;
-            std::error_code error;
-            if (!is_there(own) || apart(apart_at, own, gone_marker)) fs::remove_all(apart_at, error);
+            std::vector<fs::path> left;
+            const bool emptied = list(apart_at, left) && left.empty();
+            if (!is_there(own) || emptied || apart(apart_at, own, gone_marker)) drop_gone(root, apart_at);
             else hold(root, apart_at, id, "removed");
             if (is_there(apart_at)) pending.insert(id);
         }
     }
 
-    // 4. The markers of changes that are done, once every rename above is on the card (a marker removed before a hold
+    // 5. The markers of changes that are done, once every rename above is on the card (a marker removed before a hold
     // that may not be would leave a folder with two names, one unmarked, for the next arrival to remove).
     settle(root);
     for (const char* kind : kinds) {

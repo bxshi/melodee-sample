@@ -18,7 +18,8 @@
 // rest of the old one removed. After the two renames of the swap, install_archive() leaves the rest to
 // finish_interrupted(), which does it the same way after a cut: one path, proved once. MELODEE_SCHWUNG_CUT=<step> (the
 // tests) ends the process at a step, as a pulled card or a power cut would: unpacked, kept, versioned, marked, aside,
-// placed, listed, carrying, carried, dropping, finishing, taken (a removal).
+// placed, listed, carrying, carried, dropping, finishing, taken (a removal); removing:<n> once the n-th entry of what
+// it removes is gone (removing:<n>:reverse takes each folder's entries last name first).
 //
 // Nothing is removed on a guess. exFAT keeps no journal: a power cut inside one rename can leave both names, sharing
 // what they hold (removing one frees what the other holds), or neither. So:
@@ -26,13 +27,20 @@
 //   is on the card, before it is placed; a module is marked (.melodee-gone) before it is set apart to be removed. An
 //   old or unplaced copy is removed only where the folder at the place a torn rename would leave its twin is proven
 //   another one (their markers differ); each marker goes once its change is done and every rename is on the card.
+//   Each marker, and the carry list below, is written through: on the card whole before it is named.
+// - A removal cut at any entry leaves what still calls for it: an unplaced version's marker goes first (what is left is
+//   unmarked, or has no module.json: no module), a removal's marker last (what is left is marked, or empty); an old
+//   version put back is on the card before the unplaced new one is removed.
 // - The old version's carry list (.melodee-carry) is written into it, whole, before anything is carried, and removed
 //   last: a listed name found in both folders or in neither is a torn rename. No list in an aside that holds anything
 //   else proves its carry never began.
 // - An ordinary cut never ends held. What is in doubt (a torn rename, a damaged marker or list, a file where the other
 //   version has a folder) is renamed into .installing/held/<id>; nothing is removed, and every install or removal of
-//   that id is refused, saying to check that card on a computer, delete the held folder, then install it again (files
-//   two names shared may be damaged). What could not be finished as the card could not be read refuses that id only.
+//   that id is refused, saying to copy the user's own files out of the held folder (hidden in Finder and Explorer),
+//   check that card on a computer, delete the folder, then install it again (files two names shared may be damaged).
+//   What could not be finished refuses that id only; a part of the card that cannot be read, every install.
+// What a Mac leaves in .installing (.DS_Store and ._ files, .Trashes, .fseventsd and Spotlight folders) is never the
+// installer's and blocks nothing: its files are removed, its folders left.
 // A listing that cannot be read whole is never taken for all there is. Kind folders and .installing are never
 // followed through a link. A module's top may not ship a name starting ".melodee-": the archive is refused.
 namespace schwung {

@@ -20,6 +20,7 @@
 #include "melodee/schwung/module_host.h"
 #include "melodee/shell/update.h"
 #include <juce_core/juce_core.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -29,12 +30,14 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -47,6 +50,21 @@
 #include <vector>
 
 namespace fs = std::filesystem;
+
+// Each file fsync()ed, by its name: what a write "through" (whole_file.h reach_card()) puts on the card before it is
+// renamed into place. This program's fsync() stands in for the C library's, then calls it.
+std::mutex synced_lock;
+std::vector<std::string> synced;
+extern "C" int fsync(int fd) {
+    char link[64], path[PATH_MAX];
+    std::snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    if (const auto length = ::readlink(link, path, sizeof path); length > 0) {
+        std::lock_guard<std::mutex> held(synced_lock);
+        synced.emplace_back(path, size_t(length));
+    }
+    static const auto real = reinterpret_cast<int (*)(int)>(::dlsym(RTLD_NEXT, "fsync"));
+    return real(fd);
+}
 
 namespace {
 
@@ -835,6 +853,17 @@ void test_cuts() {
         CHECK(schwung::installed_in(root).size() == 1 && user_files_kept(fake) && !fs::exists(fs::path(root) / ".installing"));
         CHECK(read(fake / "dsp.so") == (new_one ? "dsp two" : "dsp one") && !fs::exists(fake / ".melodee-new"));
     }
+    // The old version put back, on the card, before the new one is removed: a put-back torn with neither name left
+    // still leaves a whole version to place (the user's files lost with the old one).
+    {
+        const std::string root = work + "/cut-then/torn-put-back/modules";
+        const fs::path fake = fs::path(root) / "sound_generators/fake";
+        cut_at(root, "aside", "finishing");
+        CHECK(read(fake / "dsp.so") == "dsp one" && holds(fs::path(root) / ".installing/unpack", "dsp two"));
+        fs::remove_all(fake);
+        schwung::finish_interrupted(root);
+        CHECK(read(fake / "dsp.so") == "dsp two" && schwung::installed_in(root).size() == 1 && !fs::exists(fs::path(root) / ".installing"));
+    }
     fs::remove_all(fs::path(work) / "cut-then");
 
     // A removal cut once the module is set apart: gone at the next arrival.
@@ -1106,10 +1135,18 @@ void test_torn() {
         CHECK(!schwung::install_archive(archive("good-2.tar.gz"), root.string(), "fake", "2.0.0", id, why));
         CHECK_SAYS(why, "computer");
         CHECK_SAYS(why, "install fake again");
+        // The held folder may hold the user's own files, and Finder and Explorer hide it: copied out before it goes.
+        for (const char* part : {".installing/held/fake", "hidden", "Finder", "Explorer", "ROMs", "Copy them"}) CHECK_SAYS(why, part);
+        CHECK(why.find("Copy") < why.find("delete"));
         CHECK(!schwung::remove_module(root.string(), "fake", why));
         CHECK_SAYS(why, "computer");
     };
     const auto finish = [&] { schwung::finish_interrupted(root.string()); };
+    const auto nothing_waits = [&] { // another module installs and goes, its marker with it
+        CHECK(schwung::install_archive(archive("two.tar.gz"), root.string(), "two", "", id, why) && why.empty());
+        CHECK(!fs::exists(root / "midi_fx/two/.melodee-new"));
+        CHECK(schwung::remove_module(root.string(), "two", why) && why.empty());
+    };
     const auto copy = [](const fs::path& from, const fs::path& to) {
         fs::create_directories(to.parent_path());
         fs::copy(from, to, fs::copy_options::recursive);
@@ -1207,6 +1244,161 @@ void test_torn() {
     write(fake / ".melodee-gone.new", "left over");
     CHECK(schwung::install_archive(archive("good-2.tar.gz"), root.string(), "fake", "2.0.0", id, why));
     CHECK(read(fake / "presets/.melodee-new") == "the user's own" && !fs::exists(fake / ".melodee-gone.new") && settled());
+
+    // A removal cut part-way, as it could be before a marker went first: the unplaced new version's module.json gone,
+    // its marker still there. No module: removed, and nothing waits for it.
+    fresh();
+    new_version(installing / "unpack/t1/fake", "t1");
+    fs::remove(installing / "unpack/t1/fake/module.json");
+    finish();
+    CHECK(read(fake / "dsp.so") == "dsp one" && user_files_kept(fake) && settled());
+    nothing_waits();
+    CHECK(schwung::install_archive(archive("good-2.tar.gz"), root.string(), "fake", "2.0.0", id, why) && why.empty());
+    CHECK(user_files_kept(fake) && read(fake / "dsp.so") == "dsp two" && settled());
+    // A removal's folder emptied but for itself, a module in its place proven another one before: removed, not held.
+    fresh();
+    fs::create_directories(installing / "gone/sound_generators/fake");
+    finish();
+    CHECK(user_files_kept(fake) && settled());
+    nothing_waits();
+
+    // A marker and the carry list each on the card before they are put in place: a power cut can leave one named but
+    // not whole, and a list in doubt holds what an ordinary cut would have finished.
+    fresh();
+    {
+        std::lock_guard<std::mutex> lock(synced_lock);
+        synced.clear();
+    }
+    CHECK(schwung::install_archive(archive("good-2.tar.gz"), root.string(), "fake", "2.0.0", id, why));
+    CHECK(schwung::remove_module(root.string(), "fake", why));
+    {
+        std::lock_guard<std::mutex> lock(synced_lock);
+        for (const char* name : {"/.melodee-new.new", "/.melodee-carry.new", "/.melodee-gone.new"}) {
+            const bool through = std::any_of(synced.begin(), synced.end(), [&](const std::string& path) {
+                return path.size() > std::strlen(name) && path.compare(path.size() - std::strlen(name), std::string::npos, name) == 0;
+            });
+            if (!through) std::cerr << name << " not written through\n";
+            CHECK(through);
+        }
+    }
+
+    // Why a change waits says what the cause is, and what to do. The card did not take a change (here the put-back of
+    // an old version, its kind folder a file):
+    fresh();
+    fs::create_directories(aside.parent_path());
+    fs::rename(fake, aside);
+    fs::remove_all(root / "sound_generators");
+    write(root / "sound_generators", "not a folder");
+    finish();
+    CHECK(fs::exists(aside));
+    CHECK(!schwung::install_archive(archive("good-2.tar.gz"), root.string(), "fake", "2.0.0", id, why));
+    for (const char* part : {"could not finish", "fake", card.c_str(), "Try again", "disk check"}) CHECK_SAYS(why, part);
+    CHECK(why.find("could not be read") == std::string::npos);
+    // A part of the card that cannot be read (here a marked new version's module.json, a folder by that name): which
+    // module it is cannot be told, so every install waits.
+    fresh();
+    new_version(installing / "unpack/unread/fake", "unread");
+    fs::remove(installing / "unpack/unread/fake/module.json");
+    fs::create_directories(installing / "unpack/unread/fake/module.json");
+    CHECK(!schwung::install_archive(archive("two.tar.gz"), root.string(), "two", "", id, why));
+    for (const char* part : {"could not be read", card.c_str(), "disk check", "try again"}) CHECK_SAYS(why, part);
+    fs::remove_all(card);
+}
+
+// What a Mac leaves in the work folder (Finder's .DS_Store and ._ files, the trash's, Spotlight's and fseventsd's
+// folders), at each level of it: no install's, and nothing waits for it. Its files are removed; its folders are left
+// as they are (a trash may hold what the user deleted).
+void test_strays() {
+    const fs::path card = fs::path(work) / "strays", root = card / "Melodee/Schwung/modules";
+    const fs::path fake = root / "sound_generators/fake", installing = root / ".installing";
+    std::string id, why;
+    fs::remove_all(card);
+    fs::create_directories(card / "Melodee");
+    CHECK(schwung::install_archive(archive("good-1.tar.gz"), root.string(), "fake", "1.0.0", id, why));
+    add_user_files(fake);
+    const auto files = [&] {
+        for (const char* level : {"", "unpack", "aside", "aside/sound_generators", "gone", "gone/sound_generators", "held", "held/fake"}) {
+            write(installing / level / ".DS_Store", "Finder's");
+            write(installing / level / "._fake", "Finder's");
+        }
+    };
+    files();
+    schwung::finish_interrupted(root.string());
+    CHECK(!fs::exists(installing));
+    files();
+    CHECK(schwung::install_archive(archive("good-2.tar.gz"), root.string(), "fake", "2.0.0", id, why) && why.empty());
+    CHECK(user_files_kept(fake) && read(fake / "dsp.so") == "dsp two" && !fs::exists(installing) && !fs::exists(fake / ".melodee-new"));
+    files();
+    for (const char* level : {"", "unpack", "held/fake"})
+        for (const char* folder : {".Trashes/501", ".fseventsd", ".Spotlight-V100/Store-V2"}) write(installing / level / folder / "x", "a Mac's");
+    schwung::finish_interrupted(root.string());
+    CHECK(schwung::install_archive(archive("two.tar.gz"), root.string(), "two", "", id, why) && why.empty());
+    CHECK(!fs::exists(root / "midi_fx/two/.melodee-new"));
+    CHECK(schwung::remove_module(root.string(), "two", why) && why.empty());
+    CHECK(schwung::install_archive(archive("good-1.tar.gz"), root.string(), "fake", "1.0.0", id, why) && why.empty());
+    CHECK(user_files_kept(fake) && read(fake / "dsp.so") == "dsp one" && !fs::exists(fake / ".melodee-new"));
+    CHECK(schwung::remove_module(root.string(), "fake", why) && why.empty() && !fs::exists(fake));
+    CHECK(read(installing / ".Trashes/501/x") == "a Mac's" && read(installing / "unpack/.Trashes/501/x") == "a Mac's");
+    CHECK(read(installing / "held/fake/.fseventsd/x") == "a Mac's");
+    CHECK(!fs::exists(installing / ".DS_Store") && !fs::exists(installing / "unpack/._fake") && !fs::exists(installing / "held/fake/.DS_Store"));
+    fs::remove_all(card);
+}
+
+// A cut inside each removal, after each entry it removes (MELODEE_SCHWUNG_CUT=removing:<n>), with each folder's
+// entries in name order and the other way round (a card lists them in the order they were written): the next arrival
+// finishes it, one whole version with the user's files, nothing held, and no later change waits for it.
+void test_cut_removing() {
+    const fs::path card = fs::path(work) / "cut-removing", root = card / "Melodee/Schwung/modules";
+    const fs::path fake = root / "sound_generators/fake";
+    std::string id, why;
+    const auto cut = [](const std::string& step, const std::function<void()>& what) { // true where it was cut there
+        const pid_t child = fork();
+        if (child == 0) {
+            setenv("MELODEE_SCHWUNG_CUT", step.c_str(), 1);
+            what();
+            _exit(0);
+        }
+        int status = 0;
+        waitpid(child, &status, 0);
+        return WIFEXITED(status) && WEXITSTATUS(status) == 75;
+    };
+    const auto install = [&](const char* name, const char* version) {
+        return [&, name, version] { schwung::install_archive(archive(name), root.string(), "", version, id, why); };
+    };
+    struct Case { const char* name; bool installed; const char* before; std::function<void()> removing; const char* dsp; };
+    const std::vector<Case> cases {
+        {"an update", true, nullptr, install("good-2.tar.gz", "2.0.0"), "dsp two"},
+        {"its recovery cut aside", true, "aside", [&] { schwung::finish_interrupted(root.string()); }, "dsp one"},
+        {"its recovery cut placed", true, "placed", [&] { schwung::finish_interrupted(root.string()); }, "dsp two"},
+        {"a refused update", true, nullptr, install("reserved-new.tar.gz", "3.0.0"), "dsp one"},
+        {"a removal", true, nullptr, [&] { schwung::remove_module(root.string(), "fake", why); }, nullptr},
+        {"a first install", false, nullptr, install("good-1.tar.gz", "1.0.0"), "dsp one"},
+    };
+    for (const auto& each : cases)
+        for (const std::string order : {"", ":reverse"}) {
+            for (int n = 1; n < 200; ++n) {
+                fs::remove_all(card);
+                fs::create_directories(card / "Melodee");
+                if (each.installed) {
+                    CHECK(schwung::install_archive(archive("good-1.tar.gz"), root.string(), "fake", "1.0.0", id, why));
+                    add_user_files(fake);
+                }
+                if (each.before) CHECK(cut(each.before, install("good-2.tar.gz", "2.0.0")));
+                const bool was_cut = cut("removing:" + std::to_string(n) + order, each.removing);
+                if (n == 1 && !was_cut) std::cerr << each.name << order << ": no removal cut\n";
+                if (n == 1) CHECK(was_cut);
+                schwung::finish_interrupted(root.string());
+                const bool settled = !fs::exists(root / ".installing") && !fs::exists(fake / ".melodee-new") && !fs::exists(fake / ".melodee-gone");
+                const bool whole = each.dsp ? schwung::installed_in(root.string()).size() == 1 && read(fake / "dsp.so") == each.dsp
+                                                  && (!each.installed || user_files_kept(fake))
+                                            : schwung::installed_in(root.string()).empty();
+                if (!settled || !whole) std::cerr << each.name << " cut at removing:" << n << order << ": not finished\n";
+                CHECK(settled && whole);
+                CHECK(schwung::install_archive(archive("two.tar.gz"), root.string(), "two", "", id, why) && why.empty());
+                CHECK(!fs::exists(root / "midi_fx/two/.melodee-new") && schwung::remove_module(root.string(), "two", why) && why.empty());
+                if (!was_cut) break;
+            }
+        }
     fs::remove_all(card);
 }
 
@@ -2003,6 +2195,8 @@ int main(int argc, char** argv) {
     test_ids_and_links();
     test_doubt();
     test_torn();
+    test_strays();
+    test_cut_removing();
     test_catalog_limits();
     const char* plain = std::getenv("MELODEE_TEST_PLAIN");
     const char* secure = std::getenv("MELODEE_TEST_SECURE");
