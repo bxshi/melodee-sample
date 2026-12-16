@@ -27,27 +27,27 @@
       <li>Open <strong>System Settings</strong>, then <strong>General</strong>, then <strong>Sharing</strong>.</li>
       <li>Click the <strong>i</strong> button next to <strong>Internet Sharing</strong>.</li>
       <li>Under <strong>Share your connection from</strong>, choose how your Mac is online, such as Wi-Fi.</li>
-      <li>Under <strong>To devices using</strong>, turn on the USB network that appeared when you plugged the MPC in.</li>
+      <li>Under <strong>To devices using</strong>, turn on only the USB network that appeared when you plugged the MPC in.</li>
       <li>Click <strong>Done</strong>, then turn <strong>Internet Sharing</strong> on.</li>
     </ol>
     <ol class="os-steps" data-for="windows" hidden>
       <li>Open <strong>Network Connections</strong>: press Windows+R, type <kbd>ncpa.cpl</kbd> and press Enter.</li>
       <li>Right-click the connection your computer is online with, such as Wi-Fi, and choose <strong>Properties</strong>.</li>
-      <li>On the <strong>Sharing</strong> tab, tick <strong>Allow other network users to connect through this computer's Internet connection</strong>.</li>
-      <li>Under <strong>Home networking connection</strong>, choose the USB network that appeared when you plugged the MPC in, then click <strong>OK</strong>.</li>
+      <li>On the <strong>Sharing</strong> tab, tick <strong>Allow other network users to connect through this computer's Internet connection</strong> (sharing, not <strong>Bridge Connections</strong>).</li>
+      <li>If it asks for a <strong>Home networking connection</strong>, choose only the USB network that appeared when you plugged the MPC in. Click <strong>OK</strong>.</li>
     </ol>
     <ol class="os-steps" data-for="linux" hidden>
       <li>Open your network settings and find the wired connection that appeared when you plugged the MPC in. <kbd>nm-connection-editor</kbd> shows it on most desktops.</li>
-      <li>On its <strong>IPv4</strong> settings, set the method to <strong>Shared to other computers</strong> and save.</li>
+      <li>On its <strong>IPv4</strong> settings, set the method to <strong>Shared to other computers</strong> (not a bridge) and save.</li>
       <li>Turn that connection off and on again, or unplug the cable and plug it back in.</li>
     </ol>
     <p class="aside">Once sharing is on, your computer's address on the cable changes, and this page may stop answering. Open <a href="http://melodee.local/modules">melodee.local</a> again.</p>
     <div class="offline-why" id="offline-why"></div>
-    <button type="button" id="try-again">Try again</button>
+    <div class="try-line"><button type="button" id="try-again">Try again</button><span class="try-said" id="try-said" role="status"></span></div>
   </section>
 
-  <section class="job" id="job" aria-live="polite" hidden>
-    <div class="job-line"><span class="job-words" id="job-words"></span><span class="job-size" id="job-size"></span></div>
+  <section class="job" id="job" hidden>
+    <div class="job-line"><span class="job-words" id="job-words" aria-live="polite"></span><span class="job-size" id="job-size"></span></div>
     <span class="gauge wide"><i id="job-bar"></i></span>
     <p class="job-next" id="job-next" hidden></p>
   </section>

@@ -3,7 +3,8 @@
 // The Modules tab (modules.html): Schwung's catalog as the MPC's manager holds it (/schwung/state), and its jobs:
 // install, update, remove, a module's archive sent from the computer. Anyone can write to the catalog, so every word
 // of it goes in as text (textContent), never as markup, and the one link made from it is to a module's repository on
-// GitHub. The state is asked every second while a job runs, every ten seconds otherwise.
+// GitHub. The state is asked every second while a job runs, every ten seconds otherwise; each poll changes only what
+// changed in it (a link or button keeps the keyboard's focus). tests/modules_page.js checks what it decides.
 "use strict";
 (() => {
   const el = id => document.getElementById(id);
@@ -19,10 +20,13 @@
     {key: "midi_fx", name: "MIDI FX", tone: "var(--lilac)", folder: "midi_fx"},
   ];
   const kindOf = type => KINDS.find(k => k.key === type);
-  const REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+  const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/; // GitHub's owner/name: no path out of it
   const store = window.sessionStorage;
 
   let state = null, raw = "", timer = 0, asking = false, uploading = false;
+  let again = false, asks = 0, answered = 0; // a poll asked for while one is out; polls begun, and the one shown last's
+  // Try again: under way from the post until a state asked after it shows no check; `tryFrom` the polls begun by then.
+  let trying = false, tryFrom = Infinity, tried = false, wasOffline = false;
   const view = {kind: store.getItem("modules.kind") || "all", sub: store.getItem("modules.sub") || "", search: ""};
   const rows = new Map(); // id: the module's lane, kept from one state to the next (focus stays where it was)
   const opened = new Set(); // ids whose details are open
@@ -31,7 +35,16 @@
 
   // ---- Words
 
-  const sentence = t => (t = String(t || "").trim()) ? t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".") : "";
+  const sentence = t => (t = String(t || "").trim().replace(/[\s,;:]+$/, "")) ? t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".") : "";
+  const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+  // A part built again only when what it shows changes, so a poll leaves a link in it as it was (focus and all).
+  const built = new WeakMap();
+  function rebuild(node, key, build) {
+    if (built.get(node) === key) return;
+    built.set(node, key);
+    node.replaceChildren();
+    build();
+  }
   const mb = b => (b / 1048576).toFixed(b < 10485760 ? 1 : 0);
   function ago(seconds) {
     if (seconds < 90) return "just now";
@@ -83,13 +96,16 @@
 
   async function ask() {
     clearTimeout(timer);
-    if (asking || uploading) return;
+    if (uploading) return;
+    if (asking) { again = true; return; } // a post's change: asked for once the poll out is in, not ten seconds on
     asking = true;
+    const n = ++asks;
     try {
       const r = await fetch("/schwung/state", {cache: "no-store"});
       if (r.ok) {
         const text = await r.text();
-        if (text !== raw) {
+        answered = n;
+        if (text !== raw || trying) {
           raw = text;
           state = JSON.parse(text);
           show();
@@ -97,14 +113,21 @@
       }
     } catch (e) { /* the header's link says the MPC is gone */ }
     asking = false;
+    if (again) {
+      again = false;
+      return ask();
+    }
     const first = state && !state.catalog.at && !state.catalog.error; // the first look at the catalog, under way
     const working = state && (state.job || state.queue.length || first);
     timer = setTimeout(ask, working ? 1000 : 10000);
   }
 
-  async function post(path) {
+  // `then(ok)` once the MPC has answered, before the state is asked again.
+  async function post(path, then) {
+    let ok = false;
     try {
       const r = await fetch(path, {method: "POST", headers: {"X-Melodee": "1"}, body: ""});
+      ok = r.ok;
       if (!r.ok) {
         let why = "The MPC refused it";
         try { why = (await r.json()).error || why; } catch (e) { /* no words came */ }
@@ -116,6 +139,7 @@
     } catch (e) {
       flash = ["The MPC stopped answering.", "bad"];
     }
+    if (then) then(ok);
     if (state) showLast();
     raw = ""; // shown again, whatever came
     return ask();
@@ -125,7 +149,7 @@
 
   function showCatalog() {
     const c = state.catalog, line = el("catalog-line"), words = el("catalog-words");
-    const checking = (state.job && state.job.step === "catalog") || state.queue.some(j => j.do === "refresh");
+    const checking = !!(state.job && (state.job.do === "refresh" || state.job.step === "catalog")) || state.queue.some(j => j.do === "refresh");
     let s, w;
     if (checking) { s = "busy"; w = "Checking the catalog"; }
     else if (c.live) { s = "on"; w = "Catalog up to date, checked " + ago(c.age || 0); }
@@ -133,16 +157,31 @@
     else if (c.error) { s = "off"; w = "No catalog yet"; }
     else { s = "busy"; w = "Reading the catalog"; }
     line.dataset.state = s;
-    words.textContent = w;
+    put(words, w);
     line.title = c.error || "";
     el("refresh").setAttribute("aria-disabled", String(checking));
 
-    const offline = !c.live && !checking && state.network.state === "offline";
-    el("offline").hidden = !offline;
-    el("catalog-error").textContent = !c.live && !checking && !offline ? sentence(c.error) : "";
+    // The panel as the last check left it, kept while one runs (on the MPC it asks the USB lease for up to 20 s): it,
+    // the focus in it and the list under it stay put, and Try again says Trying… until the check is done.
+    const offline = !c.live && state.network.state === "offline";
+    if (trying && answered > tryFrom && !checking) { trying = false; tried = offline; }
+    if (!checking && !trying) wasOffline = offline;
+    if (!wasOffline) tried = false;
+    const box = el("offline");
+    if (!wasOffline && !box.hidden && box.contains(document.activeElement)) el("refresh").focus(); // never hidden under it
+    box.hidden = !wasOffline;
+    showTry();
+    put(el("catalog-error"), !c.live && !checking && !wasOffline ? sentence(c.error) : "");
     el("catalog-error").hidden = !el("catalog-error").textContent;
-    el("offline-why").textContent = offline && c.at ? "Until then, this is the catalog as it was " + ago(c.age || 0) + "." : "";
+    put(el("offline-why"), wasOffline && c.at ? "Until then, this is the catalog as it was " + ago(c.age || 0) + "." : "");
     el("browse").hidden = !c.at && !state.modules.length;
+  }
+
+  function showTry() {
+    const b = el("try-again");
+    put(b, trying ? "Trying…" : "Try again");
+    b.setAttribute("aria-disabled", String(trying));
+    put(el("try-said"), tried && !trying ? "Still no answer. Check the steps above, then try again." : "");
   }
 
   function showCard() {
@@ -161,15 +200,15 @@
     const shown = job && !(job.do === "refresh" && !state.queue.length && job.step === "catalog");
     box.hidden = !shown;
     if (shown) {
-      el("job-words").textContent = jobWords(job);
+      put(el("job-words"), jobWords(job));
       const sized = job.step === "download" && job.total > 0;
-      el("job-size").textContent = sized ? mb(job.done) + " of " + mb(job.total) + " MB" : "";
+      put(el("job-size"), sized ? mb(job.done) + " of " + mb(job.total) + " MB" : "");
       const bar = el("job-bar");
       bar.style.width = sized ? Math.min(100, 100 * job.done / job.total) + "%" : "100%";
       bar.parentElement.classList.toggle("working", !sized);
       const next = state.queue.filter(j => j.do !== "refresh");
       el("job-next").hidden = !next.length;
-      el("job-next").textContent = next.length ? "Then: " + next.slice(0, 4).map(queued).join(", ") + (next.length > 4 ? " and " + (next.length - 4) + " more" : "") : "";
+      put(el("job-next"), next.length ? "Then: " + next.slice(0, 4).map(queued).join(", ") + (next.length > 4 ? " and " + (next.length - 4) + " more" : "") : "");
       store.removeItem("modules.dismissed"); // a new result is coming
     }
   }
@@ -177,9 +216,10 @@
   function showLast() {
     const box = el("last");
     let words = flash, key = "flash";
-    if (!words && state.last && !state.job) { words = lastWords(state.last); key = JSON.stringify(state.last); }
+    // A result from before is the card's: not shown while the card is away (lent or out), when it may not hold.
+    if (!words && state.last && !state.job && hasCard()) { words = lastWords(state.last); key = JSON.stringify(state.last); }
     if (!words || store.getItem("modules.dismissed") === key) { box.hidden = true; return; }
-    el("last-words").textContent = words[0];
+    put(el("last-words"), words[0]);
     box.className = "note " + words[1];
     box.dataset.key = key;
     box.hidden = false;
@@ -223,13 +263,14 @@
       }
     for (const b of box.children) {
       const count = n[b.dataset.kind] || 0;
-      b.querySelector(".pad-count").textContent = String(count);
+      const card = b.dataset.kind === "installed" || b.dataset.kind === "updates"; // the card's: no count while it is away
+      put(b.querySelector(".pad-count"), card && !hasCard() ? "" : String(count));
       b.setAttribute("aria-pressed", String(b.dataset.kind === view.kind));
       b.hidden = b.dataset.kind === "updates" && !count && view.kind !== "updates";
     }
     const up = el("update-all");
-    up.hidden = !n.updates;
-    up.textContent = "Update all (" + n.updates + ")";
+    up.hidden = !n.updates || !hasCard();
+    put(up, "Update all (" + n.updates + ")");
     up.setAttribute("aria-disabled", String(!hasCard()));
   }
 
@@ -318,14 +359,14 @@
 
   function fill(li, m) {
     const kind = kindOf(m.type);
-    li.style.setProperty("--stripe", kind ? kind.tone : "var(--dim)");
+    li.style.setProperty("--stripe", kind ? kind.tone : "var(--mid)"); // its words in it too: readable
     const job = state.job && (state.job.id === m.id) && state.job.do !== "refresh" && state.job.do !== "install_file" ? state.job : null;
     const waiting = state.queue.find(j => j.id === m.id && (j.do === "install" || j.do === "remove"));
     li.classList.toggle("off", m.support !== "yes" && !m.installed);
     li.classList.toggle("working", !!job);
-    li.querySelector(".name").textContent = m.name || m.id;
-    li.querySelector(".ver").textContent = m.installed && m.update && m.latest ? m.installed_version + " → " + m.latest
-      : m.installed ? m.installed_version : m.latest;
+    put(li.querySelector(".name"), m.name || m.id);
+    put(li.querySelector(".ver"), m.installed && m.update && m.latest ? m.installed_version + " → " + m.latest
+      : m.installed ? m.installed_version : m.latest);
 
     let chip = "";
     if (job) chip = chipWords[job.step] || "Working";
@@ -335,25 +376,28 @@
     else if (m.support === "move_only") chip = "Move only";
     else if (m.support === "not_working") chip = "Can't run here";
     const c = li.querySelector(".chip");
-    c.textContent = chip;
+    put(c, chip);
     c.hidden = !chip;
     c.dataset.tone = m.update ? "update" : m.installed ? "on" : job || waiting ? "busy" : "off";
 
     const by = li.querySelector(".mod-by");
-    by.replaceChildren();
     const sub = m.subcategory ? subLabel(m) : "";
-    if (sub) by.append(make("span", "sub-name", sub));
-    if (m.author) by.append(make("span", "author", m.author)); // as the catalog says it ("X by Y (port: Z)" often)
-    li.querySelector(".mod-desc").textContent = m.description;
+    rebuild(by, JSON.stringify([sub, m.author]), () => {
+      if (sub) by.append(make("span", "sub-name", sub));
+      if (m.author) by.append(make("span", "author", m.author)); // as the catalog says it ("X by Y (port: Z)" often)
+    });
+    put(li.querySelector(".mod-desc"), m.description);
 
-    // Files of its own the module needs (samples, sound fonts): said before it is installed, and where they go.
+    // Files of its own the module needs (samples, sound fonts), or may be given ("Optional ..."): said before it is
+    // installed, and where they go.
     const needs = li.querySelector(".needs");
-    needs.replaceChildren();
     needs.hidden = !m.requires || m.support === "move_only";
-    if (m.requires && kind) {
+    rebuild(needs, JSON.stringify([m.requires, kind && kind.folder, m.id, m.installed]), () => {
+      if (!m.requires || !kind) return;
       const where = "Melodee/Schwung/modules/" + kind.folder + "/" + m.id + "/";
-      needs.append(make("strong", "", "Needs files of your own: "), make("span", "", sentence(m.requires) + " "),
-                   make("span", "", "They go in "), make("code", "", where));
+      const optional = /^\s*optional\b[\s:,-]*/i;
+      needs.append(make("strong", "", optional.test(m.requires) ? "Files you can add: " : "Needs files of your own: "),
+                   make("span", "", sentence(m.requires.replace(optional, "")) + " "), make("span", "", "They go in "), make("code", "", where));
       if (m.installed) {
         const a = make("a", "", "Open the folder in Files");
         a.href = "/files#" + where.split("/").filter(Boolean).map(encodeURIComponent).join("/");
@@ -361,15 +405,16 @@
       } else {
         needs.append(make("span", "", ", once it is installed."));
       }
-    }
+    });
 
     const why = li.querySelector(".why");
     const needers = (m.needed_by || []).map(nameOf);
     const first = (m.needs || []).filter(id => { const d = byId(id); return !d || !d.installed; }).map(nameOf);
-    why.textContent = m.support === "move_only" ? "Runs only on Ableton Move. " + sentence(m.why_not)
+    const moveWhy = String(m.why_not || "").replace(/^\s*move only\s*[:.,-]?\s*/i, ""); // the catalog's reason says it too
+    put(why, m.support === "move_only" ? "Runs only on Ableton Move" + (moveWhy ? ": " + moveWhy.trim().replace(/[^.!?]$/, "$&.") : ".")
       : m.support === "not_working" ? sentence(m.why_not)
       : needers.length ? needers.join(", ") + (needers.length > 1 ? " need it: remove them first." : " needs it: remove " + needers[0] + " first.")
-      : !m.installed && first.length ? "Installs " + first.join(", ") + " first." : "";
+      : !m.installed && first.length ? "Installs " + first.join(", ") + " first." : "");
     why.hidden = !why.textContent;
 
     const go = li.querySelector(".go"), rm = li.querySelector(".rm");
@@ -384,7 +429,7 @@
     const ask = li.querySelector(".ask");
     ask.hidden = confirming !== m.id;
     li.querySelector(".mod-acts").hidden = confirming === m.id;
-    ask.querySelector(".ask-words").textContent = "Remove " + (m.name || m.id) + " from the card?";
+    put(ask.querySelector(".ask-words"), "Remove " + (m.name || m.id) + " from the card?");
 
     const bar = li.querySelector(".row-bar");
     bar.hidden = !job;
@@ -395,23 +440,23 @@
     more.hidden = !open;
     li.classList.toggle("open", open);
     if (open) {
-      more.replaceChildren();
-      const dl = make("dl");
-      fact(dl, "Kind", kind ? kind.name + (sub ? ", " + sub : "") : m.type);
-      fact(dl, "Version", m.installed ? m.installed_version + (m.update ? " installed, " + m.latest + " out" : " installed") : m.latest);
-      fact(dl, "Released", m.published ? m.published.slice(0, 10) : "");
-      fact(dl, "Needs Schwung", m.min_host ? m.min_host + " or newer" : "");
-      fact(dl, "Installs first", (m.needs || []).map(nameOf).join(", "));
-      fact(dl, "Tags", (m.tags || []).join(", "));
-      fact(dl, "Author", m.author);
-      more.append(dl);
-      if (REPO.test(m.repo || "")) {
-        const a = make("a", "repo", "Source and notes on GitHub");
-        a.href = "https://github.com/" + m.repo;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        more.append(a);
-      }
+      const facts = [["Kind", kind ? kind.name + (sub ? ", " + sub : "") : m.type],
+        ["Version", m.installed ? m.installed_version + (m.update ? " installed, " + m.latest + " out" : " installed") : m.latest],
+        ["Released", m.published ? m.published.slice(0, 10) : ""], ["Needs Schwung", m.min_host ? m.min_host + " or newer" : ""],
+        ["Installs first", (m.needs || []).map(nameOf).join(", ")], ["Tags", (m.tags || []).join(", ")], ["Author", m.author]];
+      const repo = REPO.test(m.repo || "") ? m.repo : "";
+      rebuild(more, JSON.stringify([facts, repo]), () => {
+        const dl = make("dl");
+        for (const [term, value] of facts) fact(dl, term, value);
+        more.append(dl);
+        if (repo) {
+          const a = make("a", "repo", "Source and notes on GitHub");
+          a.href = "https://github.com/" + repo;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          more.append(a);
+        }
+      });
     }
   }
 
@@ -467,8 +512,9 @@
     }
     const none = el("none-found");
     none.hidden = parts.length > 0;
-    none.textContent = q ? "Nothing matches “" + view.search.trim() + "”." : view.kind === "updates" ? "Every installed module is up to date."
-      : view.kind === "installed" ? "No modules installed yet." : "Nothing here yet.";
+    const card = view.kind === "installed" || view.kind === "updates";
+    put(none, q ? "Nothing matches “" + view.search.trim() + "”." : card && !hasCard() ? "What is installed is on the SD card: it shows once the card is back."
+      : view.kind === "updates" ? "Every installed module is up to date." : view.kind === "installed" ? "No modules installed yet." : "Nothing here yet.");
   }
 
   function show() {
@@ -481,19 +527,44 @@
 
   // ---- A module's archive from the computer
 
-  function sendFile(file) {
+  async function sendFile(file) {
     const say = el("file-say");
-    if (!file) return;
-    if (!hasCard()) { say.textContent = "Put an SD card in the MPC first."; say.className = "say bad"; return; }
-    if (!/\.(tar\.gz|tgz)$/i.test(file.name)) { say.textContent = "That is not a module's archive: choose a .tar.gz or .tgz file."; say.className = "say bad"; return; }
-    if (!file.size) { say.textContent = "That file is empty."; say.className = "say bad"; return; }
+    const tell = (text, kind) => { say.textContent = text; say.className = "say " + kind; };
+    if (!file || uploading) return;
+    if (!/\.(tar\.gz|tgz)$/i.test(file.name)) return tell("That is not a module's archive: choose a .tar.gz or .tgz file.", "bad");
+    if (!file.size) return tell("That file is empty.", "bad");
+    // What the MPC would refuse it for (too big, the card away or not read yet, the queue full), asked now and said
+    // before anything is sent: refused as it comes in, a large file is cut off, which a browser can only call a reset.
     uploading = true;
+    clearTimeout(timer);
+    tell("Checking with the MPC…", "");
+    let now = null;
+    try {
+      const r = await fetch("/schwung/state", {cache: "no-store"});
+      if (r.ok) {
+        raw = await r.text();
+        now = state = JSON.parse(raw);
+        show();
+      }
+    } catch (e) { /* said below */ }
+    const most = now && now.upload ? now.upload.most : 0;
+    const refused = !now ? "The MPC is not answering."
+      : now.lent ? "The SD card is with your computer: take it back on the MPC first."
+      : !now.card ? "Put an SD card in the MPC first."
+      : most && file.size > most ? "Too big for a module: it is " + mb(file.size) + " MB, and a module is " + mb(most) + " MB at the most."
+      : now.upload && now.upload.refused ? sentence(now.upload.refused) : "";
+    if (refused) {
+      uploading = false;
+      el("file-input").value = "";
+      tell(refused, "bad");
+      ask();
+      return;
+    }
     try { sending = true; } catch (e) { /* app.js not loaded: nothing else asks */ }
     el("from-file").classList.add("busy");
     el("file-action").hidden = false;
     el("file-bar").style.width = "0";
-    say.textContent = "Sending " + file.name + "…";
-    say.className = "say";
+    tell("Sending " + file.name + "…", "");
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/schwung/upload?name=" + encodeURIComponent(file.name));
     xhr.setRequestHeader("X-Melodee", "1");
@@ -503,8 +574,7 @@
       try { sending = false; } catch (e) { /* as above */ }
       el("from-file").classList.remove("busy");
       el("file-action").hidden = true;
-      say.textContent = text;
-      say.className = "say " + kind;
+      tell(text, kind);
       el("file-input").value = "";
       raw = "";
       ask();
@@ -515,28 +585,28 @@
       try { why = JSON.parse(xhr.responseText).error || why; } catch (e) { /* no words came */ }
       done(sentence(why), "bad");
     };
-    xhr.onerror = () => done("The MPC stopped answering.", "bad");
+    // Cut off: refused as it came (checked before, but the card may have gone since, or the queue filled), or the MPC
+    // gone; the state asked again says which.
+    xhr.onerror = () => done("The upload broke off: the MPC may have refused it (its card taken out or lent, or busy) or stopped answering.", "bad");
     xhr.send(file);
   }
 
   function start() {
     if (!el("modules")) return;
     el("refresh").addEventListener("click", () => { if (el("refresh").getAttribute("aria-disabled") !== "true") post("/schwung/refresh"); });
-    // Try again: the catalog asked for at once; the button says so until the answer is in (a refusal can be instant).
-    el("try-again").addEventListener("click", async () => {
-      const b = el("try-again");
-      if (b.getAttribute("aria-disabled") === "true") return;
-      b.setAttribute("aria-disabled", "true");
-      b.textContent = "Trying…";
-      const shown = new Promise(r => setTimeout(r, 900));
-      await post("/schwung/refresh");
-      await new Promise(r => setTimeout(r, 400)); // the try itself, on the MPC
-      raw = "";
-      await ask();
-      await shown;
-      b.textContent = "Try again";
-      b.setAttribute("aria-disabled", "false");
-      if (!el("offline").hidden) el("offline-why").textContent = "Tried again just now: still no answer. " + el("offline-why").textContent;
+    // Try again: the catalog asked for at once; Trying… until a state asked after the post shows the check done (at
+    // once, or 20 s on), then Still no answer if it is still offline (showCatalog()).
+    el("try-again").addEventListener("click", () => {
+      if (trying) return;
+      trying = true;
+      tried = false;
+      tryFrom = Infinity;
+      showTry();
+      post("/schwung/refresh", ok => {
+        if (ok) tryFrom = asks; // polls begun after this one show it
+        else trying = false;
+        showTry();
+      });
     });
     el("update-all").addEventListener("click", () => { if (el("update-all").getAttribute("aria-disabled") !== "true") post("/schwung/update-all"); });
     el("last-close").addEventListener("click", () => {

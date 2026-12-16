@@ -3,7 +3,9 @@
 """The web page's HTTP server (src/melodee/web/web_server.cpp), built for the host (Linux); the Modules tab
 (src/melodee/web/schwung_routes.h) on it with a manager fed by the stand-in catalog (tests/web_modules.cpp, linked with
 the objects make built, as tests/test_schwung_manager.py links its own); and the page's bundle as tools/web_bundle.py
-makes it: the tab in every menu, the Modules page's script its own file, nothing fetched from the internet."""
+makes it: the tab in every menu, the Modules page's script its own file, nothing fetched from the internet; and that
+script's decisions, run on its own HTML in QuickJS (the engine make builds for Schwung's pages) by tests/page_script.cpp
+with a stand-in for the browser (tests/page_document.js, tests/modules_page.js)."""
 import os
 from pathlib import Path
 import platform
@@ -23,6 +25,7 @@ from test_schwung_manager import FLAGS, OBJ, OBJECTS, make_archives  # noqa: E40
 
 WEB_OBJECTS = OBJECTS + ["melodee/web/schwung_routes.o", "melodee/web/web_server.o", "melodee/web/web_bundle.o",
                          "melodee/ui/font_data.o"]
+QUICKJS = [f"quickjs/{n}.o" for n in ("quickjs", "dtoa", "libregexp", "libunicode", "cutils")]
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "the server uses Linux socket calls")
@@ -66,6 +69,28 @@ class ModulesTabTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-6000:])
             self.assertRegex(result.stdout, r"web-modules: (\d+) of \1 checks passed")
             self.assertNotIn("not checked", result.stdout)
+
+
+@unittest.skipUnless(platform.system() == "Linux" and all((OBJ / o).is_file() for o in QUICKJS),
+                     "needs make's QuickJS objects (Linux): no other JavaScript engine is used by the tests")
+class ModulesScriptTests(unittest.TestCase):
+    """The page's decisions, its script run as a browser would run it on its own HTML, the MPC's answers made up:
+    the offline panel kept over a try that fails slowly, a poll redrawing only what changed (a focused link kept), the
+    one link made from the catalog, a post made while a poll is out, the card away, the words, a file checked before it
+    is sent."""
+
+    def test_the_page_decides_as_it_should(self):
+        with tempfile.TemporaryDirectory() as temp:
+            binary = Path(temp) / "page_script"
+            subprocess.run([os.environ.get("CXX", "g++"), "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
+                            "-isystem", str(ROOT / "build/deps/quickjs"), str(ROOT / "tests/page_script.cpp"),
+                            *[str(OBJ / o) for o in QUICKJS], "-lm", "-o", str(binary)], check=True)
+            result = subprocess.run([str(binary), "tests/page_document.js", "src/melodee/web/static/modules.js", "tests/modules_page.js"],
+                                    cwd=ROOT, capture_output=True, text=True, timeout=120)
+        print(result.stdout.splitlines()[-1] if result.stdout else "", flush=True)
+        self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
+        self.assertRegex(result.stdout, r"modules page: \d+ checks, 0 failed", result.stdout[-4000:])
+        self.assertNotIn("FAIL", result.stdout)
 
 
 def bundle():
@@ -139,6 +164,38 @@ class ModulesPageTests(unittest.TestCase):
         self.assertEqual(set(re.findall(r"https?://[^\s\"'`]*", script)), {"https://github.com/"})
         self.assertIn('"noopener noreferrer"', script)
         self.assertIn('"_blank"', script)
+
+    def test_only_the_jobs_words_are_read_out(self):
+        # Not the bytes counted each second: the job's words alone, as they change.
+        page = self.text("/modules")
+        job = re.search(r'<section class="job".*?</section>', page, re.S).group(0)
+        self.assertEqual(re.findall(r"<[^>]*\baria-live=[^>]*>", job), ['<span class="job-words" id="job-words" aria-live="polite">'])
+        self.assertNotIn("aria-live", re.search(r'<section class="job"[^>]*>', job).group(0))
+
+    def test_reasons_wrap_and_quiet_words_can_be_read(self):
+        css = self.text("/app.css")
+
+        def rule(selector):
+            found = re.findall(r"(?:^|[}\n])\s*" + re.escape(selector) + r"\s*\{([^}]*)\}", css)
+            self.assertEqual(len(found), 1, selector)
+            return found[0]
+
+        # The Files page's lanes keep their reason on one line; a module's (why it can't be installed or removed) is
+        # said whole, wrapping, by a rule that outranks that one.
+        self.assertIn("white-space: nowrap", rule(".lanes .why"))
+        self.assertIn("white-space: normal", rule(".lanes .mod .why"))
+        # Words in --dim are about 2.4:1 on the page's grounds: these are read, so 4.5:1 at least on the lightest one.
+        tokens = dict(re.findall(r"--([\w-]+):\s*(#[0-9A-Fa-f]{6})", css))
+
+        def luminance(colour):
+            channel = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channel]
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+        for selector in (".mod-more dt", ".group-count", ".search input::placeholder"):
+            colour = re.search(r"(?<![-\w])color:\s*var\(--([\w-]+)\)", rule(selector)).group(1)
+            ratio = (luminance(tokens[colour]) + 0.05) / (luminance(tokens["raised"]) + 0.05)
+            self.assertGreaterEqual(ratio, 4.5, f"{selector}: --{colour}")
 
     def test_the_app_wires_the_tab_only_where_modules_live_on_the_card(self):
         app = (ROOT / "src/melodee/web/web_app.cpp").read_text()
