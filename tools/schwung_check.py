@@ -279,7 +279,7 @@ if [ "$NET" = 1 ] && ! command -v wget >/dev/null; then
 fi
 DIR="/media/card/Melodee/Schwung/modules/$KIND/$ID"
 snap() {
-    find /data /media /run /tmp /var /var/tmp /dev/shm /root /home /etc /opt /srv /mnt -xdev \( -path /run/melodee-schwung/stage \
+    find /data /media /media/card /run /tmp /var /var/tmp /dev/shm /root /home /etc /opt /srv /mnt -xdev \( -path /run/melodee-schwung/stage \
         -o -path /run/melodee-schwung/root -o -path "$DIR" -o -path /media/card/Melodee/Schwung/manager-cache \) -prune \
         -o -printf '%p %y\n' 2>/dev/null | sort
 }
@@ -287,12 +287,12 @@ snap() {
 tail -n 20 /checkwork/install.err | sed 's/^/SCHWUNG_ERR install: /'
 [ -d "$DIR" ] || { say "not installed"; exit 0; }
 /check/schwung_check view >/dev/null 2>&1
-snap > /checkwork/s1
-ls /proc | grep -E '^[0-9]+$' | sort > /checkwork/p1
-if [ -n "$SEED_PATH" ]; then
+if [ -n "$SEED_PATH" ]; then # before the first look, so the seed is not taken for a name the module made
     mkdir -p "$(dirname "/media/card/Melodee/Schwung/$SEED_PATH")"
     printf '%s' "$SEED_TEXT" > "/media/card/Melodee/Schwung/$SEED_PATH" && say "seeded $SEED_PATH"
 fi
+snap > /checkwork/s1
+ls /proc | grep -E '^[0-9]+$' | sort > /checkwork/p1
 if [ -n "$SAMPLE" ]; then # where the module's programs wait, every 3 s (for a look at one that hangs)
     ( while sleep 3; do for p in $(grep -lx "$SAMPLE" /proc/[0-9]*/comm 2>/dev/null | cut -d/ -f3); do
         say "ps $p $(tr '\0' ' ' < /proc/$p/cmdline | cut -c1-80) :: $(tr '\n' ' ' < /proc/$p/io 2>/dev/null | cut -c1-120) :: $(tr '\n' ' ' < /proc/$p/stack 2>/dev/null | cut -c1-200) :: fds $(ls -l /proc/$p/fd 2>/dev/null | awk '{print $NF}' | tr '\n' ' ' | cut -c1-200)"
@@ -410,6 +410,17 @@ def db(peak):
     return "silent" if not peak or peak < 1e-5 else f"{20 * math.log10(peak):.0f} dBFS"
 
 
+def melodee_card_folders():
+    """What Melodee itself makes in Schwung's folder on the card as the first module loads, for any module
+    (private_view.cpp make_card_folders(): its wanted[] folders, beside_folder and its beside[] folders): not listed
+    among the names a module made."""
+    code = (ROOT / "src/melodee/schwung/private_view.cpp").read_text()
+    def names(array):
+        return re.findall(r'"([^"]+)"', re.search(r"\b" + array + r"\[\] = \{(.*?)\};", code, re.S).group(1))
+    top, beside = "/media/card/Melodee/Schwung/", re.search(r'beside_folder = "([^"]+)"', code).group(1)
+    return {top + n for n in names("wanted")} | {top + beside} | {f"{top}{beside}/{n}" for n in names("beside")}
+
+
 def where(path):
     p = path.rsplit(" ", 1)[0]
     if p.startswith("/run/melodee-schwung/view"):
@@ -483,7 +494,7 @@ def cells(r):
     left = [x.split(" :: ", 1)[1][:60] for x in r["left"]] + \
         [p["command"][:60] for p in close.get("left", [])]
     running = "none" if not left else "; ".join(sorted(set(left)))[:200]
-    made = [where(m) for m in r["made"]]
+    made = [where(m) for m in r["made"] if m.rsplit(" ", 1)[0] not in CARD_FOLDERS]
     outside = "none" if not made else "; ".join(made[:4]) + (f" (+{len(made) - 4})" if len(made) > 4 else "")
     started = sorted({p["exe"] or p["command"][:40] or p.get("name", "") for p in close.get("started", [])} - {""})
     if not r["network"]:
@@ -511,6 +522,7 @@ def cells(r):
             installed, loaded, sound, drawn, timing, fault, running, outside, internet, note]
 
 
+CARD_FOLDERS = melodee_card_folders()
 HEAD = ["module", "kind", "installed", "loaded", "sound / notes out", "pages drawn", "blocks (128 frames)",
         "crash or hang", "left running", "names made outside its folder", "internet", "note"]
 
