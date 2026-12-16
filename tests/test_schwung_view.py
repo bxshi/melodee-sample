@@ -463,6 +463,87 @@ class PrivateViewTests(unittest.TestCase):
                 self.assertIn("inside: covered 0\n", out, out)
                 self.assertNotIn("inside: made", out)
 
+    # The MPC's resolver: /etc/resolv.conf leads to connman's file in /run (a tmpfs of its own, shared), which names a
+    # resolver on localhost alone. RESOLVER is that link (in $T here, as the tests cannot replace the container's).
+    RESOLVER = r"""
+        mkdir -p /run && mount -t tmpfs run /run && mkdir /run/connman /run/melodee
+        printf 'nameserver ::1\nnameserver 127.0.0.1\n' > /run/connman/resolv.conf
+        ln -s /run/connman/resolv.conf "$T/resolv.conf"
+        """
+    SYSTEM = r"""
+        echo "system: $(tr '\n' ' ' < /run/connman/resolv.conf)"
+        grep -c " /run/connman" /proc/self/mountinfo | sed "s/^/system mounts: /"
+        ls /run/connman | tr '\n' ' ' | sed "s/^/system files: /"; echo
+        """
+
+    def test_name_servers_shown_to_modules_alone(self):
+        # A lease's name servers in place of connman's file, in Melodee's namespace alone, its programs' too: changed
+        # in place, then the system's file again when the lease goes. Nothing of the system's changed meanwhile.
+        out = self.model(self.RESOLVER + r"""
+            "$VIEW_TESTS" "$T/view" /data/UserData --names 192.0.2.53,198.51.100.7 "$T/resolv.conf" /run/melodee/resolv.conf \
+                --cat "$T/resolv.conf" --sh 'stat -L -c "inode %i" "$T/resolv.conf" > "$T/first"' \
+                --names 203.0.113.9 "$T/resolv.conf" /run/melodee/resolv.conf --cat "$T/resolv.conf" \
+                --sh 'stat -L -c "inode %i" "$T/resolv.conf" > "$T/second"; cmp -s "$T/first" "$T/second" && echo "in place"' \
+                --sh 'grep -c " /run/connman/resolv.conf " /proc/self/mountinfo | sed "s/^/inside mounts: /"' \
+                --sh 'echo x >> "$T/resolv.conf" 2>/dev/null && echo "inside: written"; true' \
+                --sh 'echo "$(cat /run/connman/resolv.conf | tr "\n" " ")" > "$T/seen-inside"' \
+                sh -c 'echo "program: $(tr "\n" " " < "$T/resolv.conf")"' > "$T/out" 2>&1
+            cat "$T/out"
+            """ + self.SYSTEM + r"""
+            "$VIEW_TESTS" "$T/view" /data/UserData --names 192.0.2.53 "$T/resolv.conf" /run/melodee/resolv.conf \
+                --names "" "$T/resolv.conf" /run/melodee/resolv.conf --cat "$T/resolv.conf" \
+                --sh 'grep -c " /run/connman/resolv.conf " /proc/self/mountinfo | sed "s/^/after: mounts /"'
+            """)
+        self.assertIn("shown\nnames: shown\n", out, out)
+        self.assertIn("for Schwung's modules; nameserver 192.0.2.53; nameserver 198.51.100.7\n", out, out)
+        self.assertIn("nameserver 203.0.113.9\n", out, out)
+        self.assertIn("in place\n", out, out)
+        self.assertIn("inside mounts: 1\n", out, out)
+        self.assertNotIn("inside: written", out)
+        self.assertIn("program: # Melodee: the name servers of the computer's shared internet, for Schwung's modules "
+                      "nameserver 203.0.113.9 \n", out, out)
+        # The system's: connman's file as it was, no mount on it, nothing made beside it.
+        self.assertIn("system: nameserver ::1 nameserver 127.0.0.1 \n", out, out)
+        self.assertIn("system mounts: 0\n", out, out)
+        self.assertIn("system files: resolv.conf \n", out, out)
+        # The lease gone: connman's file seen again, nothing mounted on it.
+        self.assertIn("names: shown\nnames: shown\n", out, out)
+        self.assertIn(": nameserver ::1; nameserver 127.0.0.1\nafter: mounts 0\n", out, out)
+
+    def test_name_servers_where_they_cannot_be_shown(self):
+        # connman's file not there yet: nothing shown, nothing made in its place; shown once it is there. Its file
+        # replaced by a new one (connman's rename, in the system's namespace): shown again on it. Melodee not in a namespace of its own, or the
+        # file on / (no mount of its own): refused, nothing changed. A server that is not one: refused.
+        out = self.model(self.RESOLVER + r"""
+            rm /run/connman/resolv.conf
+            "$VIEW_TESTS" "$T/view" /data/UserData --names 192.0.2.53 "$T/resolv.conf" /run/melodee/resolv.conf \
+                --sh 'ls /run/connman | wc -l | sed "s/^/files: /"' \
+                --sh 'printf "nameserver ::1\n" > /run/connman/resolv.conf; sleep 1.1' \
+                --names 192.0.2.53 "$T/resolv.conf" /run/melodee/resolv.conf --cat "$T/resolv.conf" \
+                --sh "nsenter --mount=/proc/$$/ns/mnt sh -c 'printf \"nameserver 127.0.0.1\\n\" > /run/connman/new; mv /run/connman/new /run/connman/resolv.conf'" \
+                --cat "$T/resolv.conf" \
+                --names 192.0.2.53 "$T/resolv.conf" /run/melodee/resolv.conf --cat "$T/resolv.conf" \
+                --names "192.0.2.53
+nameserver 6.6.6.6" "$T/resolv.conf" /run/melodee/resolv.conf
+            echo "system: $(tr '\n' ' ' < /run/connman/resolv.conf)"
+            "$VIEW_TESTS" - - --names 192.0.2.53 "$T/resolv.conf" /run/melodee/resolv.conf
+            printf 'nameserver ::1\n' > "$T/on-root.conf"
+            "$VIEW_TESTS" "$T/view" /data/UserData --names 192.0.2.53 "$T/on-root.conf" /run/melodee/resolv.conf \
+                --cat "$T/on-root.conf"
+            """)
+        lines = out.splitlines()
+        self.assertTrue(any(l.startswith("names: not shown: ") and "leads to nothing" in l for l in lines), out)
+        self.assertIn("files: 0\n", out, out)
+        self.assertIn("names: shown\n", out, out)
+        # Shown, then connman's new file (the bind on the old one gone with it), then shown again on the new one.
+        self.assertEqual([l.split(": ", 1)[1].split("; ")[-1] for l in lines if l.startswith("cat ")][:3],
+                         ["nameserver 192.0.2.53", "nameserver 127.0.0.1", "nameserver 192.0.2.53"], out)
+        self.assertTrue(any(l.startswith("names: not shown: ") and "not a name server" in l for l in lines), out)
+        self.assertIn("system: nameserver 127.0.0.1 \n", out, out)
+        self.assertTrue(any(l.startswith("names: not shown: ") and "namespace of Melodee's own" in l for l in lines), out)
+        self.assertTrue(any(l.startswith("names: not shown: ") and "not on a mount of its own" in l for l in lines), out)
+        self.assertIn(": nameserver ::1\n", out.split("not on a mount of its own", 1)[-1], out)
+
 
 if __name__ == "__main__":
     unittest.main()

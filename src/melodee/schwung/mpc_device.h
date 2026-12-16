@@ -40,6 +40,12 @@ std::string view_folder();
 void set_card(const std::string& top);
 // "<card>/Melodee/Schwung", empty without a card. Any thread.
 std::string card_folder();
+// The service thread, each pass: the name servers of the lease held on the computer's shared internet ("a,b", empty
+// none: net/usb_lease.h UsbLease::dns()), shown to modules in place of the file /etc/resolv.conf leads to (connman's,
+// naming a resolver on localhost alone), in Melodee's namespace alone (private_view.h show_name_servers()); none, the
+// system's file as it is. What cannot be done is said in the log once. Nothing where the MPC's device is not the one
+// in use.
+void give_name_servers(const std::string& servers);
 // Where the view must be shown for a module to load: view_at; the tests, where they cannot show it, name the view
 // itself.
 void set_view_place(const std::string& place);

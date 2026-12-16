@@ -72,7 +72,9 @@
 // sharing is answered a few seconds after its first request: a quarter second for the thread, three of ARP.
 //
 // Its own thread, at ordinary priority a little below the screen; nothing here is waited for by the service or audio
-// threads. Nothing is written but in run/ (RAM), and no sysctl, firewall, resolver or other daemon is touched.
+// threads. Nothing is written but in run/ (RAM), and no sysctl, firewall, resolver or other daemon is touched. (The
+// name servers it keeps are shown to Schwung's modules in Melodee's mount namespace alone: schwung/mpc_device.h
+// give_name_servers().)
 namespace melodee::net {
 
 enum class LeaseState { Off, NoCable, Asking, Held, None };

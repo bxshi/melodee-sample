@@ -897,7 +897,8 @@ bool MelodeeApp::warm_card(Hardware& hardware) {
 // read whole read again every few seconds there rather than at each pass here. Elsewhere, or if its thread would not
 // start, the view is given the card here, as before. Where the device names an interface a computer may share its
 // internet on (Device::shared_internet: the MPC's usb0), a lease is asked there (net/usb_lease.h) on its own thread,
-// and by the manager when a fetch finds no network.
+// and by the manager when a fetch finds no network; its name servers are shown to modules while it is held
+// (schwung::give_name_servers()).
 void MelodeeApp::modules_service(Hardware& hardware) {
     const std::string top = hardware.card.status().state == CardShareState::Home ? library.card() : std::string();
     if (!modules_tried && schwung::device().on_card) {
@@ -915,6 +916,7 @@ void MelodeeApp::modules_service(Hardware& hardware) {
     }
     if (modules.running()) modules.set_card(top);
     else schwung::set_card(top);
+    if (lease) schwung::give_name_servers(lease->dns()); // the lease's names, for modules that look names up themselves
     if (modules.take_changed()) plugins.card_changed(); // a module installed, updated or removed: the rack looks again
 }
 

@@ -262,6 +262,15 @@ void set_card(const std::string& top) {
     card_whole = whole;
 }
 
+void give_name_servers(const std::string& servers) {
+    if (device().stage != stage) return; // another device's modules
+    static std::string said;
+    std::string why;
+    if (show_name_servers(servers, why, "/etc/resolv.conf", run() + "/resolv.conf")) why.clear();
+    if (!why.empty() && why != said) std::fprintf(stderr, "schwung: no name servers for modules: %s\n", why.c_str());
+    said = why;
+}
+
 void set_view_place(const std::string& place) {
     std::lock_guard<std::mutex> held(card_lock);
     view_place = place;

@@ -7,19 +7,24 @@
 //                                       (show_card()); prints "not whole" where it could not lay it all out
 //   view_tests --module CARD            makes the card's folders as loading a module from it does
 //                                       (make_card_folders()); prints "no card folders: <why>" where one is not made
-//   view_tests VIEW PLACE [--make FOLDER]... [--storage] [COMMAND ...]
+//   view_tests VIEW PLACE [--make FOLDER | --storage | --names SERVERS RESOLVER OWN | --cat FILE | --sh SCRIPT]...
+//                         [COMMAND ...]
 //
 // The last shows VIEW at PLACE as Melodee's main() does (VIEW "-": none shown, as Melodee is without one), prints
-// "shown" or "not shown: <why>"; then makes each FOLDER as Melodee makes one (make_folders()), printing "make FOLDER:
-// made", "there" or why not; prints the storage list as Melodee reads it (as_on_disk(Platform::storage())), a line a
-// space; then runs COMMAND in the mount namespace it is in now (the view's, or still the one it started in), as a
-// program Melodee starts would. Its umask is Melodee's. The others run outside it, as they change only the view in
-// RAM, which is the same folder on both sides.
+// "shown" or "not shown: <why>"; then, in order, makes each FOLDER as Melodee makes one (make_folders()), printing
+// "make FOLDER: made", "there" or why not; prints the storage list as Melodee reads it (as_on_disk(Platform::storage())),
+// a line a space; shows SERVERS ("a,b", "" none) in place of the file RESOLVER leads to, through OWN
+// (show_name_servers()), printing "names: shown" or "names: not shown: <why>"; prints "cat FILE: " and FILE's lines
+// joined by "; " (or "none"); runs SCRIPT with sh; then runs COMMAND in the mount namespace it is in now (the view's,
+// or still the one it started in), as a program Melodee starts would. Its umask is Melodee's. The others run outside
+// it, as they change only the view in RAM, which is the same folder on both sides.
 #include "drivers/platform.h"
 #include "melodee/schwung/private_view.h"
 #include <sys/stat.h>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <system_error>
 #include <unistd.h>
@@ -27,7 +32,8 @@
 int main(int argc, char** argv) {
     if (argc < 3) {
         std::fprintf(stderr, "usage: view_tests --start VIEW CODE | --card VIEW CODE [CARD] | --module CARD\n"
-                             "       view_tests VIEW PLACE [--make FOLDER]... [--storage] [COMMAND ...]\n");
+                             "       view_tests VIEW PLACE [--make FOLDER | --storage | --names SERVERS RESOLVER OWN | --cat FILE |"
+                             " --sh SCRIPT]... [COMMAND ...]\n");
         return 2;
     }
     umask(0077); // as Melodee's main()
@@ -64,9 +70,24 @@ int main(int argc, char** argv) {
             for (const auto& space : schwung::as_on_disk(Platform().storage()))
                 std::printf("storage %s %s %s %s %llu %llu\n", space.device.c_str(), space.path.c_str(), space.type.c_str(),
                             space.read_only ? "ro" : "rw", (unsigned long long)space.free_bytes, (unsigned long long)space.total_bytes);
+        } else if (!std::strcmp(argv[at], "--names") && at + 3 < argc) {
+            std::string why;
+            if (schwung::show_name_servers(argv[at + 1], why, argv[at + 2], argv[at + 3])) std::printf("names: shown\n");
+            else std::printf("names: not shown: %s\n", why.c_str());
+            at += 3;
+        } else if (!std::strcmp(argv[at], "--cat") && at + 1 < argc) {
+            std::ifstream in(argv[++at]);
+            std::string line, all;
+            while (std::getline(in, line)) all += (all.empty() ? "" : "; ") + line;
+            std::printf("cat %s: %s\n", argv[at], in.eof() || !all.empty() ? all.c_str() : "none");
+        } else if (!std::strcmp(argv[at], "--sh") && at + 1 < argc) {
+            std::fflush(stdout);
+            const std::string script = argv[++at];
+            if (std::system(script.c_str()) != 0) std::printf("sh failed: %s\n", script.c_str());
         } else {
             break;
         }
+        std::fflush(stdout);
     }
     std::fflush(stdout);
     if (at < argc) {

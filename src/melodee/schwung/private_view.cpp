@@ -2,7 +2,10 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/schwung/private_view.h"
 #include "melodee/schwung/device.h"
+#include <arpa/inet.h>
+#include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
@@ -99,6 +102,18 @@ struct Covered {
 };
 Covered covered;
 std::mutex covering;
+
+// show_at() made Melodee's namespace, and the mount it made private there (the view's).
+std::atomic<bool> own_namespace {false};
+std::string covered_mount;
+
+// What show_name_servers() shows: the servers written, where its file is mounted (empty: nowhere), and why it was not
+// the last time it was tried, and when.
+struct Names {
+    std::string servers, at, why;
+    std::chrono::steady_clock::time_point tried;
+};
+Names names;
 
 // The entry `name` of the folder on the disk under the tmpfs at `folder` (`below`) brought into the tmpfs as it is
 // there: a link made again (a link cannot be mounted on), else a stub of its kind with the entry bound onto it, what is
@@ -339,6 +354,8 @@ bool show_at(const std::string& view, const std::string& place, std::string& why
     close(started_in);
     close(cwd);
     if (below >= 0) covered = {folder, below, rest.substr(1, rest.find('/', 1) - 1)};
+    covered_mount = mount_at;
+    own_namespace = true;
     return true;
 }
 
@@ -453,6 +470,79 @@ bool make_card_folders(const std::string& card, std::error_code& error) {
         if (made && !error) error = made;
     }
     return !error;
+}
+
+bool show_name_servers(const std::string& servers, std::string& why, const std::string& resolver, const std::string& own) {
+    why.clear();
+    auto& n = names;
+    if (servers.empty() && n.servers.empty() && n.at.empty()) return true; // none given, none shown
+    if (!own_namespace.load()) { why = "not in a namespace of Melodee's own"; return false; }
+    auto shown_now = [&] { // the file the resolver leads to is still the one shown (not replaced since)
+        struct stat a {}, b {};
+        return n.at.size() && stat(resolver.c_str(), &a) == 0 && stat(own.c_str(), &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+    };
+    auto let_go = [&] {
+        if (!n.at.empty()) umount2(n.at.c_str(), MNT_DETACH); // gone already where the file was replaced
+        n.at.clear();
+    };
+    if (servers.empty()) {
+        let_go();
+        unlink(own.c_str());
+        n.servers.clear();
+        return true;
+    }
+    // Each an IPv4 address of its own, written as inet_ntop() writes it: nothing else reaches the file.
+    std::string text = "# Melodee: the name servers of the computer's shared internet, for Schwung's modules\n";
+    int count = 0;
+    for (size_t at = 0; at <= servers.size(); ++count) {
+        const size_t end = std::min(servers.find(',', at), servers.size());
+        in_addr address {};
+        char back[INET_ADDRSTRLEN] {};
+        const std::string one = servers.substr(at, end - at);
+        if (count == 3 || inet_pton(AF_INET, one.c_str(), &address) != 1 || !inet_ntop(AF_INET, &address, back, sizeof back) || one != back) {
+            why = "not a name server (an IPv4 address; three at the most)";
+            return false;
+        }
+        text += std::string("nameserver ") + back + "\n";
+        at = end + 1;
+    }
+    if (servers != n.servers || !shown_now()) {
+        // Written in place: the file shown is this one, by its inode.
+        const int file = open(own.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+        const bool written = file >= 0 && fchmod(file, 0644) == 0 && write(file, text.data(), text.size()) == ssize_t(text.size());
+        if (file >= 0) close(file);
+        if (!written) { why = failed("cannot write " + own); return false; }
+        n.servers = servers;
+    }
+    if (shown_now()) return true;
+    // Not shown (yet, or the file was replaced): shown on the file the resolver leads to now; while that is not
+    // there, tried again a second after.
+    const auto now = std::chrono::steady_clock::now();
+    if (!n.why.empty() && now - n.tried < std::chrono::seconds(1)) { why = n.why; return false; }
+    n.tried = now;
+    let_go();
+    auto refused = [&](const std::string& what) { why = n.why = what; return false; };
+    char real[PATH_MAX];
+    if (!realpath(resolver.c_str(), real)) return refused(failed(resolver + " leads to nothing"));
+    const std::string target = real;
+    const auto all = mounts();
+    const int root = holding(all, "/"), media = holding(all, "/media"), at = holding(all, target);
+    const bool view = at >= 0 && covered_mount == all[size_t(at)].at;
+    if (at < 0 || at == root || at == media || inside("/media", all[size_t(at)].at) || view)
+        return refused(target + " is not on a mount of its own");
+    // That mount a slave here: what is mounted on it here reaches no other program (/run is shared on the MPC).
+    const std::string& mount_at = all[size_t(at)].at;
+    if (mount(nullptr, mount_at.c_str(), nullptr, MS_SLAVE, nullptr) != 0) return refused(failed("cannot make " + mount_at + " a slave"));
+    if (mount(own.c_str(), target.c_str(), nullptr, MS_BIND, nullptr) != 0) return refused(failed("cannot show " + own + " at " + target));
+    n.at = target;
+    if (mount(nullptr, target.c_str(), nullptr, MS_PRIVATE, nullptr) != 0
+        || mount(nullptr, target.c_str(), nullptr, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, nullptr) != 0) {
+        const std::string what = failed("cannot make " + target + " read only");
+        let_go();
+        return refused(what);
+    }
+    n.why.clear();
+    return true;
 }
 
 } // namespace schwung

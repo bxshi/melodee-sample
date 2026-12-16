@@ -66,4 +66,20 @@ bool show_card(const std::string& view, const std::string& card, const std::stri
 // failure in `error`.
 bool make_card_folders(const std::string& card, std::error_code& error);
 
+// The name servers a module's lookups go to. getaddrinfo(), and the programs a module starts, read /etc/resolv.conf,
+// and on the MPC it leads to connman's file in /run, which names a resolver on localhost alone (::1, 127.0.0.1) that
+// knows nothing of usb0. In Melodee's mount namespace alone (show_at() made it), while `servers` are given ("a,b", the
+// lease's, as UsbLease::dns() gives them; IPv4 addresses, three at the most), `own` (a file of Melodee's in RAM) naming
+// them is shown in place of the file `resolver` leads to, read only; changed servers are written into it in place.
+// Given none (no lease, or it went), that file is seen again as it is. Nothing of the system's changes: the mount that
+// holds that file is made a slave here first, so what is mounted on it here reaches no other program (theirs still
+// reach Melodee), and none is made there. The file connman replaces (a rename takes the one shown with it) is shown on
+// again at the next call. glibc reads the file again at a lookup once it changed, so a module running before sees the
+// names from its next lookup; c-ares (and resolvers like it) read it when a channel is made, so one made before keeps
+// what it read until it makes another. The service thread (one thread). False with `why`, nothing shown: not in a
+// namespace of Melodee's own, a server that is not one, `resolver` leading to nothing (connman's not written yet: tried
+// again at a call a second later), or to a file on /, /media or the view's mount (not on a mount of its own), or a step
+// refused.
+bool show_name_servers(const std::string& servers, std::string& why, const std::string& resolver, const std::string& own);
+
 } // namespace schwung
