@@ -826,9 +826,7 @@ void MelodeeApp::service(Hardware& hardware) {
         library.service(hardware);
         store.service(hardware);
     }
-    // Schwung's modules (schwung/mpc_device.h): the card's folder linked into their view while the card is home, let go
-    // of while it is lent.
-    schwung::set_card(hardware.card.status().state == CardShareState::Home ? library.card() : std::string());
+    modules_service(hardware);
     // POWER OFF on the Exit sheet, once the project is saved; if the MPC will not turn off, the stock app instead. A
     // device whose power key asks (Ableton Move) is answered yes, and turns itself off.
     if (shell.powering_off() && !power_off_asked) {
@@ -892,6 +890,36 @@ bool MelodeeApp::warm_card(Hardware& hardware) {
     return card_warm.running() && now - card_warm_at < card_warm_patience_ms;
 }
 
+// Schwung's modules (schwung/mpc_device.h): the card's folder linked into their view while the card is home, let go
+// of while it is lent. Where they are kept on the card (Device::on_card: the MPC), Melodee's manager fetches and
+// installs them (schwung/manager.h), and takes the card up on its own thread, which shows it to modules too: a card
+// that comes shown to them before the manager uses it, one that goes let go of by the manager first, and a card not
+// read whole read again every few seconds there rather than at each pass here. Elsewhere, or if its thread would not
+// start, the view is given the card here, as before.
+void MelodeeApp::modules_service(Hardware& hardware) {
+    const std::string top = hardware.card.status().state == CardShareState::Home ? library.card() : std::string();
+    if (!modules_tried && schwung::device().on_card) {
+        modules_tried = true;
+        modules.set_view([](const std::string& card) {
+            schwung::set_card(card);
+            return card.empty() ? std::string() : schwung::card_folder();
+        });
+        modules.start(); // here, after keep_rest_off(): its thread starts where this one is kept
+    }
+    if (modules.running()) modules.set_card(top);
+    else schwung::set_card(top);
+    if (modules.take_changed()) plugins.card_changed(); // a module installed, updated or removed: the rack looks again
+}
+
+// Lending waits for nothing (a take or a render still writing refuses it): the manager's job on the card ends instead,
+// within a second (a module's archive coming in, half unpacked: finished or undone when the card is back), and the
+// card is lent once nothing of the manager's is open on it and modules no longer see it.
+bool MelodeeApp::modules_let_go() {
+    if (!modules.running()) return true;
+    modules.set_card("");
+    return !modules.busy_with_card();
+}
+
 // SD card access (shell/card_access.h): what the shell asked, done through the
 // base's CardShare, and what came of it copied back for the shell.
 void MelodeeApp::card_access(Hardware& hardware) {
@@ -907,6 +935,7 @@ void MelodeeApp::card_access(Hardware& hardware) {
         if (gadget_mirror_live()) card_note = CardNote::Camera; // nothing let go: the camera would be unplugged under the computer
         else if (library.busy()) card_note = CardNote::Writing; // a take or a render still writes to it
         else if (!library.release_instruments()) card_note = CardNote::Failed;
+        else if (!modules_let_go()) card_note = CardNote::InUse; // the manager not off the card within 10 s
         else if (!card.lend()) card_note = card.status().message == "no card" ? CardNote::NoCard
                                          : card.status().message == card_network_in_use ? CardNote::Network : CardNote::Failed;
         break;

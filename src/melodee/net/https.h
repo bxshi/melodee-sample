@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+#pragma once
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+
+// A file from the internet, through the system's libcurl (libcurl.so.4; Debian's libcurl-gnutls.so.4 where that is the
+// one there), opened at run time the first time one is fetched: Melodee builds and starts without it (the MPC's
+// firmware 1.4 is not known to have it), and then each fetch says NoLibrary. Nothing of the user or the device is sent:
+// the User-Agent is "Melodee/<version>", no cookie, no referrer. The CA bundle is the first of the places Linux
+// systems keep one that is there (libcurl's own where none is); $MELODEE_NET_CA names another (the tests' own CA).
+// $MELODEE_CURL names the library (the tests name one that is not there).
+namespace melodee::net {
+
+enum class FetchError { None, NoLibrary, NoNetwork, Certificate, Http, TooLarge, Stopped, Write, Other };
+struct FetchResult { FetchError error = FetchError::None; int status = 0; std::string why; };
+
+// The caller's thread. GET, redirects followed to https only, certificates always checked. `url` https, or plain http
+// where the caller allows it (the manager: an address the environment gave, for the tests). Done (None) only with an
+// answer of 200 whose every byte `take` took. `timeout_s`: the whole fetch at the most, connecting included (Schwung
+// Manager's rule). More than `most` bytes, or an answer that says it has more, ends it (TooLarge). `take` false ends it
+// (Write). `stop` set ends it within about a second (Stopped), even while the server sends nothing. `size`, where
+// given, is told the answer's length once it is known (not called when the server does not say). `why` says what went
+// wrong in words; `status` is the HTTP status of the last answer (0 none).
+FetchResult fetch(const std::string& url, unsigned timeout_s, uint64_t most, const std::function<bool(const char*, size_t)>& take,
+                  const std::atomic<bool>& stop, const std::function<void(uint64_t)>& size = {});
+
+// Words for an error, as the page shows them: "no internet", "certificate"...
+const char* error_name(FetchError error);
+
+} // namespace melodee::net

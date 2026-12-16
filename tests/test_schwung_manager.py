@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Kerem Kilic (Ellic Studio)
-"""Schwung's catalog, versions and installing (src/melodee/schwung/catalog.h, archive.h, installer.h), linked with the
-objects make built: tests/schwung/manager_tests.cpp, against Schwung's catalog and release metadata cut to eleven
-modules (tests/schwung/catalog/, from Schwung's module-catalog.json and the catalog site's release-metadata.json on
-2026-12-16) and module archives made here, the hostile ones among them, on a folder. Runs where those objects are:
-aarch64 Linux (make in melodee-builder).
+"""Schwung's catalog, versions and installing (src/melodee/schwung/catalog.h, archive.h, installer.h), fetching
+(src/melodee/net/https.h) and the manager (src/melodee/schwung/manager.h), linked with the objects make built:
+tests/schwung/manager_tests.cpp, against Schwung's catalog and release metadata cut to eleven modules
+(tests/schwung/catalog/, from Schwung's module-catalog.json and the catalog site's release-metadata.json on
+2026-12-16), module archives made here, the hostile ones among them, and a stand-in for the catalog and GitHub on this
+machine (tests/schwung/catalog_server.py: plain http, https with a CA of the test's own, a self-signed https; nothing
+reaches the internet), on a folder. Runs where those objects are: aarch64 Linux (make in melodee-builder), with the
+system's libcurl (the image's libcurl-gnutls.so.4) and openssl for the certificates.
 
 The same checks run on a loop-mounted exFAT image, the card's filesystem, where the kernel has exFAT and loop devices
 and the image has mkfs.exfat; it needs root and the right to mount, which ./build.sh's container does not give, so
@@ -18,6 +21,7 @@ import io
 import os
 from pathlib import Path
 import platform
+import random
 import re
 import shutil
 import subprocess
@@ -27,9 +31,12 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests/schwung"))
+from catalog_server import CatalogServer  # noqa: E402
+
 OBJ = ROOT / "build/obj"
-OBJECTS = [f"melodee/schwung/{n}.o" for n in ("catalog", "archive", "installer", "module_host", "device")] \
-    + ["juce_core.o", "juce_core_CompilationTime.o", "juce_core_zlib.o"]
+OBJECTS = [f"melodee/schwung/{n}.o" for n in ("catalog", "archive", "installer", "module_host", "device", "manager")] \
+    + ["melodee/net/https.o", "melodee/shell/update.o", "juce_core.o", "juce_core_CompilationTime.o", "juce_core_zlib.o"]
 INCLUDES = ["src", "base/src", "build/deps/JUCE/modules"]
 DEFINES = ["-DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1", "-DJUCE_STANDALONE_APPLICATION=1", "-DJUCE_USE_CURL=0",
            "-DJUCE_WEB_BROWSER=0", "-DNDEBUG"]
@@ -211,6 +218,12 @@ def make_archives(folder):
     archive(folder, "no-version.tar.gz", [("nov/module.json", b'{"id":"nov","component_type":"midi_fx"}')])
     archive(folder, "no-id.tar.gz", [("anon/module.json", b'{"name":"Anonymous","component_type":"audio_fx"}')])
     archive(folder, "conflict.tar.gz", [("fake/module.json", V2_MANIFEST), ("fake/roms", b"a file where a folder was")])
+    # For the manager (catalog_server.py): a module that needs another, each in its own release; and a release that
+    # comes slowly, 2 MB that do not compress.
+    archive(folder, "one.tar.gz", [("one/module.json", manifest("one", "audio_fx", "1.0.0")), ("one/dsp.so", b"one")])
+    archive(folder, "two-only.tar.gz", [("two/module.json", manifest("two", "midi_fx", "2.0.0")), ("two/dsp.so", b"two")])
+    archive(folder, "slow.tar.gz", [module, ("fake/dsp.so", b"dsp slow"),
+                                    ("fake/noise.bin", random.Random(5).randbytes(2 << 20))])
 
 
 def runnable():
@@ -227,6 +240,16 @@ class HostVersionTests(unittest.TestCase):
             sys.path.pop(0)
         header = (ROOT / "src/melodee/schwung/catalog.h").read_text()
         self.assertIn(f'host_version = "{dependencies.SCHWUNG_VERSION}"', header)
+
+    def test_libcurl_is_not_linked(self):
+        # libcurl is opened when the first fetch is made, so Melodee starts on an MPC without it.
+        binary = ROOT / "build/melodee"
+        readelf = shutil.which("readelf")
+        if not binary.is_file() or not readelf:
+            self.skipTest("no build/melodee or no readelf here")
+        needed = subprocess.run([readelf, "-d", str(binary)], capture_output=True, text=True, check=True).stdout
+        self.assertNotIn("curl", needed)
+        self.assertNotIn("curl", (ROOT / "Makefile").read_text() + (ROOT / "base/base.mk").read_text())
 
     def test_folder_listings_survive_a_read_error(self):
         # A range-for over a directory_iterator throws when reading fails part-way (a card pulled), which ends
@@ -248,17 +271,32 @@ class ManagerTests(unittest.TestCase):
         cls.binary = temp / "manager-tests"
         subprocess.run([os.environ.get("CXX", "g++"), *FLAGS, str(ROOT / "tests/schwung/manager_tests.cpp"),
                         *[str(OBJ / o) for o in OBJECTS], "-ldl", "-pthread", "-o", str(cls.binary)], check=True)
+        certificates = temp / "certificates"
+        certificates.mkdir()
+        cls.server = CatalogServer(cls.archives, certificates)
+        cls.server.start()
+        cls.environment = {**os.environ, **cls.server.environment()}
 
     @classmethod
     def tearDownClass(cls):
+        cls.server.stop()
         cls.temp.cleanup()
 
     def run_checks(self, work):
         result = subprocess.run([str(self.binary), str(ROOT / "tests/schwung/catalog"), str(self.archives), str(work)],
-                                capture_output=True, text=True, timeout=600)
+                                capture_output=True, text=True, timeout=600, env=self.environment)
         print(result.stdout.splitlines()[-1] if result.stdout else "", flush=True)
         self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-6000:])
         self.assertRegex(result.stdout, r"schwung-manager: (\d+) of \1 checks passed")
+        self.assertNotIn("not checked", result.stdout)
+
+    def test_without_libcurl(self):
+        # An MPC without libcurl: each fetch says so, nothing else goes wrong.
+        result = subprocess.run([str(self.binary), "--fetch", self.server.plain + "/files/good-1.tar.gz"], capture_output=True,
+                                text=True, timeout=60, env={**self.environment, "MELODEE_CURL": "libcurl-not-here.so.4"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.startswith("no library: "), result.stdout)
+        self.assertIn("libcurl", result.stdout)
 
     def test_on_a_folder(self):
         with tempfile.TemporaryDirectory() as work:

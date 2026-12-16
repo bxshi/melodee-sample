@@ -277,6 +277,7 @@ Device mpc_device() {
     d.stage = stage;
     d.unstage = unstage;
     d.midi_fx = true; // a track's MIDI FX slots take its MIDI effects
+    d.on_card = true; // its modules on the card, fetched by Melodee's manager
     return d;
 }
 

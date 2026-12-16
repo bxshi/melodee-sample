@@ -46,6 +46,10 @@ struct Device {
     // The app puts Schwung's MIDI effects in a track's MIDI FX slots (the MPC's): they are listed for them. Off (the
     // Move's, which shows no MIDI FX): none is listed.
     bool midi_fx = false;
+    // Modules are kept on a card the app shows them through (the MPC's, mpc_device.h set_card()): Melodee fetches and
+    // installs them there itself (manager.h). Off (the Move's, where Schwung Manager does): Melodee's manager is never
+    // started.
+    bool on_card = false;
 };
 constexpr uint32_t light_none = 0xffffffffu; // as melodee::ScreenLights::none
 

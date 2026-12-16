@@ -12,6 +12,7 @@
 #include "melodee/shell/card_warm.h"
 #include "melodee/shell/sample_library.h"
 #include "melodee/plugin/plugin_rack.h"
+#include "melodee/schwung/manager.h"
 #include "melodee/shell/print_engine.h"
 #include "melodee/shell/looper_jobs.h"
 #include "melodee/shell/shell.h"
@@ -188,6 +189,12 @@ private:
     unsigned screen_applied = 0; // the brightness % last set; 0: never touched (the runtime restores it on leaving)
     bool screen_dimmed = false;  // service thread: the backlight down for the screensaver
     long screen_lit = -1;        // the backlight step when it went down, for Settings that leave it as the MPC had it
+    // Schwung's modules fetched and installed on the card (schwung/manager.h), on the manager's own thread, where the
+    // device keeps them there (the MPC). Service thread: started once, given the card each pass.
+    void modules_service(Hardware& hardware);
+    bool modules_let_go(); // before the card is lent: true once nothing of the manager's is on it
+    bool modules_tried = false;
+    schwung::Manager modules; // before web: the page may use it until its own thread has stopped
     // The web page (web/web_app.h), on its own thread; the service thread tells it about the card and updates.
     void web_service(Hardware& hardware);
     std::string web_card;                      // service thread: the card's top folder while home

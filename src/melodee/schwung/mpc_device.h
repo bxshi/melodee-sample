@@ -30,7 +30,8 @@ constexpr const char* view_at = "/data/UserData";
 bool use_mpc();
 // What show_at() shows at view_at.
 std::string view_folder();
-// The service thread, each time it changes: the card's top folder, empty with no card or the card lent. The view's
+// One thread, each time it changes (the manager's, manager.h set_view(), where it runs; else the service thread): the
+// card's top folder, empty with no card or the card lent. The view's
 // links to the card are made again for it (none without; show_card()); the card not read whole, again when the same
 // card is given again. Nothing is made on the card: what modules want there is made when one is
 // loaded from it. Nothing where the MPC's device is not the one in use.
