@@ -85,6 +85,25 @@ build/gen/web_bundle.bin: $(WEB_INPUTS)
 	python3 tools/web_bundle.py $@
 build/obj/melodee/web/web_bundle.o: build/gen/web_bundle.bin
 
+# Schwung's modules (src/melodee/schwung/): QuickJS runs Schwung's own screen code for a module's pages, built as its
+# own Makefile builds it, with its std and os modules (build/deps/quickjs, src/melodee/dependencies.py). NDEBUG: a page
+# script's object left over when its runtime is freed is a leak, never an abort of the whole program. A module looks
+# for schwung_move_info in the process, so it is exported; base.mk's link takes no LDFLAGS, so the flag goes with the
+# libraries. The pages' seam (host.js) is carried in the binary (.incbin from the repository's root).
+QUICKJS := build/deps/quickjs
+QUICKJS_C := $(addprefix $(QUICKJS)/,quickjs.c dtoa.c libregexp.c libunicode.c cutils.c quickjs-libc.c)
+QUICKJS_CFLAGS := -O2 -funsigned-char -fwrapv -D_GNU_SOURCE -DCONFIG_VERSION=\"2025-04-26\" -DNDEBUG -w
+QUICKJS_OBJECTS := $(patsubst $(QUICKJS)/%.c,build/obj/quickjs/%.o,$(QUICKJS_C))
+OBJECTS += $(QUICKJS_OBJECTS)
+$(TARGET): $(QUICKJS_OBJECTS)
+build/obj/quickjs/%.o: $(QUICKJS)/%.c
+	@mkdir -p $(@D)
+	$(CC) $(QUICKJS_CFLAGS) -MMD -MP -c $< -o $@
+-include $(QUICKJS_OBJECTS:.o=.d)
+build/obj/melodee/schwung/%.o: CPPFLAGS += -isystem $(QUICKJS)
+build/obj/melodee/schwung/schwung_pages.o: src/melodee/schwung/host.js
+LDLIBS += -Wl,--export-dynamic-symbol=schwung_move_info
+
 # The MPC 3 export's template (the core's tools/mpc3_template.py), carried in the binary.
 build/obj/melodee/shell/mpc3_export.o: $(CORE_TEMPLATE)
 build/obj/melodee/shell/mpc3_export.o: CXXFLAGS += $(CORE_ASFLAGS)

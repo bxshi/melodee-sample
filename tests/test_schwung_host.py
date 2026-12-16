@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+"""Schwung's module host (src/melodee/schwung/) against the stand-in modules (tests/schwung/fake_*), linked with the
+objects make built: tests/schwung/host_tests.cpp, run in a folder of its own holding the stand-ins as Schwung lays its
+modules out (build/test-modules, build/test-sources) and this repository's tests/, with Schwung's screen code from
+build/deps/schwung (src/melodee/dependencies.py). Runs where those objects are: aarch64 Linux (./build.sh).
+
+MELODEE_SCHWUNG_CODE names another release's screen code to run against (a folder with shared/, shadow/ and host/, as
+src/melodee/dependencies.py lays it out), as a release Schwung users still run is tried."""
+import os
+from pathlib import Path
+import platform
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+OBJ = ROOT / "build/obj"
+HOST = ["device", "module_host", "module_calls", "module_plugin", "schwung_display", "canvas_page", "schwung_pages"]
+QUICKJS = ["quickjs", "dtoa", "libregexp", "libunicode", "cutils", "quickjs-libc"]
+JUCE = ["juce_core", "juce_core_CompilationTime", "juce_core_zlib", "juce_events", "juce_audio_basics",
+        "juce_audio_processors_headless", "juce_audio_processors_headless_lv2_libs"]
+OBJECTS = [f"melodee/schwung/{n}.o" for n in HOST] + [f"quickjs/{n}.o" for n in QUICKJS] + [f"{n}.o" for n in JUCE]
+GRAPHICS = sorted(o.name for o in OBJ.glob("juce_graphics*.o"))  # the pages draw with juce::Graphics
+INCLUDES = ["src", "core/src", "base/src", "build/deps/JUCE/modules", "sdk/sample-plugin-sdk/include", "sdk/sample-plugin-sdk/host/include"]
+DEFINES = ["-DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1", "-DJUCE_STANDALONE_APPLICATION=1", "-DJUCE_USE_CURL=0",
+           "-DJUCE_WEB_BROWSER=0", "-DNDEBUG", "-DJUCE_PLUGINHOST_VST3=1", "-DJUCE_PLUGINHOST_LV2=1"]
+FLAGS = ["-std=c++17", "-O2", "-pthread", "-Wall", "-Wextra", "-Werror", *["-I" + str(ROOT / i) for i in INCLUDES],
+         "-isystem", str(ROOT / "build/deps/quickjs"), *DEFINES]
+MODULE_FLAGS = ["-O2", "-fPIC", "-shared", "-Wall", "-Wextra", "-Werror"]
+CODE = Path(os.environ.get("MELODEE_SCHWUNG_CODE") or ROOT / "build/deps/schwung")
+
+
+def stand_ins(folder):
+    """The stand-ins as Schwung keeps modules (sound_generators/<id>/dsp.so, audio_fx/<id>/<id>.so); the source (as
+    Webstream: "midi_in": false) in a folder of its own, as the tests count the others."""
+    cc = os.environ.get("CC", "cc")
+    tests = ROOT / "tests/schwung"
+    synth = folder / "build/test-modules/sound_generators/fake"
+    effect = folder / "build/test-modules/audio_fx/fake-fx"
+    source = folder / "build/test-sources/sound_generators/fake-source"
+    for made in (synth, effect, source):
+        made.mkdir(parents=True)
+    subprocess.run([cc, *MODULE_FLAGS, str(tests / "fake_module/dsp.c"), "-o", str(synth / "dsp.so")], check=True)
+    subprocess.run([cc, *MODULE_FLAGS, str(tests / "fake_fx/fake-fx.c"), "-o", str(effect / "fake-fx.so")], check=True)
+    subprocess.run([cc, *MODULE_FLAGS, "-DFAKE_SOURCE", str(tests / "fake_module/dsp.c"), "-o", str(source / "dsp.so")], check=True)
+    for name in ("module.json", "page.js"):
+        (synth / name).write_bytes((tests / "fake_module" / name).read_bytes())
+    (effect / "module.json").write_bytes((tests / "fake_fx/module.json").read_bytes())
+    (source / "module.json").write_bytes((tests / "fake_source/module.json").read_bytes())
+    (folder / "tests").symlink_to(ROOT / "tests")
+
+
+@unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "aarch64"
+                     and all((OBJ / o).is_file() for o in OBJECTS) and GRAPHICS, "needs make's aarch64 objects")
+class SchwungHostTests(unittest.TestCase):
+    def test_module_host(self):
+        self.assertTrue((CODE / "shared/param_pages/page_controller.mjs").is_file(),
+                        f"no Schwung screen code in {CODE}: run tools/dependencies.py")
+        cxx = os.environ.get("CXX", "g++")
+        libraries = subprocess.run(["pkg-config", "--libs", "freetype2", "fontconfig"], capture_output=True, text=True,
+                                   check=True).stdout.split()
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            stand_ins(folder)
+            tests = folder / "host-tests"
+            # Every object of the host, as the binary has them; schwung_move_info exported for the modules.
+            subprocess.run([cxx, *FLAGS, str(ROOT / "tests/schwung/host_tests.cpp"), *[str(OBJ / o) for o in OBJECTS + GRAPHICS],
+                            *libraries, "-Wl,--export-dynamic-symbol=schwung_move_info", "-ldl", "-pthread", "-lrt",
+                            "-lm", "-o", str(tests)], check=True)
+            result = subprocess.run([str(tests), str(CODE)], cwd=folder, capture_output=True, text=True, timeout=600,
+                                    env={**os.environ, "HOME": temp})
+            print(result.stdout.splitlines()[-1] if result.stdout else "", flush=True)
+            self.assertEqual(result.returncode, 0, result.stderr[-4000:])
+            self.assertRegex(result.stdout, r"schwung-host: (\d+) of \1 checks passed")
+            self.assertNotIn("skipped", result.stderr)  # the pages and the font were tried, not passed over
+
+
+if __name__ == "__main__":
+    unittest.main()

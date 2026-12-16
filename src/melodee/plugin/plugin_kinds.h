@@ -8,7 +8,7 @@
 namespace juce { class AudioPluginInstance; }
 
 // A device's own kind of plug-in beside VST3, CLAP, LV2 and VST2 (plugin/plugin_files.h): Ableton Move's are Schwung's
-// modules, hosted by melodee-move (its module host), which registers the kind before the app starts. The picker
+// modules (melodee/schwung/: the module host), which melodee-move registers before the app starts. The picker
 // lists them (PluginFormat::Device, the kind's tag), a project names them by path as any, the rack opens them on its
 // own thread through open() and plays them as any plug-in (a juce::AudioPluginInstance, its parameters, state and
 // programs; a page of its own through plugin/screen_source.h). The MPC and the Brick register none.

@@ -79,6 +79,55 @@ own code, under the same licence; the MP3 patents ran out in 2017.
 - Plug-ins themselves are not part of Melodee and none ship with it: each
   is the user's own, under its own licence.
 
+## Schwung's modules
+
+The module host (`src/melodee/schwung/`) runs the sound generators and audio
+effects of Schwung (https://github.com/charlesvestal/schwung, Charles Vestal
+and contributors, MIT) as a plug-in kind. It came from melodee-move, which
+gives it the Ableton Move as its device.
+
+- Schwung's module ABI (the host table, the v2 plug-in table,
+  `move_plugin_init_v2`, `move_info_t` for `schwung_move_info()`) is
+  declared field for field in `schwung_api.h`, `module_host.cpp` and the
+  tests' stand-in module (`tests/schwung/fake_module/dsp.c`), from Schwung's
+  `src/host/plugin_api_v1.h` and `src/host/move_info.h` (MIT, Copyright (c)
+  2025-2026 Charles Vestal): the interface a module is built against.
+- How a host outside Schwung serves its modules (a complete host table,
+  `schwung_move_info()` exported from the process, create and destroy off
+  the audio thread) was learnt from Movy
+  (https://github.com/DimaDake/schwung-movy, MIT): its `host/vtable.c`,
+  `engine/crates/movy-dsp/src/host_vtable.rs`, `move_info.rs` and
+  `docs/module-state-support.md`. No code is copied.
+- A module's pages are Schwung's own screen code (its shadow UI's grid host
+  and My Presets, `src/shadow/shadow_ui_param_pages.mjs`,
+  `shadow_ui_presets.mjs`, `shadow_ui_settings.mjs`, and its shared
+  libraries, `src/shared`), run by `host.js` (`schwung_pages.*`) and
+  imported at run time from the Schwung installed on the device. It is never
+  shipped or tracked here: `src/melodee/dependencies.py` fetches Schwung
+  v1.10.0 (commit `753ee1ab6c8b67743eabfe0a6583a5cd707d00aa`, checked
+  against a pinned SHA-256) into ignored `build/deps/schwung/` for the
+  tests, its screen font drawn from Schwung's own table of it
+  (`tools/param-pages/font5x7.json`). What Schwung's `src/shadow/shadow_ui.js`
+  gives that code (its `ctx`, views, input routing, tick and draw order) is
+  adapted from it in `host.js`; Schwung's screen, its shapes and font, is
+  `schwung_display.*`, adapted from its `src/host/js_display.c`. Both say so
+  at their top, with Schwung's copyright line.
+- Schwung's canvas page contract (`canvas_overlay` and its hooks, the `ctx`
+  a page draws and reads through, `handleBack`'s true, the entering push
+  kept by the host) and its bitmap font's file format are written in
+  `canvas_page.*` from Schwung's `docs/CANVAS_PAGES.md`,
+  `src/host/js_display.c` and the pages Radio Garden and Webstream ship. No
+  code is copied; the font is read from the device's Schwung at run time,
+  never shipped.
+- QuickJS 2025-04-26 (https://bellard.org/quickjs/, Fabrice Bellard and
+  Charlie Gordon, MIT), the release Schwung builds (its
+  `libs/quickjs/quickjs-2025-04-26`, file for file), runs those pages:
+  `src/melodee/dependencies.py` fetches it into ignored `build/deps/quickjs/`
+  against a pinned SHA-256; it is linked into the binary.
+
+melodee-move's packages carry Schwung's and QuickJS's licences
+(`licenses/Schwung-LICENSE.txt`, `licenses/QuickJS-LICENSE.txt`).
+
 ## Stem separator
 
 Stems (`src/melodee/shell/stems.h`) runs a program of its own,

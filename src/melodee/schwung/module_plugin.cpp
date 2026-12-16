@@ -1,0 +1,807 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+// Schwung's modules as a plug-in kind of the rack (plugin/plugin_kinds.h), tagged as the device says (device.h: the
+// Move's "MOVE"), registered by register_modules() before the app starts: the sound generators and audio effects of
+// the device's modules folder (Device::modules_root, on the Move /data/UserData/schwung/modules), listed on the
+// PLUG-INS picker's top as two folders, each opened through the module host (module_host.*: Schwung's v2 API, as its
+// Signal Chain loads one) and played as any plug-in: a PLUGIN track's instrument or an effect in a chain.
+//
+// What a module is given, through the app's device-neutral seams:
+//   - its own pages, as Schwung's own screen code draws them (schwung_pages.*: its parameter pages, levels, knobs and
+//     visible_if, its menu, presets, selectors, drawn canvas pages, My Presets, run in QuickJS from the device's
+//     Schwung, Device::code_root): the plug-in's own screen (plugin/screen_source.h) at Schwung's 128 x 64, Stage's
+//     PANEL or an effect's full page; the jog, click, Back (up a layer, then out) and the knobs handed over as
+//     Schwung's shim hands them to its shadow UI;
+//   - its presets as the plug-in's programs (PRESETS), its values on the cards (chain knobs first, as its box in the
+//     Device View shows them);
+//   - what the project keeps of it: each value, its preset, its whole state where it serves one, its drawn pages'
+//     state and the user preset it is on (the plug-in's state, saved with the project);
+//   - Melodee's tempo and transport (get_bpm(), get_clock_status(), the move_info), from the rack's play head;
+//   - its MIDI out (midi_send_external) where the device sends it (Device::send_midi: the Move's MIDI port).
+//
+//   - the Move's knob touches (Schwung's knob overlay) and pads on its pages, the pads its keyboard's keys while it
+//     has them (they play nothing then), lit in its colours, the knob rings it lights; its screen reader's words,
+//     said by Melodee's; its Module page's Swap Module, Remove Module and Auto Sample, done by Melodee's shell
+//     (melodee-sample plugin/screen_source.h: ScreenLights, screenSaid(), ScreenAction);
+//   - the names of its presets as each was loaded, kept with the project (a module names only the one it is on).
+//
+// Threads: the rack opens it on its own thread; one thread alone calls the module from then on, as Schwung's contract
+// wants: the audio thread, or for a source (Webstream, Radio Garden: "midi_in": false) a thread of its own that
+// renders about twelve blocks (35 ms) ahead, so a stall of its (a stream starting) is never the audio thread's, which
+// takes the next finished block. Everything else reaches it through module_calls.h (queued values, reads answered by
+// the next block); the rack's screen thread runs its pages; the rack destroys it off the audio thread. The audio input
+// a module reads (its mapped page) is put there by the device's audio (the Move's SPI cycle: module_input()).
+#include "melodee/schwung/module_plugin.h"
+#include "melodee/schwung/module_calls.h"
+#include "melodee/schwung/module_host.h"
+#include "melodee/schwung/schwung_pages.h"
+#include "melodee/plugin/plugin_files.h"
+#include "melodee/plugin/plugin_kinds.h"
+#include "melodee/plugin/screen_source.h"
+#include <juce_audio_processors_headless/juce_audio_processors_headless.h>
+#include <juce_graphics/juce_graphics.h>
+#include <sample_screen.h>
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <memory>
+#include <map>
+#include <mutex>
+#include <pthread.h>
+#include <sstream>
+#include <thread>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+std::string modules_root() { return schwung::device().modules_root(); }
+
+// The Move's controls as Schwung's shim hands them to its shadow UI, by the numbers its code reads: the jog (a
+// relative CC), its click and Back (pressed and let go), and the eight knobs (relative CCs, the first here).
+constexpr uint8_t main_knob_cc = 14, main_push_cc = 3, back_cc = 51, knob_first_cc = 71;
+
+// The modules a Swap from a module's own Module page may pick, for Schwung's picker (JSON: [{id, name, abbrev,
+// component_type, subcategory}]): the sound generators or the audio effects of the install, read again as Schwung
+// scans at each opening, those Melodee can load (API 2), each with what its module.json declares of what the picker
+// reads.
+std::string swappable_modules(bool instrument) {
+    auto declared = [](const juce::var& value) { return value.isVoid() || value.isUndefined() ? juce::String() : value.toString(); };
+    juce::Array<juce::var> list;
+    const std::string root = modules_root();
+    for (const auto& info : root.empty() ? std::vector<schwung::ModuleInfo> {} : schwung::scan_modules(root, instrument ? "sound_generators" : "audio_fx")) {
+        if (info.api != 2) continue;
+        const auto manifest = juce::JSON::parse(juce::String::fromUTF8(info.manifest.c_str()));
+        auto type = manifest["component_type"];
+        if (type.isVoid() || type.isUndefined()) type = manifest["capabilities"]["component_type"];
+        auto* one = new juce::DynamicObject();
+        one->setProperty("id", juce::String::fromUTF8(info.id.c_str()));
+        one->setProperty("name", juce::String::fromUTF8(info.name.c_str()));
+        one->setProperty("abbrev", declared(manifest["abbrev"]));
+        one->setProperty("component_type", declared(type));
+        one->setProperty("subcategory", declared(manifest["subcategory"]));
+        list.add(juce::var(one));
+    }
+    return juce::JSON::toString(juce::var(list), true).toStdString();
+}
+
+// The module whose folder is `path` (a sound generator or an audio effect), from Schwung's own scan of its folder.
+bool find_module(const std::string& path, schwung::ModuleInfo& out, bool& instrument) {
+    std::error_code e;
+    if (!fs::is_regular_file(fs::path(path) / "module.json", e)) return false;
+    const fs::path folder = fs::path(path).parent_path();
+    const std::string kind = folder.filename().string();
+    if (kind != "sound_generators" && kind != "audio_fx") return false;
+    for (auto& info : schwung::scan_modules(folder.parent_path().string(), kind)) {
+        if (!fs::equivalent(info.dir.empty() ? fs::path(info.dsp).parent_path() : fs::path(info.dir), path, e)) continue;
+        out = std::move(info);
+        instrument = kind == "sound_generators";
+        return true;
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------- the module as a plug-in
+
+// One module as a juce::AudioPluginInstance, so the rack's PluginHandle plays it as any plug-in, and as a
+// ScreenSource, so its pages are its own screen.
+class SchwungModule final : public juce::AudioPluginInstance, public melodee::ScreenSource {
+public:
+    SchwungModule(std::unique_ptr<schwung::LoadedModule> loaded, bool is_instrument)
+        : AudioPluginInstance(is_instrument ? BusesProperties().withOutput("Out", juce::AudioChannelSet::stereo())
+                                            : BusesProperties().withInput("In", juce::AudioChannelSet::stereo()).withOutput("Out", juce::AudioChannelSet::stereo())),
+          module(std::move(loaded)), instrument(is_instrument), source(is_instrument && module->source),
+          pages_possible(!schwung::SchwungPages::shared_folder().empty()) {
+        // Its values as hosted parameters: the knobs on its box in the Device View first (Schwung's chain editor),
+        // then the rest in the module's order; a selector (set first, from its list) and an action are not values.
+        std::vector<size_t> order;
+        for (const auto& key : module->chain_knobs())
+            for (size_t n = 0; n < module->params.size(); ++n)
+                if (module->params[n].key == key && std::find(order.begin(), order.end(), n) == order.end()) order.push_back(n);
+        for (size_t n = 0; n < module->params.size(); ++n)
+            if (std::find(order.begin(), order.end(), n) == order.end()) order.push_back(n);
+        for (size_t n : order) {
+            const auto& p = module->params[n];
+            if (p.selector || p.trigger()) continue;
+            addHostedParameter(std::make_unique<Parameter>(*this, n));
+        }
+        if (!module->preset_name_param.empty() && module->preset_name.empty()) module->preset_name = module->get_now(module->preset_name_param);
+        if (!module->preset_name.empty()) preset_names[module->preset] = module->preset_name;
+        if (source) ahead = std::thread([this] { render_ahead(); });
+    }
+    ~SchwungModule() override {
+        stopping.store(true, std::memory_order_relaxed);
+        if (ahead.joinable()) ahead.join(); // a source's thread, before anything it calls goes
+        std::lock_guard<std::mutex> held(busy);
+        pages.reset(); // its QuickJS before the module it reads
+    }
+
+    const juce::String getName() const override { return juce::String::fromUTF8(module->info().name.c_str()); }
+    void fillInPluginDescription(juce::PluginDescription& d) const override {
+        d.name = d.descriptiveName = getName();
+        d.pluginFormatName = "Schwung";
+        d.category = instrument ? "Instrument" : "Effect";
+        d.manufacturerName = "Schwung";
+        d.version = "2";
+        d.fileOrIdentifier = juce::String::fromUTF8(module->info().dir.c_str());
+        d.isInstrument = instrument;
+        d.numInputChannels = instrument ? 0 : 2;
+        d.numOutputChannels = 2;
+    }
+    void prepareToPlay(double, int) override {}
+    void releaseResources() override {}
+    double getTailLengthSeconds() const override { return instrument ? 2.0 : 0.5; }
+    bool acceptsMidi() const override { return instrument || (module->fx_api && module->fx_api->on_midi); }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+
+    // ------------------------------------------------ its presets, as programs
+    // Numbered as the module numbers them; each named as the module named it when it was on it (its preset_name: a
+    // module names only the preset it is on), remembered and kept with the project, the others by their number.
+    // Picked: set on its next block, then its name and every value read back.
+    int getNumPrograms() override {
+        std::lock_guard<std::mutex> held(busy);
+        return module->preset_param.empty() ? 1 : std::max(1, preset_count());
+    }
+    int getCurrentProgram() override {
+        std::lock_guard<std::mutex> held(busy);
+        return module->preset_param.empty() ? 0 : std::max(0, module->preset);
+    }
+    void setCurrentProgram(int program) override {
+        if (module->preset_param.empty() || program < 0) return;
+        std::lock_guard<std::mutex> held(busy);
+        calls.set(*module, module->preset_param, std::to_string(program));
+        module->preset = program;
+        read_back();
+    }
+    const juce::String getProgramName(int program) override {
+        std::lock_guard<std::mutex> held(busy);
+        if (module->preset_param.empty()) return {};
+        if (program == module->preset && !module->preset_name.empty()) return juce::String::fromUTF8(module->preset_name.c_str());
+        if (auto known = preset_names.find(program); known != preset_names.end()) return juce::String::fromUTF8(known->second.c_str());
+        return "Preset " + juce::String(program + 1);
+    }
+    void changeProgramName(int, const juce::String&) override {}
+
+    // ------------------------------------------------ what the project keeps
+    // JSON: every value as set_param() takes it, its preset, its whole state where it serves one (a user preset's
+    // kind), its drawn pages' state and the user preset record (Schwung's My Presets).
+    void getStateInformation(juce::MemoryBlock& out) override {
+        std::lock_guard<std::mutex> held(busy);
+        auto* kept = new juce::DynamicObject();
+        auto* values = new juce::DynamicObject();
+        for (auto* p : getParameters())
+            if (auto* own = dynamic_cast<Parameter*>(p)) values->setProperty(juce::Identifier(module->params[own->index].key), juce::String(own->text_now()));
+        kept->setProperty("values", juce::var(values));
+        if (!module->preset_param.empty()) kept->setProperty("preset", module->preset);
+        if (instrument)
+            if (auto state = calls.get(*module, "state", std::chrono::milliseconds(200)); state && !state->empty())
+                kept->setProperty("state", juce::String::fromUTF8(state->c_str()));
+        if (pages) { kept_pages = pages->page_states(); kept_record = pages->preset_record(); }
+        if (!kept_pages.empty()) kept->setProperty("pages", juce::String::fromUTF8(kept_pages.c_str()));
+        if (!kept_record.empty()) kept->setProperty("record", juce::String::fromUTF8(kept_record.c_str()));
+        if (!preset_names.empty()) {
+            auto* names = new juce::DynamicObject();
+            for (const auto& [n, name] : preset_names) names->setProperty(juce::Identifier(juce::String(n)), juce::String::fromUTF8(name.c_str()));
+            kept->setProperty("names", juce::var(names));
+        }
+        const auto text = juce::JSON::toString(juce::var(kept), true).toStdString();
+        out.replaceAll(text.data(), text.size());
+    }
+    // Back as kept: its preset first (it sets every value), its state, its selectors, then each value. Its pages
+    // start again with their kept state on the next draw. Lines of key=value (the first cut's) are taken too.
+    void setStateInformation(const void* data, int size) override {
+        std::lock_guard<std::mutex> held(busy);
+        const std::string text(static_cast<const char*>(data), size_t(std::max(size, 0)));
+        std::vector<std::pair<std::string, std::string>> values;
+        juce::var kept;
+        if (!text.empty() && text[0] == '{' && juce::JSON::parse(juce::String::fromUTF8(text.c_str()), kept).wasOk() && kept.isObject()) {
+            if (kept.hasProperty("preset") && !module->preset_param.empty()) {
+                module->preset = int(kept["preset"]);
+                calls.set(*module, module->preset_param, std::to_string(module->preset));
+            }
+            if (kept.hasProperty("state")) calls.set(*module, "state", kept["state"].toString().toStdString());
+            if (auto* object = kept["values"].getDynamicObject())
+                for (const auto& v : object->getProperties()) values.emplace_back(v.name.toString().toStdString(), v.value.toString().toStdString());
+            kept_pages = kept["pages"].toString().toStdString();
+            kept_record = kept["record"].toString().toStdString();
+            if (auto* names = kept["names"].getDynamicObject())
+                for (const auto& n : names->getProperties())
+                    if (const int at = n.name.toString().getIntValue(); at >= 0) preset_names[at] = n.value.toString().toStdString();
+        } else {
+            std::istringstream in(text);
+            std::string line;
+            while (std::getline(in, line))
+                if (auto at = line.find('='); at != std::string::npos) values.emplace_back(line.substr(0, at), line.substr(at + 1));
+        }
+        for (int selectors = 1; selectors >= 0; --selectors)
+            for (const auto& [key, value] : values) {
+                const schwung::ModuleParam* p = module->param(key);
+                if (!p || p->selector != bool(selectors)) continue;
+                if (Parameter* own = hosted(key)) own->set_text(value);
+                else calls.set(*module, key, value);
+            }
+        if (!module->preset_name_param.empty())
+            if (auto name = calls.get(*module, module->preset_name_param, std::chrono::milliseconds(100)); name && !name->empty()) {
+                module->preset_name = *name;
+                preset_names[module->preset] = *name;
+            }
+        pages.reset(); // started again, with what was kept
+        pages_failed = false;
+    }
+
+    // ------------------------------------------------ the audio thread
+    // Melodee's tempo and transport told first (the modules read them through the host table); then, unless a caller
+    // holds the module now (silence then, an effect's input passed on), the values set since, the notes, and whole
+    // 128-frame blocks of the module (an instrument's handed out as the engine asks for them), or the effect over the
+    // frames given.
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override {
+        schwung::module_audio_thread();
+        if (auto* head = getPlayHead())
+            if (auto at = head->getPosition()) {
+                if (auto bpm = at->getBpm()) schwung::set_module_tempo(float(*bpm));
+                const auto signature = at->getTimeSignature().orFallback(juce::AudioPlayHead::TimeSignature {});
+                schwung::set_module_transport(at->getIsPlaying(), at->getPpqPosition().orFallback(0.0), unsigned(std::max(1, signature.numerator)),
+                                          unsigned(std::max(1, signature.denominator)));
+            }
+        if (source) { play_ahead(buffer, midi); return; }
+        if (!calls.begin(*module)) {
+            if (instrument) buffer.clear();
+            return;
+        }
+        void* instance = module->instance;
+        set_values();
+        for (const auto meta : midi) {
+            const auto m = meta.getMessage();
+            const int size = std::min(m.getRawDataSize(), 3);
+            if (size <= 0 || m.getRawData()[0] >= 0xf0) continue;
+            if (module->api && module->api->on_midi) module->api->on_midi(instance, m.getRawData(), size, 0);
+            else if (module->fx_api && module->fx_api->on_midi) module->fx_api->on_midi(instance, m.getRawData(), size, 0);
+        }
+        const int frames = buffer.getNumSamples();
+        float* left = buffer.getWritePointer(0);
+        float* right = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : left;
+        constexpr float scale = 1.0f / 32768.0f;
+        if (instrument && module->api) {
+            for (int f = 0; f < frames; ++f) {
+                if (used >= app_frames) {
+                    module->api->render_block(instance, made.data(), int(app_frames));
+                    used = 0;
+                }
+                left[f] = made[2 * used] * scale;
+                right[f] = made[2 * used + 1] * scale;
+                ++used;
+            }
+        } else if (module->fx_api) {
+            for (int at = 0; at < frames; at += int(app_frames)) {
+                const int n = std::min(frames - at, int(app_frames));
+                for (int f = 0; f < n; ++f) {
+                    made[2 * f] = int16_t(std::clamp(left[at + f] * 32767.0f, -32768.0f, 32767.0f));
+                    made[2 * f + 1] = int16_t(std::clamp(right[at + f] * 32767.0f, -32768.0f, 32767.0f));
+                }
+                module->fx_api->process_block(instance, made.data(), n);
+                for (int f = 0; f < n; ++f) { left[at + f] = made[2 * f] * scale; right[at + f] = made[2 * f + 1] * scale; }
+            }
+        }
+        calls.end();
+    }
+
+    // ------------------------------------------------ its own screen: Schwung's pages
+    bool hasScreen() const override { return pages_possible; }
+    void screenSize(uint32_t, uint32_t& width, uint32_t& height) const override {
+        width = schwung::SchwungDisplay::width;
+        height = schwung::SchwungDisplay::height;
+    }
+    // A frame: Schwung's ticks since the last, then its screen, all of it. Shown anew (another page was in view
+    // since), Schwung's pages start over, as its host makes a new controller on every entry.
+    bool screenDraw(const sample_screen_frame& frame, bool& changed) override {
+        std::unique_lock<std::mutex> held(busy, std::try_to_lock);
+        if (!held.owns_lock()) return false;
+        shift.store(frame.shift != 0, std::memory_order_relaxed);
+        if (frame.redraw_all) entered = false;
+        changed = frame.redraw_all != 0;
+        drawn_at = Clock::now();
+        if (!ready()) {
+            for (uint32_t y = 0; y < frame.height; ++y) std::fill(frame.pixels + y * frame.stride, frame.pixels + y * frame.stride + frame.width, 0u);
+            return true;
+        }
+        if (!entered) enter_pages();
+        if (stale) read_back();
+        juce::Graphics g(image);
+        pages->frame(g);
+        note_left();
+        publish();
+        const auto& lit = pages->screen().pixels;
+        for (uint32_t y = 0; y < frame.height && y < uint32_t(schwung::SchwungDisplay::height); ++y)
+            for (uint32_t x = 0; x < frame.width && x < uint32_t(schwung::SchwungDisplay::width); ++x) {
+                const uint32_t colour = lit[size_t(y) * schwung::SchwungDisplay::width + x] ? 0xffffffu : 0u;
+                uint32_t& to = frame.pixels[size_t(y) * frame.stride + x];
+                if (to != colour) { to = colour; changed = true; }
+            }
+        ++frames_drawn;
+        return true;
+    }
+    bool screenInput(const sample_screen_input& input, bool& used) override {
+        melodee::ScreenInput in;
+        in.key = melodee::ScreenKey(std::min<uint32_t>(input.kind, uint32_t(melodee::ScreenKey::Erase)));
+        in.value = input.value;
+        in.shift = input.shift != 0;
+        return screenEvent(in, used);
+    }
+    // The Move's controls as Schwung's shim hands them to its shadow UI: the jog a relative CC a detent, the click
+    // and Back pressed and let go, a knob a relative CC a detent (all eight).
+    // Back used: it went up a layer; unused: Schwung's pages were at their top, and the shell leaves them.
+    bool screenEvent(const melodee::ScreenInput& in, bool& used) override {
+        std::unique_lock<std::mutex> held(busy, std::try_to_lock);
+        if (!held.owns_lock()) return false;
+        shift.store(in.shift, std::memory_order_relaxed);
+        used = false;
+        if (!ready()) { used = in.key != melodee::ScreenKey::Back; return true; }
+        if (!entered) enter_pages();
+        auto cc = [&](uint8_t number, uint8_t value) { pages->midi(0xb0, number, value); };
+        auto detents = [&](uint8_t number, int delta) {
+            for (int n = 0; n < std::min(std::abs(delta), 16); ++n) cc(number, delta > 0 ? 1 : 127);
+        };
+        switch (in.key) {
+        case melodee::ScreenKey::Wheel: detents(main_knob_cc, in.value); used = true; break;
+        case melodee::ScreenKey::Push:
+            cc(main_push_cc, 127);
+            cc(main_push_cc, 0);
+            used = true;
+            break;
+        case melodee::ScreenKey::Back: // up a layer; at the top, a later frame says it is out (screenLeft())
+            cc(back_cc, 127);
+            cc(back_cc, 0);
+            used = true;
+            break;
+        case melodee::ScreenKey::Knob:
+            if (in.index < 8 && in.value) { detents(uint8_t(knob_first_cc + in.index), in.value); used = true; }
+            break;
+        case melodee::ScreenKey::Touch: // its knob overlay: the touch as the Move sends it, a note 0-7
+            if (in.index < 8) { pages->midi(in.value ? 0x90 : 0x80, in.index, in.value ? 127 : 0); used = true; }
+            break;
+        case melodee::ScreenKey::Pad: // a pad as a note (68-99), as the shim forwards it: its keyboard's key, a page's pad
+            if (in.index < 32) {
+                pages->midi(in.value ? 0x90 : 0x80, uint8_t(68 + in.index), uint8_t(std::clamp<int32_t>(in.value, 0, 127)));
+                used = true;
+            }
+            break;
+        case melodee::ScreenKey::Pressure:
+            if (in.index < 32) { pages->midi(0xa0, uint8_t(68 + in.index), uint8_t(std::clamp<int32_t>(in.value, 0, 127))); used = true; }
+            break;
+        default: break;
+        }
+        publish();
+        redraw.store(true, std::memory_order_release);
+        ++inputs_taken;
+        return true;
+    }
+    // Back at the top of Schwung's pages, seen on a frame since the last call: out to the Device View. Shown
+    // again, they start over.
+    bool screenLeft() override { return left.exchange(false, std::memory_order_acq_rel); }
+    // K1-K3 on a device that turns them as values (not handed to the page): the first three of its box's knobs.
+    bool screenControls(std::array<int, 3>& indices) override {
+        indices = {-1, -1, -1};
+        const auto keys = module->chain_knobs();
+        for (size_t k = 0; k < 3 && k < keys.size(); ++k)
+            if (Parameter* own = hosted(keys[k])) indices[k] = own->getParameterIndex();
+        return true;
+    }
+    // Schwung's pages tick: drawn again while in view, about 25 times a second (a picture unchanged goes nowhere).
+    bool takeRedraw() override {
+        return redraw.exchange(false, std::memory_order_acq_rel) || Clock::now() - drawn_at > std::chrono::milliseconds(40);
+    }
+    uint32_t screenKeys() const override {
+        return melodee::screen_key_back | melodee::screen_key_knobs | (pads_taken.load(std::memory_order_acquire) ? melodee::screen_key_pads : 0u);
+    }
+    bool screenLights(melodee::ScreenLights& out) const override {
+        std::lock_guard<std::mutex> held(shown_lock);
+        out = shown_lights;
+        return lights_any;
+    }
+    uint32_t screenSaid(std::string& out) const override {
+        std::lock_guard<std::mutex> held(shown_lock);
+        out = said;
+        return said_serial;
+    }
+    bool screenAction(melodee::ScreenAction& out) override {
+        std::lock_guard<std::mutex> held(shown_lock);
+        if (actions.empty()) return false;
+        out = std::move(actions.front());
+        actions.erase(actions.begin());
+        return true;
+    }
+    bool wantsProcess() const override { return calls.pending() || dirty_any.load(std::memory_order_acquire); }
+
+    // For --melodee-plugin-open: frames drawn and inputs taken; and what it says of the play head it was given (its
+    // "bpm" and "clock", where it answers them: the stand-in synth does) and how much modules sent out (the device's
+    // count: on the Move, onto its MIDI port).
+    unsigned frames_drawn = 0, inputs_taken = 0;
+    std::string report() {
+        std::lock_guard<std::mutex> held(busy);
+        const auto answers = calls.get(*module, std::vector<std::string> {"bpm", "clock"}, std::chrono::milliseconds(100));
+        auto shown = [](const std::optional<std::string>& a) { return a && !a->empty() ? *a : std::string("-"); };
+        return "bpm=" + shown(answers[0]) + ",clock=" + shown(answers[1]) + ",midi_out=" + std::to_string(schwung::device().midi_sent()) +
+               ",late=" + std::to_string(late.load(std::memory_order_relaxed));
+    }
+
+private:
+    static constexpr unsigned app_frames = 128; // as Schwung calls a module
+    // A module parameter as a 0..1 one: its value worked out as ModuleParam does, its text what set_param() takes.
+    class Parameter final : public AudioPluginInstance::HostedParameter {
+    public:
+        Parameter(SchwungModule& owner, size_t n) : index(n), owner(owner) { value.store(float(param().fraction()), std::memory_order_relaxed); }
+        float getValue() const override { return value.load(std::memory_order_relaxed); }
+        void setValue(float v) override {
+            value.store(std::clamp(v, 0.0f, 1.0f), std::memory_order_relaxed);
+            dirty.store(true, std::memory_order_release);
+            owner.dirty_any.store(true, std::memory_order_release);
+        }
+        float getDefaultValue() const override { return float(param().fraction()); }
+        juce::String getName(int length) const override {
+            const auto& p = param();
+            return juce::String::fromUTF8((p.label.empty() ? p.name : p.label).c_str()).substring(0, length);
+        }
+        juce::String getLabel() const override { return juce::String::fromUTF8(param().unit.c_str()); }
+        juce::String getParameterID() const override { return juce::String::fromUTF8(param().key.c_str()); }
+        bool isDiscrete() const override { return param().kind != schwung::ModuleParam::Kind::Float; }
+        int getNumSteps() const override {
+            const auto& p = param();
+            if (p.kind == schwung::ModuleParam::Kind::Enum) return std::max(2, int(p.options.size()));
+            if (p.kind == schwung::ModuleParam::Kind::Int) return std::max(2, int(p.max - p.min) + 1);
+            return AudioProcessorParameter::getDefaultNumParameterSteps();
+        }
+        juce::String getText(float v, int length) const override { return juce::String::fromUTF8(at(v).shown().c_str()).substring(0, length); }
+        float getValueForText(const juce::String&) const override { return getValue(); }
+        std::string text_now() const { return at(getValue()).text(); }
+        // The same as text_now(), written into `out`: the audio thread's, nothing made on the heap.
+        void text_into(char* out, size_t size) const {
+            const auto& p = param();
+            const double v = getValue();
+            if (p.kind == schwung::ModuleParam::Kind::Enum) {
+                const size_t count = std::max<size_t>(p.options.size(), 1);
+                const size_t n = size_t(std::clamp<long>(std::lround(v * double(count - 1)), 0, long(count) - 1));
+                if (p.options_as_string && n < p.options.size()) std::snprintf(out, size, "%s", p.options[n].c_str());
+                else std::snprintf(out, size, "%zu", n);
+            } else if (p.kind == schwung::ModuleParam::Kind::Int) {
+                std::snprintf(out, size, "%ld", std::lround(p.min + v * (p.max - p.min)));
+            } else {
+                std::snprintf(out, size, "%.6g", p.min + v * (p.max - p.min));
+            }
+        }
+        void set_text(const std::string& text) { setValue(fraction_of(text)); }
+        // What the module now holds (its pages set it, a preset or a state changed it): shown and kept, not sent.
+        void mirror(const std::string& text) { value.store(fraction_of(text), std::memory_order_relaxed); }
+        std::atomic<bool> dirty {false};
+        const size_t index;
+
+    private:
+        const schwung::ModuleParam& param() const { return owner.module->params[index]; }
+        float fraction_of(const std::string& text) const {
+            auto p = param();
+            p.take(text);
+            return float(p.fraction());
+        }
+        schwung::ModuleParam at(float v) const { // the parameter at `v` (0..1) of its range
+            auto p = param();
+            if (p.kind == schwung::ModuleParam::Kind::Enum) p.value = std::round(v * std::max<double>(0, double(p.options.size()) - 1));
+            else {
+                p.value = p.min + double(v) * (p.max - p.min);
+                if (p.kind == schwung::ModuleParam::Kind::Int) p.value = std::round(p.value);
+            }
+            return p;
+        }
+        SchwungModule& owner;
+        std::atomic<float> value {0};
+    };
+
+    // The values turned since (the rack's, the cards'), set on the module: the thread that plays it, in its block.
+    void set_values() {
+        if (!dirty_any.exchange(false, std::memory_order_acq_rel)) return;
+        void* instance = module->instance;
+        for (auto* p : getParameters())
+            if (auto* own = dynamic_cast<Parameter*>(p); own && own->dirty.exchange(false, std::memory_order_acq_rel)) {
+                char text[96];
+                own->text_into(text, sizeof text);
+                const char* key = module->params[own->index].key.c_str();
+                if (module->api) module->api->set_param(instance, key, text);
+                else if (module->fx_api) module->fx_api->set_param(instance, key, text);
+            }
+    }
+
+    // A source's own thread (as SynthPlayer plays one): its blocks made up to `ahead_blocks` ahead of the audio
+    // thread, each with the values and reads waiting, and the notes the audio thread passed on.
+    void render_ahead() {
+        schwung::device().prefault_stack();
+        schwung::module_audio_thread();
+        pthread_setname_np(pthread_self(), "melodee-source");
+        while (!stopping.load(std::memory_order_relaxed)) {
+            if (blocks_made.load(std::memory_order_relaxed) - blocks_taken.load(std::memory_order_acquire) >= ahead_blocks || !calls.begin(*module)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                continue;
+            }
+            set_values();
+            std::array<uint8_t, 3> m;
+            while (source_midi.pop(m)) if (module->api->on_midi) module->api->on_midi(module->instance, m.data(), 3, 0);
+            Block next {};
+            module->api->render_block(module->instance, next.data(), int(app_frames));
+            calls.end();
+            if (blocks.push(next)) {
+                blocks_made.fetch_add(1, std::memory_order_release);
+                primed.store(true, std::memory_order_relaxed);
+            }
+        }
+    }
+    // The audio thread's side of a source: its notes to its thread, its blocks handed out as the engine asks; one
+    // not made in time is silence (counted, once it has started).
+    void play_ahead(juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi) {
+        for (const auto meta : midi) {
+            const auto msg = meta.getMessage();
+            if (msg.getRawDataSize() < 1 || msg.getRawData()[0] >= 0xf0) continue;
+            std::array<uint8_t, 3> m {};
+            for (int k = 0; k < std::min(msg.getRawDataSize(), 3); ++k) m[size_t(k)] = msg.getRawData()[k];
+            source_midi.push(m);
+        }
+        constexpr float scale = 1.0f / 32768.0f;
+        const int frames = buffer.getNumSamples();
+        float* left = buffer.getWritePointer(0);
+        float* right = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : left;
+        for (int f = 0; f < frames; ++f) {
+            if (used >= app_frames) {
+                if (blocks.pop(ahead_block)) blocks_taken.fetch_add(1, std::memory_order_release);
+                else {
+                    ahead_block.fill(0);
+                    if (primed.load(std::memory_order_relaxed)) late.fetch_add(1, std::memory_order_relaxed);
+                }
+                used = 0;
+            }
+            left[f] = ahead_block[2 * used] * scale;
+            right[f] = ahead_block[2 * used + 1] * scale;
+            ++used;
+        }
+    }
+
+    // What Schwung's pages show besides the screen, for any thread (screenLights(), screenSaid(), screenKeys()):
+    // taken after each frame and input. Under `busy`.
+    void publish() {
+        melodee::ScreenLights lights;
+        bool any = false;
+        const auto& rings = pages->knob_rings();
+        for (size_t n = 0; n < rings.size() && n < lights.knobs.size(); ++n)
+            if (rings[n] >= 0) { lights.knobs[n] = light(schwung::device().knob_light, rings[n]); any = any || lights.knobs[n] != melodee::ScreenLights::none; }
+        const bool keys = pages->pad_blocked();
+        if (keys) {
+            const auto& pads = pages->pad_colours();
+            for (size_t n = 0; n < pads.size() && n < lights.pads.size(); ++n)
+                if (pads[n] >= 0) { lights.pads[n] = light(schwung::device().light, pads[n]); any = any || lights.pads[n] != melodee::ScreenLights::none; }
+        }
+        pads_taken.store(keys, std::memory_order_release);
+        std::lock_guard<std::mutex> held(shown_lock);
+        shown_lights = lights;
+        lights_any = any;
+    }
+    // Schwung's colour (a Move LED palette index) as the device shows it; none: left to Melodee.
+    static uint32_t light(uint32_t (*of)(int), int palette_index) {
+        const uint32_t c = of(std::clamp(palette_index, 0, 127)); // every index: Schwung's ramps use the rungs too
+        return c == schwung::light_none ? melodee::ScreenLights::none : c & 0xffffffu;
+    }
+    // Schwung's pages entered anew: its keyboard's pads given back, then its pages start over.
+    void enter_pages() {
+        pages->release_pads();
+        pages->enter();
+        entered = true;
+        left_seen = false;
+        publish();
+    }
+
+    // Schwung's pages out (its chain editor, Melodee's Device View), once each time they are entered: told through
+    // screenLeft(), and started over when next drawn. Under `busy`.
+    void note_left() {
+        if (!pages->left() || left_seen) return;
+        left_seen = true;
+        entered = false;
+        left.store(true, std::memory_order_release);
+    }
+    Parameter* hosted(const std::string& key) {
+        for (auto* p : getParameters())
+            if (auto* own = dynamic_cast<Parameter*>(p); own && module->params[own->index].key == key) return own;
+        return nullptr;
+    }
+    int preset_count() {
+        if (module->preset_count <= 0 && !module->preset_count_param.empty())
+            if (auto count = calls.get(*module, module->preset_count_param, std::chrono::milliseconds(100)); count && !count->empty())
+                module->preset_count = std::atoi(count->c_str());
+        return module->preset_count;
+    }
+    // Every value, and the preset's name, as the module now has them (after a preset, a state): asked of it, shown
+    // and kept. Under `busy`.
+    void read_back() {
+        stale = false;
+        std::vector<std::string> keys;
+        for (const auto& p : module->params) keys.push_back(p.key);
+        if (!module->preset_name_param.empty()) keys.push_back(module->preset_name_param);
+        const auto answers = calls.get(*module, keys, std::chrono::milliseconds(100));
+        for (size_t n = 0; n < keys.size() && n < answers.size(); ++n) {
+            if (!answers[n] || answers[n]->empty()) continue;
+            if (n == module->params.size()) {
+                module->preset_name = *answers[n];
+                preset_names[module->preset] = *answers[n];
+                continue;
+            }
+            if (Parameter* own = hosted(keys[n])) own->mirror(*answers[n]);
+        }
+    }
+
+    // Schwung's pages, started on the first draw (its imports take their time): the module's host for them, its
+    // module.json's declarations where it serves none, what Melodee kept of them. Under `busy`.
+    bool ready() {
+        if (pages) return true;
+        if (!pages_possible || pages_failed) return false;
+        schwung::CanvasPage::Host host;
+        host.read = [this](const std::string& key) -> std::optional<std::string> {
+            auto answer = calls.get(*module, key, std::chrono::milliseconds(20));
+            if (answer && answer->empty() && (key == "ui_hierarchy" || key == "chain_params")) {
+                const auto declared = module->declared(key); // what Schwung's chain host answers for it
+                if (!declared.empty()) return declared;
+            }
+            if (answer && !answer->empty())
+                if (Parameter* own = hosted(key)) own->mirror(*answer);
+            return answer;
+        };
+        host.get = [read = host.read](const std::string& key) { return read(key).value_or(std::string()); };
+        host.set = [this](const std::string& key, const std::string& value) {
+            calls.set(*module, key, value);
+            if (Parameter* own = hosted(key)) own->mirror(value);
+            if (key == module->preset_param) { module->preset = std::atoi(value.c_str()); stale = true; }
+            if (key == "state") stale = true; // a user preset loaded: every value read again
+        };
+        schwung::SchwungPages::Hooks hooks;
+        hooks.slot = 1;
+        hooks.component = instrument ? "synth" : "fx1";
+        hooks.module_id = module->info().id;
+        hooks.module_name = module->info().name;
+        hooks.module_abbrev = module->info().abbrev;
+        hooks.module_dir = module->info().dir;
+        hooks.shift = [this] { return shift.load(std::memory_order_relaxed); };
+        hooks.reader = [] { return schwung::device().reader_on(); }; // Schwung's list layout while Melodee's screen reader is on
+        hooks.say = [this](const std::string& text) {   // said by Melodee's screen reader (melodee-sample's speak())
+            std::lock_guard<std::mutex> held(shown_lock);
+            said = text;
+            ++said_serial;
+        };
+        hooks.presets = instrument;                  // My Presets: a synth's state can be read
+        hooks.instrument = instrument && !source;    // Auto Sample on its Module page: Melodee's AUTO SAMPLE sheet
+        hooks.modules = [this] { return swappable_modules(instrument); };
+        hooks.action = [this](const std::string& what) { // its Module page's rows, the shell's to do
+            melodee::ScreenAction action;
+            if (what == "remove") action.kind = melodee::ScreenAction::Kind::Remove;
+            else if (what == "auto_sample") action.kind = melodee::ScreenAction::Kind::Sample;
+            else if (what.rfind("swap ", 0) == 0 && what.size() > 5 && !modules_root().empty()) {
+                action.kind = melodee::ScreenAction::Kind::Swap;
+                action.path = modules_root() + (instrument ? "/sound_generators/" : "/audio_fx/") + what.substr(5);
+            } else return;
+            std::lock_guard<std::mutex> held(shown_lock);
+            actions.push_back(std::move(action));
+        };
+        hooks.pad_block = [this](bool on) { pads_taken.store(on, std::memory_order_release); };
+        hooks.page_states = kept_pages;
+        hooks.preset_record = kept_record;
+        std::string why;
+        pages = schwung::SchwungPages::load(std::move(host), std::move(hooks), why);
+        if (!pages) {
+            pages_failed = true;
+            std::fprintf(stderr, "melodee: %s's pages by Schwung's code would not start: %s\n", module->info().id.c_str(), why.c_str());
+            return false;
+        }
+        entered = false;
+        return true;
+    }
+
+    std::unique_ptr<schwung::LoadedModule> module;
+    schwung::ModuleCalls calls;
+    const bool instrument;
+    const bool source;         // a sound source rendered ahead on its own thread (render_ahead())
+    const bool pages_possible; // Schwung's shared code is there (Device::code_root)
+    std::array<int16_t, 2 * app_frames> made {};
+    unsigned used = app_frames; // frames of `made` handed out
+    std::atomic<bool> dirty_any {false};
+    // The screen thread's (and the rack's, for presets and state): one at a time.
+    std::mutex busy;
+    std::unique_ptr<schwung::SchwungPages> pages;
+    bool pages_failed = false, entered = false, stale = false, left_seen = false;
+    std::atomic<bool> left {false};
+    std::string kept_pages, kept_record; // its drawn pages' state and user preset record, as the project keeps them
+    std::atomic<bool> shift {false}, redraw {true};
+    Clock::time_point drawn_at {};
+    juce::Image image {juce::Image::ARGB, schwung::SchwungDisplay::width, schwung::SchwungDisplay::height, true};
+    std::map<int, std::string> preset_names; // as the module named each preset while on it (under `busy`)
+    // What its pages show besides the screen (publish(), hooks.say, hooks.action), for any thread.
+    mutable std::mutex shown_lock;
+    melodee::ScreenLights shown_lights;
+    bool lights_any = false;
+    std::string said;
+    uint32_t said_serial = 0;
+    std::vector<melodee::ScreenAction> actions;
+    std::atomic<bool> pads_taken {false}; // its keyboard has the pads
+    // A source's thread and the blocks it made ahead (render_ahead(), play_ahead()).
+    static constexpr uint64_t ahead_blocks = 12; // 35 ms: Webstream was seen to stall 22 ms
+    using Block = std::array<int16_t, 2 * app_frames>;
+    std::thread ahead;
+    std::atomic<bool> stopping {false}, primed {false};
+    schwung::SpscRing<Block, 16> blocks;
+    schwung::SpscRing<std::array<uint8_t, 3>, 64> source_midi;
+    std::atomic<uint64_t> blocks_made {0}, blocks_taken {0};
+    std::atomic<unsigned> late {0};
+    Block ahead_block {};
+};
+
+bool describe(const std::string& path, melodee::PluginFile& out) {
+    schwung::ModuleInfo info;
+    bool instrument = false;
+    if (!find_module(path, info, instrument)) return false;
+    out.name = info.name.empty() ? info.id : info.name;
+    out.library = info.dsp;
+    out.instrument = instrument ? 1 : 0;
+    std::error_code e;
+    if (info.api != 2) out.why = "Needs Schwung's v2 API";
+    else if (!fs::exists(info.dsp, e)) out.why = "No dsp library";
+    return true;
+}
+
+std::unique_ptr<juce::AudioPluginInstance> open(const melodee::PluginFile& file, double rate, int, std::string& why) {
+    if (std::lround(rate) != 44100) { why = "Schwung modules play at 44.1 kHz"; return nullptr; }
+    schwung::ModuleInfo info;
+    bool instrument = false;
+    if (!find_module(file.path, info, instrument)) { why = "Not a Schwung module"; return nullptr; }
+    auto loaded = instrument ? schwung::LoadedModule::load(info, why) : schwung::LoadedModule::load_audio_fx(info, why);
+    if (!loaded) return nullptr;
+    return std::make_unique<SchwungModule>(std::move(loaded), instrument);
+}
+
+std::vector<std::pair<std::string, std::string>> folders() {
+    const std::string root = modules_root();
+    if (root.empty()) return {}; // the device has no modules folder
+    return {{root + "/sound_generators", "Schwung synths"}, {root + "/audio_fx", "Schwung effects"}};
+}
+
+} // namespace
+
+void schwung::register_modules() {
+    melodee::PluginKind kind;
+    kind.tag = device().tag;
+    kind.describe = describe;
+    kind.open = open;
+    kind.folders = folders;
+    kind.report = [](juce::AudioPluginInstance& instance) {
+        auto* module = dynamic_cast<SchwungModule*>(&instance);
+        return module ? module->report() : std::string();
+    };
+    melodee::register_plugin_kind(kind);
+}

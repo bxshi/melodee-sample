@@ -1,0 +1,1218 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+// Schwung's module host (src/melodee/schwung/) against the stand-in modules (tests/schwung/fake_*): the module host and
+// its player, a module's pages by Schwung's own screen code, its display and canvas, the device it is given
+// (device.h: none at all, a MIDI port, a library opened elsewhere, Schwung's folders where the device has them) and the
+// plug-in kind. Run by tests/test_schwung_host.py from a folder holding build/test-modules, build/test-sources and
+// tests/ (this repository's), with Schwung's screen code (shared/, shadow/, host/) as the argument.
+#include "melodee/schwung/canvas_page.h"
+#include "melodee/schwung/device.h"
+#include "melodee/schwung/module_host.h"
+#include "melodee/schwung/module_plugin.h"
+#include "melodee/schwung/schwung_display.h"
+#include "melodee/schwung/schwung_pages.h"
+#include "melodee/plugin/plugin_files.h"
+#include "melodee/plugin/plugin_kinds.h"
+#include "melodee/plugin/screen_source.h"
+#include <juce_audio_processors_headless/juce_audio_processors_headless.h>
+#include <juce_core/juce_core.h>
+#include <juce_graphics/juce_graphics.h>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <climits>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+using schwung::AudioBlock;
+
+namespace {
+
+int failures = 0, checks = 0;
+#define CHECK(condition) do { ++checks; if (!(condition)) { ++failures; std::cerr << __FILE__ << ':' << __LINE__ << ": " #condition "\n"; } } while (0)
+
+// The device the tests give the host: Schwung's code where the pinned release is (the argument), its own files in a
+// folder of the tests' (OwnSchwung moves it), nothing else.
+std::string code_folder, data_folder;
+schwung::Device tests_device() {
+    schwung::Device device;
+    device.code_root = [] { return code_folder; };
+    device.data_root = [] { return data_folder; };
+    return device;
+}
+
+int32_t to_s32(float sample) { return int32_t(std::clamp(double(sample), -1.0, 1.0) * 2147483647.0); }
+
+int32_t peak_of(const AudioBlock& block) {
+    int32_t peak = 0;
+    for (int32_t sample : block) peak = std::max(peak, sample == INT32_MIN ? INT32_MAX : std::abs(sample));
+    return peak;
+}
+
+bool has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+void test_module_pages_shown() {
+    // A drawn page a deeper level lists sits with that level, before its
+    // knobs (page_first), carrying them; visible_if hides levels, drawn
+    // pages and knobs as the gating value moves (Schimera's modes); a
+    // string the hierarchy lists is never a knob.
+    const std::string root = "build/test-modules-shown";
+    const std::string dir = root + "/sound_generators/voice";
+    std::filesystem::create_directories(dir);
+    std::filesystem::copy_file("build/test-modules/sound_generators/fake/dsp.so", dir + "/dsp.so", std::filesystem::copy_options::overwrite_existing);
+    std::filesystem::copy_file("tests/schwung/fake_module/page.js", dir + "/page.js", std::filesystem::copy_options::overwrite_existing);
+    std::ofstream(dir + "/module.json") << R"({"id": "voice", "name": "Voice", "abbrev": "VOX", "api_version": 2,
+      "component_type": "sound_generator", "dsp": "dsp.so", "capabilities": {"midi_in": true,
+      "chain_params": [
+        {"key": "level", "name": "Level", "type": "float", "min": 0, "max": 1},
+        {"key": "wave", "name": "Wave", "type": "enum", "options": ["Sine", "Square"]},
+        {"key": "voices", "name": "Voices", "type": "int", "min": 1, "max": 8},
+        {"key": "words", "name": "Words", "type": "string"},
+        {"key": "pic", "name": "Pic", "type": "canvas", "canvas_script": "page.js", "as_page": true, "page_first": true}],
+      "ui_hierarchy": {"levels": {
+        "root": {"name": "Voice", "params": [{"level": "a", "label": "A"}, {"level": "b", "label": "B"}]},
+        "a": {"name": "A", "knobs": ["level", "words", "voices"],
+              "params": [{"key": "pic", "visible_if": {"param": "wave", "equals": "Square"}}, "level", {"key": "words"},
+                         {"key": "voices", "visible_if": {"param": "wave", "equals": "Sine"}}]},
+        "b": {"name": "B", "knobs": ["wave"], "params": ["wave"], "visible_if": {"param": "wave", "equals": 0}}}}}})";
+    auto found = schwung::scan_modules(root);
+    CHECK(found.size() == 1);
+    if (found.empty()) return;
+    std::string error;
+    auto loaded = schwung::LoadedModule::load(found[0], error);
+    CHECK(loaded && error.empty());
+    if (!loaded) return;
+    CHECK(!loaded->param("words") && !loaded->param("pic"));
+    CHECK(loaded->pages.size() == 3 && loaded->pages[0].canvas == 0 && loaded->pages[0].level == 1 && loaded->pages[1].name == "A"
+          && loaded->pages[2].name == "B");
+    CHECK((loaded->pages[0].knobs == std::vector<std::string> {"level", "words", "voices"}));
+    auto* wave = loaded->param("wave");
+    CHECK(wave && wave->value == 1); // Square, as the fake module starts
+    CHECK(loaded->page_shown(0) && loaded->page_shown(1) && !loaded->page_shown(2));
+    CHECK((loaded->page_knobs(1) == std::vector<std::string> {"level", "words"})); // voices closed up
+    if (wave) wave->value = 0;                                                     // Sine
+    CHECK(!loaded->page_shown(0) && loaded->page_shown(1) && loaded->page_shown(2));
+    CHECK((loaded->page_knobs(1) == std::vector<std::string> {"level", "words", "voices"}));
+}
+
+// A Schwung folder of a test's own, the device's data_root while it lives:
+// Schwung's files (its presets, module lists, settings) the test's alone,
+// its code still the pinned one (code_root).
+struct OwnSchwung {
+    std::string before, root;
+    explicit OwnSchwung(const std::string& name) {
+        before = data_folder;
+        root = std::filesystem::absolute("build/" + name).string();
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root);
+        data_folder = root;
+    }
+    ~OwnSchwung() { data_folder = before; }
+};
+
+void test_schwung_pages() {
+    // A module's pages shown by Schwung's own screen code (schwung_pages.h),
+    // run from the pinned Schwung (src/melodee/dependencies.py, the device's
+    // code_root: tests/test_schwung_host.py): the fake module's pages walked with the Move's
+    // controls as raw MIDI, Schwung's whole screen drawn (its header band
+    // and footer pills where Schwung puts them), Back one layer at a time and
+    // out, a trailing page's row back to Melodee, and a page a value outside
+    // the pages gates shown on the next entry.
+    if (schwung::SchwungPages::shared_folder().empty()) {
+        std::cerr << "schwung pages: no Schwung shared code (code_root), skipped\n";
+        return;
+    }
+    struct Run {
+        std::unique_ptr<schwung::LoadedModule> module;
+        std::unique_ptr<schwung::SchwungPages> pages;
+        std::vector<std::string> actions;
+        std::map<std::string, std::string> answers; // what the module is made to answer, before its own
+        std::string modules = "[]";                 // what a Swap may pick
+        bool shift = false;
+        juce::Image screen {juce::Image::ARGB, 128, 64, true};
+        void frames(int n) {
+            for (int k = 0; k < n; ++k) {
+                juce::Graphics g(screen);
+                pages->frame(g);
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+        }
+        const schwung::SchwungPages::Status& s() const { return pages->status(); }
+        void cc(int number, int value) { pages->midi(0xb0, uint8_t(number), uint8_t(value)); frames(1); }
+        void press(int number) { pages->midi(0xb0, uint8_t(number), 127); pages->midi(0xb0, uint8_t(number), 0); frames(2); }
+        void touch(int knob, bool on) { pages->midi(on ? 0x90 : 0x80, uint8_t(knob), on ? 127 : 0); frames(1); }
+        bool wheel() const { return !s().footer.empty() && s().footer[0].second != "PAGE"; }
+        // Out of any door, to the first page, then on to the one asked for
+        // (by name, or by kind with no name).
+        bool to(const std::string& name, const std::string& kind = {}) {
+            for (int n = 0; n < 3 && wheel(); ++n) press(51);
+            for (int n = 0; n < 24; ++n) cc(14, 127);
+            for (int n = 0; n < 24; ++n) {
+                if (name.empty() ? s().kind == kind : s().page == name) return true;
+                cc(14, 1);
+            }
+            return false;
+        }
+        int lit(int x0, int y0, int x1, int y1) const { // Schwung's pixels in a box, both ends in
+            int n = 0;
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) n += pages->screen().pixel(x, y);
+            return n;
+        }
+    };
+    auto start = [&](const schwung::ModuleInfo& info, Run& run) {
+        std::string error;
+        run.module = schwung::LoadedModule::load(info, error);
+        CHECK(run.module != nullptr);
+        if (!run.module) return false;
+        auto* m = run.module.get();
+        schwung::CanvasPage::Host host;
+        host.get = [m, &run](const std::string& key) {
+            if (auto made = run.answers.find(key); made != run.answers.end()) return made->second;
+            auto answer = m->get_now(key);
+            return answer.empty() && (key == "ui_hierarchy" || key == "chain_params") ? m->declared(key) : answer;
+        };
+        host.set = [m](const std::string& key, const std::string& value) { m->set_now(key, value); };
+        host.open_file = [](const std::string&) {};
+        schwung::SchwungPages::Hooks hooks;
+        hooks.slot = 1;
+        hooks.module_id = info.id;
+        hooks.module_name = info.name;
+        hooks.module_abbrev = info.abbrev;
+        hooks.module_dir = info.dir;
+        hooks.shift = [&run] { return run.shift; };
+        hooks.instrument = true;
+        hooks.presets = true;
+        hooks.modules = [&run] { return run.modules; };
+        hooks.action = [&run](const std::string& action) { run.actions.push_back(action); };
+        run.pages = schwung::SchwungPages::load(host, hooks, error);
+        CHECK(run.pages != nullptr);
+        if (!run.pages) { std::cerr << "schwung pages: " << error << '\n'; return false; }
+        run.pages->enter();
+        run.frames(15);
+        return true;
+    };
+
+    auto found = schwung::scan_modules("build/test-modules");
+    CHECK(found.size() == 1);
+    if (found.empty()) return;
+    {
+        Run run;
+        if (!start(found[0], run)) return;
+        // Schwung's grid, on its first page of knobs: the whole screen its
+        // own, its header band and footer pills where Schwung draws them.
+        CHECK(run.s().view == "parampages" && run.s().kind == "knobs" && !run.pages->left());
+        CHECK(run.lit(0, 0, 127, 6) > 20 && run.lit(0, 57, 127, 63) > 20);
+        CHECK(run.s().footer.size() >= 2 && run.s().footer[0] == std::make_pair(std::string("JOG"), std::string("PAGE"))
+              && run.s().footer[1].second == "MENU");
+        // Knob 1 held and turned: written.
+        double before = std::atof(run.module->get_now("level").c_str());
+        run.touch(0, true);
+        for (int n = 0; n < 4; ++n) run.cc(71, 1);
+        run.frames(3);
+        run.touch(0, false);
+        run.frames(2);
+        CHECK(std::atof(run.module->get_now("level").c_str()) > before);
+        // The click with no knob held: the Sections picker, the wheel its;
+        // Back closes it, and Back again leaves the pages.
+        run.press(3);
+        CHECK(run.s().picker && run.s().footer[0].second == "SECT");
+        run.press(51);
+        CHECK(!run.s().picker && !run.pages->left());
+        run.press(51);
+        CHECK(run.pages->left() && run.s().view == "chainedit");
+        // In again: a fresh start, Back's answer cleared.
+        run.pages->enter();
+        run.frames(10);
+        CHECK(!run.pages->left() && run.s().view == "parampages");
+        // Its presets: a door; in, the wheel loads them; Back out of the door.
+        CHECK(run.to("", "preset"));
+        CHECK(run.s().footer[1].second == "ENTER");
+        run.press(3);
+        CHECK(run.s().footer[0].second == "PRST");
+        run.cc(14, 1);
+        run.frames(3);
+        CHECK(run.module->get_now("preset") == "1");
+        run.press(51);
+        CHECK(run.s().footer[0].second == "PAGE" && !run.pages->left());
+        // Schwung's Module page after the module's (no help.json: no Module
+        // Help; no Clear Automation), Melodee's Auto Sample last: its row
+        // pushed, Melodee asked.
+        CHECK(run.to("Module"));
+        CHECK(run.s().kind == "menu" && run.s().rows.size() == 4 && run.s().rows[0].first == "Add to List"
+              && run.s().rows[1].first == "Swap Module" && run.s().rows[2].first == "Remove Module" && run.s().rows[3].first == "Auto Sample");
+        run.press(3);
+        for (int n = 0; n < 3; ++n) run.cc(14, 1);
+        run.press(3);
+        CHECK((run.actions == std::vector<std::string> {"auto_sample"}));
+        // Shift + the wheel: a section, not a page (Envelope is one).
+        CHECK(run.to("", "knobs"));
+        std::string first = run.s().page;
+        run.shift = true;
+        run.cc(14, 1);
+        run.shift = false;
+        run.frames(2);
+        CHECK(run.s().page == "Envelope" && run.s().page != first);
+    }
+
+    // A gate moved from outside the pages (Schimera's Mode, from a preset):
+    // while the pages are up Schwung's controller keeps its plan; entered
+    // again it starts over, as Schwung's host makes a new one on every
+    // entry, and the level the gate opens is there.
+    const std::string gated_dir = "build/test-modules-gated/sound_generators/gated";
+    std::filesystem::create_directories(gated_dir);
+    std::filesystem::copy_file("build/test-modules/sound_generators/fake/dsp.so", gated_dir + "/dsp.so", std::filesystem::copy_options::overwrite_existing);
+    std::ofstream(gated_dir + "/module.json") << R"({"id": "gated", "name": "Gated", "abbrev": "GAT", "api_version": 2,
+      "component_type": "sound_generator", "dsp": "dsp.so", "capabilities": {"midi_in": true,
+      "chain_params": [
+        {"key": "level", "name": "Level", "type": "float", "min": 0, "max": 1},
+        {"key": "wave", "name": "Wave", "type": "enum", "options": ["Sine", "Square"]},
+        {"key": "voices", "name": "Voices", "type": "int", "min": 1, "max": 8}],
+      "ui_hierarchy": {"levels": {
+        "root": {"name": "Gated", "params": [{"level": "a", "label": "A"}, {"level": "b", "label": "B"}]},
+        "a": {"name": "A", "knobs": ["level"], "params": ["level"]},
+        "b": {"name": "B", "knobs": ["voices"], "params": ["voices"], "visible_if": {"param": "wave", "equals": 0}}}}}})";
+    auto gated = schwung::scan_modules("build/test-modules-gated");
+    CHECK(gated.size() == 1);
+    if (gated.empty()) return;
+    Run g;
+    if (!start(gated[0], g)) return;
+    CHECK(!g.to("B")); // Square: B is hidden
+    g.module->set_now("wave", "0");
+    g.frames(8);
+    CHECK(!g.to("B"));
+    g.pages->enter();
+    g.frames(8);
+    CHECK(g.to("B"));
+    // Starting over on a page by name (back from My Presets after a Load).
+    CHECK(g.to("A"));
+    g.pages->enter("B", false);
+    g.frames(4);
+    CHECK(g.s().page == "B");
+
+    // The screens the grid hands a cell to, Schwung's own (shadow_ui.js's,
+    // written again in host.js): a three-option enum's option list, a
+    // string's keyboard.
+    const std::string handoff_dir = "build/test-modules-handoff/sound_generators/handoff";
+    std::filesystem::create_directories(handoff_dir);
+    std::filesystem::copy_file("build/test-modules/sound_generators/fake/dsp.so", handoff_dir + "/dsp.so", std::filesystem::copy_options::overwrite_existing);
+    std::ofstream(handoff_dir + "/module.json") << R"({"id": "handoff", "name": "Handoff", "abbrev": "HND", "api_version": 2,
+      "component_type": "sound_generator", "dsp": "dsp.so", "capabilities": {"midi_in": true,
+      "chain_params": [
+        {"key": "table", "name": "Table", "type": "enum", "options": ["Sine", "Saw", "Organ"]},
+        {"key": "searched", "name": "Searched", "type": "string"},
+        {"key": "level", "name": "Level", "type": "float", "min": 0, "max": 1, "step": 0.01},
+        {"key": "scope", "name": "Scope", "type": "canvas", "canvas_script": "scope.js"}],
+      "ui_hierarchy": {"levels": {
+        "root": {"name": "Handoff", "knobs": ["table", "searched", "level", "scope"], "params": ["table", "searched", "level", "scope"]}}}}})";
+    // A drawn editor of the module's own, dived into from its cell (not a
+    // page): the whole screen its, the wheel its onMidi's.
+    std::ofstream(handoff_dir + "/scope.js") << R"(globalThis.canvas_overlay = {
+  draw(ctx) { ctx.fillRect(0, 0, 20, 20, 1); ctx.print(30, 2, 'SCOPE', 1); },
+  onMidi(ctx, msg) { if (msg.data[1] === 14) ctx.setParam('level', msg.data[2] < 64 ? '0.7' : '0.2'); },
+};
+)";
+    auto handoff = schwung::scan_modules("build/test-modules-handoff");
+    CHECK(handoff.size() == 1);
+    if (handoff.empty()) return;
+    {
+        Run h;
+        if (!start(handoff[0], h)) return;
+        CHECK(h.s().view == "parampages" && h.s().kind == "knobs");
+        const std::string page = h.s().page;
+        // Table's knob held and the push: the option list, on the value set,
+        // the grid's header band; nothing written while it moves, the wheel
+        // one an option, a knob six detents one.
+        h.touch(0, true);
+        h.press(3);
+        h.touch(0, false);
+        CHECK(h.s().view == "enumpick" && h.s().title == "Table" && h.s().index == 0 && h.s().rows.size() == 3
+              && h.s().rows[0].second == "*");
+        CHECK(h.lit(0, 0, 127, 7) > 20);
+        h.cc(14, 1);
+        h.cc(14, 1);
+        CHECK(h.s().index == 2 && h.module->get_now("table") == "0");
+        for (int n = 0; n < 6; ++n) h.cc(72, 127);
+        CHECK(h.s().index == 1);
+        h.press(3); // set: back on the grid, on its page
+        CHECK(h.s().view == "parampages" && h.s().page == page && h.module->get_now("table") == "1");
+        // Back is a true cancel.
+        h.touch(0, true);
+        h.press(3);
+        h.touch(0, false);
+        CHECK(h.s().view == "enumpick" && h.s().index == 1);
+        h.cc(14, 1);
+        h.press(51);
+        CHECK(h.s().view == "parampages" && h.module->get_now("table") == "1");
+        // Searched's: Schwung's keyboard over its list editor, the value
+        // given; the knob under a hand still turns its parameter; OK writes
+        // it, and a new grid is back on the page it left.
+        h.touch(1, true);
+        h.press(3);
+        h.touch(1, false);
+        CHECK(h.s().typing && h.s().view == "hierarch" && h.s().text.empty());
+        CHECK(h.lit(0, 12, 127, 12) > 120); // the keyboard's rule under its title
+        h.cc(14, 1);
+        h.cc(14, 1);
+        h.press(3); // c
+        CHECK(h.s().text == "c");
+        double level = std::atof(h.module->get_now("level").c_str());
+        h.touch(2, true);
+        for (int n = 0; n < 4; ++n) h.cc(73, 1);
+        h.frames(3);
+        h.touch(2, false);
+        CHECK(std::atof(h.module->get_now("level").c_str()) > level && h.s().typing);
+        h.cc(14, 63); // to OK, the last
+        h.press(3);
+        CHECK(!h.s().typing && h.s().view == "parampages" && h.s().page == page && h.module->get_now("searched") == "c");
+        // Back on the keyboard: nothing written.
+        h.touch(1, true);
+        h.press(3);
+        h.touch(1, false);
+        CHECK(h.s().typing && h.s().text == "c");
+        h.cc(14, 1);
+        h.press(3); // "cb"
+        CHECK(h.s().text == "cb");
+        h.press(51);
+        CHECK(!h.s().typing && h.s().view == "parampages" && h.module->get_now("searched") == "c");
+        // Scope's: the module's own editor, the whole screen; the wheel its;
+        // the push (it is not enterable) back to the grid, on its page.
+        h.touch(3, true);
+        h.press(3);
+        h.touch(3, false);
+        CHECK(h.s().view == "canvas" && h.lit(0, 0, 19, 19) == 400);
+        h.cc(14, 1);
+        CHECK(h.module->get_now("level") == "0.7" && h.s().view == "canvas");
+        h.press(3);
+        CHECK(h.s().view == "parampages" && h.s().page == page);
+        // Back too.
+        h.touch(3, true);
+        h.press(3);
+        h.touch(3, false);
+        CHECK(h.s().view == "canvas");
+        h.press(51);
+        CHECK(h.s().view == "parampages" && h.s().page == page);
+    }
+
+    // A file's cell: held and pushed, Schwung's file browser (folders
+    // first, the filter's files); turned, the files in the set one's folder,
+    // letting go loads the one it is on.
+    const std::string files_root = std::filesystem::absolute("build/test-browse").string();
+    std::filesystem::create_directories(files_root + "/kit");
+    for (const char* name : {"a.wav", "b.wav", "notes.txt"}) std::ofstream(files_root + "/" + name) << "x";
+    const std::string files_dir = "build/test-modules-files/sound_generators/files";
+    std::filesystem::create_directories(files_dir);
+    std::filesystem::copy_file("build/test-modules/sound_generators/fake/dsp.so", files_dir + "/dsp.so", std::filesystem::copy_options::overwrite_existing);
+    std::ofstream(files_dir + "/module.json") << R"({"id": "files", "name": "Files", "abbrev": "FIL", "api_version": 2,
+      "component_type": "sound_generator", "dsp": "dsp.so", "capabilities": {"midi_in": true,
+      "chain_params": [
+        {"key": "searched", "name": "Sample", "type": "filepath", "root": ")" + files_root + R"(", "filter": [".wav"]},
+        {"key": "level", "name": "Level", "type": "float", "min": 0, "max": 1, "step": 0.01}],
+      "ui_hierarchy": {"levels": {"root": {"name": "Files", "knobs": ["searched", "level"], "params": ["searched", "level"]}}}}})";
+    auto files = schwung::scan_modules("build/test-modules-files");
+    CHECK(files.size() == 1);
+    if (files.empty()) return;
+    {
+        Run f;
+        if (!start(files[0], f)) return;
+        f.touch(0, true);
+        f.press(3);
+        f.touch(0, false);
+        CHECK(f.s().view == "filepathbrowser" && f.s().title == "Sample" && f.s().rows.size() == 3 && f.s().rows[0].first == "[kit]"
+              && f.s().rows[1].first == "a.wav" && f.s().rows[2].first == "b.wav");
+        f.cc(14, 1);
+        f.press(3);
+        CHECK(f.s().view == "parampages" && f.module->get_now("searched") == files_root + "/a.wav");
+        f.touch(0, true);
+        f.cc(71, 1);
+        CHECK(f.s().view == "fileflat" && f.s().title == "test-browse" && f.s().rows.size() == 2 && f.s().index == 0
+              && f.s().rows[0].second == "*");
+        for (int n = 0; n < 6; ++n) f.cc(71, 1);
+        CHECK(f.s().index == 1 && f.module->get_now("searched") == files_root + "/a.wav");
+        f.touch(0, false);
+        CHECK(f.s().view == "parampages" && f.module->get_now("searched") == files_root + "/b.wav");
+        // Back in the browser: nothing chosen.
+        f.touch(0, true);
+        f.press(3);
+        f.touch(0, false);
+        CHECK(f.s().view == "filepathbrowser" && f.s().index == 2);
+        f.press(51);
+        CHECK(f.s().view == "parampages" && f.module->get_now("searched") == files_root + "/b.wav");
+    }
+
+    // A module that declares no ui_hierarchy, while it says it is loading:
+    // Schwung's "Loading..." screen, asked again on its cadence; loaded, it
+    // has none: Schwung's preset browser; Back out.
+    const std::string plain_dir = "build/test-modules-plain/sound_generators/plain";
+    std::filesystem::create_directories(plain_dir);
+    std::filesystem::copy_file("build/test-modules/sound_generators/fake/dsp.so", plain_dir + "/dsp.so", std::filesystem::copy_options::overwrite_existing);
+    std::ofstream(plain_dir + "/module.json") << R"({"id": "plain", "name": "Plain", "abbrev": "PLN", "api_version": 2,
+      "component_type": "sound_generator", "dsp": "dsp.so", "capabilities": {"midi_in": true,
+      "chain_params": [{"key": "level", "name": "Level", "type": "float", "min": 0, "max": 1}]}})";
+    auto plain = schwung::scan_modules("build/test-modules-plain");
+    CHECK(plain.size() == 1);
+    if (plain.empty()) return;
+    {
+        Run p;
+        p.answers["is_loading"] = "1";
+        if (!start(plain[0], p)) return;
+        CHECK(p.s().view == "comploading" && p.lit(0, 0, 127, 9) > 10);
+        p.answers.clear();
+        for (int n = 0; n < 120 && p.s().view == "comploading"; ++n) p.frames(1);
+        CHECK(p.s().view == "compedit" && !p.pages->left());
+        p.press(51);
+        CHECK(p.pages->left() && p.s().view == "chainedit");
+    }
+
+    // The Module page's screens, Schwung's own (shadow_ui.js's, written
+    // again in host.js), Schwung's files in a folder of the test's: Module
+    // Help (help.json's topics; Back off them, Module with its menu open),
+    // Add to List (Schwung's module_lists.json), the module picker (Melodee's
+    // modules of the kind; Back: My Presets, its menu open; another module
+    // asked of Melodee over Schwung's loading screen), None and Remove
+    // Module (asked of Melodee, no question).
+    {
+        OwnSchwung own("test-schwung-trailing");
+        const std::string helped_root = "build/test-modules-help", helped_dir = helped_root + "/sound_generators/helped";
+        std::filesystem::remove_all(helped_root);
+        std::filesystem::create_directories(helped_dir);
+        std::filesystem::copy("build/test-modules/sound_generators/fake", helped_dir, std::filesystem::copy_options::recursive);
+        {
+            std::ifstream in(helped_dir + "/module.json");
+            std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            in.close();
+            text.replace(text.find("\"fake\""), 6, "\"helped\"");
+            text.replace(text.find("Fake Synth"), 10, "Helped");
+            std::ofstream(helped_dir + "/module.json") << text;
+        }
+        std::ofstream(helped_dir + "/help.json") << R"({"title": "Helped", "children": [
+          {"title": "Overview", "lines": ["A stand-in module", "for the tests"]},
+          {"title": "Controls", "children": [{"title": "Knobs", "lines": ["Turn them"]}]}]})";
+        auto helped = schwung::scan_modules(helped_root);
+        CHECK(helped.size() == 1);
+        if (helped.empty()) return;
+        Run t;
+        t.modules = R"([{"id": "helped", "name": "Helped", "abbrev": "HLP", "component_type": "sound_generator", "subcategory": ""},
+                        {"id": "other", "name": "Another", "abbrev": "", "component_type": "sound_generator", "subcategory": ""},
+                        {"id": "fx-one", "name": "An Effect", "abbrev": "", "component_type": "audio_fx", "subcategory": ""}])";
+        if (!start(helped[0], t)) return;
+        auto module_rows = [&] {
+            std::vector<std::string> labels;
+            for (const auto& row : t.s().rows) labels.push_back(row.first);
+            return labels;
+        };
+        CHECK(t.to("Module"));
+        CHECK((module_rows() == std::vector<std::string> {"Module Help", "Add to List", "Swap Module", "Remove Module", "Auto Sample"}));
+        // Module Help.
+        t.press(3);
+        t.press(3);
+        CHECK(t.s().view == "globalsettings" && t.s().title == "Help: Helped" && t.s().rows.size() == 2 && t.s().rows[1].first == "Controls");
+        CHECK(t.lit(0, 0, 127, 9) > 10 && t.lit(0, 56, 127, 63) > 10); // its header and its "Back: Helped"
+        t.press(3); // Overview: its text
+        CHECK(t.s().view == "globalsettings" && t.s().title == "Overview" && t.s().rows.empty());
+        t.press(51);
+        t.cc(14, 1);
+        t.press(3); // Controls: a list of its own
+        CHECK(t.s().title == "Controls" && t.s().rows.size() == 1 && t.s().rows[0].first == "Knobs");
+        t.press(51);
+        t.press(51);
+        CHECK(t.s().view == "parampages" && t.s().page == "Module" && t.wheel() && !t.pages->left());
+        // Add to List: Favorites ticked, Schwung's file written; Back: the
+        // Module page, its menu open, the row counting the list.
+        t.cc(14, 1);
+        t.press(3);
+        CHECK(t.s().view == "modulelists" && t.s().rows.size() == 3 && t.s().rows[0] == std::make_pair(std::string("Favorites"), std::string())
+              && t.s().rows[2].first == "Edit Lists...");
+        t.press(3);
+        CHECK(t.s().rows[0].second == "*");
+        {
+            std::ifstream in(own.root + "/module_lists.json");
+            std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            CHECK(has(text, "\"Favorites\"") && has(text, "\"helped\""));
+        }
+        t.press(51);
+        CHECK(t.s().view == "parampages" && t.s().page == "Module" && t.wheel() && t.s().rows.size() == 5
+              && t.s().rows[1] == std::make_pair(std::string("Add to List"), std::string("1")));
+        // Swap Module (a new grid: its menu on the first row): the picker,
+        // on the module loaded.
+        t.cc(14, 1);
+        t.cc(14, 1);
+        t.press(3);
+        CHECK(t.s().view == "compselect" && t.s().title == "S2 > Synth" && t.s().rows.size() == 5 && t.s().index == 4);
+        CHECK(t.s().rows.size() == 5 && t.s().rows[0] == std::make_pair(std::string("List"), std::string("All"))
+              && t.s().rows[1] == std::make_pair(std::string("Sort"), std::string("A-Z")) && t.s().rows[2].first == "None"
+              && t.s().rows[3].first == "Another" && t.s().rows[4] == std::make_pair(std::string("Helped"), std::string("*")));
+        CHECK(t.lit(0, 0, 127, 7) > 10);
+        t.press(51); // Back: the grid again, on My Presets, its menu open
+        CHECK(t.s().view == "parampages" && t.s().page == "My Presets" && t.wheel() && t.actions.empty());
+        // Another: asked of Melodee, Schwung's loading screen up until the
+        // new module's pages are in (Back: out to the Device View).
+        CHECK(t.to("Module"));
+        t.press(3);
+        t.cc(14, 1);
+        t.cc(14, 1);
+        t.press(3);
+        CHECK(t.s().view == "compselect");
+        t.cc(14, 127);
+        t.press(3);
+        t.frames(3);
+        CHECK(t.s().view == "comploading" && (t.actions == std::vector<std::string> {"swap other"}) && t.lit(0, 0, 127, 9) > 10);
+        t.frames(10);
+        CHECK(t.s().view == "comploading" && !t.pages->left());
+        t.press(51);
+        CHECK(t.pages->left());
+        // None: removed, asked of Melodee; and so does Remove Module's row.
+        t.pages->enter();
+        t.frames(10);
+        CHECK(t.to("Module"));
+        t.press(3);
+        t.cc(14, 1);
+        t.cc(14, 1);
+        t.press(3);
+        t.cc(14, 127);
+        t.cc(14, 127);
+        CHECK(t.s().view == "compselect" && t.s().index == 2);
+        t.press(3);
+        CHECK(t.actions.back() == "remove" && t.pages->left());
+        t.pages->enter();
+        t.frames(10);
+        CHECK(t.to("Module"));
+        t.press(3);
+        for (int n = 0; n < 3; ++n) t.cc(14, 1);
+        t.press(3);
+        CHECK(t.actions.size() == 3 && t.actions.back() == "remove" && t.pages->left());
+    }
+}
+
+void test_schwung_modules() {
+    // Schwung's module API, against the tests' stand-in module
+    // (tests/schwung/fake_module, built into build/test-modules by tests/test_schwung_host.py).
+    using Kind = schwung::ModuleParam::Kind;
+    const std::string root = "build/test-modules";
+    auto found = schwung::scan_modules(root);
+    CHECK(found.size() == 1);
+    if (found.empty()) return;
+    const auto& info = found[0];
+    CHECK(info.id == "fake" && info.name == "Fake Synth" && info.abbrev == "FAKE" && info.api == 2);
+    CHECK(info.dsp == root + "/sound_generators/fake/dsp.so");
+    std::string error;
+    auto loaded = schwung::LoadedModule::load(info, error);
+    CHECK(loaded && error.empty());
+    if (!loaded) { std::cerr << "fake module: " << error << '\n'; return; }
+    // Its parameters: chain_params' four (a file path is no knob), attack,
+    // described in its menu instead, and the table chosen from a list, first;
+    // its page, which root's menu lists as Webstream's does, no value.
+    CHECK(loaded->params.size() == 7 && !loaded->param("sample") && !loaded->param("") && !loaded->param("browse"));
+    CHECK(loaded->params.front().key == "table" && loaded->params.front().selector);
+    // Its menu: root, then the levels root links to.
+    CHECK(loaded->levels.size() == 3 && loaded->levels[0].name == "Fake" && loaded->levels[1].id == "env" && loaded->levels[2].id == "tables");
+    CHECK(loaded->levels[0].items.size() == 5 && loaded->levels[0].items[2].kind == schwung::MenuItem::Kind::Level
+          && loaded->levels[0].items[2].label == "Envelope");
+    CHECK(loaded->levels[2].items_param == "table_list" && loaded->levels[2].navigate_to == "root");
+    // Its knob pages: an empty knob kept in its place, the preset list no
+    // knob (it has the jogwheel), a level without knobs no page.
+    CHECK(loaded->pages.size() == 3 && loaded->pages[0].name == "Fake" && loaded->pages[1].name == "Envelope" && loaded->pages[1].level == 1);
+    CHECK((loaded->pages[0].knobs == std::vector<std::string> {"level", "wave", "", "voices"}));
+    // Its own page, drawn by its script, last (it does not ask to be first),
+    // with root's knobs.
+    CHECK(loaded->canvases.size() == 1 && loaded->canvases[0].as_page && loaded->canvases[0].enterable
+          && loaded->canvases[0].script == info.dir + "/page.js" && loaded->canvases[0].extra_keys == std::vector<std::string> {"level"});
+    CHECK(loaded->pages[2].canvas == 0 && loaded->pages[2].name == "Browse" && loaded->pages[2].knobs == loaded->pages[0].knobs);
+    // An action, not a value.
+    auto* go = loaded->param("go");
+    CHECK(go && go->trigger() && go->shown() == "PUSH" && !loaded->param("level")->trigger());
+    // Each value as the module reports it once created.
+    auto* attack = loaded->param("attack");
+    CHECK(attack && attack->short_name == "ATK" && attack->label == "Attack" && attack->max == 2 && std::abs(attack->value - 0.1) < 1e-6);
+    auto* wave = loaded->param("wave");
+    CHECK(wave && wave->label == "Waveform");
+    CHECK(wave && wave->kind == Kind::Enum && wave->value == 1 && wave->shown() == "Square" && wave->text() == "1");
+    if (wave) {
+        wave->turn(-1, false);
+        CHECK(wave->text() == "0" && wave->shown() == "Sine");
+        wave->turn(-5, false);
+        CHECK(wave->value == 0);
+        wave->take("Square"); // an answer by name
+        CHECK(wave->value == 1);
+    }
+    auto* level = loaded->param("level");
+    CHECK(level && std::abs(level->value - 0.5) < 1e-6);
+    if (level) {
+        level->turn(10, false);
+        CHECK(std::abs(level->value - 0.6) < 1e-9 && level->text() == "0.6" && level->shown() == "60%");
+        level->turn(1, true); // Shift: a tenth of a step
+        CHECK(std::abs(level->value - 0.601) < 1e-9);
+    }
+    auto* voices = loaded->param("voices");
+    CHECK(voices && voices->kind == Kind::Int && voices->value == 4);
+    if (voices) { voices->turn(10, false); CHECK(voices->value == 8); }
+    CHECK(loaded->preset_param == "preset" && loaded->preset_count == 10 && loaded->preset_name == "Fake 0");
+    auto* preset = loaded->param("preset");
+    CHECK(preset && preset->max == 9); // its max_param, preset_count, less one
+    // What the host tells it of the tempo, through get_bpm() and through
+    // schwung_move_info(), which it finds in the process.
+    schwung::set_module_tempo(97.0f);
+    CHECK(loaded->get_now("bpm") == "97" && loaded->get_now("tempo") == "97");
+    schwung::set_module_tempo(120.0f);
+
+    // Played as the audio thread plays it: notes, pressure, a parameter set
+    // and reads answered on the next block.
+    schwung::SynthPlayer player;
+    CHECK(player.set_module(loaded.get()));
+    AudioBlock in {}, out {};
+    out.fill(0);
+    player.render(in, out, 1.0f);
+    CHECK(player.live() && peak_of(out) == 0);
+    player.note_on(60, 127);
+    out.fill(0);
+    player.render(in, out, 1.0f);
+    int32_t loud = peak_of(out);
+    CHECK(loud > to_s32(0.1f));
+    player.pressure(60, 127);
+    player.ask("pressure");
+    player.ask("note");
+    out.fill(0);
+    player.render(in, out, 1.0f);
+    CHECK(peak_of(out) > loud);
+    schwung::SynthPlayer::Answer answer;
+    CHECK(player.answer(answer) && std::string(answer.key) == "pressure" && std::string(answer.value) == "127");
+    CHECK(player.answer(answer) && std::string(answer.key) == "note" && std::string(answer.value) == "60");
+    player.set("level", "0.25");
+    player.ask("level");
+    player.note_off(60);
+    out.fill(0);
+    player.render(in, out, 1.0f);
+    CHECK(peak_of(out) == 0);
+    CHECK(player.answer(answer) && std::string(answer.key) == "level" && std::string(answer.value) == "0.25");
+    // More asks than the queues hold at once (a preset change asks Surge for
+    // some 300 values): none dropped, each answered as room is made. The
+    // preset's name, asked first, comes back among the first, not after them all.
+    {
+        for (int n = 0; n < 300; ++n) player.ask("value" + std::to_string(n));
+        player.ask("value200"); // still waiting: asked once
+        player.ask("preset_name", true);
+        CHECK(player.waiting_asks() > 0);
+        int answers = 0, name_at = -1;
+        std::string name;
+        for (int block = 0; block < 400 && (player.waiting_asks() || answers < 301); ++block) {
+            player.render(in, out, 1.0f);
+            while (player.answer(answer)) {
+                if (std::string(answer.key) == "preset_name") { name = answer.value; name_at = answers; }
+                ++answers;
+            }
+            player.send_asks(); // as the service does
+        }
+        CHECK(answers == 301 && !player.waiting_asks());
+        CHECK(name == "Fake 0" && name_at >= 0 && name_at < 80);
+        // A module replaced: its keys still waiting are forgotten.
+        for (int n = 0; n < 100; ++n) player.ask("value" + std::to_string(n));
+        CHECK(player.waiting_asks() > 0);
+        player.drop_asks();
+        CHECK(!player.waiting_asks());
+        for (int block = 0; block < 40; ++block) {
+            player.render(in, out, 1.0f);
+            while (player.answer(answer)) {}
+        }
+    }
+    // A call that holds the audio thread up is reported, with what it was.
+    schwung::SynthPlayer::Slow slow;
+    CHECK(!player.slow(slow)); // nothing slow so far
+    player.set("stall", "3");
+    player.render(in, out, 1.0f);
+    CHECK(player.slow(slow) && std::string(slow.what) == "set stall=3" && slow.us >= 3000);
+    // A source (a stream, no MIDI) plays on the player's own thread, ahead:
+    // a stall of its holds that thread up, never the audio thread.
+    {
+        schwung::SynthPlayer streaming;
+        loaded->source = true;
+        CHECK(streaming.set_module(loaded.get()));
+        streaming.note_on(60, 127); // to its thread, in order
+        int32_t heard = 0;
+        for (int block = 0; block < 60; ++block) {
+            out.fill(0);
+            streaming.render(in, out, 1.0f);
+            heard = std::max(heard, peak_of(out));
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        }
+        CHECK(heard > to_s32(0.05f)); // level 0.25, set above
+        streaming.set("stall", "80"); // its thread waits 80 ms, past its 35 ms lead
+        double slowest_ms = 0;
+        // Until its lead has run out (a slow machine may take longer to get there).
+        for (int block = 0; block < 30 || (block < 300 && !streaming.stream_late()); ++block) {
+            auto begun = std::chrono::steady_clock::now();
+            out.fill(0);
+            streaming.render(in, out, 1.0f);
+            slowest_ms = std::max(slowest_ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count());
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        }
+        CHECK(slowest_ms < 5);             // the audio thread was never held
+        CHECK(streaming.stream_late() > 0); // and the stream ran dry for a moment instead
+        schwung::SynthPlayer::Slow stalled;
+        bool reported = false;
+        bool small_reported = false;
+        while (streaming.slow(stalled)) {
+            reported |= std::string(stalled.what) == "set stall=80";
+            small_reported |= stalled.us < schwung::SynthPlayer::source_slow_us;
+        }
+        CHECK(reported && !small_reported); // ahead of time, only a stall that eats into the lead
+        // Let go: its thread hands the commands back, and the module.
+        CHECK(streaming.set_module(nullptr));
+        schwung::LoadedModule* back = nullptr;
+        for (int tries = 0; tries < 100 && !back; ++tries) {
+            streaming.render(in, out, 1.0f);
+            back = streaming.retired();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        CHECK(back == loaded.get());
+        streaming.note_off(60);
+        loaded->source = false;
+    }
+    loaded->api->on_midi(loaded->instance, std::array<uint8_t, 3> {0x80, 60, 0}.data(), 3, 0);
+
+    // Let go: handed back, to be destroyed off the audio thread.
+    CHECK(!player.retired());
+    CHECK(player.set_module(nullptr));
+    player.render(in, out, 1.0f);
+    CHECK(!player.live() && player.retired() == loaded.get());
+}
+
+void test_schwung_display() {
+    // Schwung's screen, rule by rule as its js_display.c has them
+    // (schwung_display.h), then the same through the JS globals Schwung's
+    // own screen code calls.
+    using schwung::SchwungDisplay;
+    auto lit = [](const SchwungDisplay& d) {
+        std::vector<std::pair<int, int>> on;
+        for (int y = 0; y < SchwungDisplay::height; ++y)
+            for (int x = 0; x < SchwungDisplay::width; ++x)
+                if (d.pixel(x, y)) on.emplace_back(x, y);
+        return on;
+    };
+    using Points = std::vector<std::pair<int, int>>;
+    SchwungDisplay d;
+    // A line's pixels depend on the end it starts from.
+    d.draw_line(0, 0, 2, 1, 1);
+    CHECK((lit(d) == Points {{0, 0}, {1, 0}, {2, 1}}));
+    d.clear();
+    d.draw_line(2, 1, 0, 0, 1);
+    CHECK((lit(d) == Points {{0, 0}, {1, 1}, {2, 1}}));
+    d.clear();
+    d.draw_line(5, 9, 5, 7, 1); // a vertical run, both ends in
+    CHECK((lit(d) == Points {{5, 7}, {5, 8}, {5, 9}}));
+    d.clear();
+    d.draw_line(3, 3, 3, 3, 7); // any colour but 0 is white; a point is one pixel
+    CHECK((lit(d) == Points {{3, 3}}));
+    // Rectangles: nothing for a size <= 0; clipped at the edges.
+    d.clear();
+    d.fill_rect(0, 0, 0, 5, 1);
+    d.fill_rect(0, 0, 5, -1, 1);
+    d.draw_rect(0, 0, -2, 2, 1);
+    CHECK(lit(d).empty());
+    d.fill_rect(126, 62, 5, 5, 1);
+    CHECK((lit(d) == Points {{126, 62}, {127, 62}, {126, 63}, {127, 63}}));
+    d.clear();
+    d.draw_rect(1, 1, 3, 3, 1);
+    CHECK(lit(d).size() == 8 && !d.pixel(2, 2));
+    // Circles: a point at r 0, a plus at r 1; the outline is one pixel per
+    // row and per column, unioned; an arc runs clockwise from twelve o'clock.
+    d.clear();
+    d.fill_circle(10, 10, 0, 1);
+    CHECK((lit(d) == Points {{10, 10}}));
+    d.clear();
+    d.fill_circle(10, 10, 1, 1);
+    CHECK((lit(d) == Points {{10, 9}, {9, 10}, {10, 10}, {11, 10}, {10, 11}}));
+    d.clear();
+    d.draw_circle(20, 20, 4, 1);
+    CHECK(d.pixel(20, 16) && d.pixel(24, 20) && d.pixel(20, 24) && d.pixel(16, 20) && !d.pixel(20, 20));
+    d.clear();
+    d.draw_arc(20, 20, 4, 0, 90, 1); // twelve to three o'clock
+    CHECK(d.pixel(20, 16) && d.pixel(24, 20) && !d.pixel(16, 20) && !d.pixel(20, 24));
+    d.clear();
+    d.draw_arc(20, 20, 4, 450, 90, 1); // 450 is 90: three to six o'clock
+    CHECK(d.pixel(24, 20) && d.pixel(20, 24) && !d.pixel(20, 16) && !d.pixel(16, 20));
+    d.clear();
+    d.draw_arc(20, 20, 4, 0, 0, 1);
+    CHECK(lit(d).empty());
+
+    // The font: Schwung's own (the Move's, or its table of it in the tests'
+    // copy, tools/dependencies.py).
+    if (!std::filesystem::exists(schwung::schwung_path(std::string(schwung::schwung_folder) + "/host/font.png"))) {
+        std::cerr << "schwung display: no Schwung font (code_root), text skipped\n";
+        return;
+    }
+    CHECK(d.text_width("Hi") == 10);    // H 5 + 1, i 3 + 1
+    CHECK(d.text_width("\xc2\xb0") == 5); // UTF-8's lead byte has no glyph (1), then ° (3 + 1)
+    CHECK(d.text_width("\xc3\xa4") == 2); // ä never draws
+    CHECK(d.font_height() == 7);
+    d.clear();
+    d.print(4, 2, "!", 1); // trimmed to its ink, drawn from y down
+    CHECK((lit(d) == Points {{4, 2}, {4, 3}, {4, 4}, {4, 5}, {4, 6}, {4, 8}}));
+    d.fill_rect(0, 20, 20, 9, 1);
+    d.print(1, 21, "!", 0); // only the ink is written: black on white
+    CHECK(!d.pixel(1, 21) && d.pixel(2, 21) && d.pixel(0, 21));
+    auto packed = d.packed(); // Schwung's packed screen: a byte a column of 8 rows
+    CHECK(packed[4] == ((1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6)) && packed[128 + 4] == 1);
+
+    // The globals, as Schwung's bindings answer: too few arguments draw
+    // nothing (fill_rect needs five, print four); the line and circles
+    // default to white; text_width counts as above.
+    std::vector<std::string> sets;
+    schwung::CanvasPage::Host host;
+    host.get = [](const std::string&) { return std::string(); };
+    host.set = [&](const std::string& key, const std::string& value) { sets.push_back(key + "=" + value); };
+    std::string error;
+    auto page = schwung::CanvasPage::load_source(R"(
+        globalThis.canvas_overlay = { drawPage(ctx) {
+            clear_screen();
+            fill_rect(0, 0, 4, 4);
+            fill_rect(0, 10, 2, 2, 1);
+            print(10, 0, "A");
+            print(10, 10, "A", 1);
+            draw_line(30, 0, 30, 2);
+            fill_circle(40, 5, 0);
+            draw_arc(50, 10, 2, 0, 90);
+            set_pixel(60, 0);
+            set_pixel(60, 1, 1);
+            ctx.setParam("width", String(text_width("Hi")));
+            ctx.setParam("names", [fill_rect.name, print.name, draw_line.name].join());
+            ctx.setParam("fonts", String(set_font("/no/such.png")) + "," + get_font_height());
+        } };)", "globals.js", host, error);
+    CHECK(page && error.empty());
+    if (!page) { std::cerr << "globals.js: " << error << '\n'; return; }
+    juce::Image screen(juce::Image::ARGB, 128, 64, true);
+    {
+        juce::Graphics g(screen);
+        schwung::CanvasPage::Frame frame;
+        frame.clear = false;
+        page->draw(g, {}, frame);
+    }
+    const auto& on = page->screen();
+    CHECK(!on.pixel(0, 0) && on.pixel(0, 10) && on.pixel(1, 11));       // four arguments: nothing
+    CHECK(!on.pixel(12, 0) && on.pixel(12, 10));                        // three: nothing
+    CHECK(on.pixel(30, 0) && on.pixel(30, 2) && on.pixel(40, 5));       // white by default
+    CHECK(on.pixel(50, 8) && on.pixel(52, 10) && !on.pixel(48, 10));    // its quarter
+    CHECK(!on.pixel(60, 0) && on.pixel(60, 1));                         // set_pixel needs three
+    CHECK((sets == std::vector<std::string> {"width=10", "names=fill_rect,print,draw_line", "fonts=false,7"}));
+}
+
+void test_canvas_page() {
+    // A module's own page script, hosted as Schwung hosts it.
+    struct Calls { std::vector<std::string> sets; std::string title, initial, opened; int changed = 0; } calls;
+    schwung::CanvasPage::Host host;
+    host.get = [](const std::string& key) { return key == "level" ? std::string("0.42") : std::string(); };
+    host.set = [&](const std::string& key, const std::string& value) { calls.sets.push_back(key + "=" + value); };
+    host.text_entry = [&](const std::string& title, const std::string& initial) { calls.title = title; calls.initial = initial; };
+    host.open_file = [&](const std::string& path) { calls.opened = path; };
+    host.changed = [&] { ++calls.changed; };
+    std::string error;
+    auto page = schwung::CanvasPage::load("tests/schwung/fake_module/page.js", host, error);
+    CHECK(page && error.empty());
+    if (!page) { std::cerr << "page.js: " << error << '\n'; return; }
+    juce::Image screen(juce::Image::ARGB, 128, 64, true);
+    {
+        juce::Graphics g(screen);
+        page->draw(g, {{"level", "0.5"}});
+    }
+    CHECK(page->pixel(0, 0) && page->pixel(9, 9) && !page->pixel(10, 10)); // its block
+    CHECK(page->pixel(50, 30) && !page->pixel(42, 30));                     // the value it was given, not asked for
+    CHECK(page->pixel(1, 41));                                              // QuickJS's std module, imported
+    CHECK(screen.getPixelAt(0, 0).getBrightness() > 0.5f && screen.getPixelAt(64, 50).getBrightness() < 0.5f);
+    page->midi(0xb0, 14, 1);
+    page->midi(0xb0, 3, 127);
+    CHECK((calls.sets == std::vector<std::string> {"level=0.9"}) && calls.title == "Search" && calls.initial == "ab");
+    page->text_entered("drums", false);
+    page->text_entered("ignored", true);
+    CHECK(calls.sets.size() == 2 && calls.sets[1] == "searched=drums");
+    CHECK(page->back());  // a level up
+    CHECK(!page->back()); // at its top
+    CHECK(calls.changed == 6); // each gesture, not the draw
+    // What the page keeps in ctx.state goes with the module and comes back
+    // onto a new page: here a level down, as it was left.
+    page->midi(0xb0, 3, 127);
+    auto kept = page->saved_state();
+    CHECK(kept.find("\"depth\":1") != std::string::npos);
+    auto again = schwung::CanvasPage::load("tests/schwung/fake_module/page.js", host, error);
+    CHECK(again != nullptr);
+    if (again) {
+        CHECK(again->saved_state().empty()); // nothing kept yet
+        again->restore_state("not json");
+        again->restore_state("[1, 2]");
+        again->restore_state(kept);
+        CHECK(again->back() && !again->back());
+        CHECK(again->saved_state() == "{\"depth\":0}");
+    }
+    // A script that throws is reported and not called again; one that does
+    // not parse, or sets no page, is refused.
+    std::filesystem::create_directories("build/test-pages");
+    std::ofstream("build/test-pages/throws.js") << "let n = 0; globalThis.canvas_overlay = { drawPage(ctx) { n++; ctx.setParam('n', String(n)); throw new Error('boom'); } };\n";
+    std::ofstream("build/test-pages/broken.js") << "globalThis.canvas_overlay = { drawPage( };\n";
+    std::ofstream("build/test-pages/none.js") << "const x = 1;\n";
+    calls.sets.clear();
+    auto throws = schwung::CanvasPage::load("build/test-pages/throws.js", host, error);
+    CHECK(throws != nullptr);
+    if (throws) {
+        juce::Graphics g(screen);
+        throws->draw(g, {});
+        throws->draw(g, {});
+        CHECK((calls.sets == std::vector<std::string> {"n=1"}));
+    }
+    CHECK(!schwung::CanvasPage::load("build/test-pages/broken.js", host, error) && !error.empty());
+    CHECK(!schwung::CanvasPage::load("build/test-pages/none.js", host, error) && has(error, "canvas_overlay"));
+    CHECK(!schwung::CanvasPage::load("build/test-pages/missing.js", host, error));
+    // What a draw is told, as Schwung's shadow UI tells it: one script draws
+    // several pages and tells them apart by the key (Schimera's four), lays
+    // itself out from ctx.width and ctx.height, and is given its knobs.
+    std::ofstream("build/test-pages/frame.js")
+        << "globalThis.canvas_overlay = { drawPage(ctx, o) {\n"
+           "  if (o.key !== 'shape') return;\n"
+           "  ctx.setParam('seen', [o.key, o.width, o.height, ctx.width, ctx.height, o.keys.join('|'), o.values.jaw, o.base.jaw, o.touched].join(','));\n"
+           "  ctx.setPixel(ctx.width - 1, ctx.height - 1, 1);\n"
+           "} };\n";
+    calls.sets.clear();
+    auto framed = schwung::CanvasPage::load("build/test-pages/frame.js", host, error);
+    CHECK(framed != nullptr);
+    if (framed) {
+        juce::Graphics g(screen);
+        schwung::CanvasPage::Frame frame;
+        frame.key = "line";
+        framed->draw(g, {}, frame);
+        CHECK(calls.sets.empty() && !framed->pixel(127, 63)); // another page's key: it draws nothing
+        frame.key = "shape";
+        frame.keys = {"jaw", "lips"};
+        frame.height = 47;
+        framed->draw(g, {{"jaw", "0.25"}}, frame);
+        CHECK((calls.sets == std::vector<std::string> {"seen=shape,128,47,128,47,jaw|lips,0.25,0.25,-1"}));
+        CHECK(framed->pixel(127, 46) && !framed->pixel(127, 63));
+    }
+}
+
+// ---------------------------------------------------------------- the device
+
+// The device's defaults (use_device() with every function null): Schwung's paths as named, no folders, nothing sent or
+// counted, no light, no reader, a library opened where it is. Then Schwung's folder where a device keeps it: its code
+// (shared/, shadow/, host/) in one place, its own files in another, any other path as it is.
+void test_device_paths() {
+    schwung::use_device(schwung::Device {});
+    const auto& d = schwung::device();
+    CHECK(std::string(d.tag) == "SCHWUNG" && d.data_root().empty() && d.modules_root().empty() && d.code_root().empty());
+    const uint8_t note[3] {0x90, 60, 100};
+    CHECK(d.send_midi(note, 3, 0) == 0 && d.midi_sent() == 0 && !d.reader_on());
+    CHECK(d.light(5) == schwung::light_none && d.knob_light(5) == schwung::light_none);
+    schwung::ModuleInfo info;
+    info.dsp = "/somewhere/dsp.so";
+    info.dir = "/somewhere";
+    std::string library = info.dsp, folder = info.dir, why;
+    CHECK(d.stage(info, library, folder, why) && library == info.dsp && folder == info.dir && why.empty());
+    d.unstage(library);
+    d.lock_code();
+    d.prefault_stack();
+    CHECK(schwung::schwung_path("/data/UserData/schwung/shared/a.mjs") == "/data/UserData/schwung/shared/a.mjs");
+    CHECK(schwung::schwung_path("/data/UserData/schwung/presets") == "/data/UserData/schwung/presets");
+
+    schwung::Device moved;
+    moved.tag = "TEST";
+    moved.code_root = [] { return std::string("/code"); };
+    moved.data_root = [] { return std::string("/own"); };
+    moved.light = [](int palette) { return uint32_t(palette); };
+    schwung::use_device(moved);
+    CHECK(std::string(schwung::device().tag) == "TEST");
+    CHECK(schwung::device().knob_light(7) == 7u); // a ring lit as a pad, unless told otherwise
+    CHECK(schwung::schwung_path("/data/UserData/schwung/shared/param_pages/page_controller.mjs") == "/code/shared/param_pages/page_controller.mjs");
+    CHECK(schwung::schwung_path("/data/UserData/schwung/shadow") == "/code/shadow");
+    CHECK(schwung::schwung_path("/data/UserData/schwung/host/font.png") == "/code/host/font.png");
+    CHECK(schwung::schwung_path("/data/UserData/schwung/module_lists.json") == "/own/module_lists.json");
+    CHECK(schwung::schwung_path("/data/UserData/schwung/modules/sound_generators/fake") == "/own/modules/sound_generators/fake");
+    CHECK(schwung::schwung_path("/data/UserData/schwung/sharedness") == "/own/sharedness");
+    CHECK(schwung::schwung_path("/data/UserData/schwung") == "/own");
+    CHECK(schwung::schwung_path("/data/UserData/schwungs/x") == "/data/UserData/schwungs/x");
+    CHECK(schwung::schwung_path("shared/a.mjs") == "shared/a.mjs");
+    schwung::use_device(tests_device());
+}
+
+// A module's MIDI out (midi_send_external: USB-MIDI packets) handed to the device a message at a time, on the cable
+// the module named, the packets that carry none (CIN 0 and 1) skipped; the device told whether the thread plays
+// modules (the Move queues those apart, never waiting). A refusal stops the rest, and the module is told how many went.
+struct SentMidi { std::vector<uint8_t> bytes; int cable = -1; bool playing = false; };
+std::vector<SentMidi> sent_midi;
+size_t midi_room = 100;
+void test_device_midi_out() {
+    schwung::Device device = tests_device();
+    device.send_midi = [](const uint8_t* bytes, int size, int cable) {
+        if (sent_midi.size() >= midi_room) return 0;
+        sent_midi.push_back({std::vector<uint8_t>(bytes, bytes + size), cable, schwung::plays_modules()});
+        return 1;
+    };
+    schwung::use_device(device);
+    setenv("FAKE_MODULE_ECHO", "1", 1);
+    auto found = schwung::scan_modules("build/test-modules");
+    std::string error;
+    auto loaded = found.empty() ? nullptr : schwung::LoadedModule::load(found[0], error);
+    unsetenv("FAKE_MODULE_ECHO");
+    CHECK(loaded);
+    if (!loaded) { schwung::use_device(tests_device()); return; }
+    std::thread([&] { // a thread of its own (the module's, a page's): not one that plays modules
+        loaded->set_now("midi_out", "09903c64" "00000000" "10000000" "28803c00" "0bb00740");
+        CHECK(loaded->get_now("midi_out") == "3");
+    }).join();
+    CHECK(sent_midi.size() == 3);
+    if (sent_midi.size() == 3) {
+        CHECK((sent_midi[0].bytes == std::vector<uint8_t> {0x90, 0x3c, 0x64}) && sent_midi[0].cable == 0 && !sent_midi[0].playing);
+        CHECK((sent_midi[1].bytes == std::vector<uint8_t> {0x80, 0x3c, 0x00}) && sent_midi[1].cable == 2);
+        CHECK((sent_midi[2].bytes == std::vector<uint8_t> {0xb0, 0x07, 0x40}) && sent_midi[2].cable == 0);
+    }
+    std::thread([&] { // an audio thread: the stand-in echoes the note it plays
+        schwung::module_audio_thread();
+        const uint8_t on[3] {0x90, 64, 90};
+        loaded->api->on_midi(loaded->instance, on, 3, 0);
+    }).join();
+    CHECK(sent_midi.size() == 4 && sent_midi.back().playing && (sent_midi.back().bytes == std::vector<uint8_t> {0x90, 64, 90}));
+    midi_room = sent_midi.size() + 1; // one more taken, then refused
+    std::thread([&] {
+        loaded->set_now("midi_out", "09903c64" "09903d64" "09903e64");
+        CHECK(loaded->get_now("midi_out") == "1");
+    }).join();
+    CHECK(sent_midi.size() == 5);
+    loaded.reset();
+    sent_midi.clear();
+    midi_room = 100;
+    schwung::use_device(tests_device());
+}
+
+// A library opened elsewhere (Device::stage): dlopen() gets the device's library and the module is told the device's
+// folder; a refusal opens nothing and says why; a library that cannot be opened is handed back (unstage).
+std::string staged_library, unstaged_library;
+void test_device_stage() {
+    std::filesystem::remove_all("build/test-staged");
+    std::filesystem::create_directories("build/test-staged/folder");
+    std::filesystem::copy_file("build/test-modules/sound_generators/fake/dsp.so", "build/test-staged/copy.so");
+    schwung::Device device = tests_device();
+    device.stage = [](const schwung::ModuleInfo& module, std::string& library, std::string& folder, std::string& why) {
+        if (module.id == "refused") { why = "not here"; return false; }
+        library = staged_library;
+        folder = "build/test-staged/folder";
+        return true;
+    };
+    device.unstage = [](const std::string& library) { unstaged_library = library; };
+    schwung::use_device(device);
+    auto found = schwung::scan_modules("build/test-modules");
+    CHECK(found.size() == 1);
+    if (found.empty()) { schwung::use_device(tests_device()); return; }
+    std::string error;
+    staged_library = std::filesystem::absolute("build/test-staged/copy.so").string();
+    auto loaded = schwung::LoadedModule::load(found[0], error);
+    CHECK(loaded && error.empty() && unstaged_library.empty());
+    if (loaded) {
+        std::ifstream maps("/proc/self/maps");
+        std::string mapped((std::istreambuf_iterator<char>(maps)), std::istreambuf_iterator<char>());
+        CHECK(has(mapped, staged_library));
+        CHECK(loaded->get_now("dir") == "build/test-staged/folder");
+        CHECK(loaded->info().dsp == found[0].dsp); // the module is still where it is, as the rack names it
+    }
+    staged_library = std::filesystem::absolute("build/test-staged/missing.so").string();
+    CHECK(!schwung::LoadedModule::load(found[0], error) && !error.empty() && unstaged_library == staged_library);
+    auto refused = found[0];
+    refused.id = "refused";
+    error.clear();
+    CHECK(!schwung::LoadedModule::load(refused, error) && error == "not here");
+    CHECK(!schwung::LoadedModule::load_audio_fx(refused, error) && error == "not here");
+    schwung::use_device(tests_device());
+}
+
+// The plug-in kind on a device that gives it nothing (use_device() with every function null, as a product that names
+// no folder): registered under Schwung's own tag, it lists no folders, and the stand-in synth opened from its folder
+// loads, plays a note, draws (blank: no screen code, so no pages) and takes the controls, keeps its values, lights
+// nothing, and its MIDI out (asked to echo) is refused without harm.
+void test_null_device() {
+    schwung::use_device(schwung::Device {});
+    schwung::register_modules();
+    const auto* kind = melodee::plugin_kind("SCHWUNG");
+    CHECK(kind && kind->describe && kind->open && kind->folders && kind->report);
+    if (!kind || !kind->describe || !kind->open || !kind->folders || !kind->report) { schwung::use_device(tests_device()); return; }
+    CHECK(kind->folders().empty());
+    melodee::PluginFile file;
+    file.path = "build/test-modules/sound_generators/fake";
+    CHECK(kind->describe(file.path, file) && file.instrument == 1 && file.why.empty() && file.name == "Fake Synth");
+    std::string why;
+    CHECK(!kind->open(file, 48000.0, 128, why) && !why.empty()); // 44.1 kHz only, as Schwung calls a module
+    why.clear();
+    setenv("FAKE_MODULE_ECHO", "1", 1);
+    auto plugin = kind->open(file, 44100.0, 128, why);
+    unsetenv("FAKE_MODULE_ECHO");
+    CHECK(plugin && why.empty());
+    if (!plugin) { schwung::use_device(tests_device()); return; }
+    plugin->prepareToPlay(44100.0, 128);
+    juce::AudioBuffer<float> buffer(2, 128);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(100)), 0);
+    float peak = 0;
+    std::thread([&] { // as the rack's audio thread
+        for (int block = 0; block < 8; ++block) {
+            buffer.clear();
+            plugin->processBlock(buffer, midi);
+            midi.clear();
+            peak = std::max(peak, buffer.getMagnitude(0, 0, 128));
+        }
+    }).join();
+    CHECK(peak > 0.05f);
+    auto* screen = dynamic_cast<melodee::ScreenSource*>(plugin.get());
+    CHECK(screen && !screen->hasScreen());
+    if (screen) {
+        std::vector<uint32_t> pixels(128 * 64, 0x123456u);
+        sample_screen_frame frame {};
+        frame.pixels = pixels.data();
+        frame.width = 128;
+        frame.height = 64;
+        frame.stride = 128;
+        frame.area = SAMPLE_SCREEN_PAGE;
+        frame.redraw_all = 1;
+        bool changed = false;
+        CHECK(screen->screenDraw(frame, changed));
+        CHECK(std::all_of(pixels.begin(), pixels.end(), [](uint32_t p) { return p == 0; }));
+        bool used = false;
+        melodee::ScreenInput wheel;
+        wheel.key = melodee::ScreenKey::Wheel;
+        wheel.value = 1;
+        CHECK(screen->screenEvent(wheel, used));
+        melodee::ScreenInput back;
+        back.key = melodee::ScreenKey::Back;
+        CHECK(screen->screenEvent(back, used) && !used); // no pages to go up in: the shell leaves
+        melodee::ScreenLights lights;
+        CHECK(!screen->screenLights(lights));
+    }
+    juce::MemoryBlock state;
+    plugin->getStateInformation(state);
+    CHECK(state.getSize() > 0);
+    plugin->setStateInformation(state.getData(), int(state.getSize()));
+    CHECK(has(kind->report(*plugin), "midi_out=0"));
+    plugin->releaseResources();
+    plugin.reset();
+    schwung::use_device(tests_device());
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    code_folder = argc > 1 ? std::filesystem::absolute(argv[1]).string() : std::string();
+    schwung::use_device(tests_device());
+    test_device_paths();
+    test_null_device();
+    test_device_midi_out();
+    test_device_stage();
+    test_schwung_modules();
+    test_module_pages_shown();
+    test_schwung_display();
+    test_schwung_pages();
+    test_canvas_page();
+    std::cout << "schwung-host: " << checks - failures << " of " << checks << " checks passed\n";
+    return failures ? 1 : 0;
+}
