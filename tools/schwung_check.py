@@ -60,6 +60,8 @@ INTERNET = {
 # none being given (and none looked for).
 OWN = {
     "belt-in": "the MPC's input (mic or line): a synth is given none here",
+    "vocoder": "the MPC's input (mic or line) as its voice, over the sound through it: none given here",
+    "work-in": "the MPC's input (mic or line): a synth is given none here",
     "smack-in": "the MPC's input (mic or line): a synth is given none here",
     "concat": "the user's samples (UserLibrary)",
     "dr32": "the user's kits or samples (UserLibrary; Move's own kits are not on the MPC)",
