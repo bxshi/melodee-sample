@@ -61,6 +61,24 @@ int main() {
     check(!host_allowed("") && !host_allowed("evil.example") && !host_allowed("evil.example:8080")
           && !host_allowed("192.168.155.1.evil.example") && !host_allowed("melodee.local.evil.example")
           && !host_allowed(".local"), "host_allowed refuses names");
+    // A computer sharing its internet reaches the MPC at the address it leased there (net/usb_lease.h), by number or
+    // by melodee.local, which answers it with that address.
+    check(host_allowed("192.168.2.5") && host_allowed("192.168.2.5:80") && host_allowed("10.42.0.17:8080")
+          && host_allowed("192.168.137.40") && host_allowed("melodee.local:80"), "host_allowed takes a leased address");
+
+    // melodee.local's address for the computer asking: the MPC's own in its range, the lease's in the sharing
+    // computer's, the MPC's own (the first) for anyone else.
+    const auto ipv4 = [](const char* text) { in_addr a {}; inet_pton(AF_INET, text, &a); return uint32_t(a.s_addr); };
+    const std::vector<OwnAddress> both = {{ipv4("192.168.155.1"), ipv4("255.255.255.240")}, {ipv4("192.168.2.5"), ipv4("255.255.255.0")}};
+    check(address_for(ipv4("192.168.2.1"), both) == ipv4("192.168.2.5"), "address_for: the lease's for the sharing computer");
+    check(address_for(ipv4("192.168.155.3"), both) == ipv4("192.168.155.1"), "address_for: the MPC's own for a computer in its range");
+    check(address_for(ipv4("10.42.0.1"), both) == ipv4("192.168.155.1") && address_for(0, both) == ipv4("192.168.155.1"),
+          "address_for: the first for an unknown range");
+    check(address_for(ipv4("192.168.155.17"), both) == ipv4("192.168.155.1"), "address_for: just past the /28 is not in it");
+    check(address_for(ipv4("192.168.2.1"), {}) == 0, "address_for: none without an address");
+    const std::vector<OwnAddress> nested = {{ipv4("10.0.0.1"), ipv4("255.0.0.0")}, {ipv4("10.42.0.9"), ipv4("255.255.255.0")}};
+    check(address_for(ipv4("10.42.0.1"), nested) == ipv4("10.42.0.9") && address_for(ipv4("10.1.0.1"), nested) == ipv4("10.0.0.1"),
+          "address_for: the narrowest range that holds the asker");
 
     // melodee.local's answers: an A question gets the address, anything else nothing.
     const uint32_t address = htonl(0xC0A89B01); // 192.168.155.1

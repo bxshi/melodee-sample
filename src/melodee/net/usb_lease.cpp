@@ -1,0 +1,791 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+#include "melodee/net/usb_lease.h"
+#include "melodee/net/https.h"
+#include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <sched.h>
+#include <signal.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <memory>
+#include <sstream>
+
+namespace melodee::net {
+namespace {
+
+constexpr const char *script_name = "udhcpc.sh", *event_name = "event", *held_name = "held", *pid_name = "udhcpc.pid",
+                      *log_name = "udhcpc.log";
+// The route's marks, by which the kernel deletes it and nothing else: a protocol no routing daemon uses
+// (linux/rtnetlink.h names 0-18, 42, 99 and 186-192) and a metric below any default route a system would add.
+constexpr const char* route_protocol = "77";
+constexpr const char* route_metric = "2048";
+constexpr unsigned route_metric_value = 2048;
+
+// ---------------------------------------------------------------- addresses
+
+uint32_t host(uint32_t address) { return ntohl(address); }
+// The prefix length of a mask (network order), -1 where its ones are not all first.
+int prefix_of(uint32_t mask) {
+    const uint32_t m = host(mask), rest = ~m;
+    if (rest & (rest + 1)) return -1;
+    return __builtin_popcount(m);
+}
+bool in_range(uint32_t address, const Range& range) { return ((address ^ range.address) & range.mask) == 0; }
+bool overlap(const Range& a, const Range& b) { return ((a.address ^ b.address) & a.mask & b.mask) == 0; }
+// An address a host may have or be asked at: not this network (0/8), loopback (127/8), link-local (169.254/16),
+// multicast or reserved (224 and up).
+bool ordinary(uint32_t address) {
+    const uint32_t a = host(address);
+    return (a >> 24) != 0 && (a >> 24) != 127 && (a >> 16) != 0xa9fe && (a >> 24) < 224;
+}
+bool kept_address(uint32_t address, const std::vector<Range>& kept) {
+    for (const auto& range : kept)
+        if (in_range(address, range)) return true;
+    return false;
+}
+std::vector<std::string> words_of(const std::string& text) {
+    std::vector<std::string> out;
+    std::istringstream in(text);
+    for (std::string word; std::getline(in, word, ' ');)
+        if (!word.empty()) out.push_back(word);
+    return out;
+}
+std::string range_name(const Range& range) { return ipv4_name(range.address & range.mask) + "/" + std::to_string(prefix_of(range.mask)); }
+
+// ---------------------------------------------------------------- files (run/ alone)
+
+bool write_file(const std::string& path, const std::string& text, mode_t mode = 0600) {
+    const std::string fresh = path + ".new";
+    const int fd = ::open(fresh.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, mode);
+    if (fd < 0) return false;
+    bool done = ::write(fd, text.data(), text.size()) == ssize_t(text.size());
+    done = ::fchmod(fd, mode) == 0 && done;
+    done = ::close(fd) == 0 && done;
+    if (!done || ::rename(fresh.c_str(), path.c_str()) != 0) {
+        ::unlink(fresh.c_str());
+        return false;
+    }
+    return true;
+}
+std::string read_file(const std::string& path, size_t most = 4096) {
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return {};
+    std::string out(most, '\0');
+    size_t got = 0;
+    for (ssize_t n; got < most && (n = ::read(fd, &out[got], most - got)) > 0;) got += size_t(n);
+    ::close(fd);
+    out.resize(got);
+    return out;
+}
+
+// ---------------------------------------------------------------- children
+
+// What a child is started with, every byte made before it is: until it runs its program it shares Melodee's memory
+// (CLONE_VM | CLONE_VFORK, as posix_spawn does, so no page of the audio thread's is copied) and may only make system
+// calls.
+struct Launch {
+    std::vector<std::string> words;
+    std::vector<char*> argv, envp;
+    int in = -1, out = -1;
+    pid_t melodee = 0;
+    int last_fd = 0;
+    volatile int failed = 0;
+};
+
+int launched(void* given) {
+    auto& l = *static_cast<Launch*>(given);
+    // No handler of Melodee's may run here, and the program starts with none of them; signals were blocked by the
+    // parent before the clone, and stay so until the exec.
+    struct sigaction plain {};
+    plain.sa_handler = SIG_DFL;
+    for (int n = 1; n < NSIG; ++n) ::sigaction(n, &plain, nullptr);
+    // It ends with Melodee, a kill too (the parent is the lease's thread, which outlives it); one started as Melodee
+    // went is ended here.
+    if (::prctl(PR_SET_PDEATHSIG, SIGTERM) != 0 || ::getppid() != l.melodee) {
+        l.failed = ESRCH;
+        ::_exit(127);
+    }
+    sched_param normal {};
+    ::sched_setscheduler(0, SCHED_OTHER, &normal);
+    if (::dup2(l.in, 0) < 0 || ::dup2(l.out, 1) < 0 || ::dup2(l.out, 2) < 0) {
+        l.failed = errno;
+        ::_exit(127);
+    }
+    // None of Melodee's files stays open in it (a card's file would keep the card from being lent).
+    if (::syscall(SYS_close_range, 3u, ~0u, 0u) != 0)
+        for (int fd = 3; fd < l.last_fd; ++fd) ::close(fd);
+    sigset_t none;
+    sigemptyset(&none);
+    ::sigprocmask(SIG_SETMASK, &none, nullptr);
+    ::execve(l.argv[0], l.argv.data(), l.envp.data());
+    l.failed = errno ? errno : ENOEXEC;
+    ::_exit(127);
+}
+
+// `words` (the program's path first) started with nothing of Melodee's but its output, `out` (/dev/null where -1);
+// -1 with errno where it did not start.
+pid_t launch(const std::vector<std::string>& words, int out) {
+    Launch l;
+    l.words = words;
+    for (auto& word : l.words) l.argv.push_back(word.data());
+    l.argv.push_back(nullptr);
+    static char path[] = "PATH=/usr/sbin:/usr/bin:/sbin:/bin"; // the script's mv
+    l.envp = {path, nullptr};
+    l.in = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+    const int nothing = out < 0 ? ::open("/dev/null", O_WRONLY | O_CLOEXEC) : -1;
+    l.out = out < 0 ? nothing : out;
+    rlimit files {};
+    ::getrlimit(RLIMIT_NOFILE, &files);
+    l.last_fd = int(std::min<rlim_t>(files.rlim_cur, 65536));
+    l.melodee = ::getpid();
+    pid_t pid = -1;
+    if (l.in >= 0 && l.out >= 0) {
+        std::unique_ptr<char[]> stack(new char[64 << 10]);
+        sigset_t all, before;
+        sigfillset(&all);
+        ::pthread_sigmask(SIG_SETMASK, &all, &before);
+        pid = ::clone(launched, stack.get() + (64 << 10), CLONE_VM | CLONE_VFORK | SIGCHLD, &l);
+        const int error = errno;
+        ::pthread_sigmask(SIG_SETMASK, &before, nullptr);
+        errno = error;
+        if (pid > 0 && l.failed) {
+            ::waitpid(pid, nullptr, 0);
+            errno = l.failed;
+            pid = -1;
+        }
+    }
+    if (l.in >= 0) ::close(l.in);
+    if (nothing >= 0) ::close(nothing);
+    return pid;
+}
+
+// The exit status of `pid` once it has ended, waited for `ms` at the most (then killed): -1 where it was.
+int finish(pid_t pid, unsigned ms) {
+    int status = 0;
+    for (unsigned waited = 0;; waited += 10) {
+        const pid_t got = ::waitpid(pid, &status, WNOHANG);
+        if (got == pid) return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+        if (got < 0) return -1;
+        if (waited >= ms) break;
+        ::usleep(10000);
+    }
+    ::kill(pid, SIGKILL);
+    ::waitpid(pid, &status, 0);
+    return -1;
+}
+
+// Whether process `pid` is there and not a zombie (one not ours is waited for by its own parent).
+bool alive(pid_t pid) {
+    const std::string stat = read_file("/proc/" + std::to_string(pid) + "/stat", 512);
+    const size_t close = stat.rfind(") ");
+    return close != std::string::npos && close + 2 < stat.size() && stat[close + 2] != 'Z';
+}
+
+// ---------------------------------------------------------------- the kernel's view
+
+// The neighbours the kernel knows on `interface` in `ranges`, as /proc/net/arp lists them: their address and whether
+// the entry is complete (ATF_COM: answered, or still being asked).
+struct Neighbour { uint32_t address; bool complete; };
+std::vector<Neighbour> neighbours(const std::string& interface, const std::vector<Range>& ranges, const std::vector<uint32_t>& own) {
+    std::vector<Neighbour> out;
+    std::istringstream table(read_file("/proc/net/arp", 64 << 10));
+    std::string line;
+    std::getline(table, line); // the heading
+    while (std::getline(table, line)) {
+        std::istringstream fields(line);
+        std::string ip, kind, flags, hardware, mask, device;
+        uint32_t address = 0;
+        if (!(fields >> ip >> kind >> flags >> hardware >> mask >> device) || device != interface || !ipv4_text(ip, address)) continue;
+        if (!kept_address(address, ranges) || std::find(own.begin(), own.end(), address) != own.end()) continue;
+        out.push_back({address, (std::strtoul(flags.c_str(), nullptr, 16) & 0x2) != 0});
+    }
+    return out;
+}
+
+unsigned neigh_setting(const std::string& interface, const char* name, unsigned otherwise) {
+    const std::string text = read_file("/proc/sys/net/ipv4/neigh/" + interface + "/" + name, 64);
+    char* end = nullptr;
+    const unsigned long value = std::strtoul(text.c_str(), &end, 10);
+    return end != text.c_str() && value < 100000 ? unsigned(value) : otherwise;
+}
+
+bool good_name(const std::string& interface) {
+    // Short enough for its label (<name>:melodee, IFNAMSIZ), and nothing a command line could take as more.
+    if (interface.empty() || interface.size() > 7) return false;
+    for (char c : interface)
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '.')) return false;
+    return true;
+}
+bool good_path(const std::string& path) {
+    return path.size() > 1 && path[0] == '/' && path.find_first_of("'\n\\") == std::string::npos;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------- checks
+
+bool ipv4_text(const std::string& text, uint32_t& address) {
+    if (text.empty() || text.size() > 15) return false;
+    uint32_t value = 0;
+    int parts = 0;
+    for (size_t at = 0;;) {
+        const size_t from = at;
+        unsigned part = 0;
+        while (at < text.size() && at - from < 4 && text[at] >= '0' && text[at] <= '9') part = part * 10 + unsigned(text[at++] - '0');
+        const size_t digits = at - from;
+        if (digits == 0 || digits > 3 || part > 255 || (digits > 1 && text[from] == '0')) return false;
+        value = value << 8 | part;
+        if (++parts == 4) {
+            if (at != text.size()) return false;
+            break;
+        }
+        if (at >= text.size() || text[at] != '.') return false;
+        ++at;
+    }
+    address = htonl(value);
+    return true;
+}
+
+std::string ipv4_name(uint32_t address) {
+    char text[INET_ADDRSTRLEN] {};
+    in_addr a {};
+    a.s_addr = address;
+    inet_ntop(AF_INET, &a, text, sizeof text);
+    return text;
+}
+
+bool check_offer(const std::string& ip, const std::string& subnet, const std::string& routers, const std::string& dns,
+                 const std::vector<Range>& kept, Offer& offer, std::string& why) {
+    Offer out;
+    if (!ipv4_text(ip, out.address)) return why = "its address is not one", false;
+    if (!ipv4_text(subnet, out.mask)) return why = "its mask is not one", false;
+    const int prefix = prefix_of(out.mask);
+    if (prefix < 0) return why = "its mask has a hole", false;
+    if (prefix < 8) return why = "its range is wider than /8", false;
+    if (prefix > 30) return why = "its range (/" + std::to_string(prefix) + ") holds no router beside the address", false;
+    const Range leased {out.address, out.mask};
+    const uint32_t rest = ~host(out.mask), part = host(out.address) & rest;
+    if (!ordinary(out.address)) return why = ipv4_name(out.address) + " is no ordinary address", false;
+    if (part == 0 || part == rest) return why = ipv4_name(out.address) + " is its range's first or last", false;
+    for (const auto& range : kept)
+        if (overlap(leased, range)) return why = range_name(leased) + " is in the MPC's own range " + range_name(range), false;
+    for (const auto& word : words_of(routers)) {
+        uint32_t router = 0;
+        if (!ipv4_text(word, router) || !in_range(router, leased) || router == out.address) continue;
+        const uint32_t at = host(router) & rest;
+        if (at == 0 || at == rest) continue;
+        out.router = router;
+        break;
+    }
+    if (!out.router) return why = "it names no router in " + range_name(leased), false;
+    for (const auto& word : words_of(dns)) {
+        uint32_t server = 0;
+        if (out.dns.size() < 3 && ipv4_text(word, server) && ordinary(server) && !kept_address(server, kept)
+            && std::find(out.dns.begin(), out.dns.end(), server) == out.dns.end())
+            out.dns.push_back(server);
+    }
+    offer = out;
+    return true;
+}
+
+const char* lease_state_name(LeaseState state) {
+    switch (state) {
+    case LeaseState::Off: return "off";
+    case LeaseState::NoCable: return "no_cable";
+    case LeaseState::Asking: return "asking";
+    case LeaseState::Held: return "held";
+    case LeaseState::None: return "none";
+    }
+    return "off";
+}
+
+// ---------------------------------------------------------------- the lease
+
+UsbLease::UsbLease(std::string name, LeaseSetup given) : interface(std::move(name)), label(interface + ":melodee"), setup(std::move(given)) {}
+
+UsbLease::~UsbLease() { stop(); }
+
+void UsbLease::start() {
+    std::lock_guard<std::mutex> held(lock);
+    if (started) return;
+    if (!good_name(interface) || !good_path(setup.run)) {
+        std::fprintf(stderr, "melodee: no lease asked on \"%s\": not an interface or folder it can name\n", interface.c_str());
+        return;
+    }
+    stopping = wanted = false;
+    now = LeaseState::None; // until the thread has looked: need() waits for it
+    try {
+        thread = std::thread([this] { run(); });
+        started = true;
+    } catch (const std::exception& error) {
+        now = LeaseState::Off;
+        std::fprintf(stderr, "melodee: %s: the lease's thread would not start: %s\n", interface.c_str(), error.what());
+    }
+}
+
+void UsbLease::stop() {
+    {
+        std::lock_guard<std::mutex> held(lock);
+        if (!started) return;
+        stopping = true;
+    }
+    changed.notify_all();
+    if (thread.joinable()) thread.join();
+    std::lock_guard<std::mutex> held(lock);
+    started = stopping = wanted = false;
+    now = LeaseState::Off;
+    address_text.clear();
+    dns_text.clear();
+    changed.notify_all();
+}
+
+bool UsbLease::need(unsigned wait_ms, const std::atomic<bool>& halt) {
+    std::unique_lock<std::mutex> held(lock);
+    if (!started || stopping || now == LeaseState::NoCable || now == LeaseState::Held) return now == LeaseState::Held;
+    const uint64_t mark = answered;
+    wanted = true;
+    changed.notify_all();
+    const auto until = Clock::now() + std::chrono::milliseconds(wait_ms);
+    // In slices: `halt` is not one to wake on.
+    while (now != LeaseState::Held && now != LeaseState::NoCable && answered == mark && !stopping && !halt.load() && Clock::now() < until)
+        changed.wait_for(held, std::chrono::milliseconds(100));
+    return now == LeaseState::Held;
+}
+
+LeaseState UsbLease::state() const {
+    std::lock_guard<std::mutex> held(lock);
+    return now;
+}
+
+std::string UsbLease::address() const {
+    std::lock_guard<std::mutex> held(lock);
+    return address_text;
+}
+
+std::string UsbLease::dns() const {
+    std::lock_guard<std::mutex> held(lock);
+    return dns_text;
+}
+
+void UsbLease::publish(LeaseState state, const Offer* held) {
+    std::string address, servers;
+    if (held) {
+        address = ipv4_name(held->address);
+        for (auto server : held->dns) servers += (servers.empty() ? "" : ",") + ipv4_name(server);
+    }
+    std::lock_guard<std::mutex> guard(lock);
+    if (now == state && address_text == address && dns_text == servers) return;
+    now = state;
+    address_text = address;
+    dns_text = servers;
+    changed.notify_all();
+}
+
+bool UsbLease::pause(unsigned ms) {
+    const bool idle = child.pid < 0 && !have && cable; // what need() would start an ask from
+    std::unique_lock<std::mutex> held(lock);
+    changed.wait_for(held, std::chrono::milliseconds(ms), [&] { return stopping || (idle && wanted); });
+    return !stopping && !(idle && wanted);
+}
+
+void UsbLease::run() {
+    // Whatever the thread that started it runs at, this one takes what the screen and the controls leave (as the
+    // manager's, schwung/manager.cpp); started on the service thread, it begins on the cores that one is kept to.
+    sched_param normal {};
+    sched_setscheduler(0, SCHED_OTHER, &normal);
+    setpriority(PRIO_PROCESS, id_t(syscall(SYS_gettid)), 5);
+    child = {};
+    have = cable = cable_known = false;
+    event_seen.clear();
+    std::string why;
+    usable = write_script(why); // the folder made, or checked as Melodee's own, first
+    if (usable) clean_up_earlier();
+    else std::fprintf(stderr, "melodee: %s: no lease asked: %s\n", interface.c_str(), why.c_str());
+    next_look = Clock::now();
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> held(lock);
+            if (stopping) break;
+        }
+        try {
+            look();
+        } catch (const std::exception& error) { // never out of the thread, which would end Melodee
+            std::fprintf(stderr, "melodee: %s: the lease failed a step and goes on: %s\n", interface.c_str(), error.what());
+        } catch (...) {
+            std::fprintf(stderr, "melodee: %s: the lease failed a step and goes on\n", interface.c_str());
+        }
+        pause(250);
+    }
+    end_child();
+    drop();
+    if (usable)
+        for (const char* name : {script_name, event_name, pid_name}) ::unlink((setup.run + "/" + name).c_str());
+    publish(LeaseState::Off);
+}
+
+void UsbLease::look() {
+    const auto at = Clock::now();
+    // The cable: the interface up with a carrier. Gone, it takes the lease with it.
+    const std::string carrier = read_file("/sys/class/net/" + interface + "/carrier", 16);
+    if (carrier.empty() || carrier[0] != '1') {
+        end_child();
+        drop();
+        cable = false;
+        cable_known = true;
+        publish(LeaseState::NoCable);
+        return;
+    }
+    const bool came = cable_known && !cable, first = !cable_known;
+    cable = cable_known = true;
+    if (!usable) { // no script: nothing is asked, and need() is told at once
+        std::lock_guard<std::mutex> held(lock);
+        if (wanted) ++answered;
+        wanted = false;
+        now = LeaseState::None;
+        changed.notify_all();
+        return;
+    }
+    // udhcpc: what it said, and its end (with -n, where it found no lease).
+    if (child.pid >= 0) {
+        take_event(read_file(setup.run + "/" + event_name)); // may end it (an offer refused)
+        int status = 0;
+        if (child.pid >= 0 && ::waitpid(child.pid, &status, WNOHANG) == child.pid) {
+            take_event(read_file(setup.run + "/" + event_name));
+            child.pid = -1;
+            ::unlink((setup.run + "/" + pid_name).c_str());
+            if (child.for_need) {
+                std::lock_guard<std::mutex> held(lock);
+                ++answered;
+                changed.notify_all();
+            }
+            drop(); // no one renews it now
+        }
+    }
+    // A lease held: where something took its address or route away, put back.
+    if (have && at >= next_verify) {
+        next_verify = at + std::chrono::milliseconds(setup.verify_ms);
+        if (!in_place(offer)) {
+            std::string why;
+            const Offer again = offer;
+            if (apply(again, why)) std::fprintf(stderr, "melodee: %s: the lease's address or route was taken away; put back\n", interface.c_str());
+            else {
+                std::fprintf(stderr, "melodee: %s: the lease's address or route was taken away and will not go back: %s\n",
+                             interface.c_str(), why.c_str());
+                end_child();
+                drop();
+            }
+        }
+    }
+    if (have) return publish(LeaseState::Held, &offer);
+    if (child.pid >= 0) return publish(LeaseState::Asking);
+    publish(LeaseState::None);
+    // An ask: for need(), when the cable came, and when it is time to look and no computer answers in the MPC's range.
+    bool asked = false;
+    {
+        std::lock_guard<std::mutex> held(lock);
+        asked = wanted;
+    }
+    if (asked || came) {
+        next_look = at + std::chrono::milliseconds(setup.every_ms);
+        return ask(true);
+    }
+    if (at < next_look) return;
+    next_look = at + std::chrono::milliseconds(setup.every_ms);
+    if (!someone_answers()) ask(first);
+}
+
+bool UsbLease::someone_answers() {
+    std::vector<uint32_t> own;
+    const auto ranges = kept_now();
+    for (const auto& range : ranges) own.push_back(range.address);
+    const auto before = neighbours(interface, ranges, own);
+    if (before.empty()) return false;
+    // One empty packet to each (the discard port): the kernel asks for an entry it is not sure of again (a stale one
+    // after delay_first_probe_time, unicast; one that failed at once, broadcast), and the entry says what came.
+    const int fd = ::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd >= 0) {
+        for (const auto& one : before) {
+            sockaddr_in to {};
+            to.sin_family = AF_INET;
+            to.sin_port = htons(9);
+            to.sin_addr.s_addr = one.address;
+            ::sendto(fd, "", 0, MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&to), sizeof to);
+        }
+        ::close(fd);
+    }
+    const unsigned retrans = neigh_setting(interface, "retrans_time_ms", 1000);
+    const unsigned asked_again = neigh_setting(interface, "mcast_solicit", 3) * retrans + 500;
+    unsigned wait = setup.probe_ms;
+    if (!wait)
+        wait = std::clamp(neigh_setting(interface, "delay_first_probe_time", 5) * 1000
+                              + (neigh_setting(interface, "ucast_solicit", 3) + neigh_setting(interface, "app_solicit", 0)) * retrans + 1000,
+                          2000u, 20000u);
+    const auto from = Clock::now();
+    for (;;) {
+        if (!pause(250)) {
+            std::lock_guard<std::mutex> held(lock);
+            return stopping; // need(): ask now; stop(): nothing more
+        }
+        const auto after = neighbours(interface, ranges, own);
+        const auto waited = unsigned(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - from).count());
+        bool none = true;
+        for (const auto& one : before)
+            for (const auto& now_one : after)
+                if (now_one.address == one.address) {
+                    if (!one.complete && now_one.complete) return true; // answered just now
+                    none = none && !now_one.complete;
+                }
+        if (none && waited >= asked_again) return false; // every one failed (or is gone)
+        if (waited >= wait) return !none;
+    }
+}
+
+void UsbLease::ask(bool patient) {
+    bool for_need = false;
+    {
+        std::lock_guard<std::mutex> held(lock);
+        for_need = wanted;
+        wanted = false;
+    }
+    patient = patient || for_need;
+    ::unlink((setup.run + "/" + event_name).c_str());
+    event_seen.clear();
+    // In the foreground, until it has no lease (-n) or Melodee ends it; the lease given back as it does (-R). Patient
+    // (the cable came, need(), the start): three DISCOVERs two seconds apart; a look: one, three seconds.
+    const std::vector<std::string> words = {setup.udhcpc, "-f", "-n", "-R", "-i", interface, "-s", setup.run + "/" + script_name,
+                                            "-t", patient ? "3" : "1", "-T", patient ? "2" : "3"};
+    const int out = ::open((setup.run + "/" + log_name).c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    const pid_t pid = launch(words, out);
+    const int error = errno;
+    if (out >= 0) ::close(out);
+    if (pid < 0) {
+        std::fprintf(stderr, "melodee: %s: %s would not start: %s\n", interface.c_str(), setup.udhcpc.c_str(), std::strerror(error));
+        std::lock_guard<std::mutex> held(lock);
+        if (for_need) ++answered;
+        changed.notify_all();
+        return;
+    }
+    child = {pid, for_need};
+    write_file(setup.run + "/" + pid_name, std::to_string(pid) + "\n");
+    publish(LeaseState::Asking);
+}
+
+void UsbLease::end_child() {
+    if (child.pid < 0) return;
+    ::kill(child.pid, SIGTERM);
+    finish(child.pid, 3000);
+    child.pid = -1;
+    ::unlink((setup.run + "/" + pid_name).c_str());
+    if (child.for_need) {
+        std::lock_guard<std::mutex> held(lock);
+        ++answered;
+        changed.notify_all();
+    }
+}
+
+void UsbLease::take_event(const std::string& text) {
+    if (text.empty() || text == event_seen) return;
+    event_seen = text;
+    // The script's five lines: the event, the address, the mask, the routers, the DNS servers.
+    std::vector<std::string> lines;
+    std::istringstream in(text);
+    for (std::string line; std::getline(in, line);) lines.push_back(line);
+    if (lines.size() != 5 || text.back() != '\n') {
+        std::fprintf(stderr, "melodee: %s: udhcpc's event not understood\n", interface.c_str());
+        return;
+    }
+    if (lines[0] != "bound" && lines[0] != "renew") {
+        if (lines[0] == "deconfig" || lines[0] == "nak" || lines[0] == "leasefail") drop();
+        return;
+    }
+    Offer given;
+    std::string why;
+    if (!check_offer(lines[1], lines[2], lines[3], lines[4], kept_now(), given, why)) {
+        std::fprintf(stderr, "melodee: %s: an offer refused: %s\n", interface.c_str(), why.c_str());
+        end_child();
+        drop();
+        return publish(LeaseState::None);
+    }
+    if (have && given.address == offer.address && given.mask == offer.mask && given.router == offer.router) {
+        offer.dns = given.dns; // a renewal: the same lease, its servers as now named
+        std::string names;
+        for (auto server : offer.dns) names += (names.empty() ? "" : ",") + ipv4_name(server);
+        use_name_servers(names);
+        return publish(LeaseState::Held, &offer);
+    }
+    drop();
+    if (!apply(given, why)) {
+        std::fprintf(stderr, "melodee: %s: the lease could not be added: %s\n", interface.c_str(), why.c_str());
+        end_child();
+        drop();
+        return publish(LeaseState::None);
+    }
+    std::string names;
+    for (auto server : offer.dns) names += (names.empty() ? "" : " ") + ipv4_name(server);
+    std::fprintf(stderr, "melodee: %s: the computer's internet: %s/%d through %s, names at %s\n", interface.c_str(),
+                 ipv4_name(offer.address).c_str(), prefix_of(offer.mask), ipv4_name(offer.router).c_str(),
+                 names.empty() ? "(none)" : names.c_str());
+    publish(LeaseState::Held, &offer);
+}
+
+namespace {
+// ip, as on the MPC (BusyBox's), with `words` as its own arguments: nothing goes through a shell.
+int run_ip(const std::string& ip, const std::vector<std::string>& words) {
+    std::vector<std::string> all = {ip};
+    all.insert(all.end(), words.begin(), words.end());
+    const pid_t pid = launch(all, -1);
+    return pid < 0 ? -1 : finish(pid, 5000);
+}
+} // namespace
+
+bool UsbLease::apply(const Offer& given, std::string& why) {
+    const std::string address = ipv4_name(given.address) + "/" + std::to_string(prefix_of(given.mask));
+    const std::string router = ipv4_name(given.router);
+    // Written down first, so what is added is named in run/held whatever happens next (Melodee killed in between).
+    if (!write_file(setup.run + "/" + held_name, address + " " + router + "\n")) return why = "run/held could not be written", false;
+    have = true;
+    offer = given;
+    run_ip(setup.ip, {"addr", "add", address, "dev", interface, "label", label});
+    run_ip(setup.ip, {"route", "add", "default", "via", router, "dev", interface, "metric", route_metric, "proto", route_protocol,
+                      "src", ipv4_name(given.address)});
+    if (!in_place(given)) return why = "ip did not add them (" + setup.ip + ")", false;
+    std::string names;
+    for (auto server : given.dns) names += (names.empty() ? "" : ",") + ipv4_name(server);
+    use_name_servers(names);
+    next_verify = Clock::now() + std::chrono::milliseconds(setup.verify_ms);
+    return true;
+}
+
+void UsbLease::drop() {
+    // What it added: the lease held, else what run/held says an earlier run added. Each taken away by what proves it
+    // Melodee's, which the kernel compares: the route by its gateway, metric and protocol, the address by its label.
+    std::string address, router;
+    if (have) {
+        address = ipv4_name(offer.address) + "/" + std::to_string(prefix_of(offer.mask));
+        router = ipv4_name(offer.router);
+    } else {
+        std::istringstream held(read_file(setup.run + "/" + held_name, 128));
+        std::string a, r;
+        uint32_t check = 0;
+        const size_t slash = (held >> a >> r) ? a.find('/') : std::string::npos;
+        if (slash != std::string::npos && ipv4_text(a.substr(0, slash), check) && ipv4_text(r, check)) {
+            const std::string bits = a.substr(slash + 1);
+            if (bits.size() <= 2 && bits.find_first_not_of("0123456789") == std::string::npos && std::atoi(bits.c_str()) >= 8
+                && std::atoi(bits.c_str()) <= 30) {
+                address = a;
+                router = r;
+            }
+        }
+    }
+    if (!router.empty())
+        run_ip(setup.ip, {"route", "del", "default", "via", router, "dev", interface, "metric", route_metric, "proto", route_protocol});
+    if (!address.empty()) run_ip(setup.ip, {"addr", "del", address, "dev", interface, "label", label});
+    ::unlink((setup.run + "/" + held_name).c_str());
+    if (have) {
+        std::fprintf(stderr, "melodee: %s: the lease on %s ended\n", interface.c_str(), address.c_str());
+        use_name_servers("");
+    }
+    have = false;
+}
+
+bool UsbLease::in_place(const Offer& given) const {
+    bool address = false, route = false;
+    ifaddrs* all = nullptr;
+    if (getifaddrs(&all) == 0) {
+        for (ifaddrs* i = all; i; i = i->ifa_next)
+            if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET && i->ifa_name && label == i->ifa_name && i->ifa_netmask
+                && reinterpret_cast<sockaddr_in*>(i->ifa_addr)->sin_addr.s_addr == given.address
+                && reinterpret_cast<sockaddr_in*>(i->ifa_netmask)->sin_addr.s_addr == given.mask)
+                address = true;
+        freeifaddrs(all);
+    }
+    // The main table's IPv4 routes: Iface Destination Gateway Flags RefCnt Use Metric Mask..., addresses as the
+    // kernel keeps them (network order) in hexadecimal.
+    std::istringstream table(read_file("/proc/net/route", 64 << 10));
+    std::string line;
+    std::getline(table, line);
+    while (!route && std::getline(table, line)) {
+        std::istringstream fields(line);
+        std::string device, destination, gateway, flags, references, use, metric, mask;
+        if (!(fields >> device >> destination >> gateway >> flags >> references >> use >> metric >> mask)) continue;
+        route = device == interface && std::strtoul(destination.c_str(), nullptr, 16) == 0 && std::strtoul(mask.c_str(), nullptr, 16) == 0
+            && uint32_t(std::strtoul(gateway.c_str(), nullptr, 16)) == given.router && std::strtoul(metric.c_str(), nullptr, 10) == route_metric_value;
+    }
+    return address && route;
+}
+
+std::vector<Range> UsbLease::kept_now() const {
+    // The MPC's own range, and every address the interface has but the lease's (systemd-networkd's 192.168.155.1/28,
+    // which may not be there yet).
+    std::vector<Range> out = setup.kept;
+    ifaddrs* all = nullptr;
+    if (getifaddrs(&all) != 0) return out;
+    for (ifaddrs* i = all; i; i = i->ifa_next) {
+        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !i->ifa_name || !i->ifa_netmask || label == i->ifa_name) continue;
+        const std::string name = i->ifa_name;
+        if (name != interface && name.rfind(interface + ":", 0) != 0) continue;
+        out.push_back({reinterpret_cast<sockaddr_in*>(i->ifa_addr)->sin_addr.s_addr, reinterpret_cast<sockaddr_in*>(i->ifa_netmask)->sin_addr.s_addr});
+    }
+    freeifaddrs(all);
+    return out;
+}
+
+void UsbLease::clean_up_earlier() {
+    // A udhcpc an earlier run left (PR_SET_PDEATHSIG ends it with Melodee; this, where it did not): its pid file names
+    // it, and its command line names our script.
+    const std::string named = read_file(setup.run + "/" + pid_name, 32);
+    const long old = std::strtol(named.c_str(), nullptr, 10);
+    if (old > 1 && old < 1 << 22) {
+        const std::string words = read_file("/proc/" + std::to_string(old) + "/cmdline", 4096);
+        const std::string program = words.substr(0, words.find('\0'));
+        const std::string script = '\0' + setup.run + "/" + script_name + '\0';
+        if (program.size() >= 6 && program.compare(program.size() - 6, 6, "udhcpc") == 0 && words.find(script) != std::string::npos) {
+            ::kill(pid_t(old), SIGTERM);
+            for (int n = 0; n < 200 && alive(pid_t(old)); ++n) ::usleep(10000);
+            if (alive(pid_t(old))) ::kill(pid_t(old), SIGKILL);
+        }
+    }
+    ::unlink((setup.run + "/" + pid_name).c_str());
+    ::unlink((setup.run + "/" + event_name).c_str());
+    have = false;
+    drop(); // what run/held names
+}
+
+bool UsbLease::write_script(std::string& why) {
+    // The folder: made, or one there already that is a folder of this user's that no one else may write in.
+    if (::mkdir(setup.run.c_str(), 0700) != 0 && errno != EEXIST) return why = setup.run + ": " + std::strerror(errno), false;
+    struct stat about {};
+    if (::lstat(setup.run.c_str(), &about) != 0 || !S_ISDIR(about.st_mode) || about.st_uid != ::geteuid() || (about.st_mode & 022))
+        return why = setup.run + " is not a folder of Melodee's own", false;
+    // udhcpc runs the script itself: on a file system mounted noexec it never would, and no lease would come.
+    struct statvfs mounted {};
+    if (::statvfs(setup.run.c_str(), &mounted) == 0 && (mounted.f_flag & ST_NOEXEC))
+        return why = setup.run + " is on a file system that runs nothing (noexec)", false;
+    // udhcpc's environment holds what the server said ($ip, $subnet, $router, $dns): written down as it is, never run.
+    const std::string script = "#!/bin/sh\n"
+                               "# Melodee's, for udhcpc on " + interface + " (src/melodee/net/usb_lease.cpp): each event written down as\n"
+                               "# udhcpc gives it, nothing of it run. Melodee checks every value before any reaches a command.\n"
+                               "umask 077\n"
+                               "cd '" + setup.run + "' || exit 1\n"
+                               "printf '%s\\n' \"$1\" \"$ip\" \"$subnet\" \"$router\" \"$dns\" > event.new && mv -f event.new event\n";
+    if (!write_file(setup.run + "/" + script_name, script, 0700)) return why = setup.run + "/" + script_name + " could not be written", false;
+    return true;
+}
+
+} // namespace melodee::net

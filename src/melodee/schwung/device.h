@@ -50,6 +50,9 @@ struct Device {
     // installs them there itself (manager.h). Off (the Move's, where Schwung Manager does): Melodee's manager is never
     // started.
     bool on_card = false;
+    // The interface a computer plugged in may share its internet on (the MPC's usb0: melodee/net/usb_lease.h), asked
+    // by the manager when a fetch fails for the network's sake. Null (the Move's): none asked, nothing added.
+    const char* shared_internet = nullptr;
 };
 constexpr uint32_t light_none = 0xffffffffu; // as melodee::ScreenLights::none
 

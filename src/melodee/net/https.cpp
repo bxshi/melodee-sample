@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/net/https.h"
 #include "melodee/shell/update.h"
+#include <arpa/inet.h>
 #include <dlfcn.h>
 #include <sys/stat.h>
 #include <algorithm>
@@ -30,6 +31,7 @@ enum : int {
     opt_ssl_verifypeer = 64, opt_cainfo = 10065, opt_maxredirs = 68, opt_connecttimeout = 78, opt_httpget = 80,
     opt_ssl_verifyhost = 81, opt_capath = 10097, opt_nosignal = 99, opt_protocols = 181, opt_redir_protocols = 182,
     opt_maxfilesize_large = 30117, opt_xferinfofunction = 20219, opt_protocols_str = 10318, opt_redir_protocols_str = 10319,
+    opt_dns_servers = 10211,
 };
 enum : int { info_response_code = 0x200002, info_content_length_download_t = 0x60000f };
 constexpr long proto_http = 1 << 0, proto_https = 1 << 1;
@@ -212,7 +214,40 @@ std::string shown(const std::string& text) { return text.size() <= 200 ? text : 
 
 std::string megabytes(uint64_t bytes) { return std::to_string((bytes + (1u << 20) - 1) >> 20) + " MB"; }
 
+// The name servers libcurl is given (use_name_servers()), as checked.
+std::mutex servers_lock;
+std::string servers_given;
+
+// One name server as use_name_servers() takes it: a.b.c.d, digits and dots alone (inet_pton refuses leading zeros and
+// anything after it), neither this network (0/8), loopback (127/8), multicast nor reserved (224/3 and up).
+bool name_server(const std::string& text) {
+    if (text.empty() || text.size() > 15 || text.find_first_not_of("0123456789.") != std::string::npos) return false;
+    in_addr address {};
+    if (inet_pton(AF_INET, text.c_str(), &address) != 1) return false;
+    const uint32_t first = ntohl(address.s_addr) >> 24;
+    return first != 0 && first != 127 && first < 224;
+}
+
 } // namespace
+
+bool use_name_servers(const std::string& servers) {
+    bool good = true;
+    size_t count = 0;
+    for (size_t at = 0; good && !servers.empty();) {
+        const size_t end = std::min(servers.find(',', at), servers.size());
+        good = name_server(servers.substr(at, end - at)) && ++count <= 3;
+        if (end == servers.size()) break;
+        at = end + 1;
+    }
+    std::lock_guard<std::mutex> held(servers_lock);
+    servers_given = good ? servers : std::string();
+    return good;
+}
+
+std::string name_servers() {
+    std::lock_guard<std::mutex> held(servers_lock);
+    return servers_given;
+}
 
 // What a certificate's refusal says when the clock is the likely cause.
 std::string clock_note(std::time_t now) {
@@ -301,6 +336,10 @@ FetchResult fetch(const std::string& url, unsigned timeout_s, uint64_t most, con
     set(curl, opt_timeout, long(timeout_s));
     if (idle_s) set(curl, opt_connecttimeout, long(idle_s));
     set(curl, opt_failonerror, 1L); // an error's own page is never taken
+    // The lease's name servers, where there are (they live until the fetch ends). A libcurl without c-ares answers "not
+    // built in" (an old one "unknown option"): it keeps its own lookup.
+    const std::string names = name_servers();
+    if (!names.empty()) set(curl, opt_dns_servers, names.c_str());
     set(curl, opt_maxfilesize_large, CurlOff(most > uint64_t(INT64_MAX) ? INT64_MAX : int64_t(most)));
     set(curl, opt_writefunction, &on_bytes);
     set(curl, opt_writedata, &t);

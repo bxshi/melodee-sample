@@ -3,11 +3,14 @@
 // A libcurl in front of the real one, for tests/test_schwung_manager.py (melodee/net/https.cpp opens it through
 // $MELODEE_CURL). It refuses, as CURLE_UNKNOWN_OPTION, what $MELODEE_TEST_CURL_REFUSE says: "names", the
 // CURLOPT_PROTOCOLS_STR and CURLOPT_REDIR_PROTOCOLS_STR of libcurl 7.85 and later (an older library: the bits are
-// used); "all", their bits too (no library should: the fetch is refused). Everything else goes to the real one,
+// used); "all", their bits too (no library should: the fetch is refused). CURLOPT_DNS_SERVERS is written down in
+// $MELODEE_TEST_CURL_DNS_SEEN and not passed on: taken, as a libcurl built with c-ares takes it (the MPC's), or with
+// $MELODEE_TEST_CURL_DNS=not_built_in refused, as one without does. Everything else goes to the real one,
 // $MELODEE_TEST_CURL_REAL. Each option takes one argument of a register's width on the Linux machines Melodee runs on,
 // so it is passed on as it came.
 #include <dlfcn.h>
 #include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -36,6 +39,16 @@ int curl_easy_setopt(void* curl, int option, ...) {
     const int names = option == 10318 || option == 10319, bits = option == 181 || option == 182;
     if (refuse && ((names && (!strcmp(refuse, "names") || !strcmp(refuse, "all"))) || (bits && !strcmp(refuse, "all"))))
         return 48;
+    if (option == 10211) { // CURLOPT_DNS_SERVERS
+        const char* seen = getenv("MELODEE_TEST_CURL_DNS_SEEN");
+        FILE* file = seen ? fopen(seen, "w") : NULL;
+        if (file) {
+            fputs(value ? (const char*)value : "(null)", file);
+            fclose(file);
+        }
+        const char* dns = getenv("MELODEE_TEST_CURL_DNS");
+        return dns && !strcmp(dns, "not_built_in") ? 4 : 0;
+    }
     int (*f)(void*, int, ...) = (int (*)(void*, int, ...))real_one("curl_easy_setopt");
     return f(curl, option, value);
 }

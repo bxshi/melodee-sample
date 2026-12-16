@@ -278,6 +278,7 @@ Device mpc_device() {
     d.unstage = unstage;
     d.midi_fx = true; // a track's MIDI FX slots take its MIDI effects
     d.on_card = true; // its modules on the card, fetched by Melodee's manager
+    d.shared_internet = "usb0"; // through the computer it is plugged in to, where that shares its internet
     return d;
 }
 

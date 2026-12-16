@@ -12,6 +12,7 @@
 #include "melodee/shell/card_warm.h"
 #include "melodee/shell/sample_library.h"
 #include "melodee/plugin/plugin_rack.h"
+#include "melodee/net/usb_lease.h"
 #include "melodee/schwung/manager.h"
 #include "melodee/shell/print_engine.h"
 #include "melodee/shell/looper_jobs.h"
@@ -194,6 +195,8 @@ private:
     void modules_service(Hardware& hardware);
     bool modules_let_go(); // before the card is lent: true once nothing of the manager's is on it
     bool modules_tried = false;
+    // The computer's internet (Device::shared_internet), asked by the manager: before it, so it outlives its thread.
+    std::unique_ptr<melodee::net::UsbLease> lease;
     schwung::Manager modules; // before web: the page may use it until its own thread has stopped
     // The web page (web/web_app.h), on its own thread; the service thread tells it about the card and updates.
     void web_service(Hardware& hardware);

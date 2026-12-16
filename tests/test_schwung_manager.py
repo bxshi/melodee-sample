@@ -324,9 +324,10 @@ class ManagerTests(unittest.TestCase):
         self.assertRegex(result.stdout, r"schwung-manager: (\d+) of \1 checks passed")
         self.assertNotIn("not checked", result.stdout)
 
-    def fetch(self, url, **environment):
-        """What manager_tests --fetch says of `url`: "ok: ", or the error's name and why."""
-        result = subprocess.run([str(self.binary), "--fetch", url], capture_output=True, text=True, timeout=60,
+    def fetch(self, url, *servers, **environment):
+        """What manager_tests --fetch says of `url`: "ok: ", or the error's name and why (after "names ...", the name
+        servers given, where `servers` names them)."""
+        result = subprocess.run([str(self.binary), "--fetch", url, *servers], capture_output=True, text=True, timeout=60,
                                 env={**self.environment, **environment})
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
@@ -363,6 +364,29 @@ class ManagerTests(unittest.TestCase):
         self.assertTrue(said.startswith("other: "), said)
         self.assertIn("protocol", said)
         self.assertEqual(self.asked("/files/flat.tar.gz"), before)
+
+    def test_the_leases_name_servers(self):
+        # The MPC's resolver knows nothing of the computer's network: the lease's DNS servers go to libcurl
+        # (CURLOPT_DNS_SERVERS), checked first. A libcurl without c-ares refuses them and looks names up its own way.
+        if not self.real_curl:
+            self.skipTest("no libcurl here")
+        with tempfile.TemporaryDirectory() as temp:
+            seen = Path(temp) / "dns"
+            shim = {"MELODEE_CURL": str(self.shim), "MELODEE_TEST_CURL_REAL": self.real_curl, "MELODEE_TEST_CURL_DNS_SEEN": str(seen)}
+            url = self.server.plain + "/files/good-1.tar.gz"
+            self.assertEqual(self.fetch(url, "192.168.2.1,1.1.1.1", **shim), "names taken: 192.168.2.1,1.1.1.1\nok: \n")
+            self.assertEqual(seen.read_text(), "192.168.2.1,1.1.1.1")
+            seen.unlink()
+            said = self.fetch(url, "192.168.2.1", MELODEE_TEST_CURL_DNS="not_built_in", **shim)
+            self.assertEqual(said, "names taken: 192.168.2.1\nok: \n")
+            self.assertEqual(seen.read_text(), "192.168.2.1")
+            seen.unlink()
+            self.assertEqual(self.fetch(url, "192.168.2.1,$(reboot)", **shim), "names refused: \nok: \n")
+            self.assertFalse(seen.exists())  # none given: the system's
+            self.assertEqual(self.fetch(url, **shim), "ok: \n")
+            self.assertFalse(seen.exists())
+        # The real libcurl here (its threaded resolver, no c-ares) answers "not built in" itself.
+        self.assertEqual(self.fetch(url, "192.168.2.1"), "names taken: 192.168.2.1\nok: \n")
 
     def test_on_a_folder(self):
         with tempfile.TemporaryDirectory() as work:

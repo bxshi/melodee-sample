@@ -10,8 +10,13 @@
 
 // Answers multicast DNS (RFC 6762) for one name, "melodee.local", so a
 // computer on the MPC's USB-C network opens the web page (web/web_app.h) at
-// http://melodee.local. A questions for that name are answered, with the
-// MPC's IPv4 address on the interface the question came in on. While File
+// http://melodee.local. A questions for that name are answered with the
+// MPC's IPv4 address in the asking computer's own range, sent from that
+// address (address_for()): 192.168.155.1 to a computer the MPC's DHCP server
+// gave an address, the lease's to one that shares its internet over the
+// cable and is on its own range alone (net/usb_lease.h), whose filter would
+// drop an answer from another range. An address that comes (the lease) is
+// announced, from itself, as the name is at the start. While File
 // sharing serves the card (base drivers/file_share.h), the SMB server is
 // offered too (DNS-SD, RFC 6763): "Melodee" of type _smb._tcp, port 445 on
 // melodee.local, which a computer's file browser lists by itself.
@@ -24,11 +29,18 @@ constexpr const char* mdns_name = "melodee.local";
 constexpr const char* mdns_smb_type = "_smb._tcp.local";
 constexpr const char* mdns_smb_name = "Melodee._smb._tcp.local";
 
+// One of the MPC's IPv4 addresses with its mask, network order.
+struct OwnAddress { uint32_t address, mask; };
+// The address of `own` whose range holds `asker` (the narrowest, where two do), else the first; 0 with none. Network
+// order. The first is the MPC's own: own_addresses() lists an interface's own address before its labelled ones.
+uint32_t address_for(uint32_t asker, const std::vector<OwnAddress>& own);
+
 class Mdns {
 public:
     ~Mdns() { stop(); }
     // Its own thread; announces the name twice, a second apart. While the MPC has no address yet (networkd still
-    // configuring usb0) it looks again each second and answers from then on.
+    // configuring usb0) it looks again each second and answers from then on. It looks at the addresses each second,
+    // and announces one that came twice, from itself.
     bool start(std::string& error);
     void stop();
     // Any thread: offer the SMB server or not. On announces it twice; off says goodbye (TTL 0).

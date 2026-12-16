@@ -895,7 +895,9 @@ bool MelodeeApp::warm_card(Hardware& hardware) {
 // installs them (schwung/manager.h), and takes the card up on its own thread, which shows it to modules too: a card
 // that comes shown to them before the manager uses it, one that goes let go of by the manager first, and a card not
 // read whole read again every few seconds there rather than at each pass here. Elsewhere, or if its thread would not
-// start, the view is given the card here, as before.
+// start, the view is given the card here, as before. Where the device names an interface a computer may share its
+// internet on (Device::shared_internet: the MPC's usb0), a lease is asked there (net/usb_lease.h) on its own thread,
+// and by the manager when a fetch finds no network.
 void MelodeeApp::modules_service(Hardware& hardware) {
     const std::string top = hardware.card.status().state == CardShareState::Home ? library.card() : std::string();
     if (!modules_tried && schwung::device().on_card) {
@@ -904,6 +906,13 @@ void MelodeeApp::modules_service(Hardware& hardware) {
             schwung::set_card(card);
             return card.empty() ? std::string() : schwung::card_folder();
         });
+        if (const char* shared = schwung::device().shared_internet) {
+            lease = std::make_unique<melodee::net::UsbLease>(shared);
+            lease->start(); // here too: its thread starts where this one is kept
+            melodee::net::UsbLease* asked = lease.get();
+            // Twenty seconds at the most: a patient ask (three DISCOVERs two seconds apart) ends well before.
+            modules.set_network([asked](const std::atomic<bool>& stop) { return asked->need(20000, stop); });
+        }
         modules.start(); // here, after keep_rest_off(): its thread starts where this one is kept
     }
     if (modules.running()) modules.set_card(top);

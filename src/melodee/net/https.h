@@ -36,6 +36,14 @@ FetchResult fetch(const std::string& url, unsigned timeout_s, uint64_t most, con
 // $MELODEE_NET_PLAIN lists, comma-separated (the tests' servers; read once). Nothing else.
 bool allowed(const std::string& url);
 
+// The name servers fetch() has libcurl ask (CURLOPT_DNS_SERVERS), any thread: "a,b", at most three ordinary IPv4
+// unicast addresses, comma-separated; empty: the system's own lookup. A list with anything else in it is refused whole
+// (false), and the system's is used. The lease on the MPC's USB-C network sets it (usb_lease.h): its resolver
+// (/etc/resolv.conf, connman's proxy on localhost) knows nothing of the computer's network. A libcurl built without
+// c-ares cannot be told, and looks names up its own way.
+bool use_name_servers(const std::string& servers);
+std::string name_servers();
+
 // What a certificate's refusal says where the clock is the likely cause at `now` (before 2026: the MPC's clock not set
 // yet, so every certificate looks not yet valid); empty where it is not.
 std::string clock_note(std::time_t now);

@@ -7,12 +7,14 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
+#include <string>
 
 namespace melodee::web {
 namespace {
@@ -124,31 +126,75 @@ void put_txt(std::vector<uint8_t>& out, uint32_t ttl, bool legacy) {
     out.push_back(0); // one empty string: no keys
 }
 
-// The MPC's IPv4 address: the first interface up that is not loopback (usb0; the radios are off). 0 when none.
-uint32_t own_address() {
+// One of the MPC's addresses, and the index of its interface.
+struct Here { OwnAddress at; unsigned index; };
+
+// The MPC's IPv4 addresses on interfaces that are up, loopback aside (usb0; the radios are off): an interface's own
+// address before those with a label of their own (name:label, as the lease's, net/usb_lease.h), else as the kernel
+// lists them, so the first is the MPC's own.
+std::vector<Here> own_addresses() {
+    std::vector<Here> found, labelled;
     ifaddrs* all = nullptr;
-    if (getifaddrs(&all) != 0) return 0;
-    uint32_t found = 0;
-    for (ifaddrs* i = all; i && !found; i = i->ifa_next)
-        if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET && (i->ifa_flags & IFF_UP) && !(i->ifa_flags & IFF_LOOPBACK))
-            found = reinterpret_cast<sockaddr_in*>(i->ifa_addr)->sin_addr.s_addr;
+    if (getifaddrs(&all) != 0) return found;
+    for (ifaddrs* i = all; i; i = i->ifa_next) {
+        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !(i->ifa_flags & IFF_UP) || (i->ifa_flags & IFF_LOOPBACK)) continue;
+        const std::string name = i->ifa_name ? i->ifa_name : "";
+        const size_t colon = name.find(':');
+        const uint32_t mask = i->ifa_netmask ? reinterpret_cast<sockaddr_in*>(i->ifa_netmask)->sin_addr.s_addr : 0xffffffffu;
+        const Here here {{reinterpret_cast<sockaddr_in*>(i->ifa_addr)->sin_addr.s_addr, mask},
+                         if_nametoindex(name.substr(0, colon).c_str())};
+        (colon == std::string::npos ? found : labelled).push_back(here);
+    }
     freeifaddrs(all);
+    found.insert(found.end(), labelled.begin(), labelled.end());
     return found;
 }
 
-// Joins the group on the MPC's address and sends from it: the MPC has no default route, so the kernel picks no
-// interface by itself (ENODEV). False while the MPC has no address.
-bool join_group(int fd) {
+// Joins the group on the MPC's own address: the MPC has no default route, so the kernel picks no interface by itself
+// (ENODEV). Every packet names the address it is sent from (send_from()).
+bool join_group(int fd, const Here& own) {
     in_addr here {};
-    here.s_addr = own_address();
-    if (!here.s_addr) return false;
+    here.s_addr = own.at.address;
     ip_mreq group {};
     inet_pton(AF_INET, mdns_group, &group.imr_multiaddr);
     group.imr_interface = here;
     return (setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &group, sizeof(group)) == 0 || errno == EADDRINUSE)
         && setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF, &here, sizeof(here)) == 0;
 }
+
+// `packet` to `to`, from the address `from` and out of its interface (IP_PKTINFO): an answer a computer on the lease's
+// range alone takes, which one from 192.168.155.1 its reverse path filter would drop. Where the kernel will not, as the
+// socket would send it.
+void send_from(int fd, const std::vector<uint8_t>& packet, const sockaddr_in& to, const Here& from) {
+    if (packet.empty()) return;
+    iovec part {const_cast<uint8_t*>(packet.data()), packet.size()};
+    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(in_pktinfo))] {};
+    msghdr message {};
+    message.msg_name = const_cast<sockaddr_in*>(&to);
+    message.msg_namelen = sizeof(to);
+    message.msg_iov = &part;
+    message.msg_iovlen = 1;
+    message.msg_control = control;
+    message.msg_controllen = sizeof(control);
+    cmsghdr* head = CMSG_FIRSTHDR(&message);
+    head->cmsg_level = IPPROTO_IP;
+    head->cmsg_type = IP_PKTINFO;
+    head->cmsg_len = CMSG_LEN(sizeof(in_pktinfo));
+    in_pktinfo info {};
+    info.ipi_ifindex = int(from.index);
+    info.ipi_spec_dst.s_addr = from.at.address;
+    std::memcpy(CMSG_DATA(head), &info, sizeof(info));
+    if (::sendmsg(fd, &message, 0) < 0)
+        ::sendto(fd, packet.data(), packet.size(), 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+}
 } // namespace
+
+uint32_t address_for(uint32_t asker, const std::vector<OwnAddress>& own) {
+    const OwnAddress* best = nullptr;
+    for (const auto& one : own)
+        if ((one.address & one.mask) == (asker & one.mask) && (!best || ntohl(one.mask) > ntohl(best->mask))) best = &one;
+    return best ? best->address : own.empty() ? 0 : own.front().address;
+}
 
 std::vector<uint8_t> mdns_answer(const uint8_t* p, size_t size, const std::string& name, uint32_t address, bool legacy, bool smb) {
     if (size < 12 || (p[2] & 0x80) || !address) return {}; // a response, or too short
@@ -264,31 +310,63 @@ void Mdns::run() {
     group.sin_family = AF_INET;
     group.sin_port = htons(mdns_port);
     inet_pton(AF_INET, mdns_group, &group.sin_addr);
-    auto send_to = [&](const std::vector<uint8_t>& packet, const sockaddr_in& to) {
-        if (!packet.empty()) ::sendto(socket_fd, packet.data(), packet.size(), 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
-    };
     // Two announcements a second apart (RFC 6762 8.3) once the group is joined, so a computer that cached nothing
-    // yet sees the name at once; again when the SMB server comes, and a goodbye when it goes.
+    // yet sees the name at once: of every address at the start, and of one that comes later (the lease), each from
+    // itself; again when the SMB server comes, and a goodbye when it goes. The addresses are looked at each second.
     using clock = std::chrono::steady_clock;
-    auto next_announce = clock::now(), next_join = clock::now();
-    int announcements = 2;
+    auto next_announce = clock::now(), next_look = clock::now(), looked = clock::time_point {};
+    std::vector<Here> here;        // as last looked at
+    std::vector<uint32_t> fresh;   // to be announced
+    int announcements = 0;
     bool offered = false, joined = false;
     uint8_t packet[1500];
-    while (!stopping.load()) {
-        if (!joined && clock::now() >= next_join) {
-            joined = join_group(socket_fd);
-            next_announce = clock::now();
-            next_join = next_announce + std::chrono::seconds(1);
+    const auto at = [&](uint32_t address) -> const Here* {
+        for (const auto& one : here)
+            if (one.at.address == address) return &one;
+        return nullptr;
+    };
+    // The addresses looked at: each second, and at once (a tenth of a second apart at the most) for a question from
+    // outside every range known, so an address that has just come (the lease's) answers it.
+    const auto look = [&](clock::time_point now) {
+        looked = now;
+        next_look = now + std::chrono::seconds(1);
+        auto seen = own_addresses();
+        bool changed = seen.size() != here.size();
+        for (const auto& one : seen) {
+            bool known = false;
+            for (const auto& before : here) known = known || (before.at.address == one.at.address && before.index == one.index);
+            if (!known && std::find(fresh.begin(), fresh.end(), one.at.address) == fresh.end()) fresh.push_back(one.at.address);
+            changed = changed || !known;
         }
+        here = std::move(seen);
+        fresh.erase(std::remove_if(fresh.begin(), fresh.end(), [&](uint32_t one) { return !at(one); }), fresh.end());
+        // Joined again where the interface may be another (a gadget made again): the same one answers EADDRINUSE.
+        if (here.empty()) joined = false;
+        else if (!joined || changed) joined = join_group(socket_fd, here.front()) || joined;
+        if (joined && !fresh.empty() && changed) {
+            announcements = 2;
+            next_announce = now;
+        }
+    };
+    while (!stopping.load()) {
+        const auto now = clock::now();
+        if (now >= next_look) look(now);
         bool sharing = smb.load();
         if (joined && sharing != offered) {
             offered = sharing;
-            if (sharing) { announcements = 2; next_announce = clock::now(); }
-            else send_to(mdns_announce(mdns_name, own_address(), false, true), group);
+            if (sharing) {
+                fresh.clear();
+                for (const auto& one : here) fresh.push_back(one.at.address);
+                announcements = 2;
+                next_announce = now;
+            } else {
+                for (const auto& one : here) send_from(socket_fd, mdns_announce(mdns_name, one.at.address, false, true), group, one);
+            }
         }
-        if (joined && announcements && clock::now() >= next_announce) {
-            send_to(mdns_announce(mdns_name, own_address(), offered), group);
-            --announcements;
+        if (joined && announcements && now >= next_announce) {
+            for (uint32_t address : fresh)
+                if (const Here* from = at(address)) send_from(socket_fd, mdns_announce(mdns_name, address, offered), group, *from);
+            if (--announcements == 0) fresh.clear();
             next_announce += std::chrono::seconds(1);
         }
         pollfd wait {socket_fd, POLLIN, 0};
@@ -298,8 +376,15 @@ void Mdns::run() {
         ssize_t got = ::recvfrom(socket_fd, packet, sizeof(packet), 0, reinterpret_cast<sockaddr*>(&from), &from_size);
         if (got <= 0 || !joined) continue;
         const bool legacy = ntohs(from.sin_port) != mdns_port;
-        auto reply = mdns_answer(packet, size_t(got), mdns_name, own_address(), legacy, offered);
-        send_to(reply, legacy ? from : group);
+        bool known = false;
+        for (const auto& one : here) known = known || ((one.at.address ^ from.sin_addr.s_addr) & one.at.mask) == 0;
+        if (!known && clock::now() - looked >= std::chrono::milliseconds(100)) look(clock::now());
+        std::vector<OwnAddress> own;
+        for (const auto& one : here) own.push_back(one.at);
+        const uint32_t answer = address_for(from.sin_addr.s_addr, own);
+        const Here* source = at(answer);
+        if (!source) continue;
+        send_from(socket_fd, mdns_answer(packet, size_t(got), mdns_name, answer, legacy, offered), legacy ? from : group, *source);
     }
 }
 

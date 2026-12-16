@@ -4,7 +4,8 @@
 // (melodee/net/https.h) and the manager (melodee/schwung/manager.h), run by tests/test_schwung_manager.py:
 //
 //   manager_tests CATALOG ARCHIVES WORK
-//   manager_tests --fetch URL           fetches URL, prints what came of it (the tests without libcurl)
+//   manager_tests --fetch URL [SERVERS] fetches URL, prints what came of it (the tests without libcurl); SERVERS:
+//                                       the name servers libcurl is given first (use_name_servers()), printed too
 //
 // CATALOG holds module-catalog.json and release-metadata.json (Schwung's, cut to eleven modules), ARCHIVES the module
 // archives the test made (good and hostile), WORK an empty folder to unpack and install in: a folder, or an exFAT card.
@@ -2170,15 +2171,19 @@ void test_limits_and_room() {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 3 && std::string(argv[1]) == "--fetch") {
+    if ((argc == 3 || argc == 4) && std::string(argv[1]) == "--fetch") {
         const std::atomic<bool> never {false};
+        if (argc == 4) {
+            const bool taken = melodee::net::use_name_servers(argv[3]);
+            std::cout << "names " << (taken ? "taken" : "refused") << ": " << melodee::net::name_servers() << "\n";
+        }
         const auto result = melodee::net::fetch(argv[2], 10, 1 << 20, [](const char*, size_t) { return true; }, never);
         std::cout << (result.error == melodee::net::FetchError::None ? "ok" : melodee::net::error_name(result.error)) << ": "
                   << result.why << "\n";
         return 0;
     }
     if (argc != 4) {
-        std::cerr << "usage: manager_tests CATALOG ARCHIVES WORK | --fetch URL\n";
+        std::cerr << "usage: manager_tests CATALOG ARCHIVES WORK | --fetch URL [SERVERS]\n";
         return 2;
     }
     catalog_folder = argv[1];
