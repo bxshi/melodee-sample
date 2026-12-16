@@ -261,10 +261,12 @@ its parameters, three at a time. Turn the encoder for the next three.
 | **MUTE** tap | Plug-in off or on |
 | **ERASE** tap | Remove the plug-in from the chain |
 
-On its full page the encoder, its push and **−** / **+** are the plug-in's. A
-page can also take **MUTE** and **ERASE** taps and light the pads (a kit's pads
-keep their own lights). The pads still play the track. A plug-in with no screen
-of its own shows its parameter pages there, and push closes the page.
+On its full page the encoder, its push and **−** / **+** are the plug-in's. On a
+Schwung module's full page **SHIFT** + encoder push is the module's too: open
+the sheet from the MIDI FX page. A page can also take **MUTE** and **ERASE**
+taps and light the pads (a kit's pads keep their own lights). The pads still
+play the track. A plug-in with no screen of its own shows its parameter pages
+there, and push closes the page.
 
 **TRANSPORT** sets whether the plug-in hears Play and Stop, as **SHIFT** +
 **B3** does on a plug-in track.
@@ -313,8 +315,9 @@ Knob FX's again once you leave it.
 
 - **As an effect**: on a chain the plug-in draws everything under the slots,
   with no cards. Push opens its full page; **B3** or **SHIFT** + push goes
-  back. **SHIFT** + **B3** (**OPTIONS**) opens the slot's sheet, as on every
-  effect of a track, submix, bus, loop or the master.
+  back (on a Schwung module's page, **B3** alone). **SHIFT** + **B3**
+  (**OPTIONS**) opens the slot's sheet, as on every effect of a track, submix,
+  bus, loop or the master.
 
 ![A plug-in effect's own strip](../images/screens/rackpluginscreen.png)
 
@@ -322,6 +325,23 @@ Knob FX's again once you leave it.
 
 - Settings > SCREEN > **Plug-in screens** off: Melodee's own pages for every
   plug-in.
+
+A Schwung module's page (its menus, lists and up to eight knobs) works by the
+MPC's own controls, on **PANEL**, on an effect's full page and on a MIDI FX's:
+
+| Control | Action |
+| --- | --- |
+| Encoder | The next page; in a menu or list, the next row |
+| Encoder push | Opens what is under it: a menu, a list, the page's sections |
+| **B1** | **BACK** while a menu, a list or the sections are open: up one level. At the top **B1** keeps its own job. |
+| **K1**–**K3** | Three of the page's knobs. The cards under the page name them; the pills show which three: 1–3, 4–6, 7–8. A pot picks up a value before it turns it. In a list a pot scrolls it. |
+| **−** / **+** | The three before or after; past the last, the next page (past the first, the page before). In a menu or list, a row. |
+| **SHIFT** + encoder, push, **K1**–**K3** | The module's own **SHIFT** jobs |
+
+A name the page asks for, a search or a preset's name, opens Melodee's naming
+screen: **OK** gives the name to the page, **CANCEL** leaves it as it was.
+Saving to My Presets still uses the module's own keyboard: the encoder picks a
+letter, push types it, **B1** cancels.
 
 Plug-in makers: [Plug-in screens](../PLUGIN_SCREENS.md).
 
