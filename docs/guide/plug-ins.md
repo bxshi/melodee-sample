@@ -328,8 +328,11 @@ Plug-in makers: [Plug-in screens](../PLUGIN_SCREENS.md).
 ### A screen installed apart from the plug-in
 
 A companion screen gives a VST2 plug-in a page of its own without changing
-the plug-in. Copy the screen's folder into `Melodee/Plugin Screens/` on the
-card; the plug-in stays in `Melodee/Plugins/` as it is.
+the plug-in. Install the screen's zip as a plug-in's: on **Plug-ins** at
+**http://melodee.local**, or copied into `Melodee/Plugins/`. Melodee puts the
+screen's folder in `Melodee/Plugin Screens/` on the card. A zip with both the
+plug-in and its screen installs both. You can also copy the folders there
+yourself.
 
 - It shows on **PANEL** as a plug-in's own screen does, when the plug-in
   has none of its own.

@@ -2,6 +2,12 @@
 
 Changes in Melodee for the Akai MPC Sample. Install and update steps, and the notes of earlier versions, are on the [releases page](https://github.com/keremimo/melodee-sample/releases).
 
+## 0.18.1 (2026-12-17)
+
+### Fixed
+
+- A zip with a companion screen installs in the right place, from the web page or copied into `Melodee/Plugins`. Before, MoodRing Panel's zips left a folder in **Plugins** that did not open as a plug-in.
+
 ## 0.18.0 (2026-12-15)
 
 ### Added
