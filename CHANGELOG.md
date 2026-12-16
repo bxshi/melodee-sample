@@ -25,6 +25,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 
 - A track that is the input's source, with **MONITOR** on, can be muted. Before, it kept playing through the input with **Mute** on **Audio**, and with another track soloed. A take still records it while it is muted (issue 199).
 - **FOLLOW** set to Next, Previous or Any no longer skips an empty clip that has a follow action of its own: the clip stays silent for as long as its **AFTER** says. Putting the follow action on all tracks includes the empty clips that the scene keeps (issue 190).
+- A zip with a companion screen installs in the right place, from the web page or copied into `Melodee/Plugins`. Before, MoodRing Panel's zips left a folder in **Plugins** that did not open as a plug-in.
 - The pad of the scene that plays blinks when you launch it again, until it restarts (issue 195).
 - Roll's header shows how many notes are selected, and **SELECT**, **COPY** and **LOOP** (issue 198).
 

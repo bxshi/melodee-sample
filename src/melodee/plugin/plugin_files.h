@@ -67,7 +67,8 @@ struct PluginFile {
 std::vector<PluginFile> list_plugins(const std::string& folder, bool zips = true);
 // Release downloads copied in as they came: each .zip in `folder` unzipped beside it (into a folder named as
 // the zip when its entries do not share one top folder; Mac `__MACOSX` and `._` files left out), and the zip
-// deleted once every entry is out. One that will not open or write stays. Run on the rack's thread before a
+// deleted once every entry is out. A companion screen's folder (a screen.json) goes to Melodee/Plugin Screens, and a
+// zip laid out as the card is (Plugins and Plugin Screens at its top) has each put in its place. One that will not open or write stays. Run on the rack's thread before a
 // listing, and on the web page's thread after an upload (web/web_app.h): one call at a time. Returns the
 // names of the folders it put in place.
 std::vector<std::string> unzip_plugins(const std::string& folder);

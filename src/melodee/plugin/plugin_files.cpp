@@ -49,6 +49,20 @@ int64_t zip_size(const std::string& path) {
     return total;
 }
 
+// The card's companion screens, beside the Melodee/Plugins that `folder` is or is in; empty for a folder elsewhere.
+fs::path screens_beside(const fs::path& folder) {
+    for (fs::path at = folder; at.has_relative_path(); at = at.parent_path())
+        if (at.filename() == "Plugins" && at.parent_path().filename() == "Melodee") return at.parent_path() / "Plugin Screens";
+    return {};
+}
+
+// A companion screen's package: a screen.json, and not a plug-in's own folder.
+bool screen_package(const fs::path& folder) {
+    std::error_code error;
+    return fs::is_regular_file(folder / "screen.json", error) && !fs::exists(folder / "plugin.json", error)
+        && !fs::exists(folder / "plugin-meta.xml", error);
+}
+
 // Contents/<build> folders of a VST3 bundle, as names a person knows.
 std::string builds_named(const fs::path& bundle) {
     std::error_code error;
@@ -334,18 +348,38 @@ std::vector<std::string> unzip_plugins(const std::string& folder) {
                 done = zip.uncompressEntry(n, target, juce::ZipFile::OverwriteFiles::yes, juce::ZipFile::FollowSymlinks::no).wasOk();
             }
         }
-        // Each folder out of it takes the place of one of the same name (an older copy of that plug-in).
-        std::vector<fs::path> out;
-        if (done)
-            for (const auto& item : fs::directory_iterator(temp, error))
+        // Each folder out of it takes the place of one of the same name (an older copy of that plug-in); a companion
+        // screen goes to the card's Plugin Screens, where the rack looks for it.
+        const fs::path screens = screens_beside(folder);
+        auto place = [&](const fs::path& from) {
+            std::vector<fs::path> out;
+            for (const auto& item : fs::directory_iterator(from, error))
                 if (item.path().filename().string().rfind("._", 0) != 0) out.push_back(item.path()); // a Mac's FAT sidecars go with their files
-        for (const auto& item : out) {
-            fs::path to = fs::path(folder) / item.filename();
-            fs::remove_all(to, error);
-            fs::rename(item, to, error);
-            if (error) { done = false; break; }
-            placed.push_back(item.filename().string());
+            for (const auto& item : out) {
+                fs::path into = folder;
+                if (!screens.empty() && screen_package(item)) fs::create_directories(into = screens, error);
+                fs::path to = into / item.filename();
+                fs::remove_all(to, error);
+                fs::rename(item, to, error);
+                if (error) { done = false; return; }
+                placed.push_back(item.filename().string());
+            }
+        };
+        // A zip laid out as the card is (Plugins and Plugin Screens, or Melodee with them in it): what each holds first,
+        // then the rest of the zip as any other.
+        if (done && !screens.empty()) {
+            const fs::path top = shared ? temp : temp / path.stem();
+            for (const fs::path& at : {top, top / "Melodee"}) {
+                for (const char* name : {"Plugins", "Plugin Screens"}) {
+                    if (!done || !fs::is_directory(at / name, error)) continue;
+                    place(at / name);
+                    if (done) fs::remove_all(at / name, error);
+                }
+            }
+            fs::remove(top / "Melodee", error); // these two only when nothing is left in them
+            if (top != temp) fs::remove(top, error);
         }
+        if (done) place(temp);
         fs::remove_all(temp, error);
         if (done) fs::remove(path, error);
     }
