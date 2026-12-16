@@ -15,7 +15,8 @@ there. Each module runs in a container of its own (melodee-builder, --rm), which
 /run, /tmp and /var/tmp in RAM. In it tools/schwung_check.cpp, built from make's objects, installs the module through
 Melodee's manager, opens it as Melodee does (the MPC's device, /data/UserData shown to it alone, the plug-in kind's
 open), plays it in real time (a synth a chord, an effect a tone, a MIDI effect notes with the transport), walks its
-pages, closes it, and removes it through the manager; the container's shell lists what it started and left running,
+pages (with the encoder, then by the MPC's controls alone: Plus over the knob sets and pages, the push and B1 back up,
+none for a module that uses the internet), closes it, and removes it through the manager; the container's shell lists what it started and left running,
 and the names it made outside its own folder. A time limit (--limit) ends a module that hangs; one module's fault
 never ends the run.
 
@@ -374,7 +375,7 @@ def parse(module, kind, net, out, code, seconds):
         if not m:
             continue
         what, rest = m.groups()
-        if what in ("INSTALL", "OPEN", "PLAY", "PAGES", "DRIVE", "CLOSE", "REMOVE"):
+        if what in ("INSTALL", "OPEN", "PLAY", "PAGES", "MPC", "DRIVE", "CLOSE", "REMOVE"):
             try:
                 r[what.lower()] = json.loads(rest)
             except ValueError:
@@ -471,7 +472,8 @@ def cells(r):
             drawn += f" ({pages['refused']} frames refused)"
         if any("page script" in e or "would not start" in e for e in r["errors"]):
             drawn += ", script error"
-    blocks = [m for m in (play, (pages or {}).get("audio"), (drove or {}).get("audio")) if m]
+    mpc = mpc_cell(r)
+    blocks = [m for m in (play, (pages or {}).get("audio"), (r.get("mpc") or {}).get("audio"), (drove or {}).get("audio")) if m]
     if blocks:
         late = sum(m.get("late", 0) for m in blocks)
         total = sum(m.get("blocks", 0) for m in blocks)
@@ -519,11 +521,53 @@ def cells(r):
     if started:
         note = (note + "; " if note else "") + "started: " + ", ".join(Path(s).name for s in started)[:120]
     return [r["id"], r["kind"].replace("sound_generators", "synth").replace("audio_fx", "audio fx").replace("midi_fx", "midi fx"),
-            installed, loaded, sound, drawn, timing, fault, running, outside, internet, note]
+            installed, loaded, sound, drawn, mpc, timing, fault, running, outside, internet, note]
+
+
+def mpc_faults(r):
+    """What the walk by the MPC's controls (the helper's walk_mpc()) found wrong, or [] for none ("-": not walked)."""
+    m = r.get("mpc")
+    if m is None or not m.get("screen") or not m.get("sets"):
+        return None
+    faults = []
+    if m.get("missed"):
+        faults.append("pages Plus misses: " + ", ".join(m["missed"])[:80])
+    if m.get("knobs_held", 0) < m.get("knobs_on", 0):
+        faults.append(f"knobs out of reach {m['knobs_on'] - m['knobs_held']} of {m['knobs_on']}: "
+                      + ", ".join(m.get("short_of", []))[:80])
+    if m.get("stuck"):
+        faults.append("B1 does not get back: " + "; ".join(m["stuck"])[:120])
+    if m.get("left"):
+        faults.append("out of its pages")
+    if m.get("timed_out"):
+        faults.append("walk timed out")
+    return faults
+
+
+def mpc_cell(r):
+    """The walk by the MPC's controls, in a cell: its pages, its knobs in hand, its pushes and B1 back."""
+    m = r.get("mpc")
+    if m is None:
+        return "-"
+    if not m.get("screen"):
+        return "no screen"
+    if not m.get("sets"):
+        return "not by sets"
+    faults = mpc_faults(r)
+    pushes = f"{m.get('paths')} pushes, {m.get('below')} below the top (deepest {m.get('most_deep')})" if m.get("pushes") \
+        else "no push (internet)"
+    said = f"{len(m.get('pages_plus', []))} pages, {m.get('knobs_held')}/{m.get('knobs_on')} knobs, {pushes}"
+    if m.get("names"):
+        said += f", {m['names']} names asked (cancelled)"
+    if m.get("asked"):
+        said += ", asked the host: " + ", ".join(m["asked"])
+    if m.get("lost"):
+        said += ", pages not found again: " + ", ".join(m["lost"])[:60]
+    return ("FAILS: " + "; ".join(faults) + " -- " if faults else "ok: ") + said
 
 
 CARD_FOLDERS = melodee_card_folders()
-HEAD = ["module", "kind", "installed", "loaded", "sound / notes out", "pages drawn", "blocks (128 frames)",
+HEAD = ["module", "kind", "installed", "loaded", "sound / notes out", "pages drawn", "by the MPC's controls", "blocks (128 frames)",
         "crash or hang", "left running", "names made outside its folder", "internet", "note"]
 
 
@@ -541,7 +585,7 @@ def main():
     parser.add_argument("--catalog", default=str(SURVEY / "meta/module-catalog.json"))
     parser.add_argument("--out", default=str(ROOT / "build/schwung-check"))
     parser.add_argument("--work", default=None)
-    parser.add_argument("--limit", type=int, default=120, help="seconds a module may take to open, play and close")
+    parser.add_argument("--limit", type=int, default=360, help="seconds a module may take to open, play, walk and close")
     parser.add_argument("--serve", nargs=4, help=argparse.SUPPRESS)
     parser.add_argument("--build", help=argparse.SUPPRESS)
     parser.add_argument("--fence", action="store_true", help=argparse.SUPPRESS)
@@ -589,7 +633,7 @@ def main():
         results[id] = r
         kept.write_text(json.dumps(results, indent=1, sort_keys=True))
         (out / "table.md").write_text(table(results))
-        print(" | ".join(cells(r)[2:9]), flush=True)
+        print(" | ".join(cells(r)[2:10]), flush=True)
     print(f"table: {out / 'table.md'}")
 
 

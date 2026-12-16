@@ -19,11 +19,13 @@
 //                                as the module's)
 //
 // Each says what it found as lines "SCHWUNG_<WHAT> <json>" on stdout, as soon as it knows (a module that crashes the
-// process later leaves what was said before): STEP (what it is doing now), INSTALL, OPEN, PLAY, PAGES, CLOSE, REMOVE.
+// process later leaves what was said before): STEP (what it is doing now), INSTALL, OPEN, PLAY, PAGES, MPC (its pages
+// by the MPC's controls: walk_mpc()), CLOSE, REMOVE.
 // After show_at() the process gives up the rights it needed for it (mounting, the network's settings), so a module
 // cannot use them; the MPC's Melodee keeps them.
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/plugin_kinds.h"
+#include "melodee/plugin/plugin_screen.h"
 #include "melodee/plugin/screen_source.h"
 #include "melodee/schwung/catalog.h"
 #include "melodee/schwung/manager.h"
@@ -581,6 +583,213 @@ juce::var walk_pages(juce::AudioPluginInstance& instance) {
     return juce::var(o);
 }
 
+// Its pages by the MPC's controls alone (the device's knob sets, schwung/device.h), as the rack's screen thread hands
+// them on: Plus (ScreenKey::Step) from the first page to the last, a set of three knobs at a time and on to the next
+// page, every page the encoder reaches and each knob of each in hand on K1-K3 at some point; then on each page the
+// push, and the push again further in (on the first row, and on the second), three levels at the most (two on the
+// Module page), and B1 (ScreenKey::Up) until the pages are at their top again: never more presses than pushes went
+// in, never out of the page. The second row at the most, so My Presets' Delete (its fourth, and there only with a
+// preset loaded) and the Module page's Swap and Remove are never reached. A name a page asks for is cancelled, as
+// Melodee's naming screen's CANCEL; nothing else it asks of the host is done (a swap, a removal). `pushes` false (a
+// module that uses the internet): the pages and the knobs alone, no push, so that nothing is fetched. Within `limit`.
+juce::var walk_mpc(juce::AudioPluginInstance& instance, bool pushes, std::chrono::milliseconds limit) {
+    auto* o = new juce::DynamicObject();
+    auto* source = dynamic_cast<melodee::ScreenSource*>(&instance);
+    if (!source || !source->hasScreen()) { o->setProperty("screen", false); return juce::var(o); }
+    uint32_t w = 128, h = 64;
+    source->screenSize(0, w, h);
+    std::vector<uint32_t> pixels(size_t(w) * h, 0u);
+    sample_screen_frame_t frame {};
+    frame.pixels = pixels.data();
+    frame.width = w;
+    frame.height = h;
+    frame.stride = w;
+    frame.redraw_all = 1;
+    const auto began = Clock::now();
+    bool left = false, timed_out = false;
+    unsigned names = 0;
+    std::set<std::string> asked; // what else it asked of the host
+    auto out_of_time = [&] { return timed_out = timed_out || Clock::now() - began > limit; };
+    auto take_actions = [&] {
+        melodee::ScreenAction action;
+        while (source->screenAction(action)) {
+            if (action.kind == melodee::ScreenAction::Kind::Name) {
+                ++names;
+                for (int tries = 0; tries < 100 && !source->screenText({}, true); ++tries) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            } else {
+                static const char* const kinds[] {"none", "swap", "remove", "sample", "name"};
+                asked.insert(kinds[std::min<size_t>(size_t(action.kind), 4)]);
+            }
+            action = {};
+        }
+    };
+    auto draw = [&](int frames) {
+        for (int n = 0; n < frames; ++n) {
+            bool changed = false;
+            for (int tries = 0; tries < 100 && !source->screenDraw(frame, changed); ++tries) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            frame.redraw_all = 0;
+            left = source->screenLeft() || left;
+            take_actions();
+            std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        }
+    };
+    auto input = [&](melodee::ScreenKey key, int value) {
+        bool used = false;
+        melodee::ScreenInput in;
+        in.key = key;
+        in.value = value;
+        for (int tries = 0; tries < 100 && !source->screenEvent(in, used); ++tries) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        left = source->screenLeft() || left;
+        draw(2);
+        return used;
+    };
+    auto deep = [&] { return (source->screenKeys() & melodee::screen_key_up) != 0; };
+    auto knobs = [&] {
+        melodee::ScreenKnobs k;
+        if (!source->screenKnobs(k)) k = {};
+        return k;
+    };
+    auto picture = [&] { return std::string(reinterpret_cast<const char*>(pixels.data()), pixels.size() * sizeof(uint32_t)); };
+    draw(20);
+    if (!(source->screenKeys() & melodee::screen_key_sets)) { o->setProperty("screen", true); o->setProperty("sets", false); return juce::var(o); }
+    while (deep() && !out_of_time()) input(melodee::ScreenKey::Up, 1); // a page that opens below its top
+    auto wheel_by = [&](int n) { // a turn of n detents, 16 an input at the most
+        while (n) {
+            const int d = std::clamp(n, -16, 16);
+            input(melodee::ScreenKey::Wheel, d);
+            n -= d;
+        }
+    };
+    wheel_by(-48); // to the first page (it may open on another: its first page of knobs, a page kept from before)
+
+    // The encoder's pages: their names in order, until one comes round again or the encoder moves nothing.
+    std::vector<std::string> by_wheel;
+    {
+        std::vector<std::string> seen {picture()};
+        by_wheel.push_back(knobs().page);
+        unsigned still = 0;
+        for (unsigned steps = 0; steps < 120 && still < 3 && !out_of_time(); ++steps) {
+            input(melodee::ScreenKey::Wheel, 1);
+            const auto now = picture();
+            if (now == seen.back()) { ++still; continue; }
+            still = 0;
+            if (std::find(seen.begin(), seen.end(), now) != seen.end()) break; // round again
+            seen.push_back(now);
+            by_wheel.push_back(knobs().page);
+        }
+        wheel_by(-int(by_wheel.size()) - 2);
+    }
+    // Plus from the first: each page's sets, each knob in hand. A page each time the page changes (two pages may
+    // share a name; a module may rename one as it goes, Forge's voices), until Plus moves nothing (the last page's
+    // last set) or comes round to the first.
+    std::vector<std::string> by_plus;
+    std::vector<std::set<unsigned>> held;
+    std::vector<unsigned> on;
+    juce::Array<juce::var> short_of;
+    {
+        unsigned still = 0;
+        for (unsigned steps = 0; steps < 400 && still < 3 && !out_of_time(); ++steps) {
+            const auto k = knobs();
+            const std::string page = k.page;
+            if (by_plus.empty() || page != by_plus.back()) {
+                if (by_plus.size() > 1 && page == by_plus.front() && k.set == 0) break; // round again
+                by_plus.push_back(page);
+                held.emplace_back();
+                on.push_back(0);
+            }
+            on.back() = std::max<unsigned>(on.back(), k.on);
+            for (unsigned c = 0; c < 3; ++c)
+                if (k.cells[c].kind != melodee::ScreenKnobs::empty) held.back().insert(k.set * 3u + c);
+            const auto before = picture();
+            const auto set_before = k.set;
+            input(melodee::ScreenKey::Step, 1);
+            const auto after = knobs();
+            if (after.page == page && after.set == set_before && picture() == before) ++still;
+            else still = 0;
+        }
+        for (size_t n = 0; n < by_plus.size(); ++n)
+            if (held[n].size() < on[n])
+                short_of.add(text(by_plus[n] + ": " + std::to_string(held[n].size()) + " of " + std::to_string(on[n])));
+    }
+    unsigned knobs_on = 0, knobs_held = 0;
+    for (size_t n = 0; n < by_plus.size(); ++n) { knobs_on += on[n]; knobs_held += unsigned(std::min<size_t>(held[n].size(), on[n])); }
+    juce::Array<juce::var> missed; // pages the encoder reaches and Plus does not: fewer, the names it did not meet
+    if (by_plus.size() < by_wheel.size())
+        for (const auto& page : by_wheel)
+            if (std::find(by_plus.begin(), by_plus.end(), page) == by_plus.end()) missed.add(text(page));
+
+    // On each page: the push, further in, then B1 to the top. The chain host's Module page two levels at the most
+    // (its rows past the second, and its lists' rows, are the host's jobs: removing, swapping the module).
+    unsigned paths = 0, below = 0, most_deep = 0;
+    juce::Array<juce::var> stuck, lost;
+    if (pushes) {
+        auto missing = [&](size_t page) { // where it is instead
+            return text(by_wheel[page] + " (on " + std::string(knobs().page) + (deep() ? ", below the top)" : ")"));
+        };
+        // The page in view, by its place among the encoder's (none: B1 may have landed on another, as Schwung's
+        // section picker lands on My Presets). Turned to from there while it shows the page it was; else counted
+        // from the first page, as a module may rename a page as it goes.
+        size_t here = by_wheel.size();
+        auto at_page = [&](size_t page) { return knobs().page == by_wheel[page] && !deep(); };
+        auto to_page = [&](size_t page) {
+            if (here < by_wheel.size() && at_page(here)) {
+                wheel_by(int(page) - int(here));
+                if (at_page(page)) return true;
+            }
+            wheel_by(-int(std::max(by_wheel.size(), by_plus.size())) - 2);
+            wheel_by(int(page));
+            return !deep();
+        };
+        for (size_t page = 0; page < by_wheel.size() && !out_of_time() && !left; ++page) {
+            const bool there = to_page(page);
+            here = there ? page : by_wheel.size();
+            if (!there) { lost.add(missing(page)); continue; }
+            const unsigned depth = by_wheel[page] == "Module" ? 2 : 3;
+            for (int second = 0; second < 2 && !out_of_time() && !left; ++second) {
+                if (second && !at_page(page) && !to_page(page)) { lost.add(missing(page)); break; }
+                ++paths;
+                unsigned in = 0;
+                for (; in < depth && !out_of_time(); ++in) {
+                    if (in > 0 && second) input(melodee::ScreenKey::Wheel, 1);
+                    input(melodee::ScreenKey::Push, 1);
+                    if (!deep()) break;
+                }
+                if (in > 0 || deep()) ++below;
+                most_deep = std::max(most_deep, in);
+                unsigned ups = 0;
+                while (deep() && ups < depth + 3 && !out_of_time()) { input(melodee::ScreenKey::Up, 1); ++ups; }
+                if (deep() || left || ups > std::max(in, 1u) + 1)
+                    stuck.add(text(by_wheel[page] + (second ? " (2nd row)" : "") + ": " + std::to_string(in) + " in, " +
+                                   std::to_string(ups) + " B1" + (deep() ? ", still below the top" : "") + (left ? ", out" : "")));
+            }
+        }
+    }
+    juce::Array<juce::var> wheel_pages, plus_pages, asked_list;
+    for (const auto& p : by_wheel) wheel_pages.add(text(p));
+    for (const auto& p : by_plus) plus_pages.add(text(p));
+    for (const auto& a : asked) asked_list.add(text(a));
+    o->setProperty("screen", true);
+    o->setProperty("sets", true);
+    o->setProperty("pages_wheel", wheel_pages);
+    o->setProperty("pages_plus", plus_pages);
+    o->setProperty("missed", missed);
+    o->setProperty("knobs_on", int(knobs_on));
+    o->setProperty("knobs_held", int(knobs_held));
+    o->setProperty("short_of", short_of);
+    o->setProperty("pushes", pushes);
+    o->setProperty("paths", int(paths));
+    o->setProperty("below", int(below));
+    o->setProperty("most_deep", int(most_deep));
+    o->setProperty("stuck", stuck);
+    o->setProperty("lost", lost);
+    o->setProperty("names", int(names));
+    o->setProperty("asked", asked_list);
+    o->setProperty("left", left);
+    o->setProperty("timed_out", timed_out);
+    o->setProperty("ms", int(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - began).count()));
+    return juce::var(o);
+}
+
 int open_module(const std::string& id, const std::string& folder) {
     Watch watch;
     for (const auto& [pid, p] : processes()) watch.before.insert(pid);
@@ -641,6 +850,14 @@ int open_module(const std::string& id, const std::string& folder) {
         pages.getDynamicObject()->setProperty("audio", measured(player.pages, kind_index));
     }
     say("PAGES", pages);
+    step("mpc");
+    {
+        const char* net = std::getenv("NET"); // a module that uses the internet (the container's NET): no push
+        auto mpc = walk_mpc(*instance, !(net && *net == '1'), std::chrono::seconds(200));
+        std::lock_guard<std::mutex> held(player.lock);
+        mpc.getDynamicObject()->setProperty("audio", measured(player.pages, kind_index));
+        say("MPC", mpc);
+    }
     if (const char* script = std::getenv("SCHWUNG_DRIVE"); script && *script) {
         step("drive");
         {
