@@ -367,8 +367,10 @@ the new place.
 ## The web page
 
 While Melodee runs, connect the MPC to a computer with USB-C and open
-**http://melodee.local** (or **http://192.168.155.1**) in a browser. It has
-five tabs:
+**http://melodee.local** (or **http://192.168.155.1**) in a browser. While
+a Mac shares its internet with the MPC, only **http://melodee.local** opens
+(see [Share your computer's internet](plug-ins.md#share-your-computers-internet)).
+It has five tabs:
 
 - **Device**: the version running, the card's free space and the plug-ins
   in `Melodee/Plugins`. Drop a Melodee release zip on **Update** and press

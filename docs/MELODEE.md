@@ -3260,9 +3260,11 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   decides what is offered: `sound_generator`, `audio_fx` and `midi_fx`;
   `tool` and `overtake` are Move only; `min_host_version` is compared with
   1.10.0, the Schwung whose code Melodee carries; `not_working` lists
-  modules found not to work on the MPC, with the reason the tab shows
-  (`tools/schwung_check.py` runs the catalog's modules in the build
-  image). An upload goes to `manager-cache/upload-<n>.tar.gz` and installs
+  modules found not to work on the MPC, with the reason the tab shows:
+  structor (it crashes Melodee), streamrtsp (its phone must be on the
+  device's own network) and airplay (it needs the Move's AirPlay helper and
+  Avahi, which the MPC lacks). `tools/schwung_check.py` runs the catalog's
+  modules in the build image. An upload goes to `manager-cache/upload-<n>.tar.gz` and installs
   alone, without what it needs.
 - **The installer** (`schwung/installer.*`, `archive.*`): a new version is
   unpacked beside the old one (`modules/.installing`), checked and swapped
@@ -3343,7 +3345,16 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   would.
 - **Not covered.** As for every plug-in, a module's values take no undo
   and no Motion. Schwung's My Presets names a preset on Schwung's own
-  keyboard (encoder, push, B1 cancels), not Melodee's naming screen.
+  keyboard (encoder, push, B1 cancels), not Melodee's naming screen. The
+  MPC has no Python: Webstream's YouTube and SoundCloud search, which runs
+  it, times out.
+- **On the MPC** (2026-12-17): a four-note chord takes about 80 % of the
+  audio time in Helm, 60 % in Vial, 37 % in Surge XT. A module removed
+  while a project uses it plays on until the project is closed; opened
+  again, its slot stays, silent (NOT INSTALLED), and comes back with its
+  state once the module is installed and the project opened again.
+  Installing, reinstalling and removing modules while the song plays does
+  not disturb it.
 
 ## Files on the card
 

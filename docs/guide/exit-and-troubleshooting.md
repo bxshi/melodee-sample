@@ -61,7 +61,8 @@ its row stopped Melodee while the list looked at it (see
 module, see [When a module does not load](plug-ins.md#when-a-module-does-not-load).
 
 **melodee.local does not open after a Mac stops sharing its internet.**
-Unplug the USB-C cable, wait a few seconds and plug it back in.
+The Mac can be left without an address on the cable. Unplug the USB-C
+cable, wait a few seconds and plug it back in.
 
 **An instrument or a long sample loads slowly.** An instrument's FLAC,
 Ogg, AIFF and SoundFont samples, and long MP3, FLAC, Ogg and AIFF samples,

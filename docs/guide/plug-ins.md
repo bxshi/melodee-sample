@@ -390,20 +390,26 @@ you pick a plug-in.
 4. Click **Install**. The modules it needs install first.
 
 The MPC installs one module at a time, onto the card, and the tab shows how
-far it is. You can close the page meanwhile. Modules install only while the
-card is in the MPC, not while SD card access lends it to the computer.
+far it is. You can close the page meanwhile, and go on playing: installing,
+updating and removing modules do not stop the song. Modules install only
+while the card is in the MPC, not while SD card access lends it to the
+computer.
 
 - **Update** installs a module's newer version, **Update all** every one.
   Files you added to a module's folder stay.
 - **Remove** deletes a module's folder from the card, files you added
   included, once you confirm. A module that another installed module needs
-  stays: remove that one first.
+  stays: remove that one first. A project open with the module goes on
+  playing it until you close the project. Opened again, the project keeps
+  the module's slot, silent, with **NOT INSTALLED**: install the module
+  again and open the project again to have it back with its settings.
 - **Check again** reads the catalog again. Without the internet the tab
   shows the catalog as the MPC last read it, and how old it is.
 
 Modules need the internet to be found and installed, not to play. A module
-that uses the internet itself, such as internet radio or a YouTube search,
-needs it while it plays.
+that uses the internet itself, such as internet radio, needs it while it
+plays. Webstream's YouTube and SoundCloud search does not work on the MPC,
+which has no Python: it says "timed out".
 
 **Install from a file**, under the list, takes a module's archive
 (`.tar.gz` or `.tgz`) you downloaded on the computer: drop it on the page or
@@ -457,12 +463,12 @@ asks at once.
   stops. **http://melodee.local** opens either way, up to about a minute
   after the change. While a Mac shares, **http://192.168.155.1** does not
   open.
-- If melodee.local does not open after you turn sharing off on a Mac,
-  unplug the USB-C cable, wait a few seconds and plug it back in.
+- If melodee.local does not open after you turn sharing off on a Mac, see
+  [Troubleshooting](exit-and-troubleshooting.md#troubleshooting).
 - While your computer shares, the web page answers that computer alone.
   File sharing, and Screen Mirror over the network while it is on, answer
-  any device on the network your computer shares to. A device made to copy your computer's
-  addresses could still reach the page.
+  any device on the network your computer shares to. A device made to copy
+  your computer's addresses could still reach the page.
 
 ### Play a module
 
@@ -484,6 +490,10 @@ module's settings. As on any plug-in, undo and motion do not cover a
 module's knobs. Synths and audio effects run at 44.1 kHz: at 48 or 96 kHz
 Melodee converts them, as it does Open MPC plug-ins. MIDI effects run at
 Melodee's own rate.
+
+Big synths made for the Move, such as Helm, Vial and Surge XT, can use most
+of the MPC's power: if the sound breaks up, play fewer notes or
+[freeze the track](tracks.md#freeze-a-track).
 
 ### Where modules keep their files
 
@@ -510,8 +520,9 @@ User Library find it in `Melodee/Schwung/UserData/UserLibrary`.
   steps and screen. The tab lists them at the end, under **Move only**, and
   does not install them.
 - **Can't run here**: a few modules show this on their row, with the
-  reason, for example one that crashes Melodee or needs a newer Schwung
-  than Melodee carries. The tab does not install them.
+  reason, for example one that crashes Melodee, needs a part of the Move the
+  MPC does not have, or needs a newer Schwung than Melodee carries. The tab
+  does not install them.
 
 ### When a module does not load
 

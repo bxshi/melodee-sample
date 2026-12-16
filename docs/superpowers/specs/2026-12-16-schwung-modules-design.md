@@ -201,8 +201,8 @@ modules", describes it as it is.
   a load that would leave less than 300 MB of memory free is refused
   ("Not enough memory for it").
 - The catalog's modules were run in the build image
-  (`tools/schwung_check.py`); two are not offered on the MPC, with the
-  reason the tab shows: structor and streamrtsp (`catalog.cpp`
-  `not_working`).
+  (`tools/schwung_check.py`) and on the MPC; three are not offered on the
+  MPC, with the reason the tab shows: structor, streamrtsp and airplay
+  (`catalog.cpp` `not_working`).
 - An archive installed from a file installs alone: what it needs is not
   fetched.
