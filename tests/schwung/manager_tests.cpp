@@ -249,6 +249,17 @@ void test_support() {
     module.type = "tool"; // a tool is Move only whatever it needs
     module.min_host = "9.0.0";
     CHECK(schwung::support_of(module, why) == schwung::Support::MoveOnly);
+    // Found not to work on the MPC (tools/schwung_check.py): marked, with why; any other, as its kind.
+    module.min_host.clear();
+    for (const char* id : {"structor", "streamrtsp"}) {
+        module.id = id;
+        module.type = std::string(id) == "structor" ? "audio_fx" : "sound_generator";
+        CHECK(schwung::support_of(module, why) == schwung::Support::NotWorking);
+        CHECK(!why.empty());
+    }
+    module.id = "cloudseed";
+    module.type = "audio_fx";
+    CHECK(schwung::support_of(module, why) == schwung::Support::Yes);
 
     schwung::Catalog catalog;
     CHECK(schwung::read_catalog(read(catalog_folder + "/module-catalog.json"), "", catalog, why));
