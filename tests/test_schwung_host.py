@@ -3,7 +3,8 @@
 """Schwung's module host (src/melodee/schwung/) against the stand-in modules (tests/schwung/fake_*), linked with the
 objects make built: tests/schwung/host_tests.cpp, run in a folder of its own holding the stand-ins as Schwung lays its
 modules out (build/test-modules, build/test-sources) and this repository's tests/, with Schwung's screen code from
-build/deps/schwung (src/melodee/dependencies.py). Runs where those objects are: aarch64 Linux (./build.sh).
+build/deps/schwung (src/melodee/dependencies.py); and build/melodee's --melodee-schwung-nav, a module's pages by the
+MPC's controls on a real shell, against the same stand-ins. Runs where those objects are: aarch64 Linux (./build.sh).
 
 MELODEE_SCHWUNG_CODE names another release's screen code to run against (a folder with shared/, shadow/ and host/, as
 src/melodee/dependencies.py lays it out), as a release Schwung users still run is tried."""
@@ -100,6 +101,21 @@ class SchwungHostTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr[-4000:])
             self.assertRegex(result.stdout, r"schwung-host: (\d+) of \1 checks passed")
             self.assertNotIn("skipped", result.stderr)  # the pages and the font were tried, not passed over
+
+    @unittest.skipUnless((ROOT / "build/melodee").is_file(), "needs make's build/melodee")
+    def test_mpc_controls(self):
+        """A module's own pages by the MPC's controls, on a real shell (src/melodee/schwung_nav_check.cpp): B1 up a
+        level, Minus / Plus over the knob sets and pages, K1-K3, a name asked on Melodee's naming screen; on PANEL, an
+        effect's full page and a MIDI FX's."""
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            stand_ins(folder)
+            result = subprocess.run([str(ROOT / "build/melodee"), "--melodee-schwung-nav", str(folder / "build/test-modules"),
+                                     str(CODE)], cwd=folder, capture_output=True, text=True, timeout=600,
+                                    env={**os.environ, "HOME": temp})
+            print(result.stdout.splitlines()[-1] if result.stdout else "", flush=True)
+            self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-2000:])
+            self.assertRegex(result.stdout, r"SCHWUNG_NAV (\d+) of \1 checks passed")
 
 
 if __name__ == "__main__":

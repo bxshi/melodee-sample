@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #pragma once
 #include <optional>
+#include <string>
 
 // Melodee's one-shot host tools, for build checks and design review. None
 // opens the MPC's audio, display or control surface.
@@ -38,6 +39,8 @@
 //                                    and prints its zones, their samples found
 //   --melodee-record-notes           Sample Record on a plug-in, keygroup or MIDI track on a real shell: sound in,
 //                                    a clip of notes out (src/melodee/record_notes_check.cpp)
+//   --melodee-schwung-nav MODULES CODE [OUT [SYNTH]]  a Schwung module's own pages by the MPC's own controls on a
+//                                    real shell, the stand-ins in MODULES (src/melodee/schwung_nav_check.cpp)
 //   --melodee-monkey [SEED COUNT MOVES]  random presses, holds and releases of every control
 //                                    (src/melodee/monkey.cpp); fails when a layer, a note, a
 //                                    held step or pattern outlives the hand that held it
@@ -46,6 +49,8 @@ namespace melodee {
 std::optional<int> run_tool(int argc, char** argv);
 int monkey(unsigned first, unsigned seeds, unsigned moves); // --melodee-monkey: seeds first.., the failures' moves printed
 int record_notes_check(); // --melodee-record-notes (src/melodee/record_notes_check.cpp)
+// --melodee-schwung-nav (src/melodee/schwung_nav_check.cpp)
+int schwung_nav_check(const std::string& modules, const std::string& code, const std::string& out, const std::string& synth);
 int dsp_bench(int argc, char** argv); // --melodee-dsp-bench
 int print_spike(int argc, char** argv); // --melodee-print-spike
 }

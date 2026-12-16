@@ -187,7 +187,7 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
     if (!strcmp(key, "midi_out")) return snprintf(buf, (size_t)buf_len, "%d", fake->midi_out);
     if (!strcmp(key, "dir")) return snprintf(buf, (size_t)buf_len, "%s", fake->dir);
     if (!strcmp(key, "pipe")) return snprintf(buf, (size_t)buf_len, "%d", fake->pipe_error);
-    if (!strcmp(key, "state")) return snprintf(buf, (size_t)buf_len, "{\"level\":%g,\"wave\":%d,\"table\":%d}", fake->level, fake->wave, fake->table);
+    if (!strcmp(key, "state")) return snprintf(buf, (size_t)buf_len, "{\"level\":%g,\"wave\":%d,\"table\":%d,\"searched\":\"%s\"}", fake->level, fake->wave, fake->table, fake->searched);
     if (!strcmp(key, "table_list")) return snprintf(buf, (size_t)buf_len, "[{\"index\":0,\"label\":\"Sine\"},{\"index\":1,\"label\":\"Saw\"},{\"index\":2,\"label\":\"Organ\"}]");
     if (!strcmp(key, "preset_count")) return snprintf(buf, (size_t)buf_len, "10");
     if (!strcmp(key, "preset_name")) return snprintf(buf, (size_t)buf_len, "Fake %d", fake->preset);

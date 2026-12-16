@@ -9054,6 +9054,8 @@ std::optional<int> run_tool(int argc, char** argv) {
     if (argc == 2 && !std::strcmp(argv[1], "--melodee-console-jobs")) return console_jobs();
     if (argc == 2 && !std::strcmp(argv[1], "--melodee-move-jobs")) return move_jobs();
     if (argc == 2 && !std::strcmp(argv[1], "--melodee-record-notes")) return record_notes_check();
+    if (argc >= 4 && argc <= 6 && !std::strcmp(argv[1], "--melodee-schwung-nav"))
+        return schwung_nav_check(argv[2], argv[3], argc >= 5 ? argv[4] : "", argc == 6 ? argv[5] : "");
     if (argc == 3 && !std::strcmp(argv[1], "--melodee-plugin-open")) return plugin_open(argv[2]);
     if (argc == 4 && !std::strcmp(argv[1], "--melodee-test-project")) return test_project(argv[2], argv[3]);
     if (argc >= 2 && !std::strcmp(argv[1], "--melodee-dsp-bench")) return dsp_bench(argc, argv);
