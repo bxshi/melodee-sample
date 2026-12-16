@@ -15,7 +15,9 @@ rights to make namespaces and BusyBox, and is skipped with the reason without th
 The lease looks every 30 s; here every 4 s, and the waits of 40 s and 90 s are cut to match. $MELODEE_LEASE_REAL=1
 runs them at the real interval. The tests print nothing of their own: what they measure is in what they assert.
 One more namespace, "other", stands for a device the computer bridges to (its Wi-Fi shared too): a macvlan on the
-computer's end of the cable, with a hardware address of its own."""
+computer's end of the cable, with a hardware address of its own. The driver serves a page that answers as the web
+page's gate does (web/web_app.h only_from() with UsbLease::may_ask()), so a request is a real one: the kernel's entries
+are what a browser's connection leaves."""
 import json
 import os
 from pathlib import Path
@@ -42,6 +44,8 @@ EVERY = 30.0 if REAL else 4.0
 PROMISED = EVERY + 5
 SLACK = 1.0
 OWN_RANGE = {f"192.168.155.{n}" for n in range(2, 15)}  # every address of the MPC's /28 but its own, .1
+PAGE = 8099  # the driver's page (`serve`)
+BRIDGE = "02:00:00:00:02:01"  # a bridge's own hardware address, as macOS's bridge100 has one
 LEASED = "192.168.2."  # what the stand-in server offers: .100 to .110
 
 
@@ -50,7 +54,8 @@ def build(folder):
     subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread",
                     "-I" + str(ROOT / "src"), "-I" + str(ROOT / "core/src"), str(ROOT / "tests/usb_lease.cpp"),
                     source("src/melodee/net/usb_lease.cpp"), source("src/melodee/net/https.cpp"),
-                    source("src/melodee/shell/update.cpp"), source("src/melodee/web/mdns.cpp"), "-ldl", "-o", str(binary)],
+                    source("src/melodee/shell/update.cpp"), source("src/melodee/web/mdns.cpp"),
+                    source("src/melodee/web/web_server.cpp"), "-ldl", "-o", str(binary)],
                    check=True)
     return binary
 
@@ -152,6 +157,23 @@ at = skip(12) + 4 if struct.unpack("!H", data[4:6])[0] else 12
 at = skip(at)
 kind, _, _, size = struct.unpack("!HHIH", data[at:at + 10])
 print(source[0], socket.inet_ntoa(data[at + 10:at + 14]) if kind == 1 and size == 4 else "?")
+"""
+
+# A request to the driver's page at ADDRESS: prints what it answered ("yes", "no" or "checking"), or "none".
+ASK_PAGE = r"""
+import socket, sys
+try:
+    s = socket.create_connection((sys.argv[1], int(sys.argv[2])), 5)
+    s.sendall(b"GET / HTTP/1.1\r\nHost: melodee.local\r\n\r\n")
+    out = b""
+    while True:
+        chunk = s.recv(4096)
+        if not chunk:
+            break
+        out += chunk
+    print(out.split(b"\r\n\r\n", 1)[-1].decode() or "none")
+except OSError:
+    print("none")
 """
 
 LISTEN = r"""
@@ -294,9 +316,9 @@ class LeaseTests(unittest.TestCase):
     def log(self):
         return (self.work / "driver.log").read_text()
 
-    def serve(self, first="192.168.2.100", last="192.168.2.110", mask="255.255.255.0", router="192.168.2.1"):
+    def serve(self, first="192.168.2.100", last="192.168.2.110", mask="255.255.255.0", router="192.168.2.1", device="c0"):
         conf = self.work / "udhcpd.conf"
-        conf.write_text(f"start {first}\nend {last}\ninterface c0\nlease_file {self.work}/leases\npidfile {self.work}/udhcpd.pid\n"
+        conf.write_text(f"start {first}\nend {last}\ninterface {device}\nlease_file {self.work}/leases\npidfile {self.work}/udhcpd.pid\n"
                         f"opt subnet {mask}\nopt router {router}\nopt dns {router}\nopt lease 600\n")
         (self.work / "leases").touch()
         return self.background(self.pc, str(self.bin / "udhcpd"), "-f", str(conf))
@@ -365,6 +387,10 @@ class LeaseTests(unittest.TestCase):
         out, _ = sniffer.communicate(timeout=seconds + 30)
         return json.loads(out.strip().splitlines()[-1])
 
+    def ask_page(self, ns, address):
+        """What the driver's page answers a request from namespace `ns` to `address`."""
+        return self.sh(["ip", "netns", "exec", ns, sys.executable, "-c", ASK_PAGE, address, str(PAGE)]).strip()
+
     def ask_name(self, from_address):
         return self.sh(["ip", "netns", "exec", self.pc, sys.executable, "-c", ASK_NAME, from_address]).split()
 
@@ -414,8 +440,9 @@ class LeaseTests(unittest.TestCase):
         for peer, answer in {**always, **own, "192.168.2.1": "no"}.items():  # no lease yet: no router
             self.assertEqual(self.say(f"peer {peer}"), f"peer {answer}", peer)
         self.held()
-        # The lease's router: the computer itself. In the MPC's range, no one the MPC has no hardware address for.
-        for peer, answer in {**always, "192.168.155.3": "no", "192.168.155.14": "no", "192.168.2.1": "yes"}.items():
+        # The lease's router: the computer itself. In the MPC's range, no one the MPC has no hardware address for (each
+        # refused for now: the lease looks at its router, which answers).
+        for peer, answer in {**always, "192.168.155.3": "checking", "192.168.155.14": "checking", "192.168.2.1": "yes"}.items():
             self.assertEqual(self.say(f"peer {peer}"), f"peer {answer}", peer)
         self.stops_sharing(server)
         self.poll(lambda: self.state()[0] != "held", 3 * (EVERY + 3) + 3, "the lease ended")
@@ -436,8 +463,8 @@ class LeaseTests(unittest.TestCase):
         self.held()  # asked by need(): someone answers in the range, so no look asks
         # Just after the lease began: the router's hardware address is known before its address is added.
         self.assertEqual(self.say("peer 192.168.155.3"), "peer yes")
-        self.assertEqual(self.say("peer 192.168.155.9"), "peer no")  # a hardware address of its own
-        self.assertEqual(self.say("peer 192.168.155.14"), "peer no")  # none known
+        self.assertEqual(self.say("peer 192.168.155.9"), "peer checking")  # a hardware address of its own
+        self.assertEqual(self.say("peer 192.168.155.14"), "peer checking")  # none known
         self.assertEqual(self.say("peer 192.168.2.1"), "peer yes")
         # The computer's entry gone stale (its hardware address kept, the kernel's to check again): it still passes.
         mac = self.hardware(self.pc, "c0")
@@ -448,13 +475,59 @@ class LeaseTests(unittest.TestCase):
         # it changed to another's lets no one else in.
         other = self.hardware(self.other, "o0")
         self.inside(self.mpc, f"ip neigh replace 192.168.2.1 dev m0 lladdr {other} nud stale")
-        self.assertEqual(self.say("peer 192.168.155.9"), "peer no")
+        self.assertEqual(self.say("peer 192.168.155.9"), "peer checking")
         self.assertEqual(self.say("peer 192.168.155.3"), "peer yes")
+        self.assertEqual(self.state()[0], "held")  # its router answered each look the refusals asked for
         # The lease gone with the cable: the whole range again.
         self.inside(self.pc, "ip link set c0 down")
         self.wait_for("no_cable", 5)
         for peer in ("192.168.155.3", "192.168.155.9", "192.168.155.14"):
             self.assertEqual(self.say(f"peer {peer}"), "peer yes", peer)
+
+    def test_sharing_turned_off_on_a_bridge_of_its_own(self):
+        # As macOS shares: the USB interface (c0) a port of a bridge with a hardware address of its own, which holds
+        # 192.168.2.1 and the DHCP server. Turned off while plugged in, the bridge goes and the computer takes an address
+        # in the MPC's range on c0's own hardware address. Its first request is refused for now, the lease looks at its
+        # router at once, finds it gone and ends; a request a few seconds later is served.
+        self.inside(self.pc, f"ip link add br0 type bridge && ip link set br0 address {BRIDGE} && ip link set c0 master br0"
+                             " && ip link set br0 up && ip addr add 192.168.2.1/24 dev br0")
+        self.settled()
+        server = self.serve(device="br0")
+        self.start_driver(every=600)  # no look of its own meanwhile: what ends the lease is the refusal
+        self.assertEqual(self.say(f"serve {PAGE}"), "serving")
+        address = self.held()
+        self.assertNotEqual(self.hardware(self.pc, "br0"), self.hardware(self.pc, "c0"))
+        self.assertEqual(self.ask_page(self.pc, address), "yes")  # the computer as it shares: the router
+        server.kill()
+        server.wait()
+        self.inside(self.pc, "ip link del br0 && ip addr add 192.168.155.3/28 dev c0")
+        self.assertEqual(self.ask_page(self.pc, "192.168.155.1"), "checking")
+        # One look at the router (three ARP requests a second apart), unanswered, ends the lease.
+        took = self.poll(lambda: self.ask_page(self.pc, "192.168.155.1") == "yes", 3 + 2 + SLACK, "served")
+        self.assertGreater(took, 2, "served before the router's look could end")
+        self.assertNotEqual(self.state()[0], "held")
+        self.assertEqual(self.ours(), ("", ""))
+
+    def test_another_device_refused_again_and_again_keeps_a_good_lease(self):
+        # A device the computer bridges to, in the MPC's range, asks the page over and over: each time refused for now,
+        # and the lease looks at its router at most once every two seconds; the router answers, and the lease stays.
+        self.sharing()
+        self.other_device("192.168.155.9")
+        self.start_driver(every=600)
+        self.assertEqual(self.say(f"serve {PAGE}"), "serving")
+        address = self.held()
+        seconds = 6
+        sniffer = self.sniff(seconds + 1)
+        start, answers = time.monotonic(), []
+        while time.monotonic() - start < seconds:
+            answers.append(self.ask_page(self.other, "192.168.155.1"))
+        looks = [at for at, sender, target in self.heard(sniffer, seconds + 1)["arp"] if sender == address and target == "192.168.2.1"]
+        self.assertGreaterEqual(len(answers), 10, answers)
+        self.assertEqual(set(answers), {"checking"}, answers)
+        self.assertGreaterEqual(len(looks), 2, looks)  # looked at again while it asks
+        self.assertLessEqual(len(looks), (seconds + 1) / 2 + 1, looks)  # once every two seconds at the most
+        self.assertEqual(self.state()[:2], ["held", address])
+        self.assertEqual(self.ask_page(self.pc, address), "yes")
 
     def test_an_offer_in_the_own_range_is_refused(self):
         self.inside(self.pc, "ip addr add 192.168.155.3/28 dev c0")

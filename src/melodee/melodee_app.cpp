@@ -1117,7 +1117,12 @@ melodee::net::UsbLease* MelodeeApp::usb_lease() {
         if (const char* shared = schwung::device().shared_internet) {
             lease = std::make_unique<melodee::net::UsbLease>(shared);
             melodee::net::UsbLease* asked = lease.get();
-            web.only_from([asked](uint32_t peer) { return asked->may_ask(peer); });
+            web.only_from([asked](uint32_t peer) {
+                const melodee::net::Peer answer = asked->may_ask(peer);
+                return answer == melodee::net::Peer::Yes        ? melodee::web::Asker::Yes
+                       : answer == melodee::net::Peer::Checking ? melodee::web::Asker::Checking
+                                                                : melodee::web::Asker::No;
+            });
             lease->start();
         }
     return lease.get();

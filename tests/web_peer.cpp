@@ -6,8 +6,9 @@
 //
 //   web_peer CARD      the checks; CARD an empty folder, the card
 //
-// The page takes port 80, or 8080 where that is held (web_app.h); here on loopback, where 127.0.0.1 may ask and
-// 127.0.0.2 may not. Exits 77 where it gets neither port.
+// The page takes port 80, or 8080 where that is held (web_app.h); here on loopback, where 127.0.0.1 may ask, 127.0.0.2
+// may not, and 127.0.0.3 not yet (Asker::Checking: the MPC checks whether it is the computer after all). Exits 77 where
+// it gets neither port.
 #include "melodee/web/web_app.h"
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -70,6 +71,7 @@ std::string upload(const std::string& name, uint64_t length) {
 
 const std::string status = "GET /status HTTP/1.1\r\nHost: localhost\r\n\r\n";
 const std::string refusal = "Only the computer joined to the MPC by its cable";
+const std::string again = "try again in a moment";
 
 } // namespace
 
@@ -80,7 +82,9 @@ int main(int argc, char** argv) {
     }
     const fs::path card = argv[1];
     WebApp app;
-    app.only_from([](uint32_t peer) { return peer == address("127.0.0.1"); });
+    app.only_from([](uint32_t peer) {
+        return peer == address("127.0.0.1") ? Asker::Yes : peer == address("127.0.0.3") ? Asker::Checking : Asker::No;
+    });
     std::string error;
     if (!app.start(error)) {
         std::cout << "skipped: the page has neither of its ports: " << error << std::endl;
@@ -108,8 +112,17 @@ int main(int argc, char** argv) {
     CHECK(status_is(reply, 403));
     CHECK(reply.find(refusal) != std::string::npos);
     CHECK(reply.find("version") == std::string::npos);
+    CHECK(reply.find(again) == std::string::npos);
     reply = ask("127.0.0.2", port, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", "", took);
     CHECK(status_is(reply, 403));
+    // Not yet: refused too, and told to try again in a moment (it may be the computer, back in the MPC's range).
+    reply = ask("127.0.0.3", port, status, "", took);
+    CHECK(status_is(reply, 403));
+    CHECK(reply.find(again) != std::string::npos);
+    CHECK(reply.find("version") == std::string::npos);
+    reply = ask("127.0.0.3", port, upload("refused.txt", uint64_t(100) << 20), "", took);
+    CHECK(status_is(reply, 403));
+    CHECK(took < 3);
     // An upload's body unread: 100 MB announced and none of it sent, the refusal comes at once (the server waits 15 s
     // for a body a handler reads), and nothing reaches the card.
     reply = ask("127.0.0.2", port, upload("refused.txt", uint64_t(100) << 20), "", took);

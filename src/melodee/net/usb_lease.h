@@ -33,33 +33,43 @@
 // heard before there is a lease: the page cannot open to ask. So it asks by itself, at a look every 30 seconds while no
 // lease is held (at once when the cable comes up): it first asks every other address of the MPC's own range
 // (192.168.155.2 to .14) with ARP requests of its own, as arping does, all at once, and waits a second for any answer.
-// A computer in the range answers (one that does not share: it took its address from the MPC's server, whether or not
-// it ever sent the MPC a packet): nothing more. No one answers: it asks by DHCP, one DISCOVER waited for three
-// seconds (where it cannot tell, no packet socket of its own, it asks too). need() asks at once, three DISCOVERs.
+// Someone answers: nothing more. That is a computer that does not share (it took its address from the MPC's server,
+// whether or not it ever sent the MPC a packet); but also one that shares and keeps an address in the MPC's range too,
+// or a device it bridges to that took one there: then the MPC asks for a lease only when need() asks (the Modules tab's
+// Try again). No one answers: it asks by DHCP, one DISCOVER waited for three seconds (where it cannot tell, no packet
+// socket of its own, it asks too). need() asks at once, three DISCOVERs.
 //
-// So a computer that shares its internet, answering no one in the MPC's range, has its lease within a look and its
+// So a computer that shares its internet, with no one answering in the MPC's range, has its lease within a look and its
 // DHCP answer: sharing turned on while plugged in, a server started late, a computer back from sleep. The next look
 // within 30 s, a second of ARP, its server's offer within the DISCOVER's three seconds (BusyBox's udhcpd offers after
 // a check of about two): 34 s and a REQUEST answered, about 35 s at the most. One that does not share is sent no
 // DHCP once it answers, and none while it does.
 //
-// While a lease is held its router (the computer itself) is asked every 30 seconds, and at once when need() asks:
-// three ARP requests a second apart, the first answer ends it. Three looks unanswered in a row (one, for need(), whose
-// fetch failed already) end the lease, and it looks again at once: a computer asleep (USB keeps its carrier) loses its
-// lease in about a minute and a half, and has it again as above once awake. need() is told yes only when the router
-// answered or a lease came: where whether it answers cannot be told, the lease is kept and need() told no. Its
-// address and route are looked at every two seconds and put back where something took them away (systemd-networkd
-// drops foreign ones when it configures the link again). A cable that goes takes the lease with it.
+// While a lease is held its router (the computer itself) is asked every 30 seconds, and at once when need() asks or
+// when someone in the MPC's range was refused (below): three ARP requests a second apart, the first answer ends it.
+// Three looks unanswered in a row (one, for need() or a refusal) end the lease, and it looks again at once: a computer
+// asleep (USB keeps its carrier) loses its lease in about a minute and a half, and has it again as above once awake.
+// need() is told yes only when the router answered or a lease came: where whether it answers cannot be told, the lease
+// is kept and need() told no. Its address and route are looked at every two seconds and put back where something took
+// them away (systemd-networkd drops foreign ones when it configures the link again). A cable that goes takes the lease
+// with it.
 //
 // Who may ask Melodee (may_ask()): loopback; the lease's router, the computer as it is on its own network; and in the
-// MPC's own range, anyone while no lease is held (one cable, one computer), and while one is held only the computer:
-// the peer whose hardware address on the interface, as the kernel's neighbour table has it, is the router's, as the
-// lease's own ARP answers give it. Others the computer bridges to (its Wi-Fi shared too) reach the lease's address,
-// and may hold one in the MPC's range from its own DHCP server: the web page answers none of them (web/web_app.h
-// only_from()). A request that reached the page leaves the kernel an entry for its sender (its SYN was answered), kept
-// with its hardware address while stale; the router's is learnt before the lease's address is added. Where either is
-// not known, no one in the range passes while a lease is held. A device that forges the computer's hardware and IPv4
-// addresses on purpose is not told apart: nothing here can.
+// MPC's own range, anyone while no lease is held (a device the computer bridges into it as well). While a lease is
+// held, others the computer bridges to (its Wi-Fi shared too) reach the lease's address, and may take one in the MPC's
+// range from its own DHCP server; so in the range only the computer passes then: the peer whose hardware address on the
+// interface, as the kernel's neighbour table has it, is the router's, as the lease's own ARP answers give it (the web
+// page answers no one else, web/web_app.h only_from()). A request that reached the page leaves the kernel an entry for
+// its sender (its SYN was answered), kept with its hardware address while stale; the router's is learnt before the
+// lease's address is added. Where either is not known, no one in the range passes while a lease is held. A device that
+// forges the computer's hardware and IPv4 addresses on purpose is not told apart: nothing here can.
+//
+// One refused in the range while a lease is held may be the computer itself: macOS shares through a bridge
+// (bridge100) with a hardware address of its own, and turned off, takes an address in the MPC's range on its USB
+// interface's. So such a refusal (Peer::Checking, "try again in a moment") has the lease look at its router at once,
+// and one look unanswered ends the lease, as for need(); at most one such look every two seconds, so no one keeps the
+// thread busy, and a router that answers keeps its lease (the one refused stays refused). The computer that stopped
+// sharing is answered a few seconds after its first request: a quarter second for the thread, three of ARP.
 //
 // Its own thread, at ordinary priority a little below the screen; nothing here is waited for by the service or audio
 // threads. Nothing is written but in run/ (RAM), and no sysctl, firewall, resolver or other daemon is touched.
@@ -67,6 +77,10 @@ namespace melodee::net {
 
 enum class LeaseState { Off, NoCable, Asking, Held, None };
 const char* lease_state_name(LeaseState state); // "off", "no_cable", "asking", "held", "none"
+
+// may_ask()'s answer: yes; no; not now (in the MPC's range while a lease is held, not the router's hardware address:
+// the lease looks at its router, and where it has gone the one refused may pass a moment later).
+enum class Peer { Yes, No, Checking };
 
 // An IPv4 range, network order: an address and its mask.
 struct Range { uint32_t address = 0, mask = 0; };
@@ -102,8 +116,9 @@ public:
     std::string dns() const;         // "a,b", of the lease held; empty none
     // Any thread, never waiting on the network: whether `peer` (IPv4, network order) is the computer joined by the
     // cable, which alone the web page answers: loopback, the router of the lease held, or in the MPC's own range
-    // (LeaseSetup::kept): anyone with no lease, the router's hardware address with one (above).
-    bool may_ask(uint32_t peer) const;
+    // (LeaseSetup::kept): anyone with no lease, the router's hardware address with one (above). Checking: the lease's
+    // thread is told to look at its router.
+    Peer may_ask(uint32_t peer) const;
 
 private:
     using Clock = std::chrono::steady_clock;
@@ -146,6 +161,7 @@ private:
     uint32_t router_now = 0;           // the lease's router while it is held or being added; 0 none
     Hardware router_hardware {};       // its hardware address, as it answered the lease's ARP requests
     bool router_heard = false;         // router_hardware is that
+    mutable std::atomic<bool> doubted {false}; // may_ask() refused one in the range for its hardware address
     // The thread's own.
     Child child;
     bool cable = false, cable_known = false;
@@ -153,7 +169,7 @@ private:
     Offer offer;
     std::string event_seen;
     std::string udhcpc_at, ip_at;      // where they are (program_at())
-    Clock::time_point next_look {}, next_verify {}, next_router {};
+    Clock::time_point next_look {}, next_verify {}, next_router {}, next_doubt {};
     unsigned misses = 0;               // the router's looks unanswered in a row
     std::string refusal_said, start_said, arp_said; // what was logged last of each
     bool usable = false;               // the script is written, its folder is ours, and udhcpc and ip are there

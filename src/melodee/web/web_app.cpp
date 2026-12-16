@@ -108,18 +108,21 @@ Facts WebApp::current() {
     return facts;
 }
 
-void WebApp::only_from(std::function<bool(uint32_t)> rule) {
+void WebApp::only_from(std::function<Asker(uint32_t)> rule) {
     std::lock_guard<std::mutex> held(lock);
     allowed = std::move(rule);
 }
 
 Reply WebApp::handle(const Request& request, const Body& body) {
-    std::function<bool(uint32_t)> rule;
+    std::function<Asker(uint32_t)> rule;
     {
         std::lock_guard<std::mutex> held(lock);
         rule = allowed;
     }
-    if (rule && !rule(request.peer)) return fail(403, "Only the computer joined to the MPC by its cable");
+    const Asker asker = rule ? rule(request.peer) : Asker::Yes;
+    if (asker == Asker::Checking)
+        return fail(403, "Checking that this is the computer joined to the MPC by its cable: try again in a moment");
+    if (asker != Asker::Yes) return fail(403, "Only the computer joined to the MPC by its cable");
     const bool get = request.method == "GET" || request.method == "HEAD";
     if (Reply reply; modules_request(manager.load(), current().card_lent, request, body, reply)) return reply;
     if (get && request.path == "/status") return status();

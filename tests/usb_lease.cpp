@@ -7,17 +7,19 @@
 //                            a UsbLease on IFACE (UDHCPC and IP each a comma-separated list of where to look), driven
 //                            by lines on stdin:
 //
-//     start | start noraw | stop | need MS | need MS stop | state | names | peer A.B.C.D | mdns | quit
+//     start | start noraw | stop | need MS | need MS stop | state | names | peer A.B.C.D | serve PORT | mdns | quit
 //
 // each answered with one line on stdout: "started" (with "noraw": its thread started without CAP_NET_RAW, as Melodee
 // would run without it, so no packet socket of its own opens; udhcpc and ip, programs it runs as root, have it again),
 // "stopped", "need yes|no MS" (with "stop": the stop flag set before it asks), "state NAME ADDRESS DNS" ("-" for none),
-// "names LIST" (https.h name_servers(), "-" none), "peer yes|no" (UsbLease::may_ask()), "mdns ok" (melodee.local
-// answered, web/mdns.h). It holds RUN.marker open, as Melodee holds its files, without O_CLOEXEC: no child of the
-// lease's may have it.
+// "names LIST" (https.h name_servers(), "-" none), "peer yes|no|checking" (UsbLease::may_ask()), "serving" (a page
+// on PORT, the web page's server, that answers each request as the web page's gate would: 200 "yes", 403 "no" or 403
+// "checking", by may_ask() of whoever asks), "mdns ok" (melodee.local answered, web/mdns.h). It holds RUN.marker open,
+// as Melodee holds its files, without O_CLOEXEC: no child of the lease's may have it.
 #include "melodee/net/https.h"
 #include "melodee/net/usb_lease.h"
 #include "melodee/web/mdns.h"
+#include "melodee/web/web_server.h"
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <linux/capability.h>
@@ -65,6 +67,9 @@ bool raw_sockets(bool on) {
     const unsigned word = CAP_NET_RAW / 32, bit = 1u << (CAP_NET_RAW % 32);
     data[word].effective = on ? data[word].effective | bit : data[word].effective & ~bit;
     return ::syscall(SYS_capset, &head, data) == 0;
+}
+const char* said(Peer answer) {
+    return answer == Peer::Yes ? "yes" : answer == Peer::Checking ? "checking" : "no";
 }
 std::string names_of(const std::vector<uint32_t>& list) {
     std::string out;
@@ -164,6 +169,7 @@ int main(int argc, char** argv) {
     }
     UsbLease lease(argv[1], setup);
     melodee::web::Mdns mdns;
+    melodee::web::Server page;
     const std::atomic<bool> never {false}, stopped {true};
     const auto shown = [](const std::string& text) { return text.empty() ? std::string("-") : text; };
     for (std::string line; std::getline(std::cin, line);) {
@@ -193,7 +199,14 @@ int main(int argc, char** argv) {
         } else if (line.rfind("peer ", 0) == 0) {
             uint32_t peer = 0;
             ipv4_text(line.substr(5), peer);
-            std::cout << "peer " << (lease.may_ask(peer) ? "yes" : "no") << std::endl;
+            std::cout << "peer " << said(lease.may_ask(peer)) << std::endl;
+        } else if (line.rfind("serve ", 0) == 0) {
+            std::string why;
+            const auto gate = [&lease](const melodee::web::Request& request, const melodee::web::Body&) {
+                const Peer answer = lease.may_ask(request.peer);
+                return melodee::web::Reply(answer == Peer::Yes ? 200 : 403, "text/plain", said(answer));
+            };
+            std::cout << (page.start(uint16_t(std::atoi(line.c_str() + 6)), gate, why) ? "serving" : "serve failed: " + why) << std::endl;
         } else if (line == "mdns") {
             std::string why;
             std::cout << (mdns.start(why) ? "mdns ok" : "mdns failed: " + why) << std::endl;
@@ -203,6 +216,7 @@ int main(int argc, char** argv) {
             std::cout << "unknown " << line << std::endl;
         }
     }
+    page.stop();
     mdns.stop();
     lease.stop();
     ::close(marker);

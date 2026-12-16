@@ -51,6 +51,10 @@ struct Facts {
     bool card_lent = false;              // the card is with the computer (base drivers/card_share.h), not only away
 };
 
+// Who asks, as only_from()'s rule answers: one the page answers; one refused; one refused for now, as the MPC checks
+// whether it is the computer after all (net/usb_lease.h Peer::Checking): told to try again in a moment.
+enum class Asker { Yes, No, Checking };
+
 class WebApp {
 public:
     ~WebApp() { stop(); }
@@ -65,7 +69,7 @@ public:
     void use_manager(schwung::Manager* modules) { manager = modules; }
     // Any thread: who may ask (Request::peer, as the MPC's lease says: net/usb_lease.h may_ask()); anyone else is
     // refused (403) before any route, page or upload body. Unset (melodee-move, the tests): whoever reaches it.
-    void only_from(std::function<bool(uint32_t peer)> allowed);
+    void only_from(std::function<Asker(uint32_t peer)> rule);
 
 private:
     Reply handle(const Request& request, const Body& body);
@@ -89,7 +93,7 @@ private:
     std::string note;
     std::atomic<bool> rescan {false}, files_changed {false};
     std::atomic<schwung::Manager*> manager {nullptr};
-    std::function<bool(uint32_t)> allowed; // under `lock`; empty: anyone
+    std::function<Asker(uint32_t)> allowed; // under `lock`; empty: anyone
     bool closing = false; // under `lock`
 };
 

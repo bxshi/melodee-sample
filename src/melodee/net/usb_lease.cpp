@@ -41,6 +41,8 @@ constexpr const char *script_name = "udhcpc.sh", *event_name = "event", *held_na
 constexpr const char* route_protocol = "77";
 constexpr const char* route_metric = "2048";
 constexpr unsigned route_metric_value = 2048;
+// The least time between two looks at the router that refusals asked for (may_ask()): no one keeps the thread busy.
+constexpr auto doubt_gap = std::chrono::milliseconds(2000);
 
 // ---------------------------------------------------------------- addresses
 
@@ -413,8 +415,8 @@ std::string UsbLease::address() const {
     return address_text;
 }
 
-bool UsbLease::may_ask(uint32_t peer) const {
-    if ((ntohl(peer) >> 24) == 127) return true; // the MPC itself
+Peer UsbLease::may_ask(uint32_t peer) const {
+    if ((ntohl(peer) >> 24) == 127) return Peer::Yes; // the MPC itself
     // The computer as it is on its own shared network: set before the lease's address is added, cleared before it is
     // taken away, so it holds whatever the lease does meanwhile; its hardware address with it.
     uint32_t router = 0;
@@ -426,13 +428,17 @@ bool UsbLease::may_ask(uint32_t peer) const {
         router_at = router_hardware;
         heard = router_heard;
     }
-    if (peer && peer == router) return true;
-    if (!kept_address(peer, setup.kept)) return false;
-    if (!router) return true; // no lease: the cable's one computer, whatever address it took
+    if (peer && peer == router) return Peer::Yes;
+    if (!kept_address(peer, setup.kept)) return Peer::No;
+    if (!router) return Peer::Yes; // no lease: anyone in the range, whatever bridged it there
     // A lease held: others the computer bridges to may have taken an address in the range from the MPC's own server.
     // Only the computer passes, by the hardware address the kernel resolved for the peer (its request was answered).
     Hardware peer_at {};
-    return heard && kernel_hardware(interface, peer, peer_at) && peer_at == router_at;
+    if (heard && kernel_hardware(interface, peer, peer_at) && peer_at == router_at) return Peer::Yes;
+    // Or it is the computer, sharing turned off, on another hardware address than its bridge's: the lease's thread looks
+    // at the router (look()), and ends the lease where it has gone. Nothing here waits for that.
+    doubted.store(true);
+    return Peer::Checking;
 }
 
 std::string program_at(const std::vector<std::string>& places) {
@@ -588,22 +594,28 @@ void UsbLease::look() {
                 }
             }
         }
-        // Its router, the computer itself: asked every look, and at once for need(). Three looks unanswered in a row
-        // (one for need(), whose fetch failed already) end the lease; one that cannot tell keeps it, and tells need() no.
-        bool for_need = false;
+        // Its router, the computer itself: asked every look, at once for need(), and at once (every two seconds at the
+        // most) for a refusal in the MPC's range, which may be the computer that stopped sharing. Three looks
+        // unanswered in a row (one for need(), whose fetch failed already, or for a refusal) end the lease; one that
+        // cannot tell keeps it, and tells need() no.
+        bool for_need = false, doubt = false;
         {
             std::lock_guard<std::mutex> held(lock);
             for_need = have && wanted;
             if (for_need) wanted = false;
         }
-        if (have && (for_need || at >= next_router)) {
+        if (at >= next_doubt && doubted.exchange(false)) {
+            doubt = true;
+            next_doubt = at + doubt_gap;
+        }
+        if (have && (for_need || doubt || at >= next_router)) {
             next_router = at + every;
             Hardware heard {};
             const int answer = arp_answers({{offer.router, offer.address}}, 3, &heard);
             if (answer > 0) {
                 misses = 0;
                 set_router(offer.router, &heard); // as it answers now (may_ask())
-            } else if (answer == 0 && (++misses >= 3 || for_need)) {
+            } else if (answer == 0 && (++misses >= 3 || for_need || doubt)) {
                 std::fprintf(stderr, "melodee: %s: the computer at %s no longer answers: the lease ends\n", interface.c_str(),
                              ipv4_name(offer.router).c_str());
                 end_child();
@@ -620,6 +632,7 @@ void UsbLease::look() {
         }
         if (have) return publish(LeaseState::Held, &offer);
     }
+    doubted.store(false); // no lease: no one in the range is refused
     if (child.pid >= 0) return publish(LeaseState::Asking);
     publish(LeaseState::None);
     // An ask: for need() at once; at a look (at once when the cable came), where no one answers in the MPC's range.
