@@ -3,6 +3,7 @@
 #include "melodee/schwung/mpc_device.h"
 #include "melodee/schwung/module_host.h"
 #include "melodee/schwung/module_plugin.h"
+#include "melodee/schwung/private_view.h"
 #include "melodee/plugin/plugin_support.h"
 #include <cstdio>
 #include <cstdlib>
@@ -33,12 +34,17 @@ std::string run() {
 
 std::mutex card_lock;
 std::string card_top; // as set_card() last had it
-std::string view_place = schwung_folder; // where the view must be shown (set_view_place(): the tests')
+std::string view_place = view_at; // where the view must be shown (set_view_place(): the tests')
+
+std::string folder_on(const std::string& top) { return top.empty() ? top : top + "/Melodee/Schwung"; }
 
 std::string modules_root() {
     const std::string folder = card_folder();
     return folder.empty() ? folder : folder + "/modules";
 }
+
+// Schwung's folder in the view, what modules name schwung_folder (Device::data_root).
+std::string data_root() { return (fs::path(view_folder()) / fs::path(schwung_folder).filename()).string(); }
 
 // ---------------------------------------------------------------- Schwung's code
 
@@ -138,7 +144,8 @@ bool lay_out(const fs::path& from, const fs::path& to, const std::set<fs::path>&
 }
 
 // Whether what is at the view's place now is the view (show_at() showed it there, and nothing has covered it since),
-// looked at each time rather than taken from show_at()'s answer.
+// looked at each time rather than taken from show_at()'s answer. The whole of /data/UserData, not Schwung's folder
+// alone: modules name folders beside it too.
 bool view_shown() {
     std::string place;
     {
@@ -149,8 +156,9 @@ bool view_shown() {
     return fs::equivalent(place, view_folder(), e);
 }
 
-// Device::held_back: no module's library is opened unless the view is shown where modules name Schwung's folder. Not
-// shown, what a module's own code writes there would reach internal storage (on some MPCs another app's folder).
+// Device::held_back: no module's library is opened unless the view is shown at /data/UserData. Not shown, what a
+// module's own code writes there (Schwung's folder, UserLibrary) would reach internal storage (on some MPCs another
+// app's folders).
 std::string held_back() { return view_shown() ? std::string() : "Schwung's folder is not set up"; }
 
 // What a module running no program of its own is told is its folder: its folder on the card as Schwung names it
@@ -161,13 +169,21 @@ std::string told_folder(const ModuleInfo& info) {
     const fs::path inside = fs::path(info.dir).lexically_relative(root);
     if (root.empty() || inside.empty() || *inside.begin() == ".." || !view_shown()) return info.dir;
     std::lock_guard<std::mutex> held(card_lock);
-    return (fs::path(view_place) / "modules" / inside).string();
+    return (fs::path(view_place) / fs::path(schwung_folder).filename() / "modules" / inside).string();
 }
 
 bool stage(const ModuleInfo& info, std::string& library, std::string& folder, std::string& why) {
     code_root(); // there before the module may read it through the view
     const fs::path from = info.dir, dsp = fs::path(info.dsp).lexically_relative(from);
     if (from.empty() || dsp.empty() || *dsp.begin() == "..") { why = "Its library is not in its folder"; return false; }
+    // The card's folders a module wants (its presets, UserLibrary and breakbeat-samples beside Schwung's folder), made
+    // now that one is loaded from it, so a module's own mkdir -p through the view reaches the card. A card with no
+    // module gets none.
+    const std::string card = card_folder();
+    const fs::path in_modules = from.lexically_relative(fs::path(card) / "modules");
+    std::error_code made;
+    if (!card.empty() && !in_modules.empty() && *in_modules.begin() != ".." && !make_card_folders(card, made))
+        std::fprintf(stderr, "schwung: no folders for modules in %s: %s\n", card.c_str(), made.message().c_str());
     // Every ELF file and script copied (the card is noexec), by its place in the folder.
     std::set<fs::path> copied, holding;
     std::string key = info.dir;
@@ -220,31 +236,13 @@ void unstage(const std::string& library) {
         }
 }
 
-// ---------------------------------------------------------------- the view
-
-bool code_link(const std::string& name) { return name == "shared" || name == "shadow" || name == "host"; }
-
-// `at` made a link to `to` in one step (a module reading through it meanwhile finds the old link or the new one).
-void link(const fs::path& at, const fs::path& to) {
-    std::error_code e;
-    if (fs::read_symlink(at, e) == to) return;
-    const fs::path part = at.string() + ".new";
-    fs::remove(part, e);
-    fs::create_symlink(to, part, e);
-    if (!e) fs::rename(part, at, e);
-    if (e) {
-        std::fprintf(stderr, "schwung: no link %s: %s\n", at.c_str(), e.message().c_str());
-        fs::remove(part, e);
-    }
-}
-
 } // namespace
 
 std::string view_folder() { return run() + "/view"; }
 
 std::string card_folder() {
     std::lock_guard<std::mutex> held(card_lock);
-    return card_top.empty() ? std::string() : card_top + "/Melodee/Schwung";
+    return folder_on(card_top);
 }
 
 void set_card(const std::string& top) {
@@ -254,28 +252,7 @@ void set_card(const std::string& top) {
         if (top == card_top) return;
         card_top = top;
     }
-    const fs::path view = view_folder(), folder = top.empty() ? fs::path() : fs::path(top) / "Melodee" / "Schwung";
-    std::error_code e;
-    std::set<std::string> linked;
-    if (!top.empty()) {
-        // Where the manager puts modules and modules their presets, there to link to.
-        fs::create_directories(folder / "modules", e);
-        fs::create_directories(folder / "presets", e);
-        // (Error codes throughout: the card may go while it is read, and the service thread must not throw.)
-        for (auto it = fs::directory_iterator(folder, e); !e && it != fs::directory_iterator(); it.increment(e)) {
-            const std::string name = it->path().filename().string();
-            if (name.empty() || name[0] == '.' || code_link(name)) continue;
-            link(view / name, it->path());
-            linked.insert(name);
-        }
-    }
-    std::vector<fs::path> gone; // links to a card no longer there
-    for (auto it = fs::directory_iterator(view, e); !e && it != fs::directory_iterator(); it.increment(e)) {
-        const std::string name = it->path().filename().string();
-        std::error_code kind;
-        if (it->is_symlink(kind) && !code_link(name) && !linked.count(name)) gone.push_back(it->path());
-    }
-    for (const auto& path : gone) fs::remove(path, e);
+    show_card(view_folder(), folder_on(top));
 }
 
 void set_view_place(const std::string& place) {
@@ -286,7 +263,7 @@ void set_view_place(const std::string& place) {
 Device mpc_device() {
     Device d;
     d.tag = "SCHWUNG";
-    d.data_root = view_folder;
+    d.data_root = data_root;
     d.modules_root = modules_root;
     d.code_root = code_root;
     d.held_back = held_back;
@@ -302,13 +279,12 @@ bool use_mpc() {
     if (device_given() || !melodee_schwung_code || !melodee_schwung_code_end) return false;
     use_device(mpc_device());
     register_modules();
-    // The view, empty of the card until set_card(). Copies left by an earlier run go: nothing maps them now.
+    // The view, empty of the card until set_card(), and of what modules made in it last time. Copies left by an earlier
+    // run go: nothing maps them now.
     std::error_code e;
     fs::remove_all(fs::path(run()) / "stage", e);
-    const fs::path view = view_folder();
-    fs::create_directories(view, e);
-    if (e) std::fprintf(stderr, "schwung: no folder %s: %s\n", view.c_str(), e.message().c_str());
-    for (const char* name : {"shared", "shadow", "host"}) link(view / name, fs::path(run()) / "root" / name);
+    std::string why;
+    if (!make_view(view_folder(), (fs::path(run()) / "root").string(), why)) std::fprintf(stderr, "schwung: %s\n", why.c_str());
     return true;
 }
 

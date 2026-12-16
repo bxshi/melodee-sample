@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
-// show_at() (melodee/schwung/private_view.h) for tests/test_schwung_view.py:
+// The view (melodee/schwung/private_view.h) for tests/test_schwung_view.py:
 //
+//   view_tests --start VIEW CODE     lays the view out as Melodee does when it starts (make_view())
+//   view_tests --card VIEW [CARD]    links the view to a card's Schwung folder, or to none, as set_card() does
+//                                    (show_card())
+//   view_tests --module CARD         makes the card's folders as loading a module from it does (make_card_folders())
 //   view_tests VIEW PLACE [--make FOLDER]... [--storage] [COMMAND ...]
 //
-// shows VIEW at PLACE as Melodee's main() does (VIEW "-": none shown, as Melodee is without one), prints "shown" or
-// "not shown: <why>"; then makes each FOLDER as Melodee makes one (make_folders()), printing "make FOLDER: made",
-// "there" or why not; prints the storage list as Melodee reads it (as_on_disk(Platform::storage())), a line a space;
-// then runs COMMAND in the mount namespace it is in now (the view's, or still the one it started in), as a program
-// Melodee starts would. Its umask is Melodee's.
+// The last shows VIEW at PLACE as Melodee's main() does (VIEW "-": none shown, as Melodee is without one), prints
+// "shown" or "not shown: <why>"; then makes each FOLDER as Melodee makes one (make_folders()), printing "make FOLDER:
+// made", "there" or why not; prints the storage list as Melodee reads it (as_on_disk(Platform::storage())), a line a
+// space; then runs COMMAND in the mount namespace it is in now (the view's, or still the one it started in), as a
+// program Melodee starts would. Its umask is Melodee's. The others run outside it, as they change only the view in
+// RAM, which is the same folder on both sides.
 #include "drivers/platform.h"
 #include "melodee/schwung/private_view.h"
 #include <sys/stat.h>
@@ -24,6 +29,22 @@ int main(int argc, char** argv) {
         return 2;
     }
     umask(0077); // as Melodee's main()
+    if (!std::strcmp(argv[1], "--start") && argc == 4) {
+        std::string why;
+        if (schwung::make_view(argv[2], argv[3], why)) return 0;
+        std::printf("not made: %s\n", why.c_str());
+        return 1;
+    }
+    if (!std::strcmp(argv[1], "--card") && argc <= 4) {
+        schwung::show_card(argv[2], argc == 4 ? argv[3] : "");
+        return 0;
+    }
+    if (!std::strcmp(argv[1], "--module") && argc == 3) {
+        std::error_code error;
+        if (schwung::make_card_folders(argv[2], error)) return 0;
+        std::printf("no card folders: %s\n", error.message().c_str());
+        return 1;
+    }
     bool shown = false;
     if (std::strcmp(argv[1], "-") != 0) {
         std::string why;

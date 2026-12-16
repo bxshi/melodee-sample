@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/schwung/private_view.h"
+#include "melodee/schwung/device.h"
 #include <cerrno>
 #include <climits>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include <fstream>
 #include <mutex>
 #include <sched.h>
+#include <set>
 #include <sstream>
 #include <sys/mount.h>
 #include <sys/stat.h>
@@ -20,6 +22,7 @@
 
 namespace schwung {
 namespace {
+namespace fs = std::filesystem;
 
 std::string failed(const std::string& what) { return what + ": " + std::strerror(errno); }
 
@@ -185,6 +188,43 @@ bool reach(const std::string& name, std::error_code& error) {
     return made;
 }
 
+// ---------------------------------------------------------------- what is in the view
+
+// Schwung's folder in the view (schwung, as schwung_folder names it), in RAM.
+const std::string& own_name() {
+    static const std::string name = fs::path(schwung_folder).filename().string();
+    return name;
+}
+// In Schwung's folder: its code's links (make_view()'s), and what its code always wants on the card.
+constexpr const char* code_names[] = {"shared", "shadow", "host"};
+constexpr const char* wanted[] = {"modules", "presets"};
+// Beside it: what Schwung's modules name, and where on the card what is beside it is (<card>/Melodee/Schwung/UserData).
+constexpr const char* beside[] = {"UserLibrary", "breakbeat-samples"};
+constexpr const char* beside_folder = "UserData";
+
+bool code_name(const std::string& name) {
+    for (const char* code : code_names) if (name == code) return true;
+    return false;
+}
+// A card's entry the view shows: not hidden (a computer's .Trashes, ._ files).
+bool shown(const std::string& name) { return !name.empty() && name[0] != '.'; }
+
+// `at` made a link to `to` in one step (a module reading through it meanwhile finds the old link or the new one). What
+// a module made there itself, in RAM, gives way: the name leads to the card now.
+void link(const fs::path& at, const fs::path& to) {
+    std::error_code e;
+    if (fs::read_symlink(at, e) == to) return;
+    if (fs::is_directory(fs::symlink_status(at, e))) fs::remove_all(at, e); // a rename replaces no folder
+    const fs::path part = at.string() + ".new";
+    fs::remove(part, e);
+    fs::create_symlink(to, part, e);
+    if (!e) fs::rename(part, at, e);
+    if (e) {
+        std::fprintf(stderr, "schwung: no link %s: %s\n", at.c_str(), e.message().c_str());
+        fs::remove(part, e);
+    }
+}
+
 } // namespace
 
 bool show_at(const std::string& view, const std::string& place, std::string& why) {
@@ -285,6 +325,75 @@ std::vector<StorageSpace> as_on_disk(std::vector<StorageSpace> spaces) {
         space.total_bytes = uint64_t(stat.f_blocks) * stat.f_frsize;
     }
     return spaces;
+}
+
+bool make_view(const std::string& view, const std::string& code, std::string& why) {
+    why.clear();
+    std::error_code e;
+    fs::create_directories(view, e);
+    std::vector<fs::path> old; // links and folders, never followed
+    for (auto it = fs::directory_iterator(view, e); !e && it != fs::directory_iterator(); it.increment(e))
+        old.push_back(it->path());
+    for (const auto& path : old) if (!e) fs::remove_all(path, e);
+    const fs::path own = fs::path(view) / own_name();
+    if (!e) fs::create_directory(own, e);
+    for (const char* name : code_names) if (!e) fs::create_symlink(fs::path(code) / name, own / name, e);
+    if (e) why = "cannot make " + view + ": " + e.message();
+    return !e;
+}
+
+void show_card(const std::string& view, const std::string& card) {
+    const fs::path top = view, own = top / own_name();
+    std::error_code e;
+    fs::create_directories(own, e);
+    std::set<std::string> in_own, at_top; // linked to the card now
+    auto link_to = [](const fs::path& folder, std::set<std::string>& linked, const std::string& name, const fs::path& to) {
+        if (linked.insert(name).second) link(folder / name, to);
+    };
+    if (!card.empty()) {
+        const fs::path from = card, user_data = from / beside_folder;
+        for (const char* name : wanted) link_to(own, in_own, name, from / name);
+        for (const char* name : beside) link_to(top, at_top, name, user_data / name);
+        // (Error codes throughout: the card may go while it is read, and the service thread must not throw.)
+        for (auto it = fs::directory_iterator(from, e); !e && it != fs::directory_iterator(); it.increment(e)) {
+            const std::string name = it->path().filename().string();
+            if (shown(name) && name != beside_folder && !code_name(name)) link_to(own, in_own, name, it->path());
+        }
+        e.clear();
+        for (auto it = fs::directory_iterator(user_data, e); !e && it != fs::directory_iterator(); it.increment(e)) {
+            const std::string name = it->path().filename().string();
+            if (shown(name) && name != own_name()) link_to(top, at_top, name, it->path());
+        }
+    }
+    // Links to a card no longer there go (the code's stay); what a module made that is no link stays till Melodee
+    // starts again.
+    for (const auto& [folder, linked] : {std::make_pair(own, &in_own), std::make_pair(top, &at_top)}) {
+        std::vector<fs::path> gone;
+        e.clear();
+        for (auto it = fs::directory_iterator(folder, e); !e && it != fs::directory_iterator(); it.increment(e)) {
+            const std::string name = it->path().filename().string();
+            std::error_code kind;
+            if (it->is_symlink(kind) && !linked->count(name) && !(folder == own && code_name(name))) gone.push_back(it->path());
+        }
+        for (const auto& path : gone) fs::remove(path, e);
+    }
+}
+
+bool make_card_folders(const std::string& card, std::error_code& error) {
+    error.clear();
+    if (card.empty()) { error = std::make_error_code(std::errc::no_such_file_or_directory); return false; }
+    const fs::path from = card;
+    std::vector<fs::path> folders;
+    for (const char* name : wanted) folders.push_back(from / name);
+    folders.push_back(from / beside_folder);
+    for (const char* name : beside) folders.push_back(from / beside_folder / name);
+    // create_directory(), never create_directories(): with the card gone its mount point is a folder on whatever holds
+    // /media, where nothing of it may be made.
+    for (const auto& folder : folders) {
+        fs::create_directory(folder, error);
+        if (error) return false;
+    }
+    return true;
 }
 
 } // namespace schwung

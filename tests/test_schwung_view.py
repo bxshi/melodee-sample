@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Kerem Kilic (Ellic Studio)
-"""Schwung's folder shown to Melodee alone (src/melodee/schwung/private_view.h), against a model of the MPC's mounts
-made in each test's own mount namespace: / and /media shared, /data a mount of its own (ext4 on the MPC, a tmpfs here,
-named as a block device is so the storage list has it) holding UserData, TempProjects, UserContent and Settings, a card
-a tmpfs under /media. tests/schwung/view_tests.cpp calls show_at() as Melodee's main() does, makes folders as Melodee
-makes them, reads the storage list as Melodee reads it, and runs a command in the namespace it is in then, as a program
-Melodee starts would; the test's own shell is the rest of the MPC (edisksd lending the card, another app's files).
+"""/data/UserData shown to Melodee alone (src/melodee/schwung/private_view.h), against a model of the MPC's mounts made
+in each test's own mount namespace: / and /media shared, /data a mount of its own (ext4 on the MPC, a tmpfs here, named
+as a block device is so the storage list has it) holding UserData, TempProjects, UserContent and Settings, a card a
+tmpfs under /media. tests/schwung/view_tests.cpp lays the view out and links it to the card as Melodee does, calls
+show_at() as Melodee's main() does, makes folders as Melodee makes them, reads the storage list as Melodee reads it,
+and runs a command in the namespace it is in then, as a program Melodee starts would (a module's); the test's own shell
+is the rest of the MPC (edisksd lending the card, another app's files).
 
 It needs root and the right to make mount namespaces, which ./build.sh's container does not give, so there it is
 skipped. Run it in the build image with:
@@ -35,8 +36,10 @@ mount -t tmpfs media /media
 mkdir -p /data/UserData/UserLibrary /data/TempProjects /data/UserContent /data/Settings
 echo kept > /data/UserData/UserLibrary/a.txt
 echo settings > /data/Settings/s.txt
-mkdir -p "$T/view"
-echo mine > "$T/view/ours.txt"
+mkdir -p "$T/view/schwung"
+echo mine > "$T/view/schwung/ours.txt"
+# /data as the rest of the MPC sees it: each entry's kind, mode, owner, size and times, and each file's bytes.
+snapshot() { find /data -printf '%p %y %m %U %G %s %T@ %C@\n' | sort; find /data -type f -exec md5sum {} + | sort; }
 wait_for() { n=0; until [ -e "$1" ]; do n=$((n + 1)); [ $n -lt 200 ] || { echo "no $1"; exit 1; }; sleep 0.05; done; }
 set +e
 """
@@ -79,39 +82,104 @@ class PrivateViewTests(unittest.TestCase):
                                     env={**os.environ, "T": temp, "VIEW_TESTS": str(self.binary)})
             return result.stdout + result.stderr
 
-    def test_existing_folder_is_untouched(self):
-        # Another app's folder: its file's bytes and time the same after, unseen inside; what Melodee writes there goes
-        # to the view in RAM.
-        out = self.model(r"""
-            mkdir -p /data/UserData/schwung
+    # The three /data/UserData a unit may have: another app's schwung and breakbeat-samples in it (Kerem's MPC), there
+    # without schwung, or not there (most MPCs). Their times set back, so a change to one is seen.
+    USER_DATA = {
+        "another app's": r"""
+            mkdir -p /data/UserData/schwung /data/UserData/breakbeat-samples
             printf 'another app' > /data/UserData/schwung/theirs.txt
-            touch -d '2020-01-02 03:04:05' /data/UserData/schwung/theirs.txt
-            stat -c '%Y %s %i' /data/UserData/schwung/theirs.txt > "$T/before"
-            "$VIEW_TESTS" "$T/view" /data/UserData/schwung sh -c '
-                test -f /data/UserData/schwung/ours.txt && echo "inside: ours"
-                test -e /data/UserData/schwung/theirs.txt && echo "inside: theirs seen"
-                echo written > /data/UserData/schwung/written.txt
-                cat /data/UserData/UserLibrary/a.txt'
-            stat -c '%Y %s %i' /data/UserData/schwung/theirs.txt > "$T/after"
-            cmp -s "$T/before" "$T/after" && echo "outside: same"
-            echo "outside: bytes $(cat /data/UserData/schwung/theirs.txt)"
-            echo "outside: holds $(ls /data/UserData/schwung | tr '\n' ' ')"
-            test -f "$T/view/written.txt" && echo "view: written"
-            """)
-        for line in ("shown", "inside: ours", "kept", "outside: same", "outside: bytes another app",
-                     "outside: holds theirs.txt ", "view: written"):
-            self.assertIn(line + "\n", out, out)
-        self.assertNotIn("inside: theirs seen", out)
+            printf 'beat' > /data/UserData/breakbeat-samples/b.wav
+            touch -d '2020-01-02 03:04:05' /data/UserData/schwung/theirs.txt /data/UserData/breakbeat-samples/b.wav \
+                /data/UserData/schwung /data/UserData/breakbeat-samples /data/UserData/UserLibrary /data/UserData /data
+            """,
+        "without schwung": "touch -d '2020-01-02 03:04:05' /data/UserData /data\n",
+        "not there": "rm -r /data/UserData\ntouch -d '2020-01-02 03:04:05' /data\n",
+    }
+    # What a module writes: a name of its own at the top, in UserLibrary and breakbeat-samples as Schwung's modules do,
+    # in Schwung's folder; and whether it sees what another app keeps there.
+    WRITES = r"""
+        mkdir -p /data/UserData/new && echo x > /data/UserData/new/x && echo "inside: x"
+        mkdir -p /data/UserData/UserLibrary/Samples && echo y > /data/UserData/UserLibrary/Samples/y && echo "inside: y"
+        mkdir -p /data/UserData/breakbeat-samples/Loops && echo w > /data/UserData/breakbeat-samples/Loops/w \
+            && echo "inside: w"
+        echo z > /data/UserData/schwung/z && echo "inside: z"
+        for theirs in UserLibrary/a.txt schwung/theirs.txt breakbeat-samples/b.wav; do
+            test -e "/data/UserData/$theirs" && echo "inside: $theirs seen"
+        done
+        true
+        """
+
+    def test_what_a_module_writes_stays_off_internal_storage(self):
+        # The view laid out as Melodee lays it out, a module loaded from the card: /data byte for byte and time for
+        # time as it was, whatever /data/UserData there is; what went to UserLibrary and breakbeat-samples is on the
+        # card, the rest in the view in RAM, gone when Melodee starts again. Nothing another app keeps there is seen.
+        for name, setup in self.USER_DATA.items():
+            with self.subTest(user_data=name):
+                out = self.model(setup + r"""
+                    mkdir -p /media/card
+                    mount -t tmpfs card /media/card
+                    mkdir -p /media/card/Melodee/Schwung/modules/sound_generators/synth
+                    snapshot > "$T/before"
+                    "$VIEW_TESTS" --start "$T/view" "$T/code"
+                    "$VIEW_TESTS" --card "$T/view" /media/card/Melodee/Schwung
+                    "$VIEW_TESTS" --module /media/card/Melodee/Schwung
+                    "$VIEW_TESTS" "$T/view" /data/UserData sh "$T/inner.sh"
+                    snapshot > "$T/after"
+                    cmp -s "$T/before" "$T/after" && echo "outside: same" || diff "$T/before" "$T/after"
+                    C=/media/card/Melodee/Schwung/UserData
+                    echo "card: $(cat $C/UserLibrary/Samples/y) $(cat $C/breakbeat-samples/Loops/w)"
+                    echo "view: $(cat "$T/view/new/x") $(cat "$T/view/schwung/z")"
+                    "$VIEW_TESTS" --start "$T/view" "$T/code"
+                    echo "started again: $(ls -A "$T/view" | tr '\n' ' ')/ $(ls -A "$T/view/schwung" | tr '\n' ' ')"
+                    """, inner=self.WRITES)
+                for line in ("shown", "inside: x", "inside: y", "inside: w", "inside: z", "outside: same",
+                             "card: y w", "view: x z", "started again: schwung / host shadow shared "):
+                    self.assertIn(line + "\n", out, out)
+                self.assertNotIn(" seen\n", out, out)
+
+    def test_card_away_nothing_reaches_internal_storage(self):
+        # No card (none in, or set_card() told it was lent): what the module writes stays in RAM. The card lent while
+        # the view still leads to it: what goes to it fails. Either way /data is as it was and nothing is under the
+        # card's empty mount point. The card back: UserLibrary leads to it again, what was in RAM under that name gone.
+        for name, setup in self.USER_DATA.items():
+            with self.subTest(user_data=name):
+                out = self.model(setup + r"""
+                    mkdir -p /media/card
+                    "$VIEW_TESTS" --start "$T/view" "$T/code"
+                    "$VIEW_TESTS" --card "$T/view"
+                    snapshot > "$T/before"
+                    "$VIEW_TESTS" "$T/view" /data/UserData sh "$T/inner.sh" | sed 's/^/none /'
+                    echo "none view: $(cat "$T/view/new/x" "$T/view/UserLibrary/Samples/y" "$T/view/schwung/z" | tr '\n' ' ')"
+                    mount -t tmpfs card /media/card
+                    mkdir -p /media/card/Melodee/Schwung/modules/sound_generators/synth
+                    "$VIEW_TESTS" --card "$T/view" /media/card/Melodee/Schwung
+                    "$VIEW_TESTS" --module /media/card/Melodee/Schwung
+                    test -e "$T/view/UserLibrary/Samples/y" && echo "back: RAM's y still seen"
+                    "$VIEW_TESTS" "$T/view" /data/UserData sh "$T/inner.sh" | sed 's/^/back /'
+                    echo "back card: $(cat /media/card/Melodee/Schwung/UserData/UserLibrary/Samples/y)"
+                    umount /media/card
+                    "$VIEW_TESTS" "$T/view" /data/UserData sh "$T/inner.sh" 2>/dev/null | sed 's/^/lent /'
+                    snapshot > "$T/after"
+                    cmp -s "$T/before" "$T/after" && echo "outside: same" || diff "$T/before" "$T/after"
+                    echo "mount point holds: $(ls -A /media/card | wc -l)"
+                    """, inner=self.WRITES)
+                for line in ("none shown", "none inside: x", "none inside: y", "none inside: w", "none inside: z",
+                             "none view: x y z ", "back shown", "back inside: y", "back card: y", "lent shown",
+                             "lent inside: x", "lent inside: z", "outside: same", "mount point holds: 0"):
+                    self.assertIn(line + "\n", out, out)
+                for line in ("back: RAM's y still seen", "lent inside: y", "lent inside: w", " seen\n"):
+                    self.assertNotIn(line, out, out)
 
     def test_missing_folder_is_not_made(self):
-        # No such folder: none made, whether UserData is there or not; inside it is the view, and what is beside it
-        # stays as it is.
+        # No such folder: none made, whether UserData is there without schwung or not there at all; inside it is the
+        # view, and what is beside it on /data stays as it is. The real UserData's own entries are not seen inside.
         for setup in ("", "rm -r /data/UserData"):
             with self.subTest(setup=setup or "UserData there"):
                 out = self.model(setup + r"""
                     ls -la --full-time /data /data/* > "$T/before"
-                    "$VIEW_TESTS" "$T/view" /data/UserData/schwung sh -c '
+                    "$VIEW_TESTS" "$T/view" /data/UserData sh -c '
                         test -f /data/UserData/schwung/ours.txt && echo "inside: ours"
+                        test -e /data/UserData/UserLibrary && echo "inside: UserLibrary seen"
                         cat /data/Settings/s.txt'
                     test -e /data/UserData/schwung && echo "outside: made"
                     ls -la --full-time /data /data/* > "$T/after"
@@ -120,30 +188,21 @@ class PrivateViewTests(unittest.TestCase):
                 for line in ("shown", "inside: ours", "settings", "outside: same"):
                     self.assertIn(line + "\n", out, out)
                 self.assertNotIn("outside: made", out)
-                if setup:
-                    self.assertIn("inside: ours", out)
-                else:
-                    self.assertIn("kept", self.model(r"""
-                        "$VIEW_TESTS" "$T/view" /data/UserData/schwung cat /data/UserData/UserLibrary/a.txt"""))
+                self.assertNotIn("UserLibrary seen", out)
 
     def test_new_files_in_data_reach_the_disk(self):
         # Written inside, by Melodee and by a program it starts, in the folders it writes to: there outside, whether
-        # UserData or /data itself was covered.
+        # UserData was there or /data itself was covered.
         for setup in ("", "rm -r /data/UserData"):
             with self.subTest(setup=setup or "UserData there"):
                 out = self.model(setup + r"""
-                    "$VIEW_TESTS" "$T/view" /data/UserData/schwung sh -c '
+                    "$VIEW_TESTS" "$T/view" /data/UserData sh -c '
                         echo autosave > /data/TempProjects/Temp-Project.xpj
-                        sh -c "mkdir -p /data/UserContent/Projects && echo project > /data/UserContent/Projects/p.xpj"
-                        test -d /data/UserData/UserLibrary && echo child > /data/UserData/UserLibrary/b.txt
-                        true'
+                        sh -c "mkdir -p /data/UserContent/Projects && echo project > /data/UserContent/Projects/p.xpj"'
                     echo "outside: $(cat /data/TempProjects/Temp-Project.xpj) $(cat /data/UserContent/Projects/p.xpj)"
-                    test -d /data/UserData && echo "outside: $(cat /data/UserData/UserLibrary/b.txt)"
                     """)
                 self.assertIn("shown\n", out, out)
                 self.assertIn("outside: autosave project\n", out, out)
-                if not setup:
-                    self.assertIn("outside: child\n", out, out)
 
     def test_folder_made_at_the_top_of_data(self):
         # /data covered (no UserData) and no TempProjects: made as Melodee makes it (its autosave's folder), it is made
@@ -152,7 +211,7 @@ class PrivateViewTests(unittest.TestCase):
         out = self.model(r"""
             rm -r /data/UserData /data/TempProjects
             "$VIEW_TESTS" - - --make /data/Control/inner
-            "$VIEW_TESTS" "$T/view" /data/UserData/schwung --make "/data/TempProjects/Temp-Project_[ProjectData]" \
+            "$VIEW_TESTS" "$T/view" /data/UserData --make "/data/TempProjects/Temp-Project_[ProjectData]" \
                 --make /data/UserContent/Samples/User sh -c '
                     test -d "/data/TempProjects/Temp-Project_[ProjectData]" && echo "inside: made"
                     echo autosave > /data/TempProjects/Temp-Project.xpj.new
@@ -172,15 +231,15 @@ class PrivateViewTests(unittest.TestCase):
 
     def test_storage_as_without_the_view(self):
         # The storage list Melodee reads (each device, its place, kind, read-only flag, free and total space) the same
-        # with the view as without, whether the folder is there, UserData only, or neither (/data covered): the card it
-        # picks its projects and samples from, and the internal storage's figures.
+        # with the view as without, whether UserData is there with schwung in it, without, or not there (/data
+        # covered): the card it picks its projects and samples from, and the internal storage's figures.
         for setup in ("mkdir -p /data/UserData/schwung", "", "rm -r /data/UserData"):
             with self.subTest(setup=setup or "UserData there"):
                 out = self.model(setup + r"""
                     mkdir -p /media/card
                     mount -t tmpfs -o size=32m /dev/model-card /media/card
                     "$VIEW_TESTS" - - --storage > "$T/outside"
-                    "$VIEW_TESTS" "$T/view" /data/UserData/schwung --storage > "$T/inside"
+                    "$VIEW_TESTS" "$T/view" /data/UserData --storage > "$T/inside"
                     head -n 1 "$T/inside"
                     grep -c "^storage /dev/model-data /data tmpfs rw " "$T/outside" | sed "s/^/outside: data /"
                     grep -c "^storage /dev/model-card /media/card tmpfs rw " "$T/outside" | sed "s/^/outside: card /"
@@ -209,10 +268,12 @@ class PrivateViewTests(unittest.TestCase):
         out = self.model(r"""
             mkdir -p /media/card
             mount -t tmpfs card /media/card
-            mkdir -p /media/card/Melodee/Schwung/modules
+            mkdir -p /media/card/Melodee/Schwung/modules /media/card/Melodee/Schwung/UserData/UserLibrary
             echo synth > /media/card/Melodee/Schwung/modules/a.txt
-            ln -s /media/card/Melodee/Schwung/modules "$T/view/modules"
-            "$VIEW_TESTS" "$T/view" /data/UserData/schwung sh "$T/inner.sh" &
+            echo sample > /media/card/Melodee/Schwung/UserData/UserLibrary/s.wav
+            "$VIEW_TESTS" --start "$T/view" "$T/code"
+            "$VIEW_TESTS" --card "$T/view" /media/card/Melodee/Schwung
+            "$VIEW_TESTS" "$T/view" /data/UserData sh "$T/inner.sh" &
             inner=$!
             wait_for "$T/seen"
             umount /media/card && echo "outside: unmounted"
@@ -225,7 +286,7 @@ class PrivateViewTests(unittest.TestCase):
             """, inner=r"""
             wait_for() { n=0; until [ -e "$1" ]; do n=$((n + 1)); [ $n -lt 200 ] || { echo "no $1"; exit 1; }; sleep 0.05; done; }
             mounted() { grep -q ' /media/card ' /proc/self/mountinfo; }
-            cat /data/UserData/schwung/modules/a.txt
+            cat /data/UserData/schwung/modules/a.txt /data/UserData/UserLibrary/s.wav
             touch "$T/seen"
             wait_for "$T/unmounted"
             mounted && echo "inside: still mounted" || echo "inside: gone"
@@ -234,7 +295,7 @@ class PrivateViewTests(unittest.TestCase):
             mounted && echo "inside: back"
             umount /media/card && echo "inside: unmounted"
             """)
-        for line in ("shown", "synth", "outside: unmounted", "inside: gone", "inside: back", "inside: unmounted",
+        for line in ("shown", "synth", "sample", "outside: unmounted", "inside: gone", "inside: back", "inside: unmounted",
                      "outside: gone"):
             self.assertIn(line + "\n", out, out)
 
@@ -243,7 +304,7 @@ class PrivateViewTests(unittest.TestCase):
         # started in, nothing made.
         out = self.model(r"""
             readlink /proc/self/ns/mnt > "$T/outer"
-            "$VIEW_TESTS" "$T/view" /data/UserData/schwung sh -c '
+            "$VIEW_TESTS" "$T/view" /data/UserData sh -c '
                 readlink /proc/self/ns/mnt > "$T/inner"
                 test -e /data/UserData/schwung && echo "inside: made"
                 true'
@@ -254,20 +315,22 @@ class PrivateViewTests(unittest.TestCase):
         self.assertNotIn("inside: made", out)
 
     def test_failure_part_way_changes_nothing(self):
-        # Shared mounts, a place not there, but no view to show (a step after the namespace was made fails): back in
-        # the namespace it started in, nothing covered, nothing made.
-        out = self.model(r"""
-            readlink /proc/self/ns/mnt > "$T/outer"
-            "$VIEW_TESTS" "$T/no-view" /data/UserData/schwung sh -c '
-                readlink /proc/self/ns/mnt > "$T/inner"
-                test -e /data/UserData/schwung && echo "inside: made"
-                grep -c " /data/UserData " /proc/self/mountinfo | sed "s/^/inside: covered /"'
-            cmp -s "$T/outer" "$T/inner" && echo "same namespace"
-            """)
-        self.assertIn("not shown: ", out, out)
-        self.assertIn("same namespace\n", out, out)
-        self.assertIn("inside: covered 0\n", out, out)
-        self.assertNotIn("inside: made", out)
+        # Shared mounts, but no view to show (a step after the namespace was made fails, after /data was covered where
+        # UserData is not there): back in the namespace it started in, nothing covered, nothing made.
+        for setup, made in (("", "/data/UserData/schwung"), ("rm -r /data/UserData", "/data/UserData")):
+            with self.subTest(setup=setup or "UserData there"):
+                out = self.model(setup + r"""
+                    readlink /proc/self/ns/mnt > "$T/outer"
+                    "$VIEW_TESTS" "$T/no-view" /data/UserData sh -c '
+                        readlink /proc/self/ns/mnt > "$T/inner"
+                        test -e MADE && echo "inside: made"
+                        grep -c -e " /data/UserData " -e melodee-schwung /proc/self/mountinfo | sed "s/^/inside: covered /"'
+                    cmp -s "$T/outer" "$T/inner" && echo "same namespace"
+                    """.replace("MADE", made))
+                self.assertIn("not shown: ", out, out)
+                self.assertIn("same namespace\n", out, out)
+                self.assertIn("inside: covered 0\n", out, out)
+                self.assertNotIn("inside: made", out)
 
 
 if __name__ == "__main__":

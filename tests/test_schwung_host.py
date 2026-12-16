@@ -17,7 +17,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 OBJ = ROOT / "build/obj"
 HOST = ["device", "module_host", "module_calls", "module_plugin", "midi_fx", "schwung_display", "canvas_page",
-        "schwung_pages", "mpc_device"]
+        "schwung_pages", "mpc_device", "private_view"]
 QUICKJS = ["quickjs", "dtoa", "libregexp", "libunicode", "cutils", "quickjs-libc"]
 JUCE = ["juce_core", "juce_core_CompilationTime", "juce_core_zlib", "juce_events", "juce_audio_basics",
         "juce_audio_processors_headless", "juce_audio_processors_headless_lv2_libs"]

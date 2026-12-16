@@ -12,6 +12,7 @@
 #include "melodee/schwung/module_host.h"
 #include "melodee/schwung/module_plugin.h"
 #include "melodee/schwung/mpc_device.h"
+#include "melodee/schwung/private_view.h"
 #include "melodee/schwung/schwung_display.h"
 #include "melodee/schwung/schwung_pages.h"
 #include "melodee/plugin/note_fx_files.h"
@@ -33,6 +34,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 #include <thread>
@@ -1705,11 +1707,14 @@ bool mapped(const std::string& path) {
 }
 
 // The MPC's device (mpc_device.h), its /run a folder of the tests' (MELODEE_SCHWUNG_RUN), on a card of theirs holding
-// the stand-in synth in Melodee/Schwung/modules with a library beside its own and presets: the view's links to the card,
-// made again for another card and gone with none; the module's ELF files copied into RAM, the rest linked to the
-// card; a module with a program of its own (a script, an ELF program) told the copy as its folder, one without its
-// folder on the card; one copy however many times it is open, gone when the last one goes or the load fails; a new
-// build copied onto the card while the old one plays loaded as itself.
+// the stand-in synth in Melodee/Schwung/modules with a library beside its own and presets: the view (what Melodee shows
+// at /data/UserData) Schwung's folder in RAM with its links to the card's, and links beside it to the card's UserData,
+// made again for another card and gone with none, what a module made in RAM under a name of the card's giving way to
+// it, the rest gone at the next start; no folder made on a card put in, those modules want made when one is loaded; the
+// module's ELF files copied into RAM, the rest linked to the card; a module with a program of its own (a script, an ELF
+// program) told the copy as its folder, one without its folder on the card; one copy however many times it is open,
+// gone when the last one goes or the load fails; a new build copied onto the card while the old one plays loaded as
+// itself.
 void test_mpc_device() {
     namespace fs = std::filesystem;
     const fs::path run = fs::absolute("build/test-mpc-run"), card = fs::absolute("build/test-mpc-card"),
@@ -1720,29 +1725,68 @@ void test_mpc_device() {
     fs::create_directories(module / "presets");
     fs::create_directories(module / "lib");
     fs::create_directories(schwung / "cache");
+    fs::create_directories(schwung / "UserData/Extra"); // what modules keep beside Schwung's folder
+    fs::create_directories(schwung / "UserData/schwung"); // not over Schwung's own
+    fs::create_directories(schwung / ".hidden");
     fs::create_directories(other);
     fs::copy_file("build/test-modules/sound_generators/fake/dsp.so", module / "dsp.so");
     fs::copy_file("build/test-modules/sound_generators/fake/module.json", module / "module.json");
     fs::copy_file("build/test-modules/audio_fx/fake-fx/fake-fx.so", module / "lib/libextra.so");
     std::ofstream(module / "presets/one.json") << "{}";
     schwung::use_device(schwung::mpc_device());
-    fs::create_directories(schwung::view_folder()); // use_mpc()'s, which leaves the tests' device as it is
+    CHECK(fs::path(schwung::schwung_folder).parent_path() == schwung::view_at); // the view holds Schwung's folder
+    const fs::path view = schwung::view_folder(), own = view / "schwung";
+    // As use_mpc() lays it out (it leaves the tests' device as it is): over what an earlier run left in RAM.
+    fs::create_directories(view / "old/folder");
+    std::string why;
+    CHECK(schwung::make_view(view.string(), (run / "root").string(), why) && why.empty());
+    using Names = std::set<std::string>;
+    auto names = [](const fs::path& folder) {
+        Names found;
+        std::error_code e;
+        for (auto it = fs::directory_iterator(folder, e); !e && it != fs::directory_iterator(); it.increment(e))
+            found.insert(it->path().filename().string());
+        return found;
+    };
+    auto there = [](const fs::path& path) { // a link too, whether what it leads to is there or not
+        std::error_code e;
+        return fs::exists(fs::symlink_status(path, e));
+    };
+    auto link_of = [](const fs::path& path) { // empty: not a link
+        std::error_code e;
+        return fs::read_symlink(path, e);
+    };
+    CHECK(names(view) == Names {"schwung"} && names(own) == (Names {"host", "shadow", "shared"}));
+    CHECK(link_of(own / "shared") == run / "root/shared" && link_of(own / "host") == run / "root/host");
     CHECK(schwung::card_folder().empty() && schwung::device().modules_root().empty());
 
-    // stage copies libraries and links data: the view first, its links to the card's folder.
+    // stage copies libraries and links data: the view first, Schwung's folder in it with its links to the card's
+    // folder, beside it the card's UserData. Nothing made on the card: it has a module, but none is loaded yet.
     schwung::set_card(card.string());
-    const fs::path view = schwung::view_folder();
     CHECK(schwung::card_folder() == schwung.string() && schwung::device().modules_root() == (schwung / "modules").string());
-    CHECK(fs::read_symlink(view / "modules") == schwung / "modules" && fs::read_symlink(view / "cache") == schwung / "cache");
-    CHECK(fs::read_symlink(view / "presets") == schwung / "presets" && fs::is_directory(schwung / "presets")); // made for modules' presets
-    CHECK(schwung::schwung_path("/data/UserData/schwung/modules/sound_generators/fake/module.json") == (view / "modules/sound_generators/fake/module.json").string());
+    CHECK(names(view) == (Names {"Extra", "UserLibrary", "breakbeat-samples", "schwung"}) && fs::is_directory(fs::symlink_status(own)));
+    CHECK(names(own) == (Names {"cache", "host", "modules", "presets", "shadow", "shared"}));
+    CHECK(link_of(own / "modules") == schwung / "modules" && link_of(own / "cache") == schwung / "cache");
+    CHECK(link_of(own / "presets") == schwung / "presets" && !there(schwung / "presets"));
+    CHECK(link_of(view / "Extra") == schwung / "UserData/Extra");
+    CHECK(link_of(view / "UserLibrary") == schwung / "UserData/UserLibrary" && !there(schwung / "UserData/UserLibrary"));
+    CHECK(link_of(view / "breakbeat-samples") == schwung / "UserData/breakbeat-samples");
+    CHECK(schwung::schwung_path("/data/UserData/schwung/modules/sound_generators/fake/module.json") == (own / "modules/sound_generators/fake/module.json").string());
     CHECK(fs::is_regular_file(schwung::schwung_path("/data/UserData/schwung/modules/sound_generators/fake/module.json")));
-    schwung::set_card(other.string()); // another card: its folder, and none of the first's
-    std::error_code gone;
-    CHECK(fs::read_symlink(view / "modules") == other / "Melodee/Schwung/modules" && !fs::exists(view / "cache", gone));
+    schwung::set_card(other.string()); // another card: its folder, and none of the first's; nothing made on it
+    CHECK(link_of(own / "modules") == other / "Melodee/Schwung/modules" && !there(own / "cache") && !there(view / "Extra"));
+    CHECK(link_of(view / "UserLibrary") == other / "Melodee/Schwung/UserData/UserLibrary" && fs::is_empty(other));
     schwung::set_card(""); // none, or lent: nothing of a card
-    CHECK(schwung::card_folder().empty() && fs::is_empty(view));
+    CHECK(schwung::card_folder().empty() && names(view) == Names {"schwung"} && names(own) == (Names {"host", "shadow", "shared"}));
+    // Without one a module makes names of its own in RAM. The card back, those it has lead to it again; the rest stay.
+    fs::create_directories(view / "UserLibrary/Samples");
+    std::ofstream(view / "UserLibrary/Samples/y") << "y";
+    fs::create_directories(own / "presets");
+    fs::create_directories(view / "new");
+    fs::create_directories(own / "made");
     schwung::set_card(card.string());
+    CHECK(link_of(view / "UserLibrary") == schwung / "UserData/UserLibrary" && link_of(own / "presets") == schwung / "presets");
+    CHECK(fs::is_directory(fs::symlink_status(view / "new")) && fs::is_directory(fs::symlink_status(own / "made")));
 
     auto found = schwung::scan_modules(schwung::device().modules_root());
     CHECK(found.size() == 1);
@@ -1763,11 +1807,15 @@ void test_mpc_device() {
         CHECK(kind && !kind->open(file, 44100.0, 128, why) && why == "Schwung's folder is not set up");
         CHECK(!schwung::LoadedModule::load(found[0], error) && error == "Schwung's folder is not set up");
         CHECK(!fs::exists(mark) && !fs::exists(run / "stage") && !mapped((module / "dsp.so").string()));
+        CHECK(!there(schwung / "presets") && !there(schwung / "UserData/UserLibrary")); // none loaded
     }
-    schwung::set_view_place(view.string()); // shown: Schwung's folder is the view
+    schwung::set_view_place(view.string()); // shown: /data/UserData is the view
     error.clear();
     auto first = schwung::LoadedModule::load(found[0], error);
     CHECK(first && error.empty() && fs::exists(mark)); // the mark: made when a library is opened
+    // The card's folders a module wants made with the first one loaded: what it makes through the view is on the card.
+    CHECK(fs::is_directory(schwung / "presets") && fs::is_directory(schwung / "UserData/UserLibrary")
+          && fs::is_directory(schwung / "UserData/breakbeat-samples") && fs::is_directory(view / "UserLibrary"));
     unsetenv("FAKE_MODULE_LOADED");
     const fs::path copy = run / "stage/1";
     CHECK(fs::is_regular_file(copy / "dsp.so") && !fs::is_symlink(copy / "dsp.so") && mapped((copy / "dsp.so").string()));
@@ -1775,7 +1823,7 @@ void test_mpc_device() {
           && fs::file_size(copy / "lib/libextra.so") == fs::file_size(module / "lib/libextra.so"));
     CHECK(fs::read_symlink(copy / "module.json") == module / "module.json" && fs::read_symlink(copy / "presets") == module / "presets");
     // A module with no program of its own is told its folder as Schwung names it: through the view, to the card.
-    const std::string told = (view / "modules/sound_generators/fake").string();
+    const std::string told = (own / "modules/sound_generators/fake").string();
     CHECK(first && first->get_now("dir") == told && fs::equivalent(told, found[0].dir));
     auto second = schwung::LoadedModule::load(found[0], error); // a second track: the same copy
     CHECK(second && !fs::exists(run / "stage/2") && second->get_now("dir") == told);
@@ -1866,7 +1914,10 @@ void test_mpc_device() {
     schwung::use_device(schwung::mpc_device());
     fs::remove_all(arp.parent_path());
     schwung::set_card("");
-    schwung::set_view_place(schwung::schwung_folder);
+    // The next start: what a module made in the view is gone with the RAM it was in.
+    CHECK(schwung::make_view(view.string(), (run / "root").string(), why));
+    CHECK(names(view) == Names {"schwung"} && names(own) == (Names {"host", "shadow", "shared"}));
+    schwung::set_view_place(schwung::view_at);
     unsetenv("MELODEE_SCHWUNG_RUN");
     schwung::use_device(tests_device());
 }
