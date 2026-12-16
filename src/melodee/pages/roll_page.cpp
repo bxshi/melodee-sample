@@ -82,6 +82,17 @@ void draw(Paint& p, const Snapshot& s) {
     bool kit = lane < 0 && (track.engine == EngineKind::Sampler || drum_pads(track)); // lanes of pads, not keys (Drums pads too: 36 is A01)
     Header h = header_of(s);
     h.left.push_back(edit_pattern_chip(s));
+    // What has the controls comes right after the clip's chip: the header draws two chips, and behind the note's name it
+    // was cut (issue 198). With a state first (Seq Record armed), it takes the clip's place.
+    auto holds = [&](HeaderItem it) {
+        if (h.left.size() > 1) h.left.pop_back();
+        h.left.push_back(std::move(it));
+    };
+    const unsigned marked = marks ? unsigned(roll_marked_events(pattern, ui).size()) : 0;
+    if (ui.copying == UiState::Copying::Notes) holds(pill("COPY", c));                                           // Push pastes the marked notes
+    else if (ui.roll_select) holds(pill(marked ? "SELECT " + juce::String(marked) : juce::String("SELECT"), c)); // a double Shift tap: Push marks notes
+    else if (marked) holds(ui.roll_marking ? pill(juce::String(marked) + " SEL") : pill(juce::String(marked) + " SEL", c)); // grey while Shift still marks
+    else if (ui.edit_loop && ui.edit_loop_track == ui.track) holds(pill("LOOP", c));                             // the bars in view play over and over
     if (!ui.recording) {
         if (focused && ui.held_note >= 0) h.left.push_back(pill("LOCK", c)); // its pad held: the pots lock it (roadmap P1)
         if (focused) { // where it sits: the place bar's; a slice hit's slice after its pad (issue 24)
@@ -96,13 +107,6 @@ void draw(Paint& p, const Snapshot& s) {
             }
         } else h.left.push_back(pill("BAR " + juce::String(cursor * q / bar + 1) + " / " + juce::String((pattern.length + bar - 1) / bar)));
     }
-    if (ui.roll_select) h.left.push_back(pill("SELECT", c)); // a double Shift tap: Push marks notes
-    if (marks) { // how many are marked; grey while Shift still marks
-        unsigned n = unsigned(roll_marked_events(pattern, ui).size());
-        if (n) h.left.push_back(ui.roll_marking ? pill(juce::String(n) + " SEL") : pill(juce::String(n) + " SEL", c));
-    }
-    if (ui.edit_loop && ui.edit_loop_track == ui.track) h.left.push_back(pill("LOOP", c)); // Loop: the bars in view play over and over
-    if (ui.copying == UiState::Copying::Notes) h.left.push_back(pill("COPY", c));          // Push pastes the marked notes
     h.right.push_back(tag_of(s, ui.track));
     bool sheet = ui.sheet_open && focused;
     SoftKeys keys = seq_keys(s); // ROLL again: TRIG, the note's other cards
