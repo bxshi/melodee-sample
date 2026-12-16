@@ -135,7 +135,7 @@ class PrivateViewTests(unittest.TestCase):
                     echo "card kept: $(cat $C/UserLibrary/Samples/y) $(cat $C/breakbeat-samples/Loops/w) $synth"
                     """, inner=self.WRITES)
                 for line in ("shown", "inside: x", "inside: y", "inside: w", "inside: z", "outside: same",
-                             "card: y w", "view: x z", "started again: schwung / host shadow shared ",
+                             "card: y w", "view: x z", "started again: move-anything schwung / host shadow shared ",
                              "card kept: y w synth"):
                     self.assertIn(line + "\n", out, out)
                 self.assertNotIn(" seen\n", out, out)
@@ -175,6 +175,74 @@ class PrivateViewTests(unittest.TestCase):
                     self.assertIn(line + "\n", out, out)
                 for line in ("back: RAM's y still seen", "lent inside: y", "lent inside: w", " seen\n"):
                     self.assertNotIn(line, out, out)
+
+    # What Schwung's modules keep by name in Schwung's folder and beside it (the catalog's 149 on 2026-12-16): folders
+    # (made on the card as a module loads), and files a module writes through the name (fopen: no link of the card's
+    # made for it, the file made on the card through it). Schwung's folder by its old name (move-anything: eucalypso
+    # logs there) is the view's own.
+    DATA_FOLDERS = ("cache config module_data beatbank groovebank clementine-xt concat-cache corpora helm-config "
+                    "vial-config surge-config tinyvoice-banks midi recordings presets").split()
+    DATA_FILES = "forge_kits.dat weird_dreams_kits.dat webstream_search_history.json yt_search_history.json".split()
+    DATA_WRITES = r"""
+        for d in FOLDERS; do
+            mkdir -p "/data/UserData/schwung/$d/in" && echo "$d" > "/data/UserData/schwung/$d/in/f" && echo "inside: $d"
+        done
+        for d in pianoteq war_bells_presets; do
+            mkdir -p "/data/UserData/$d/in" && echo "$d" > "/data/UserData/$d/in/f" && echo "inside: $d"
+        done
+        for f in FILES; do echo "$f" > "/data/UserData/schwung/$f" && echo "inside: $f"; done
+        echo loop > /data/UserData/war_bells_loop.wav && echo "inside: war_bells_loop.wav"
+        echo log >> /data/UserData/move-anything/eucalypso.log && echo "inside: eucalypso.log"
+        test -L /data/UserData/move-anything/shared && echo "inside: move-anything/shared"
+        true
+        """
+
+    def test_module_data_leads_to_the_card(self):
+        out = self.model(r"""
+            mkdir -p /media/card
+            mount -t tmpfs card /media/card
+            S=/media/card/Melodee/Schwung
+            mkdir -p $S/modules/sound_generators/synth
+            snapshot > "$T/before"
+            "$VIEW_TESTS" --start "$T/view" "$T/code"
+            "$VIEW_TESTS" --card "$T/view" "$T/code" $S
+            "$VIEW_TESTS" --module $S
+            "$VIEW_TESTS" "$T/view" /data/UserData sh "$T/inner.sh"
+            snapshot > "$T/after"
+            cmp -s "$T/before" "$T/after" && echo "outside: same" || diff "$T/before" "$T/after"
+            for d in FOLDERS; do echo "card: $d $(cat $S/$d/in/f)"; done
+            for d in pianoteq war_bells_presets; do echo "card: $d $(cat $S/UserData/$d/in/f)"; done
+            for f in FILES; do test -f $S/$f && ! test -L $S/$f && echo "card: $f $(cat $S/$f)"; done
+            echo "card: loop $(cat $S/UserData/war_bells_loop.wav)"
+            test -f "$T/view/schwung/eucalypso.log" && echo "view: eucalypso.log"
+            test -e $S/eucalypso.log -o -e $S/UserData/move-anything && echo "card: move-anything"
+            # Started again: what is on the card seen again through the view; the files' links made whether or not
+            # the card has them.
+            "$VIEW_TESTS" --start "$T/view" "$T/code"
+            "$VIEW_TESTS" --card "$T/view" "$T/code" $S
+            echo "again: $(cat "$T/view/schwung/cache/in/f" "$T/view/pianoteq/in/f" "$T/view/schwung/forge_kits.dat" \
+                "$T/view/war_bells_loop.wav" | tr '\n' ' ')"
+            rm $S/yt_search_history.json
+            "$VIEW_TESTS" --card "$T/view" "$T/code" /media/other
+            "$VIEW_TESTS" --card "$T/view" "$T/code" $S
+            echo "linked: $(readlink "$T/view/schwung/yt_search_history.json") $(readlink "$T/view/move-anything")"
+            # Lent: the links lead to the empty mount point, where nothing is made.
+            umount /media/card
+            "$VIEW_TESTS" "$T/view" /data/UserData sh "$T/inner.sh" 2>/dev/null | sed 's/^/lent /'
+            echo "mount point holds: $(ls -A /media/card | wc -l)"
+            """.replace("FOLDERS", " ".join(self.DATA_FOLDERS)).replace("FILES", " ".join(self.DATA_FILES)),
+            inner=self.DATA_WRITES.replace("FOLDERS", " ".join(self.DATA_FOLDERS)).replace("FILES", " ".join(self.DATA_FILES)))
+        expected = ["shown", "outside: same", "card: loop loop", "view: eucalypso.log", "inside: eucalypso.log",
+                    "inside: move-anything/shared", "again: cache pianoteq forge_kits.dat loop ",
+                    "linked: /media/card/Melodee/Schwung/yt_search_history.json schwung", "mount point holds: 0",
+                    "lent inside: eucalypso.log"]
+        expected += [f"inside: {d}" for d in self.DATA_FOLDERS + ["pianoteq", "war_bells_presets"] + self.DATA_FILES]
+        expected += [f"card: {d} {d}" for d in self.DATA_FOLDERS + ["pianoteq", "war_bells_presets"] + self.DATA_FILES]
+        for line in expected:
+            self.assertIn(line + "\n", out, out)
+        self.assertNotIn("card: move-anything", out, out)
+        for name in self.DATA_FOLDERS + ["pianoteq", "war_bells_presets"] + self.DATA_FILES + ["war_bells_loop.wav"]:
+            self.assertNotIn(f"lent inside: {name}\n", out, out)
 
     def test_schwung_folder_made_a_link_by_a_module(self):
         # A module put a link to the card where Schwung's folder is in the view (rm -r and ln -s through

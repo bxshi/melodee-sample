@@ -5,12 +5,14 @@
 #include <string>
 
 // Schwung's modules on the MPC Sample (device.h). They live on the card, in Melodee/Schwung: modules/<kind>/<id>, with
-// presets and the manager's cache beside modules, and in UserData what modules keep beside Schwung's folder
-// (UserLibrary, breakbeat-samples). Modules name /data/UserData/schwung in their code, and those folders beside it:
+// presets, the manager's cache and the folders modules keep their data in (cache, config, surge-config ...) beside
+// modules, and in UserData what modules keep beside Schwung's folder (UserLibrary, breakbeat-samples, pianoteq ...).
+// Modules name /data/UserData/schwung in their code, and those folders beside it:
 // at /data/UserData Melodee shows a folder in RAM, the view (run_folder/view), in a mount namespace of its own
 // (private_view.h), and nothing of what is really there is seen or used. In the view Schwung's folder (schwung, in RAM)
-// holds links to modules, presets and every other entry of the card's folder; beside it UserLibrary, breakbeat-samples
-// and every other entry of the card's UserData are links to the card. So it holds no reference to the card, and lending
+// holds links to modules, presets, the data folders and every other entry of the card's folder; beside it UserLibrary,
+// breakbeat-samples, the others modules name and every other entry of the card's UserData are links to the card
+// (private_view.h show_card()). So it holds no reference to the card, and lending
 // the card lets go of it as before. shared/, shadow/ and host/ in Schwung's folder are links to Schwung's screen code,
 // carried in the binary (tools/schwung_pack.py) and unpacked into run_folder/root the first time it is wanted. The
 // card is noexec: a module's libraries and programs run from a copy in RAM (run_folder/stage/<n>), the rest of its

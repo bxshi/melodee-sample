@@ -44,22 +44,24 @@ std::vector<StorageSpace> as_on_disk(std::vector<StorageSpace> spaces);
 //
 // As Melodee starts (main thread, before show_at()): the view emptied, as what was in it is from an earlier run (names
 // a module made in RAM, links to a card; links removed as themselves, never followed), and Schwung's folder made in it
-// (schwung, in RAM) with its code's shared/, shadow/ and host/ in it, links to those of `code` (there or not yet).
-// False with `why`.
+// (schwung, in RAM) with its code's shared/, shadow/ and host/ in it, links to those of `code` (there or not yet), and
+// beside it move-anything, a link to it (Schwung's folder by its old name, as some modules name it). False with `why`.
 bool make_view(const std::string& view, const std::string& code, std::string& why);
 // The view's links to a card, made again each time it changes (the service thread, while it may be shown): in
 // Schwung's folder one to each entry of the card's Schwung folder `card` ("<card>/Melodee/Schwung") but UserData, and
-// beside it one to each entry of the card's UserData (<card>/Melodee/Schwung/UserData) but schwung. modules and
-// presets, and UserLibrary and breakbeat-samples beside Schwung's folder, lead to the card whether it holds them or not
-// (make_card_folders() makes them). `card` empty (none in, or lent): none. Links to a card no longer there go; what a
+// beside it one to each entry of the card's UserData (<card>/Melodee/Schwung/UserData) but schwung and move-anything.
+// What Schwung and its modules keep there by name leads to the card whether it holds it or not (private_view.cpp
+// lists them): in Schwung's folder modules, presets and the folders and files modules keep their data in (cache,
+// config, surge-config, forge_kits.dat ...), beside it UserLibrary, breakbeat-samples, pianoteq, war_bells_presets
+// and war_bells_loop.wav; the folders among them make_card_folders() makes, a file the module makes through its link. `card` empty (none in, or lent): none. Links to a card no longer there go; what a
 // module made in the view under a name that leads to the card now gives way to it; the rest stays. Schwung's folder
 // made a link or a file by a module is a folder in RAM again first, with `code`'s links: nothing done in it reaches
 // what it led to. False: the card not read whole (going while it is read), and then no link removed: to be tried
 // again with the same card. A link or Schwung's folder not made is said in the log, and tried again with the next
 // card (not at once: that would fail and be said again).
 bool show_card(const std::string& view, const std::string& card, const std::string& code);
-// The card's folders the view's four lead to, made in its Schwung folder `card` (UserLibrary and breakbeat-samples in
-// UserData), each in the folder above it as it is: when a module is loaded from the card, so a card without one gets
+// The card's folders the view's fixed links lead to, made in its Schwung folder `card` (those beside Schwung's folder
+// in UserData), each in the folder above it as it is: when a module is loaded from the card, so a card without one gets
 // none, and a card gone meanwhile (its mount point left empty) gets none either. Each is tried; false with the first
 // failure in `error`.
 bool make_card_folders(const std::string& card, std::error_code& error);

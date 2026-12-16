@@ -195,17 +195,36 @@ const std::string& own_name() {
     static const std::string name = fs::path(schwung_folder).filename().string();
     return name;
 }
-// In Schwung's folder: its code's links (make_view()'s), and what its code always wants on the card.
+// In Schwung's folder: its code's links (make_view()'s), and what leads to the card's whether it has it or not: the
+// folders Schwung and its modules keep there by name (made on the card when a module is loaded from it), and the
+// files a module writes there by name (made on the card by the module itself, through the link: fopen() follows it).
+// Taken from the names in the code of the catalog's 149 modules (2026-12-16): modules and presets (Schwung's); a
+// cache (airplay, radiogarden, streamrtsp, webstream); config (webstream); module_data (frodhes, gresil); beatbank,
+// groovebank, clementine-xt, helm-config, surge-config, vial-config, tinyvoice-banks (the modules named so);
+// concat-cache, corpora, recordings (concat); midi (tinyhouse); forge's and weird-dreams' kits, webstream's search
+// histories. What a module keeps in RAM on purpose stays there: its logs, debug switches, locks, pipes, tmp/.
 constexpr const char* code_names[] = {"shared", "shadow", "host"};
-constexpr const char* wanted[] = {"modules", "presets"};
-// Beside it: what Schwung's modules name, and where on the card what is beside it is (<card>/Melodee/Schwung/UserData).
-constexpr const char* beside[] = {"UserLibrary", "breakbeat-samples"};
+constexpr const char* wanted[] = {"modules", "presets", "cache", "config", "module_data", "beatbank", "groovebank", "clementine-xt",
+                                  "concat-cache", "corpora", "helm-config", "vial-config", "surge-config", "tinyvoice-banks", "midi",
+                                  "recordings"};
+constexpr const char* wanted_files[] = {"forge_kits.dat", "weird_dreams_kits.dat", "webstream_search_history.json",
+                                        "yt_search_history.json"};
+// Beside it, the same: what Schwung's modules name there (UserLibrary and breakbeat-samples: breakbeat, concat and
+// others; pianoteq; war_bells' presets and loop), and where on the card what is beside it is
+// (<card>/Melodee/Schwung/UserData).
+constexpr const char* beside[] = {"UserLibrary", "breakbeat-samples", "pianoteq", "war_bells_presets"};
+constexpr const char* beside_files[] = {"war_bells_loop.wav"};
 constexpr const char* beside_folder = "UserData";
+// Schwung's folder by its old name (Move Anything's: eucalypso writes its log there, nusaw and slicer import its code
+// from there): a link in the view to Schwung's folder in it, always, never to the card.
+constexpr const char* old_name = "move-anything";
 
 bool code_name(const std::string& name) {
     for (const char* code : code_names) if (name == code) return true;
     return false;
 }
+// Beside Schwung's folder, names a card's UserData does not give: Schwung's folder, and it by its old name.
+bool own_name_beside(const std::string& name) { return name == own_name() || name == old_name; }
 // A card's entry the view shows: not hidden (a computer's .Trashes, ._ files).
 bool shown(const std::string& name) { return !name.empty() && name[0] != '.'; }
 
@@ -242,6 +261,8 @@ bool own_folder(const fs::path& own, const std::string& code, std::error_code& e
     e.clear();
     for (const char* name : code_names)
         if (!link(own / name, fs::path(code) / name)) e = std::make_error_code(std::errc::io_error);
+    // Relative: what it leads to is the view's own folder wherever the view is seen (its place, /data/UserData).
+    if (!link(own.parent_path() / old_name, own.filename())) e = std::make_error_code(std::errc::io_error);
     return !e;
 }
 
@@ -388,15 +409,17 @@ bool show_card(const std::string& view, const std::string& card, const std::stri
     if (!card.empty()) {
         const fs::path from = card, user_data = from / beside_folder;
         for (const char* name : wanted) link_to(own, in_own, name, from / name);
+        for (const char* name : wanted_files) link_to(own, in_own, name, from / name);
         for (const char* name : beside) link_to(top, at_top, name, user_data / name);
+        for (const char* name : beside_files) link_to(top, at_top, name, user_data / name);
         list(from, [&](const std::string& name, const fs::path& path) {
             if (shown(name) && name != beside_folder && !code_name(name)) link_to(own, in_own, name, path);
         });
         list(user_data, [&](const std::string& name, const fs::path& path) {
-            if (shown(name) && name != own_name()) link_to(top, at_top, name, path);
+            if (shown(name) && !own_name_beside(name)) link_to(top, at_top, name, path);
         });
     }
-    // Links to a card no longer there go (the code's stay); what a module made that is no link stays till Melodee
+    // Links to a card no longer there go (the code's and the old name's stay); what a module made that is no link stays till Melodee
     // starts again. The card not read whole, none goes: what it was not read for may be there still.
     if (!listed) return false;
     for (const auto& [folder, linked] : {std::make_pair(own, &in_own), std::make_pair(top, &at_top)}) {
@@ -405,7 +428,8 @@ bool show_card(const std::string& view, const std::string& card, const std::stri
         for (auto it = fs::directory_iterator(folder, e); !e && it != fs::directory_iterator(); it.increment(e)) {
             const std::string name = it->path().filename().string();
             std::error_code kind;
-            if (it->is_symlink(kind) && !linked->count(name) && !(folder == own && code_name(name))) gone.push_back(it->path());
+            if (it->is_symlink(kind) && !linked->count(name) && !(folder == own && code_name(name)) && !(folder == top && name == old_name))
+                gone.push_back(it->path());
         }
         for (const auto& path : gone) fs::remove(path, e);
     }

@@ -180,8 +180,8 @@ bool stage(const ModuleInfo& info, std::string& library, std::string& folder, st
     code_root(); // there before the module may read it through the view
     const fs::path from = info.dir, dsp = fs::path(info.dsp).lexically_relative(from);
     if (from.empty() || dsp.empty() || *dsp.begin() == "..") { why = "Its library is not in its folder"; return false; }
-    // The card's folders a module wants (its presets, UserLibrary and breakbeat-samples beside Schwung's folder), made
-    // now that one is loaded from it, so a module's own mkdir -p through the view reaches the card. A card with no
+    // The card's folders a module wants (presets, its data's folders, UserLibrary and the others beside Schwung's
+    // folder: private_view.h), made now that one is loaded from it, so a module's own mkdir -p through the view reaches the card. A card with no
     // module gets none.
     const std::string card = card_folder();
     const fs::path in_modules = from.lexically_relative(fs::path(card) / "modules");
