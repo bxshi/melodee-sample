@@ -3,9 +3,12 @@
 """A stand-in for Schwung's catalog and GitHub, for the manager's tests (tests/test_schwung_manager.py runs
 tests/schwung/manager_tests.cpp against it). Three servers on 127.0.0.1, one set of pages:
 
-    plain   http, the address the tests give the manager through the environment (catalog, metadata, raw, github)
+    plain   http, the address the tests give the manager through the environment (catalog, metadata, raw, github),
+            the only one plain http is taken from (MELODEE_NET_PLAIN)
     secure  https, its certificate signed by a CA of the test's own (MELODEE_NET_CA): where releases redirect to
     wrong   https, a self-signed certificate no one trusts
+
+and a fourth that takes a connection and closes it as the TLS handshake begins (a network that drops it).
 
 Pages:
 
@@ -15,6 +18,8 @@ Pages:
     /files/<archive>                                                an archive the test made, whole
     /cut/<archive>                                                  its length said, half of it sent, the connection cut
     /slow/<archive>                                                 sent 16 KB at a time, 20 times a second
+    /unsized/<archive>                                              the same, its length not said
+    /pause/<archive>                                                its length said, half of it sent, then nothing
     /stall                                                          nothing ever sent
     /big                                                            says 20 MB, sends zeros
     /status/<code>                                                  that status, no body
@@ -22,7 +27,7 @@ Pages:
 
 and the test's own: /count?path=<path> (how often it was asked), /log (each page asked, in order, as "<server>
 <path>"), /agents (each User-Agent seen), /headers (each header's name seen), /control?<module>=<release> (what
-release.json says of a module: good, cut, slow, http), /clear (the log emptied). Nothing here reaches the internet."""
+release.json says of a module: good, cut, slow, unsized, pause, http), /clear (the log emptied). Nothing here reaches the internet."""
 import http.server
 import json
 import socket
@@ -35,7 +40,7 @@ from urllib.parse import parse_qs, urlsplit
 
 # Archives the asset names lead to (the test's make_archives()).
 ASSETS = {"fake-module.tar.gz": "good-2.tar.gz", "pair-module.tar.gz": "two.tar.gz", "flat-module.tar.gz": "flat.tar.gz"}
-OWN_PAGES = ("/count", "/agents", "/headers", "/control", "/clear")
+OWN_PAGES = ("/count", "/agents", "/headers", "/control", "/clear", "/log")
 
 
 def catalog():
@@ -150,7 +155,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             for _ in range(20 << 4):
                 self.wfile.write(bytes(64 << 10))
             return
-        for kind in ("/files/", "/cut/", "/slow/"):
+        for kind in ("/files/", "/cut/", "/slow/", "/unsized/", "/pause/"):
             if path.startswith(kind):
                 file = site.archives / path[len(kind):]
                 if "/" in path[len(kind):] or not file.is_file():
@@ -158,10 +163,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 data = file.read_bytes()
                 if kind == "/files/":
                     return self.send(200, data)
-                self.send(200, b"", length=len(data))
-                if kind == "/cut/":
+                if kind == "/unsized/":  # HTTP/1.0: the end of the connection ends it
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.end_headers()
+                else:
+                    self.send(200, b"", length=len(data))
+                if kind in ("/cut/", "/pause/"):
                     self.wfile.write(data[:len(data) // 2])
                     self.wfile.flush()
+                    if kind == "/pause/":
+                        site.stopping.wait(60)
+                        return
                     self.connection.shutdown(socket.SHUT_RDWR)
                     return
                 for at in range(0, len(data), 16 << 10):
@@ -192,6 +205,37 @@ class Server(http.server.ThreadingHTTPServer):
 
     def base(self):
         return f"{'https' if self.context else 'http'}://127.0.0.1:{self.server_address[1]}"
+
+
+class Dropper(threading.Thread):
+    """Takes each connection, reads what comes first (a TLS client hello), and closes it."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.socket = socket.create_server(("127.0.0.1", 0))
+        self.socket.settimeout(0.2)
+        self.stopping = threading.Event()
+
+    def base(self):
+        return f"https://127.0.0.1:{self.socket.getsockname()[1]}"
+
+    def run(self):
+        while not self.stopping.is_set():
+            try:
+                connection, _ = self.socket.accept()
+            except (socket.timeout, OSError):
+                continue
+            with connection:
+                try:
+                    connection.settimeout(2)
+                    connection.recv(4096)
+                except OSError:
+                    pass
+
+    def stop(self):
+        self.stopping.set()
+        self.join()
+        self.socket.close()
 
 
 def certificates(folder):
@@ -229,6 +273,8 @@ class CatalogServer:
         self.servers = [Server(self, "plain"), Server(self, "secure", contexts[0]), Server(self, "wrong", contexts[1])]
         self.plain, self.secure, self.wrong = (s.base() for s in self.servers)
         self.threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in self.servers]
+        self.dropper = Dropper()
+        self.dead = "http://127.0.0.1:9"  # nothing answers there
 
     def release(self, repository):
         """release.json of `repository` (owner/repo/branch) as the control says; None: there is none."""
@@ -236,28 +282,33 @@ class CatalogServer:
             fake = self.control.get("fake", "good")
         if repository == "test/fake/main":
             url = {"good": f"{self.plain}/files/good-2.tar.gz", "cut": f"{self.plain}/cut/good-2.tar.gz",
-                   "slow": f"{self.plain}/slow/slow.tar.gz",
+                   "slow": f"{self.plain}/slow/slow.tar.gz", "unsized": f"{self.plain}/unsized/slow.tar.gz",
+                   "pause": f"{self.plain}/pause/good-2.tar.gz",
                    "http": f"http://localhost:{self.servers[0].server_address[1]}/files/good-2.tar.gz"}[fake]
-            return {"version": "3.0.0" if fake == "slow" else "2.0.0", "download_url": url}
+            return {"version": "3.0.0" if fake in ("slow", "unsized") else "2.0.0", "download_url": url}
         if repository == "test/pair/main":  # the multi-module shape: one repository, two catalog entries
             return {"modules": {"one": {"version": "1.0.0", "download_url": f"{self.plain}/files/one.tar.gz"},
                                 "two": {"version": "2.0.0", "download_url": f"{self.plain}/files/two-only.tar.gz"}}}
         return None
 
     def environment(self):
-        """What the manager's tests are given: Schwung's addresses here, the CA, the three servers."""
+        """What the manager's tests are given: Schwung's addresses here, the CA, plain http from here and from the
+        address nothing answers at, the servers."""
         return {"MELODEE_SCHWUNG_CATALOG": f"{self.plain}/catalog/module-catalog.json",
                 "MELODEE_SCHWUNG_METADATA": f"{self.plain}/catalog/release-metadata.json",
                 "MELODEE_SCHWUNG_RAW": f"{self.plain}/raw", "MELODEE_SCHWUNG_GITHUB": f"{self.plain}/github",
-                "MELODEE_NET_CA": str(self.ca), "MELODEE_TEST_PLAIN": self.plain, "MELODEE_TEST_SECURE": self.secure,
-                "MELODEE_TEST_WRONG": self.wrong}
+                "MELODEE_NET_CA": str(self.ca), "MELODEE_NET_PLAIN": f"{self.plain},{self.dead}",
+                "MELODEE_TEST_PLAIN": self.plain, "MELODEE_TEST_SECURE": self.secure, "MELODEE_TEST_WRONG": self.wrong,
+                "MELODEE_TEST_DEAD": self.dead, "MELODEE_TEST_HANDSHAKE": self.dropper.base()}
 
     def start(self):
         for t in self.threads:
             t.start()
+        self.dropper.start()
 
     def stop(self):
         self.stopping.set()
+        self.dropper.stop()
         for s in self.servers:
             s.shutdown()
             s.server_close()

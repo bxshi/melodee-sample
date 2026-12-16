@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #pragma once
 #include "melodee/net/https.h"
+#include "melodee/schwung/archive.h"
 #include "melodee/schwung/catalog.h"
 #include "melodee/schwung/installer.h"
 #include <atomic>
@@ -24,31 +25,47 @@
 // On the card's Schwung folder (<card>/Melodee/Schwung, mpc_device.h): modules in modules/ (installer.h), and in
 // manager-cache/ the last good catalog and release metadata and a module's archive while it comes. Without a card
 // nothing is fetched to disk anywhere, and nothing is installed. A card that goes leaves its mount point, which is the
-// MPC's own storage: the manager makes its folders one at a time, from the card's top folder opened as a folder of a
-// mount of its own (Melodee in it only there), so none is ever made there; and the file it writes stays the card's
-// file, written to the card it was opened on or to nothing. No file of the manager's stays open while it waits, so
-// the card can always be lent.
+// MPC's own storage, and an older Melodee may have left a Melodee folder there: each time the manager opens the card's
+// folder, it first checks that the card's top folder is the top of a mount of its own (ManagerLimits::mounted), and
+// does nothing there where it is not. It makes its folders one at a time, from that top folder opened, so none is ever
+// made where the card was; and the file it writes stays the card's file, written to the card it was opened on or to
+// nothing. No file of the manager's stays open while it waits (for the network hook too), so the card can always be
+// lent.
 //
 // Fetching (net/https.h): the catalog and the metadata are kept 5 minutes (refresh() fetches them anyway) and taken in
-// 15 s and 8 MB at the most, a module's release.json too; its archive in 120 s and 1 GB. A fetch that fails asks the
-// network hook (set_network()), then tries once more. A catalog that cannot be fetched is the last good copy (in
-// memory, else the card's), with its age. Install fetches what a module needs first (install_order()); release.json
-// names the download and the version, and without one the repository's latest release asset is taken, with
-// module.json's own version.
+// 15 s and 8 MB at the most, a module's release.json too; its archive ends when nothing has come for 30 s, or after 30
+// minutes in all, at 1 GB at the most, and once what came leaves the card less than the room an unpack needs. A fetch
+// that fails for the network's sake asks the network hook (set_network()), and tries once more unless it says there is
+// none. A catalog that cannot be fetched is the last good copy (in memory, else the card's), with its age. Install
+// fetches what a module needs first (install_order()); release.json names the download and the version, and without one
+// the repository's latest release asset is taken, with module.json's own version.
 namespace schwung {
 
 struct ManagerSources {
     std::string catalog, metadata, raw, github; // module-catalog.json, release-metadata.json, raw files, releases
-    std::vector<std::string> plain;              // origins (http://host:port) plain http is taken from
 };
 // Schwung Manager's own addresses (v1.10.0), each replaced by $MELODEE_SCHWUNG_CATALOG, $MELODEE_SCHWUNG_METADATA,
-// $MELODEE_SCHWUNG_RAW or $MELODEE_SCHWUNG_GITHUB where set: the tests' servers, the only addresses plain http is
-// accepted from (a download a release.json names there too).
+// $MELODEE_SCHWUNG_RAW or $MELODEE_SCHWUNG_GITHUB where set (the tests' servers; plain http from one only where
+// $MELODEE_NET_PLAIN lists it, net/https.h allowed()).
 ManagerSources schwung_sources();
+
+// What the manager allows itself; the tests make them small.
+struct ManagerLimits {
+    unsigned list_seconds = 15;           // the catalog, the metadata, a release.json: in all
+    unsigned module_idle_seconds = 30;    // a module's archive: nothing coming for this long ends it
+    unsigned module_most_seconds = 1800;  // ...and this long in all
+    uint64_t most_list = 8ull << 20, most_module = 1ull << 30;
+    uint64_t reserve = unpack_reserve;    // what a download must leave free on the card
+    // Whether the folder `top` (opened) is a card's own mount, not the folder it was mounted on; unset: its device is
+    // not its parent's. The tests' cards are folders, and say so another way.
+    std::function<bool(int top)> mounted;
+    // The bytes free where the file `file` (opened) is; unset: fstatvfs().
+    std::function<uint64_t(int file)> room;
+};
 
 class Manager {
 public:
-    explicit Manager(ManagerSources sources = schwung_sources());
+    explicit Manager(ManagerSources sources = schwung_sources(), ManagerLimits limits = {});
     ~Manager(); // stop()
     Manager(const Manager&) = delete;
     Manager& operator=(const Manager&) = delete;
@@ -64,21 +81,29 @@ public:
     // every few seconds while a card is in (a card not read whole is read again then). Before start(); unset (the
     // tests), nothing is shown and the folder is <top>/Melodee/Schwung.
     void set_view(std::function<std::string(const std::string& top)> show);
-    // The service thread, each pass: the card's top folder, empty with no card or the card lent. A new card is taken up
-    // on the manager's thread (shown, what a cut left on it finished: finish_interrupted()). A card that goes ends the
-    // running job and drops those queued for it, and this returns once nothing of the manager's is open on it (10 s at
-    // the most: busy_with_card() says whether it was let go).
+    // The service thread, each pass: the card's top folder, empty with no card or the card lent. Never waits. A new
+    // card is taken up on the manager's thread (shown, what a cut left on it finished: finish_interrupted()). A card
+    // that goes, or another put in its place (the same one again too: out and in at once), ends the running job and
+    // drops those queued for it (an upload dropped is deleted); the thread lets go of it, then takes it from the view,
+    // then takes up the next. A refresh begun without a card ends when one comes, and runs again once it is taken up.
+    // busy_with_card() says whether the card is let go.
     void set_card(const std::string& card_top);
+    // Before the card is lent (the service thread): as set_card(""), then waits until the manager has let go of the
+    // card and the view no longer shows it (`wait_ms` at the most). What a job stopped for it left in manager-cache/
+    // is removed then, through the card still mounted. True once let go.
+    bool release_card(unsigned wait_ms = 10000);
     // Asks for the internet (the computer's, over USB) and says whether there is some; the manager's thread, after a
-    // fetch fails. Before start().
-    void set_network(std::function<bool()> need);
+    // fetch fails for the network's sake, with no file of the card open. `stop` set (the card going, or stop()): give up
+    // at once. False: there is none, and the fetch is not tried again. Unset: tried once more.
+    void set_network(std::function<bool(const std::atomic<bool>& stop)> need);
     // Queued, any thread; false: the queue is full or the manager is not running, or (all but refresh()) there is no
     // card (the reason in the state's `last`). A job already queued is not queued twice.
     bool refresh();
     bool install(const std::string& id);
     bool remove(const std::string& id);
     bool update_all();
-    bool install_file(const std::string& path); // an uploaded archive, deleted afterwards (not queued: the caller's)
+    bool install_file(const std::string& path); // an uploaded archive, deleted afterwards (not queued: the caller's;
+                                                // dropped or cleared by stop(): deleted too)
     // Any thread, never waiting for the network or the card: what the manager knows, as JSON (below). Asking also
     // queues a fetch of the catalog when the copy held is due (5 minutes old, never fetched, or a minute after one
     // failed).
@@ -99,8 +124,6 @@ public:
     bool take_changed();         // modules installed or removed since: plug-ins look again
     bool busy_with_card() const; // a job is using the card, or the card has not been let go yet
 
-    static constexpr unsigned list_seconds = 15, module_seconds = 120;
-    static constexpr uint64_t most_list = 8ull << 20, most_module = 1ull << 30;
     static constexpr std::chrono::minutes kept {5};
     static constexpr size_t most_jobs = 16;
 
@@ -112,7 +135,18 @@ private:
     };
     using Clock = std::chrono::steady_clock;
 
+    struct Dropped { std::string path, top; }; // an upload, the card it was sent for
+    using Sink = std::function<bool(const char*, size_t)>;
+    // Where one try of a fetch goes: opened before it (false with why: not tried), closed after it, with its result.
+    struct Into {
+        std::function<bool(std::string& why)> open;
+        Sink take;
+        std::function<void(uint64_t)> size;
+        std::function<void(const melodee::net::FetchResult&)> close;
+    };
+
     bool queue(Job job);
+    void change_card(const std::string& top); // lock held
     void run();
     void pass(std::unique_lock<std::mutex>& held);
     void follow_card(std::unique_lock<std::mutex>& held);
@@ -120,17 +154,24 @@ private:
     void work(const Job& job);
     std::string stopped_why() const;
     void step(const std::string& id, const char* step, uint64_t done = 0, uint64_t total = 0);
-    // A fetch from an address allowed (https, or plain http from the tests' own), asking the network and trying once
-    // more where it failed for the network's sake; `again` clears what the first one took.
-    bool allowed(const std::string& url) const;
-    melodee::net::FetchResult get(const std::string& url, unsigned timeout_s, uint64_t most,
-                                  const std::function<bool(const char*, size_t)>& take, const std::function<void()>& again,
-                                  const std::function<void(uint64_t)>& size = {});
+    // A fetch, asking the network and trying once more where it failed for the network's sake (unless the hook says
+    // there is none), into `into`, closed before the hook is asked.
+    melodee::net::FetchResult get(const std::string& url, unsigned timeout_s, unsigned idle_s, uint64_t most, const Into& into);
+    melodee::net::FetchResult get_text(const std::string& url, std::string& text); // a list, into memory
+    // The card's top folder opened, where it is a mount of its own (-1 with why); the folder `parts` lead to below it,
+    // each made where it is not there (with `make`), one at a time, never a chain made by path.
+    int open_top(const std::string& top, std::string& why) const;
+    int open_below(const std::string& top, const std::vector<std::string>& parts, bool make, std::string& why) const;
+    int open_cache(bool make, std::string& why); // the card taken up's manager-cache/
+    bool card_mounted(std::string& top, std::string& schwung, std::string& why); // before each path the installer takes
+    uint64_t room_at(int file) const;
+    void delete_upload(const Dropped& upload) const;
+    void remove_download(); // through the card's folder, where it is still the card's
     void noted(const melodee::net::FetchResult& result);
     bool due() const;        // lock held
     bool refreshing() const; // lock held
     void fetch_catalog(bool forced);
-    void load_copies(const std::string& schwung);
+    void load_copies(int cache);
     bool have_catalog(std::string& why);
     bool card_ready(std::string& why);
     std::vector<Installed> installed_now(); // the card's, with what the catalog says of them
@@ -142,18 +183,24 @@ private:
     bool install_upload(const std::string& path, std::string& id, std::string& why);
 
     const ManagerSources sources;
+    const ManagerLimits limits;
     mutable std::mutex lock;
     std::condition_variable wake, settled;
     std::thread thread;
     bool started = false, stopping = false;
     std::atomic<bool> halt {false};  // the running job ends (the card goes, or stop()), saying why:
     std::string halted_by;
+    bool again = false;              // ...and a refresh halted by a card that came runs again
+    std::atomic<bool> lending {false}; // the card going is lent (release_card()), not pulled: still mounted
     std::atomic<bool> changed {false}, card_busy {false};
+    std::vector<Dropped> dropped;    // uploads of jobs dropped, deleted on the manager's thread
     std::function<std::string(const std::string&)> show;
-    std::function<bool()> need;
+    std::function<bool(const std::atomic<bool>&)> need;
     std::deque<Job> jobs;
-    // The card: as set_card() last gave it, as the thread has taken it up, and that one's Schwung folder.
+    // The card: as set_card() last gave it, as the thread has taken it up, and that one's Schwung folder; each change
+    // of the one given counted, so the same card out and in again is followed too.
     std::string wanted, current, folder;
+    uint64_t wanted_turn = 0, current_turn = 0;
     Clock::time_point shown_at {};
     // The catalog held: parsed, as text (the metadata's, for the next fetch that gets no metadata), where it came from.
     Catalog catalog;

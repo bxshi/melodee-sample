@@ -911,13 +911,14 @@ void MelodeeApp::modules_service(Hardware& hardware) {
     if (modules.take_changed()) plugins.card_changed(); // a module installed, updated or removed: the rack looks again
 }
 
-// Lending waits for nothing (a take or a render still writing refuses it): the manager's job on the card ends instead,
-// within a second (a module's archive coming in, half unpacked: finished or undone when the card is back), and the
-// card is lent once nothing of the manager's is open on it and modules no longer see it.
+// Lending waits for nothing of the card's own (a take or a render still writing refuses it): the manager's job on the
+// card ends instead, within a second (a wait for the network at once; a module's archive coming in removed, one half
+// unpacked finished or undone when the card is back), and the card is lent once nothing of the manager's is open on
+// it and modules no longer see it. Only here is it waited for: a card pulled is handed over without waiting
+// (modules_service()), and let go of on the manager's thread.
 bool MelodeeApp::modules_let_go() {
     if (!modules.running()) return true;
-    modules.set_card("");
-    return !modules.busy_with_card();
+    return modules.release_card();
 }
 
 // SD card access (shell/card_access.h): what the shell asked, done through the

@@ -20,6 +20,7 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <limits>
 #include <utility>
 
 namespace schwung {
@@ -44,7 +45,8 @@ constexpr const char* download_file = "download.tar.gz";
 
 constexpr auto failed_again = std::chrono::minutes(1); // a catalog that would not come: asked again after
 constexpr auto look_again = std::chrono::seconds(3);   // the view given the card again, while nothing else is done
-constexpr auto let_go_wait = std::chrono::seconds(10);
+constexpr uint64_t room_step = 256u << 10;             // a download's room looked at again after this much more
+constexpr uint64_t unknown_room = std::numeric_limits<uint64_t>::max();
 
 enum Kind { refresh_job, install_job, remove_job, update_job, file_job };
 const char* kind_name(int kind) {
@@ -57,19 +59,9 @@ const char* kind_name(int kind) {
     }
 }
 
-std::string lower(std::string text) {
-    for (auto& c : text) c = char(std::tolower(static_cast<unsigned char>(c)));
-    return text;
-}
-// scheme://host[:port], in lower case; empty for what is no URL.
-std::string origin(const std::string& url) {
-    const auto scheme = url.find("://");
-    if (scheme == std::string::npos) return {};
-    return lower(url.substr(0, url.find_first_of("/?#", scheme + 3)));
-}
 // At most `most` bytes of text from the internet, for a reason.
 std::string shown(const std::string& text, size_t most = 200) { return text.size() <= most ? text : text.substr(0, most) + "..."; }
-std::string megabytes(uint64_t bytes) { return std::to_string((bytes + (1u << 20) - 1) >> 20) + " MB"; }
+std::string megabytes(uint64_t bytes, bool up = true) { return std::to_string((bytes + (up ? (1u << 20) - 1 : 0)) >> 20) + " MB"; }
 std::string joined(const std::vector<std::string>& items) {
     std::string out;
     for (const auto& item : items) out += (out.empty() ? "" : ", ") + item;
@@ -81,9 +73,10 @@ bool json_object(const std::string& text) {
     return !text.empty() && juce::JSON::parse(juce::String::fromUTF8(text.data(), int(text.size())), value).wasOk() && value.isObject();
 }
 
-// A file of at most `most` bytes, whole; false where it is not there, larger, or unreadable.
-bool read_small(const std::string& path, uint64_t most, std::string& out, std::time_t* written = nullptr) {
-    const int file = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+// The file `name` in the folder `folder` (opened), at most `most` bytes, whole; false where it is not there, larger, or
+// unreadable.
+bool read_small_at(int folder, const char* name, uint64_t most, std::string& out, std::time_t* written = nullptr) {
+    const int file = ::openat(folder, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (file < 0) return false;
     struct stat about {};
     bool ok = ::fstat(file, &about) == 0 && S_ISREG(about.st_mode) && uint64_t(about.st_size) <= most;
@@ -125,15 +118,22 @@ bool write_whole_at(int folder, const std::string& name, const std::string& text
     return false;
 }
 
+// Whether `folder` is `top` or below it, with the parts below it in `parts` (none: `top` itself).
+bool within(const std::string& top, const std::string& folder, std::vector<std::string>& parts) {
+    parts.clear();
+    if (top.empty() || folder.empty()) return false;
+    const fs::path inside = fs::path(folder).lexically_normal().lexically_relative(fs::path(top).lexically_normal());
+    if (inside.empty()) return false;
+    for (const auto& part : inside) {
+        if (part == "..") return false;
+        if (part != "." && !part.empty()) parts.push_back(part.string());
+    }
+    return true;
+}
 // The parts of `folder` below `top` ("Melodee", "Schwung"); empty where it is not below it.
 std::vector<std::string> parts_below(const std::string& top, const std::string& folder) {
     std::vector<std::string> parts;
-    const fs::path inside = fs::path(folder).lexically_normal().lexically_relative(fs::path(top).lexically_normal());
-    for (const auto& part : inside) {
-        if (part == ".." || part == "." || part.empty()) return {};
-        parts.push_back(part.string());
-    }
-    return parts;
+    return within(top, folder, parts) ? parts : std::vector<std::string>();
 }
 
 // Whether the folder `at` (opened) is the top of a mount of its own: a card's, not the folder it was mounted on, which
@@ -143,20 +143,14 @@ bool mount_of_its_own(int at) {
     return ::fstat(at, &self) == 0 && ::fstatat(at, "..", &above, 0) == 0 && self.st_dev != above.st_dev;
 }
 
-// The folder `parts` lead to below the card's top `top`, opened; each made where it is not there yet (with `make`),
-// one at a time, in the one opened before it, never a chain made by path: a card that goes meanwhile takes what is
-// made with it, and nothing is made where it was mounted. The first (Melodee's own folder) is made only in a top that
-// is a mount of its own; without it, the top is no card's. -1 with `why`.
-int open_below(const std::string& top, const std::vector<std::string>& parts, bool make, std::string& why) {
-    int at = top.empty() ? -1 : ::open(top.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (at < 0) {
-        why = "no card: put one in (modules are kept on it)";
-        return -1;
-    }
+// The folder `parts` lead to below the folder `at` (opened: the card's top `top`; closed here), opened; each made where
+// it is not there yet (with `make`), one at a time, in the one opened before it, never a chain made by path: a card that
+// goes meanwhile takes what is made with it. -1 with `why`.
+int open_in(int at, const std::string& top, const std::vector<std::string>& parts, bool make, std::string& why) {
     for (size_t n = 0; n < parts.size(); ++n) {
         const char* name = parts[n].c_str();
         int next = ::openat(at, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-        if (next < 0 && errno == ENOENT && make && (n > 0 || mount_of_its_own(at)) && (::mkdirat(at, name, 0755) == 0 || errno == EEXIST))
+        if (next < 0 && errno == ENOENT && make && (::mkdirat(at, name, 0755) == 0 || errno == EEXIST))
             next = ::openat(at, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
         if (next < 0) {
             const int error = errno;
@@ -188,7 +182,7 @@ const char* support_name(Support support) {
 } // namespace
 
 ManagerSources schwung_sources() {
-    ManagerSources sources {schwung_catalog, schwung_metadata, schwung_raw, github, {}};
+    ManagerSources sources {schwung_catalog, schwung_metadata, schwung_raw, github};
     const std::pair<const char*, std::string*> given[] = {{"MELODEE_SCHWUNG_CATALOG", &sources.catalog},
                                                           {"MELODEE_SCHWUNG_METADATA", &sources.metadata},
                                                           {"MELODEE_SCHWUNG_RAW", &sources.raw},
@@ -198,12 +192,11 @@ ManagerSources schwung_sources() {
         if (!value || !*value) continue;
         *field = value;
         if ((field == &sources.raw || field == &sources.github) && field->back() == '/') field->pop_back();
-        if (field->rfind("http://", 0) == 0) sources.plain.push_back(origin(*field));
     }
     return sources;
 }
 
-Manager::Manager(ManagerSources given) : sources(std::move(given)) {}
+Manager::Manager(ManagerSources given, ManagerLimits caps) : sources(std::move(given)), limits(std::move(caps)) {}
 
 Manager::~Manager() { stop(); }
 
@@ -229,10 +222,17 @@ void Manager::stop() {
     wake.notify_all();
     settled.notify_all();
     if (thread.joinable()) thread.join();
-    std::lock_guard<std::mutex> held(lock);
-    started = stopping = working = false;
-    jobs.clear();
-    card_busy = false;
+    std::vector<Dropped> uploads; // queued and never installed: deleted as an install would have
+    {
+        std::lock_guard<std::mutex> held(lock);
+        uploads.swap(dropped);
+        for (const auto& job : jobs)
+            if (job.kind == Job::Kind::File) uploads.push_back({job.id, wanted});
+        started = stopping = working = again = false;
+        jobs.clear();
+        card_busy = false;
+    }
+    for (const auto& upload : uploads) delete_upload(upload);
 }
 
 bool Manager::running() const {
@@ -245,31 +245,55 @@ void Manager::set_view(std::function<std::string(const std::string&)> given) {
     show = std::move(given);
 }
 
-void Manager::set_network(std::function<bool()> given) {
+void Manager::set_network(std::function<bool(const std::atomic<bool>&)> given) {
     std::lock_guard<std::mutex> held(lock);
     need = std::move(given);
 }
 
 void Manager::set_card(const std::string& top) {
+    std::lock_guard<std::mutex> held(lock);
+    change_card(top);
+}
+
+bool Manager::release_card(unsigned wait_ms) {
     std::unique_lock<std::mutex> held(lock);
+    lending = true; // the card stays mounted until this returns: what a job left on it can still be removed
+    change_card("");
+    if (!started) return true; // no thread: nothing of the manager's is open on it
+    // Back once the thread has let go of it (it runs no job then, holds nothing open on it, and the view no longer
+    // shows it), and the uploads dropped with it are deleted.
+    settled.wait_for(held, std::chrono::milliseconds(wait_ms),
+                     [&] { return stopping || (current.empty() && current_turn == wanted_turn && dropped.empty()); });
+    return current.empty() && !card_busy;
+}
+
+// Lock held. What runs on the card that goes ends (a fetch within a second, a wait for the network at once, an unpack at
+// its next megabyte; a swap begun is finished), what was queued for it goes, and the thread follows; a refresh begun
+// without a card ends too when one comes, to run again once it is taken up.
+void Manager::change_card(const std::string& top) {
     if (top == wanted) return;
+    const std::string was = wanted;
     wanted = top;
-    if (!current.empty() && current != top) {
-        // What runs on it ends (a fetch within a second, an unpack at its next megabyte; a swap begun is finished), and
-        // what was queued for it goes.
-        halt = true;
-        halted_by = top.empty() ? "the card was lent or taken out" : "another card was put in";
-        for (auto it = jobs.begin(); it != jobs.end();) {
-            if (it->kind == Job::Kind::Refresh) { ++it; continue; }
-            last = {int(it->kind), it->id, halted_by, false};
-            have_last = true;
-            it = jobs.erase(it);
+    ++wanted_turn;
+    if (!top.empty()) lending = false;
+    const char* reason = top.empty() ? (lending ? "the card was lent" : "the card was taken out")
+                       : was.empty() ? "a card was put in" : "another card was put in";
+    for (auto it = jobs.begin(); it != jobs.end();) {
+        if (it->kind == Job::Kind::Refresh) {
+            ++it;
+            continue;
         }
+        last = {int(it->kind), it->kind == Job::Kind::File ? fs::path(it->id).filename().string() : it->id, reason, false};
+        have_last = true;
+        if (it->kind == Job::Kind::File) dropped.push_back({it->id, was});
+        it = jobs.erase(it);
+    }
+    const bool refreshing_now = working && doing.kind == int(Job::Kind::Refresh);
+    if (!current.empty() || refreshing_now) {
+        if (!halt.exchange(true)) halted_by = reason; // (the first reason kept: out, then in at once, is out)
+        if (refreshing_now) again = true;
     }
     wake.notify_all();
-    if (!started || current.empty()) return;
-    // Back once the thread has let go of it (it runs no job then, and holds nothing open on it).
-    settled.wait_for(held, let_go_wait, [&] { return current.empty() || current == wanted || stopping; });
 }
 
 bool Manager::queue(Job job) {
@@ -303,7 +327,7 @@ bool Manager::take_changed() { return changed.exchange(false); }
 
 bool Manager::busy_with_card() const {
     std::lock_guard<std::mutex> held(lock);
-    return card_busy || (!current.empty() && current != wanted);
+    return card_busy || (!current.empty() && current_turn != wanted_turn);
 }
 
 // ---------------------------------------------------------------- the thread
@@ -322,7 +346,7 @@ void Manager::run() {
         } catch (...) { // never out of the thread, which would end Melodee: that pass ends, the next one comes
             if (!held.owns_lock()) held.lock();
             std::fprintf(stderr, "schwung: the manager failed a step and goes on\n");
-            working = false;
+            working = again = false;
             card_busy = false;
             doing = {};
             settled.notify_all();
@@ -333,7 +357,7 @@ void Manager::run() {
 
 // Lock held on entry and on return: the card followed, a job done, the card shown again, or a wait.
 void Manager::pass(std::unique_lock<std::mutex>& held) {
-    if (wanted != current) {
+    if (current_turn != wanted_turn || !dropped.empty()) {
         follow_card(held);
         return;
     }
@@ -342,6 +366,7 @@ void Manager::pass(std::unique_lock<std::mutex>& held) {
         jobs.pop_front();
         halt = false;
         halted_by.clear();
+        again = false;
         working = true;
         card_busy = !current.empty();
         doing = {int(job.kind), job.kind == Job::Kind::File ? fs::path(job.id).filename().string() : job.id, "", 0, 0};
@@ -366,6 +391,12 @@ void Manager::pass(std::unique_lock<std::mutex>& held) {
                 changed = true;
             }
         }
+        if (again && !stopping) { // ended for a card that came: run again once it is taken up (first in the queue)
+            const auto queued = std::find_if(jobs.begin(), jobs.end(), [](const Job& j) { return j.kind == Job::Kind::Refresh; });
+            if (queued != jobs.end()) queued->forced = queued->forced || job.forced;
+            else jobs.push_front(job);
+        }
+        again = false;
         working = false;
         card_busy = false;
         doing = {};
@@ -401,12 +432,25 @@ std::string Manager::show_card(const std::string& top) {
     return top.empty() ? top : top + "/Melodee/Schwung";
 }
 
-// Lock held on entry and on return. A card that goes: let go of first (this thread runs no job now, and keeps nothing
-// open between them), then taken from modules' view. A card that comes: shown to modules first, then what a cut left on
-// it finished, its copies of the catalog read, what is installed on it read.
+// Lock held on entry and on return; one step each time, the loop comes back for the next. Uploads of jobs dropped:
+// deleted first, while the card they were sent for may still be there. A card that goes (or the same one, out and in
+// again): let go of first (this thread runs no job now, and keeps nothing open between them), what a job stopped for a
+// lend left removed while the card is still mounted, then taken from modules' view. A card that comes: shown to modules
+// first, then, where it is a mount of its own, what a cut left on it finished, its copies of the catalog read, what is
+// installed on it read.
 void Manager::follow_card(std::unique_lock<std::mutex>& held) {
-    if (!current.empty()) {
+    if (!dropped.empty()) {
+        const auto uploads = std::move(dropped);
+        dropped.clear();
         held.unlock();
+        for (const auto& upload : uploads) delete_upload(upload);
+        held.lock();
+        return;
+    }
+    if (!current.empty()) {
+        const bool lent = lending;
+        held.unlock();
+        if (lent) remove_download();
         show_card("");
         held.lock();
         current.clear();
@@ -414,7 +458,12 @@ void Manager::follow_card(std::unique_lock<std::mutex>& held) {
         installed.clear();
         card_busy = false;
         settled.notify_all();
-        return; // the loop comes back for a card that came meanwhile
+        return;
+    }
+    current_turn = wanted_turn;
+    if (wanted.empty()) {
+        settled.notify_all();
+        return;
     }
     const std::string top = wanted;
     current = top;
@@ -423,14 +472,21 @@ void Manager::follow_card(std::unique_lock<std::mutex>& held) {
     halted_by.clear();
     held.unlock();
     const std::string schwung = show_card(top);
+    held.lock();
+    folder = schwung;
+    held.unlock();
     std::vector<Installed> found;
     try {
-        if (!halt && !schwung.empty()) {
+        std::string here, unused, why;
+        if (!halt && card_mounted(here, unused, why)) {
             finish_interrupted(schwung + "/modules");
-            const std::string cache = schwung + "/" + cache_folder + "/"; // what a cut left of the manager's own
-            for (const std::string& name : {std::string(download_file), std::string(catalog_copy) + ".part", std::string(metadata_copy) + ".part"})
-                ::unlink((cache + name).c_str());
-            load_copies(schwung);
+            const int cache = open_cache(false, why);
+            if (cache >= 0) { // what a cut left of the manager's own, then its copies
+                for (const std::string& name : {std::string(download_file), std::string(catalog_copy) + ".part", std::string(metadata_copy) + ".part"})
+                    ::unlinkat(cache, name.c_str(), 0);
+                load_copies(cache);
+                ::close(cache);
+            }
             found = installed_in(schwung + "/modules");
         }
     } catch (const std::exception& error) { // the card taken up all the same: what can be read of it is read later
@@ -439,7 +495,6 @@ void Manager::follow_card(std::unique_lock<std::mutex>& held) {
         std::fprintf(stderr, "schwung: the card could not be read\n");
     }
     held.lock();
-    folder = schwung;
     shown_at = Clock::now();
     if (held_catalog) from_catalog(catalog, found);
     installed = std::move(found);
@@ -471,12 +526,9 @@ void Manager::work(const Job& job) {
 }
 
 void Manager::look_at_card() {
-    std::string schwung;
-    {
-        std::lock_guard<std::mutex> held(lock);
-        schwung = folder;
-    }
-    auto found = schwung.empty() ? std::vector<Installed>() : installed_in(schwung + "/modules");
+    std::string top, schwung, why;
+    if (!card_mounted(top, schwung, why)) return; // what was read before kept: the card may be going
+    auto found = installed_in(schwung + "/modules");
     std::lock_guard<std::mutex> held(lock);
     if (held_catalog) from_catalog(catalog, found);
     installed = std::move(found);
@@ -495,29 +547,131 @@ void Manager::step(const std::string& id, const char* name, uint64_t done, uint6
     doing.total = total;
 }
 
-bool Manager::allowed(const std::string& url) const {
-    if (url.rfind("https://", 0) == 0) return true;
-    return url.rfind("http://", 0) == 0 && std::find(sources.plain.begin(), sources.plain.end(), origin(url)) != sources.plain.end();
+FetchResult Manager::get(const std::string& url, unsigned timeout_s, unsigned idle_s, uint64_t most, const Into& into) {
+    for (int tries = 0;; ++tries) {
+        std::string why;
+        if (!into.open(why)) return {FetchError::Write, 0, why};
+        auto result = melodee::net::fetch(url, timeout_s, most, into.take, halt, into.size, idle_s);
+        into.close(result);
+        noted(result);
+        if (tries > 0 || !network_failure(result) || halt) return result;
+        // The internet asked for (the computer's, over USB), with nothing of the card's open, so a lend waits for
+        // nothing; given `halt`, so a lend or stop() ends the wait. Then once more, unless there is none.
+        std::function<bool(const std::atomic<bool>&)> ask;
+        {
+            std::lock_guard<std::mutex> held(lock);
+            ask = need;
+        }
+        const bool there = !ask || ask(halt);
+        if (halt) return {FetchError::Stopped, 0, "stopped"};
+        if (!there) return result;
+    }
 }
 
-FetchResult Manager::get(const std::string& url, unsigned timeout_s, uint64_t most, const std::function<bool(const char*, size_t)>& take,
-                         const std::function<void()>& again, const std::function<void(uint64_t)>& size) {
-    if (!allowed(url)) return {FetchError::Other, 0, "not an https address: " + shown(url)};
-    auto result = melodee::net::fetch(url, timeout_s, most, take, halt, size);
-    noted(result);
-    if (!network_failure(result) || halt) return result;
-    // The internet asked for (the computer's, over USB), then once more.
-    std::function<bool()> ask;
+FetchResult Manager::get_text(const std::string& url, std::string& text) {
+    const Into into {[&](std::string&) {
+                         text.clear();
+                         return true;
+                     },
+                     [&](const char* data, size_t n) {
+                         text.append(data, n);
+                         return true;
+                     },
+                     {}, [](const FetchResult&) {}};
+    return get(url, limits.list_seconds, 0, limits.most_list, into);
+}
+
+// ---------------------------------------------------------------- the card's folders
+
+int Manager::open_top(const std::string& top, std::string& why) const {
+    const int at = top.empty() ? -1 : ::open(top.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (at < 0) {
+        why = "no card: put one in (modules are kept on it)";
+        return -1;
+    }
+    bool own = false;
+    try {
+        own = limits.mounted ? limits.mounted(at) : mount_of_its_own(at);
+    } catch (...) {
+        own = false;
+    }
+    if (!own) { // the folder a card was mounted on (the MPC's own storage), whatever an older Melodee left in it
+        ::close(at);
+        why = "no card: " + top + " is no card's (no card is mounted there)";
+        return -1;
+    }
+    return at;
+}
+
+int Manager::open_below(const std::string& top, const std::vector<std::string>& parts, bool make, std::string& why) const {
+    const int at = open_top(top, why);
+    return at < 0 ? -1 : open_in(at, top, parts, make, why);
+}
+
+int Manager::open_cache(bool make, std::string& why) {
+    std::string top, schwung;
     {
         std::lock_guard<std::mutex> held(lock);
-        ask = need;
+        top = current;
+        schwung = folder;
     }
-    if (ask) ask();
-    if (halt) return {FetchError::Stopped, 0, "stopped"};
-    again();
-    result = melodee::net::fetch(url, timeout_s, most, take, halt, size);
-    noted(result);
-    return result;
+    auto parts = parts_below(top, schwung);
+    if (parts.empty()) {
+        why = "no card: put one in (modules are kept on it)";
+        return -1;
+    }
+    parts.push_back(cache_folder);
+    return open_below(top, parts, make, why);
+}
+
+// The card taken up, and its Schwung folder, where its top is still a mount of its own: checked before each path the
+// installer is given (it opens them by path), so none leads into the MPC's own storage.
+bool Manager::card_mounted(std::string& top, std::string& schwung, std::string& why) {
+    {
+        std::lock_guard<std::mutex> held(lock);
+        top = current;
+        schwung = folder;
+    }
+    if (schwung.empty()) {
+        why = "no card: put one in (modules are kept on it)";
+        return false;
+    }
+    const int at = open_top(top, why);
+    if (at < 0) return false;
+    ::close(at);
+    return true;
+}
+
+uint64_t Manager::room_at(int file) const {
+    if (limits.room) return limits.room(file);
+    struct statvfs room {};
+    return ::fstatvfs(file, &room) == 0 ? uint64_t(room.f_bavail) * room.f_frsize : unknown_room;
+}
+
+// An upload, deleted: on the card it was sent for, through that card's folders while it is still a mount of its own
+// (never by a path that may now lead into the MPC's own storage; a card that went keeps it); elsewhere, by its path.
+void Manager::delete_upload(const Dropped& upload) const {
+    const fs::path path(upload.path);
+    const std::string name = path.filename().string();
+    std::vector<std::string> parts;
+    if (name.empty() || name == "." || name == "..") return;
+    if (!within(upload.top, path.parent_path().string(), parts)) {
+        ::unlink(upload.path.c_str());
+        return;
+    }
+    std::string why;
+    const int at = open_below(upload.top, parts, false, why);
+    if (at < 0) return;
+    ::unlinkat(at, name.c_str(), 0);
+    ::close(at);
+}
+
+void Manager::remove_download() {
+    std::string why;
+    const int cache = open_cache(false, why);
+    if (cache < 0) return;
+    ::unlinkat(cache, download_file, 0);
+    ::close(cache);
 }
 
 void Manager::noted(const FetchResult& result) {
@@ -556,8 +710,7 @@ void Manager::fetch_catalog(bool forced) {
         doing.step = "catalog";
     }
     std::string text, metadata;
-    const auto into = [](std::string& out) { return [&out](const char* data, size_t n) { out.append(data, n); return true; }; };
-    auto result = get(sources.catalog, list_seconds, most_list, into(text), [&] { text.clear(); });
+    auto result = get_text(sources.catalog, text);
     const auto not_tried = [&] {
         std::lock_guard<std::mutex> held(lock);
         tried = false; // stopped: no attempt, asked again when next due
@@ -574,7 +727,7 @@ void Manager::fetch_catalog(bool forced) {
         return;
     }
     // Its release metadata, as Schwung Manager takes it: best effort, the last that came where it does not.
-    result = get(sources.metadata, list_seconds, most_list, into(metadata), [&] { metadata.clear(); });
+    result = get_text(sources.metadata, metadata);
     if (result.error == FetchError::Stopped) return not_tried();
     const bool fresh = result.error == FetchError::None && json_object(metadata);
     std::string using_metadata;
@@ -584,7 +737,6 @@ void Manager::fetch_catalog(bool forced) {
     }
     Catalog dated; // the same, with when each version came out
     if (!using_metadata.empty() && read_catalog(text, using_metadata, dated, why)) parsed = std::move(dated);
-    std::string schwung, top;
     {
         std::lock_guard<std::mutex> held(lock);
         catalog = std::move(parsed);
@@ -594,29 +746,24 @@ void Manager::fetch_catalog(bool forced) {
         catalog_error.clear();
         metadata_text = using_metadata;
         from_catalog(catalog, installed);
-        schwung = folder;
-        top = current;
     }
     // The last good copies, on the card: what is shown when the internet is not there.
-    if (schwung.empty() || halt) return;
-    auto parts = parts_below(top, schwung);
-    if (parts.empty()) return;
-    parts.push_back(cache_folder);
+    if (halt) return;
     std::string unused;
-    const int cache = open_below(top, parts, true, unused);
+    const int cache = open_cache(true, unused);
     if (cache < 0) return;
     write_whole_at(cache, catalog_copy, text);
     if (fresh) write_whole_at(cache, metadata_copy, metadata);
     ::close(cache);
 }
 
-// The card's copies, where they are newer than what is held (a card that comes, with nothing fetched yet).
-void Manager::load_copies(const std::string& schwung) {
-    const std::string cache = schwung + "/" + cache_folder + "/";
+// The card's copies (in its manager-cache/, opened), where they are newer than what is held (a card that comes, with
+// nothing fetched yet).
+void Manager::load_copies(int cache) {
     std::string text, metadata;
     std::time_t written = 0;
-    if (!read_small(cache + catalog_copy, most_list, text, &written)) return;
-    read_small(cache + metadata_copy, most_list, metadata);
+    if (!read_small_at(cache, catalog_copy, limits.most_list, text, &written)) return;
+    read_small_at(cache, metadata_copy, limits.most_list, metadata);
     {
         std::lock_guard<std::mutex> held(lock);
         if (held_catalog && catalog_at >= written) return;
@@ -651,31 +798,15 @@ bool Manager::have_catalog(std::string& why) {
 // The card's folder for the manager's own, there or made: before anything is fetched for a module, so nothing is
 // fetched for one that has nowhere to go.
 bool Manager::card_ready(std::string& why) {
-    std::string top, schwung;
-    {
-        std::lock_guard<std::mutex> held(lock);
-        top = current;
-        schwung = folder;
-    }
-    auto parts = parts_below(top, schwung);
-    if (top.empty() || parts.empty()) {
-        why = "no card: put one in (modules are kept on it)";
-        return false;
-    }
-    parts.push_back(cache_folder);
-    const int cache = open_below(top, parts, true, why);
+    const int cache = open_cache(true, why);
     if (cache < 0) return false;
     ::close(cache);
     return true;
 }
 
 std::vector<Installed> Manager::installed_now() {
-    std::string schwung;
-    {
-        std::lock_guard<std::mutex> held(lock);
-        schwung = folder;
-    }
-    auto found = schwung.empty() ? std::vector<Installed>() : installed_in(schwung + "/modules");
+    std::string top, schwung, why;
+    auto found = card_mounted(top, schwung, why) ? installed_in(schwung + "/modules") : std::vector<Installed>();
     from_catalog(catalog, found); // (this thread alone changes the catalog: read without the lock)
     return found;
 }
@@ -703,12 +834,6 @@ bool Manager::install_with_needs(const std::string& id, std::string& why) {
 
 bool Manager::install_module(const CatalogModule& module, std::string& why) {
     why.clear();
-    std::string top, schwung;
-    {
-        std::lock_guard<std::mutex> held(lock);
-        top = current;
-        schwung = folder;
-    }
     // The release: release.json on its default branch names it and its version; without one (or one that does not name
     // this module), the repository's latest release asset, module.json's own version kept (main.go
     // resolveDownloadURL()). One that cannot be reached at all is not guessed past.
@@ -716,8 +841,7 @@ bool Manager::install_module(const CatalogModule& module, std::string& why) {
     Release release;
     if (!module.repo.empty() && !module.branch.empty()) {
         std::string text;
-        const auto got = get(sources.raw + "/" + module.repo + "/" + module.branch + "/release.json", list_seconds, most_list,
-                             [&](const char* data, size_t n) { text.append(data, n); return true; }, [&] { text.clear(); });
+        const auto got = get_text(sources.raw + "/" + module.repo + "/" + module.branch + "/release.json", text);
         if (got.error == FetchError::None) {
             if (!read_release(text, module, release)) release = {};
         } else if (got.error != FetchError::Http) {
@@ -733,57 +857,74 @@ bool Manager::install_module(const CatalogModule& module, std::string& why) {
         why = "the catalog names no download for it";
         return false;
     }
-    if (!allowed(release.url)) {
+    if (!melodee::net::allowed(release.url)) {
         why = "its download is not an https address: " + shown(release.url);
         return false;
     }
 
-    // The archive, onto the card: into a file opened there once, so a card that goes takes it along.
-    step(module.id, "download");
-    auto parts = parts_below(top, schwung);
-    parts.push_back(cache_folder);
-    const int cache = open_below(top, parts, true, why);
-    if (cache < 0) return false;
-    const int file = ::openat(cache, download_file, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
-    const int open_error = errno;
-    struct statvfs room {};
-    const bool measured = ::fstatvfs(cache, &room) == 0;
-    ::close(cache);
-    if (file < 0) {
-        why = std::string("the card cannot be written: ") + std::strerror(open_error);
-        return false;
-    }
-    const uint64_t free_bytes = measured ? uint64_t(room.f_bavail) * room.f_frsize : 0;
-    uint64_t done = 0, needed = 0;
-    int write_error = 0;
-    const auto take = [&](const char* data, size_t n) {
+    // The archive, onto the card: each try into a file opened there for it (a card that goes takes it along), closed
+    // before the network is asked; ended where what comes would leave the card less room than an unpack needs
+    // (archive.h unpack_reserve), by the length the server says and, every so often, by what has come.
+    int cache = -1, file = -1, write_error = 0;
+    uint64_t done = 0, checked = 0, needed = 0, free_bytes = unknown_room;
+    bool short_of_room = false;
+    Into into;
+    into.open = [&](std::string& open_why) {
+        cache = open_cache(true, open_why);
+        if (cache < 0) return false;
+        file = ::openat(cache, download_file, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
+        if (file < 0) {
+            open_why = std::string("the card cannot be written: ") + std::strerror(errno);
+            ::close(cache);
+            cache = -1;
+            return false;
+        }
+        done = checked = needed = 0;
+        write_error = 0;
+        short_of_room = false;
+        free_bytes = room_at(file);
+        step(module.id, "download");
+        return true;
+    };
+    into.take = [&](const char* data, size_t n) {
         if (needed || !write_all(file, data, n, write_error)) return false;
         done += n;
+        if (done - checked >= room_step) {
+            checked = done;
+            if (const uint64_t room = room_at(file); room < limits.reserve) {
+                short_of_room = true;
+                free_bytes = room;
+                return false;
+            }
+        }
         std::lock_guard<std::mutex> held(lock);
         doing.done = done;
         return true;
     };
-    const auto again = [&] {
-        if (::ftruncate(file, 0) == 0) ::lseek(file, 0, SEEK_SET);
-        done = 0;
-        step(module.id, "download");
-    };
-    const auto size = [&](uint64_t total) {
-        // It and what it unpacks to (at least as much again) must leave the card its room (archive.h unpack_reserve).
-        if (measured && total + unpack_reserve > free_bytes) needed = total + unpack_reserve;
+    into.size = [&](uint64_t total) {
+        if (free_bytes != unknown_room && total + limits.reserve > free_bytes) needed = total + limits.reserve;
         std::lock_guard<std::mutex> held(lock);
         doing.total = total;
     };
-    const auto got = get(release.url, module_seconds, most_module, take, again, size);
-    ::close(file);
-    const std::string archive = schwung + "/" + cache_folder + "/" + download_file;
+    into.close = [&](const FetchResult& result) {
+        ::close(file);
+        file = -1;
+        // Not whole: not kept, but where it was stopped (the card may be going: left, cleared when it comes back,
+        // removed when it is lent).
+        if (result.error != FetchError::None && !halt) ::unlinkat(cache, download_file, 0);
+        ::close(cache);
+        cache = -1;
+    };
+    step(module.id, "download");
+    const auto got = get(release.url, limits.module_most_seconds, limits.module_idle_seconds, limits.most_module, into);
     if (got.error != FetchError::None) {
-        if (got.error == FetchError::Stopped || halt) { // the card may be going: left as it is, cleared when it comes
+        if (got.error == FetchError::Stopped || halt) {
             why = stopped_why();
             return false;
         }
-        ::unlink(archive.c_str());
-        why = needed ? "not enough room on the card: " + megabytes(needed) + " needed, " + megabytes(free_bytes) + " free"
+        why = needed ? "not enough room on the card: " + megabytes(needed) + " needed, " + megabytes(free_bytes, false) + " free"
+            : short_of_room ? "not enough room on the card: what came leaves less than the " + megabytes(limits.reserve)
+                                  + " installing needs free"
             : write_error ? std::string("the card cannot be written: ") + std::strerror(write_error)
             : got.error == FetchError::TooLarge ? "its download is " + got.why
                                                 : "its download failed: " + got.why;
@@ -793,23 +934,18 @@ bool Manager::install_module(const CatalogModule& module, std::string& why) {
     // Unpacked beside the old version and swapped in (installer.h): stopped while it unpacks, the card is left for
     // finish_interrupted(); a swap begun is finished.
     step(module.id, "install");
-    std::string installed_id;
-    const bool ok = install_archive(archive, schwung + "/modules", module.id, release.version, installed_id, why, &halt);
-    if (!halt) ::unlink(archive.c_str());
+    std::string top, schwung, installed_id;
+    if (!card_mounted(top, schwung, why)) return false;
+    const bool ok = install_archive(schwung + "/" + cache_folder + "/" + download_file, schwung + "/modules", module.id,
+                                    release.version, installed_id, why, &halt);
+    if (!halt) remove_download();
     if (!ok && halt) why = stopped_why();
     return ok;
 }
 
 bool Manager::remove_one(const std::string& id, std::string& why) {
-    std::string schwung;
-    {
-        std::lock_guard<std::mutex> held(lock);
-        schwung = folder;
-    }
-    if (schwung.empty()) {
-        why = "no card: put one in (modules are kept on it)";
-        return false;
-    }
+    std::string top, schwung;
+    if (!card_mounted(top, schwung, why)) return false;
     // Refused while an installed module needs it (main.go's removal rule): Remove it first.
     const auto by = needing(id, installed_now());
     if (!by.empty()) {
@@ -817,6 +953,7 @@ bool Manager::remove_one(const std::string& id, std::string& why) {
         return false;
     }
     step(id, "remove");
+    if (!card_mounted(top, schwung, why)) return false;
     return remove_module(schwung + "/modules", id, why);
 }
 
@@ -840,22 +977,21 @@ bool Manager::update_every(std::string& why) {
     return failed.empty();
 }
 
+// Deleted afterwards, whatever came of it (on the card it was sent for: through that card while it is still there).
 bool Manager::install_upload(const std::string& path, std::string& id, std::string& why) {
     id = fs::path(path).filename().string();
-    if (!card_ready(why)) {
-        if (!halt) ::unlink(path.c_str());
-        return false;
-    }
-    std::string schwung;
+    std::string top, schwung, installed_id;
     {
         std::lock_guard<std::mutex> held(lock);
-        schwung = folder;
+        top = current;
     }
-    step(id, "install");
-    std::string installed_id;
-    const bool ok = install_archive(path, schwung + "/modules", "", "", installed_id, why, &halt);
-    if (!halt) ::unlink(path.c_str());
-    if (ok) id = installed_id;
+    bool ok = false;
+    if (card_ready(why) && card_mounted(top, schwung, why)) {
+        step(id, "install");
+        ok = install_archive(path, schwung + "/modules", "", "", installed_id, why, &halt);
+        if (ok) id = installed_id;
+    }
+    delete_upload({path, top});
     return ok;
 }
 

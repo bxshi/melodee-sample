@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <ctime>
 #include <functional>
 #include <string>
 
@@ -12,21 +13,32 @@
 // firmware 1.4 is not known to have it), and then each fetch says NoLibrary. Nothing of the user or the device is sent:
 // the User-Agent is "Melodee/<version>", no cookie, no referrer. The CA bundle is the first of the places Linux
 // systems keep one that is there (libcurl's own where none is); $MELODEE_NET_CA names another (the tests' own CA).
-// $MELODEE_CURL names the library (the tests name one that is not there).
+// $MELODEE_CURL names the library (the tests name one that is not there, or one that refuses options).
 namespace melodee::net {
 
 enum class FetchError { None, NoLibrary, NoNetwork, Certificate, Http, TooLarge, Stopped, Write, Other };
 struct FetchResult { FetchError error = FetchError::None; int status = 0; std::string why; };
 
-// The caller's thread. GET, redirects followed to https only, certificates always checked. `url` https, or plain http
-// where the caller allows it (the manager: an address the environment gave, for the tests). Done (None) only with an
-// answer of 200 whose every byte `take` took. `timeout_s`: the whole fetch at the most, connecting included (Schwung
-// Manager's rule). More than `most` bytes, or an answer that says it has more, ends it (TooLarge). `take` false ends it
-// (Write). `stop` set ends it within about a second (Stopped), even while the server sends nothing. `size`, where
-// given, is told the answer's length once it is known (not called when the server does not say). `why` says what went
-// wrong in words; `status` is the HTTP status of the last answer (0 none).
+// The caller's thread. GET, redirects followed to https only, certificates always checked. `url` must be allowed()
+// (anything else is refused before anything is sent: Other), and so must the library let the protocols be limited
+// (one that takes neither form of the option fetches nothing: Other). Done (None) only with an answer of 200 whose every
+// byte `take` took. `timeout_s`: the whole fetch at the most, connecting included (Schwung Manager's rule). `idle_s`,
+// where not 0: ended once nothing has come for that long, connecting included (NoNetwork). More than `most` bytes, or an
+// answer that says it has more, ends it (TooLarge). `take` false ends it (Write). `stop` set ends it within about a
+// second (Stopped), even while the server sends nothing. `size`, where given, is told the answer's length once it is
+// known (not called when the server does not say). `why` says what went wrong in words; `status` is the HTTP status of
+// the last answer (0 none). A TLS handshake the network cuts is NoNetwork; Certificate only where a certificate, or the
+// CA bundle, was refused.
 FetchResult fetch(const std::string& url, unsigned timeout_s, uint64_t most, const std::function<bool(const char*, size_t)>& take,
-                  const std::atomic<bool>& stop, const std::function<void(uint64_t)>& size = {});
+                  const std::atomic<bool>& stop, const std::function<void(uint64_t)>& size = {}, unsigned idle_s = 0);
+
+// Whether fetch() takes `url`: https, or plain http from an origin (http://host:port, as written there)
+// $MELODEE_NET_PLAIN lists, comma-separated (the tests' servers; read once). Nothing else.
+bool allowed(const std::string& url);
+
+// What a certificate's refusal says where the clock is the likely cause at `now` (before 2026: the MPC's clock not set
+// yet, so every certificate looks not yet valid); empty where it is not.
+std::string clock_note(std::time_t now);
 
 // Words for an error, as the page shows them: "no internet", "certificate"...
 const char* error_name(FetchError error);

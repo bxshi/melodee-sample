@@ -16,6 +16,7 @@ there it is skipped. Run it in the build image with:
     docker run --rm --platform linux/arm64 --cap-add SYS_ADMIN --security-opt seccomp=unconfined \\
         --security-opt apparmor=unconfined -v "$PWD:/work" -w /work melodee-builder \\
         python3 -m unittest tests.test_schwung_manager -v"""
+import ctypes
 import gzip
 import io
 import os
@@ -29,6 +30,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests/schwung"))
@@ -255,6 +257,22 @@ class HostVersionTests(unittest.TestCase):
         self.assertNotIn("curl", needed)
         self.assertNotIn("curl", (ROOT / "Makefile").read_text() + (ROOT / "base/base.mk").read_text())
 
+    def test_the_card_is_let_go_before_it_is_lent(self):
+        # The app's part of the lend (manager.h release_card()), read where it is: lent only after the manager has let
+        # go of the card (which waits), the card a service pass gives the manager handed over without waiting.
+        text = (ROOT / "src/melodee/melodee_app.cpp").read_text()
+        lend = text[text.index("case CardRequest::Lend:"):text.index("case CardRequest::Return:")]
+        self.assertLess(lend.index("release_instruments()"), lend.index("modules_let_go()"))
+        self.assertLess(lend.index("modules_let_go()"), lend.index("card.lend()"))
+        let_go = text[text.index("bool MelodeeApp::modules_let_go()"):]
+        let_go = let_go[:let_go.index("\n}\n")]
+        self.assertIn("modules.release_card(", let_go)
+        service = text[text.index("void MelodeeApp::modules_service("):]
+        service = service[:service.index("\n}\n")]
+        self.assertIn("modules.set_card(top)", service)
+        self.assertNotIn("release_card", service)
+        self.assertIn("schwung::set_card(card)", service)  # the view, given the card on the manager's thread
+
     def test_folder_listings_survive_a_read_error(self):
         # A range-for over a directory_iterator throws when reading fails part-way (a card pulled), which ends
         # Melodee: each listing of the card's folders steps with increment(error) instead.
@@ -280,6 +298,18 @@ class ManagerTests(unittest.TestCase):
         cls.server = CatalogServer(cls.archives, certificates)
         cls.server.start()
         cls.environment = {**os.environ, **cls.server.environment()}
+        # A libcurl that refuses options, in front of the real one (curl_shim.c).
+        cls.shim = temp / "libcurl-shim.so"
+        subprocess.run([os.environ.get("CC", "gcc"), "-shared", "-fPIC", "-O1", "-o", str(cls.shim),
+                        str(ROOT / "tests/schwung/curl_shim.c"), "-ldl"], check=True)
+        cls.real_curl = None
+        for name in ("libcurl.so.4", "libcurl-gnutls.so.4"):
+            try:
+                ctypes.CDLL(name)
+                cls.real_curl = name
+                break
+            except OSError:
+                pass
 
     @classmethod
     def tearDownClass(cls):
@@ -294,13 +324,45 @@ class ManagerTests(unittest.TestCase):
         self.assertRegex(result.stdout, r"schwung-manager: (\d+) of \1 checks passed")
         self.assertNotIn("not checked", result.stdout)
 
+    def fetch(self, url, **environment):
+        """What manager_tests --fetch says of `url`: "ok: ", or the error's name and why."""
+        result = subprocess.run([str(self.binary), "--fetch", url], capture_output=True, text=True, timeout=60,
+                                env={**self.environment, **environment})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def asked(self, path):
+        with urllib.request.urlopen(f"{self.server.plain}/count?path={path}", timeout=10) as answer:
+            return int(answer.read())
+
     def test_without_libcurl(self):
         # An MPC without libcurl: each fetch says so, nothing else goes wrong.
-        result = subprocess.run([str(self.binary), "--fetch", self.server.plain + "/files/good-1.tar.gz"], capture_output=True,
-                                text=True, timeout=60, env={**self.environment, "MELODEE_CURL": "libcurl-not-here.so.4"})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(result.stdout.startswith("no library: "), result.stdout)
-        self.assertIn("libcurl", result.stdout)
+        said = self.fetch(self.server.plain + "/files/good-1.tar.gz", MELODEE_CURL="libcurl-not-here.so.4")
+        self.assertTrue(said.startswith("no library: "), said)
+        self.assertIn("libcurl", said)
+
+    def test_an_older_libcurl(self):
+        # A libcurl before 7.85 knows the protocols only as bits: plain http where allowed, https, and a redirect from
+        # https to http refused all the same.
+        if not self.real_curl:
+            self.skipTest("no libcurl here")
+        older = {"MELODEE_CURL": str(self.shim), "MELODEE_TEST_CURL_REAL": self.real_curl, "MELODEE_TEST_CURL_REFUSE": "names"}
+        self.assertEqual(self.fetch(self.server.plain + "/files/good-1.tar.gz", **older), "ok: \n")
+        self.assertEqual(self.fetch(self.server.secure + "/files/good-1.tar.gz", **older), "ok: \n")
+        said = self.fetch(f"{self.server.secure}/redirect?to={self.server.plain}/files/good-2.tar.gz", **older)
+        self.assertFalse(said.startswith("ok"), said)
+        self.assertEqual(self.asked("/files/good-2.tar.gz"), 0)
+
+    def test_protocols_not_limited_no_fetch(self):
+        # A libcurl that takes neither form of the protocol options: nothing is fetched.
+        if not self.real_curl:
+            self.skipTest("no libcurl here")
+        before = self.asked("/files/flat.tar.gz")
+        said = self.fetch(self.server.plain + "/files/flat.tar.gz", MELODEE_CURL=str(self.shim),
+                          MELODEE_TEST_CURL_REAL=self.real_curl, MELODEE_TEST_CURL_REFUSE="all")
+        self.assertTrue(said.startswith("other: "), said)
+        self.assertIn("protocol", said)
+        self.assertEqual(self.asked("/files/flat.tar.gz"), before)
 
     def test_on_a_folder(self):
         with tempfile.TemporaryDirectory() as work:

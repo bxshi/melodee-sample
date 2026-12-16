@@ -1212,8 +1212,9 @@ void test_torn() {
 
 // ---------------------------------------------------------------- fetching and the manager (catalog_server.py)
 
-std::string plain_site, secure_site, wrong_site; // http; https by the tests' CA; https self-signed
-const std::string dead_site = "http://127.0.0.1:9"; // nothing answers there
+// http, plain http's only origin with the address nothing answers at; https by the tests' CA; https self-signed; a
+// server that drops the TLS handshake.
+std::string plain_site, secure_site, wrong_site, dead_site, handshake_site;
 
 // The stand-in's own pages (counts, the log, what release.json says).
 std::string get(const std::string& url) {
@@ -1270,9 +1271,17 @@ juce::var last_of(schwung::Manager& manager, const std::string& kind, const std:
     });
     return last;
 }
+// Waits until the job running is a download of more than `bytes`.
+bool downloading(schwung::Manager& manager, int64_t bytes = 64 << 10) {
+    return wait_until([&] {
+        const auto job = state_of(manager)["job"];
+        return text(job["step"]) == "download" && juce::int64(job["done"]) > bytes;
+    });
+}
 // Each file under `folder` with its size and time: what was written.
-std::map<std::string, std::pair<uintmax_t, long long>> snapshot(const fs::path& folder) {
-    std::map<std::string, std::pair<uintmax_t, long long>> out;
+using Snapshot = std::map<std::string, std::pair<uintmax_t, long long>>;
+Snapshot snapshot(const fs::path& folder) {
+    Snapshot out;
     std::error_code error;
     for (fs::recursive_directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
         struct stat about {};
@@ -1296,14 +1305,59 @@ std::time_t file_time(const fs::path& path) {
     return ::stat(path.c_str(), &about) == 0 ? about.st_mtime : 0;
 }
 schwung::ManagerSources sources_at(const std::string& site) {
-    return {site + "/catalog/module-catalog.json", site + "/catalog/release-metadata.json", site + "/raw", site + "/github", {site}};
+    return {site + "/catalog/module-catalog.json", site + "/catalog/release-metadata.json", site + "/raw", site + "/github"};
+}
+// The tests' cards are folders, not mounts: one counts as a card's own mount where it holds .mount (the seam
+// ManagerLimits::mounted gives). The folder a card leaves behind has none, as a mount point has nothing of the card's.
+schwung::ManagerLimits test_limits() {
+    schwung::ManagerLimits limits;
+    limits.mounted = [](int top) { return ::faccessat(top, ".mount", F_OK, 0) == 0; };
+    return limits;
 }
 // A card's top folder, Melodee's folder on it, as the card has it.
 fs::path fresh_card(const std::string& name) {
     const fs::path card = fs::path(work) / name;
     fs::remove_all(card);
     fs::create_directories(card / "Melodee");
+    std::ofstream(card / ".mount") << "";
     return card;
+}
+// What a view was given (on the manager's thread), with what was on the card then; given "" it takes `slow_away` ms
+// (a view slow to let go: what the manager's callers wait for, or not).
+struct ViewLog {
+    std::mutex lock;
+    struct Shown { std::string top; bool unpack_left, file_open; };
+    std::vector<Shown> shown;
+    std::atomic<int> slow_away {0};
+    void attach(schwung::Manager& manager, std::vector<fs::path> cards) {
+        manager.set_view([this, cards](const std::string& top) {
+            bool open = false, left = false;
+            for (const auto& card : cards) {
+                open = open || open_under(card);
+                left = left || fs::exists(card / "Melodee/Schwung/modules/.installing/unpack");
+            }
+            if (top.empty() && slow_away) std::this_thread::sleep_for(std::chrono::milliseconds(slow_away.load()));
+            std::lock_guard<std::mutex> held(lock);
+            shown.push_back({top, left, open});
+            return top.empty() ? top : top + "/Melodee/Schwung";
+        });
+    }
+    // Each time it was given a card that differs from the one before (the same card is given again every few seconds,
+    // as a card not read whole is read again).
+    std::vector<Shown> changes() {
+        std::lock_guard<std::mutex> held(lock);
+        std::vector<Shown> out;
+        for (const auto& s : shown)
+            if (out.empty() || out.back().top != s.top) out.push_back(s);
+        return out;
+    }
+    void clear() {
+        std::lock_guard<std::mutex> held(lock);
+        shown.clear();
+    }
+};
+std::string version_of(const fs::path& folder) {
+    return text(juce::JSON::parse(juce::String(read(folder / "module.json")))["version"]);
 }
 
 void test_fetch() {
@@ -1330,10 +1384,27 @@ void test_fetch() {
     got.clear();
     result = fetch(secure_site + "/redirect?to=" + plain_site + "/files/good-1.tar.gz", 10, 1 << 20, take, never);
     CHECK(result.error != FetchError::None && got.empty());
-    // A certificate no one trusted signed: refused.
+    // Plain http only from the origins the environment names (MELODEE_NET_PLAIN): the same server by another name is
+    // refused before anything is sent.
+    std::string other_name = plain_site;
+    other_name.replace(other_name.find("127.0.0.1"), 9, "localhost");
+    const int asked = count("/files/good-1.tar.gz");
+    result = fetch(other_name + "/files/good-1.tar.gz", 10, 1 << 20, take, never);
+    CHECK(result.error == FetchError::Other && got.empty() && count("/files/good-1.tar.gz") == asked);
+    CHECK_SAYS(result.why, "https");
+    CHECK(melodee::net::allowed(plain_site + "/x") && melodee::net::allowed("https://example.org/x"));
+    CHECK(!melodee::net::allowed(other_name + "/x") && !melodee::net::allowed("ftp://example.org/x"));
+    CHECK(!melodee::net::allowed(plain_site + ".evil.example/x") && !melodee::net::allowed("http://example.org/x"));
+    // A certificate no one trusted signed: refused, saying so (the clock is right here, so not the clock).
     result = fetch(wrong_site + "/files/good-1.tar.gz", 10, 1 << 20, take, never);
     CHECK(result.error == FetchError::Certificate && got.empty());
-    CHECK_SAYS(result.why, "certificate");
+    CHECK_SAYS(result.why, "certificate was refused");
+    // A clock not set yet (before 2026): every certificate looks not yet valid, and the reason says the clock.
+    CHECK_SAYS(melodee::net::clock_note(1700000000), "2023-11-14");
+    CHECK(melodee::net::clock_note(std::time(nullptr)).empty());
+    // A TLS handshake the network drops: no internet, not a certificate.
+    result = fetch(handshake_site + "/files/good-1.tar.gz", 10, 1 << 20, take, never);
+    CHECK(result.error == FetchError::NoNetwork && got.empty());
     // Larger than allowed: by the length it says, or as it comes.
     result = fetch(plain_site + "/big", 10, 8 << 20, take, never);
     CHECK(result.error == FetchError::TooLarge && got.empty());
@@ -1348,10 +1419,16 @@ void test_fetch() {
     CHECK(result.error == FetchError::NoNetwork);
     result = fetch(dead_site + "/files/good-1.tar.gz", 10, 1 << 20, take, never);
     CHECK(result.error == FetchError::NoNetwork && got.empty());
-    // A server that sends nothing: the timeout ends it; stop ends it sooner.
+    // A server that sends nothing: the timeout ends it, or nothing coming for `idle` seconds; stop ends it sooner.
     auto start = std::chrono::steady_clock::now();
     result = fetch(plain_site + "/stall", 2, 1 << 20, take, never);
     CHECK(result.error == FetchError::NoNetwork && seconds_since(start) < 4);
+    start = std::chrono::steady_clock::now();
+    result = fetch(plain_site + "/stall", 60, 1 << 20, take, never, {}, 1);
+    CHECK(result.error == FetchError::NoNetwork && seconds_since(start) < 4);
+    start = std::chrono::steady_clock::now();
+    result = fetch(plain_site + "/pause/slow.tar.gz", 60, 8 << 20, [](const char*, size_t) { return true; }, never, {}, 1);
+    CHECK(result.error == FetchError::NoNetwork && seconds_since(start) < 5);
     std::atomic<bool> stop {false};
     std::thread later([&] {
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
@@ -1370,13 +1447,13 @@ void test_fetch() {
 }
 
 // The catalog fetched when asked for, kept five minutes and a copy on the card; the copy with its age when the server
-// is gone; what the network hook is asked; a fault in a job.
+// is gone; what the network hook is asked, and its answer; a fault in a job; a card that comes during a refresh.
 void test_catalog_fetched() {
     const fs::path card = fresh_card("fetch-card"), cache = card / "Melodee/Schwung/manager-cache";
     const std::string catalog_path = "/catalog/module-catalog.json", metadata_path = "/catalog/release-metadata.json";
     get(plain_site + "/clear");
     {
-        schwung::Manager manager;
+        schwung::Manager manager(schwung::schwung_sources(), test_limits());
         std::vector<std::string> shown;
         manager.set_view([&](const std::string& top) {
             shown.push_back(top);
@@ -1416,11 +1493,12 @@ void test_catalog_fetched() {
     CHECK(read(cache / "catalog.json") == served && read(cache / "release-metadata.json") == get(plain_site + metadata_path));
     const std::time_t copied = file_time(cache / "catalog.json");
 
-    // The server gone: the card's copy, with its age; the network hook asked once, the fetch tried again after it.
+    // The server gone: the card's copy, with its age; the network hook asked once, and as it says there is none, the
+    // fetch not tried again.
     {
-        schwung::Manager manager(sources_at(dead_site));
+        schwung::Manager manager(sources_at(dead_site), test_limits());
         int asked = 0;
-        manager.set_network([&] { ++asked; return false; });
+        manager.set_network([&](const std::atomic<bool>&) { ++asked; return false; });
         manager.start();
         CHECK(manager.running());
         if (!manager.running()) return; // (none of what follows could end)
@@ -1436,7 +1514,7 @@ void test_catalog_fetched() {
     // No copy and no server: no catalog, and the network says why.
     {
         const fs::path bare = fresh_card("fetch-bare");
-        schwung::Manager manager(sources_at(dead_site));
+        schwung::Manager manager(sources_at(dead_site), test_limits());
         manager.start();
         CHECK(manager.running());
         if (!manager.running()) return; // (none of what follows could end)
@@ -1448,33 +1526,51 @@ void test_catalog_fetched() {
         CHECK(!fs::exists(bare / "Melodee/Schwung/manager-cache/catalog.json"));
         fs::remove_all(bare);
     }
-    // A server that answers 503: the network asked, then once more.
+    // A server that answers 503: the network asked, then once more; not again where the hook says there is no network.
     {
         auto failing = schwung::schwung_sources();
         failing.catalog = plain_site + "/status/503";
-        schwung::Manager manager(failing);
+        schwung::Manager manager(failing, test_limits());
         int asked = 0;
-        manager.set_network([&] { ++asked; return true; });
+        bool there = true;
+        manager.set_network([&](const std::atomic<bool>&) { ++asked; return there; });
         manager.start();
         CHECK(manager.running());
         if (!manager.running()) return; // (none of what follows could end)
         CHECK(manager.refresh());
         CHECK(wait_until([&] { return !text(state_of(manager)["catalog"]["error"]).empty(); }));
         CHECK(count("/status/503") == 2 && asked == 1);
+        there = false;
+        CHECK(manager.refresh());
+        CHECK(wait_until([&] { return asked == 2 && state_of(manager)["job"].isVoid(); }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        CHECK(count("/status/503") == 3);
         // A fault in a job (here the network hook's): that job ends with it as its reason, the thread goes on.
-        manager.set_network([]() -> bool { throw std::runtime_error("the hook broke"); });
+        manager.set_network([](const std::atomic<bool>&) -> bool { throw std::runtime_error("the hook broke"); });
         CHECK(manager.refresh());
         CHECK(wait_until([&] { return text(state_of(manager)["catalog"]["error"]).find("the hook broke") != std::string::npos; }));
-        CHECK(manager.running() && count("/status/503") == 3);
+        CHECK(manager.running() && count("/status/503") == 4);
         manager.set_network({});
         CHECK(manager.refresh());
-        CHECK(wait_until([&] { return count("/status/503") == 5; }));
+        CHECK(wait_until([&] { return count("/status/503") == 6; }));
+        // A hook that waits for the network: stop() ends its wait.
+        std::atomic<bool> waiting {false};
+        manager.set_network([&](const std::atomic<bool>& stop) {
+            waiting = true;
+            for (int n = 0; n < 2000 && !stop; ++n) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            return false;
+        });
+        CHECK(manager.refresh());
+        CHECK(wait_until([&] { return bool(waiting); }));
+        const auto start = std::chrono::steady_clock::now();
+        manager.stop();
+        CHECK(seconds_since(start) < 2 && !manager.running());
     }
     // stop() while the server sends nothing: back within two seconds.
+    auto stalling = schwung::schwung_sources();
+    stalling.catalog = plain_site + "/stall";
     {
-        auto stalling = schwung::schwung_sources();
-        stalling.catalog = plain_site + "/stall";
-        schwung::Manager manager(stalling);
+        schwung::Manager manager(stalling, test_limits());
         manager.start();
         CHECK(manager.running());
         if (!manager.running()) return; // (none of what follows could end)
@@ -1484,13 +1580,28 @@ void test_catalog_fetched() {
         manager.stop();
         CHECK(seconds_since(start) < 2 && !manager.running());
     }
+    // A card that comes while a refresh begun without one waits for nothing: taken up at once, the refresh asked again.
+    {
+        get(plain_site + "/clear");
+        schwung::Manager manager(stalling, test_limits());
+        manager.start();
+        CHECK(manager.running());
+        if (!manager.running()) return; // (none of what follows could end)
+        CHECK(manager.refresh());
+        CHECK(wait_until([&] { return count("/stall") == 1; }));
+        const auto start = std::chrono::steady_clock::now();
+        manager.set_card(card.string());
+        CHECK(wait_until([&] { return !text(state_of(manager)["card"]).empty(); }, 10) && seconds_since(start) < 3);
+        CHECK(wait_until([&] { return count("/stall") == 2; }, 10));
+        manager.stop();
+    }
     fs::remove_all(card);
 }
 
 // Installing, needs first; removing, refused while needed; the release asset when there is no release.json; an update
-// cut part-way; update all; an uploaded archive; the card going mid-download; and without a card, nothing at all.
+// cut part-way, the network hook's answers; update all; an uploaded archive; a success with a reason; and without a
+// card, nothing at all.
 void test_manager_jobs() {
-    using Snapshot = std::map<std::string, std::pair<uintmax_t, long long>>;
     get(plain_site + "/clear");
     control("fake=good");
     const auto fetched_for_modules = [] {
@@ -1502,7 +1613,7 @@ void test_manager_jobs() {
     };
     // Without a card: refused with the reason; nothing fetched for it, nothing written anywhere.
     {
-        schwung::Manager manager;
+        schwung::Manager manager(schwung::schwung_sources(), test_limits());
         manager.start();
         CHECK(manager.running());
         if (!manager.running()) return; // (none of what follows could end)
@@ -1515,51 +1626,43 @@ void test_manager_jobs() {
         CHECK(text(state_of(manager)["card"]).empty() && !manager.busy_with_card());
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
         CHECK(!fetched_for_modules() && snapshot(work) == before && fs::exists(archive("good-1.tar.gz")));
-        // A folder that is no card's (no Melodee folder: what a card that went leaves where it was mounted, the MPC's own
-        // storage): nothing fetched, nothing made in it.
+        // A folder that is no card's mount (what a card that went leaves where it was mounted, the MPC's own storage),
+        // empty, or holding a Melodee folder an older part of Melodee left there with an install's leftovers in it:
+        // nothing fetched for a module, nothing made, finished or copied in it.
         const fs::path bare = fs::path(work) / "mount-point";
-        fs::remove_all(bare);
-        fs::create_directory(bare);
-        manager.set_card(bare.string());
-        CHECK(manager.install("fake"));
-        const auto last = last_of(manager, "install", "fake");
-        CHECK(!bool(last["ok"]));
-        CHECK_SAYS(text(last["why"]), "card");
-        CHECK(fs::is_empty(bare) && !fetched_for_modules());
-        manager.set_card("");
+        for (const bool left : {false, true}) {
+            fs::remove_all(bare);
+            fs::create_directory(bare);
+            if (left) {
+                fs::create_directories(bare / "Melodee/Schwung/modules/.installing/unpack/old/fake");
+                std::ofstream(bare / "Melodee/Schwung/modules/.installing/unpack/old/fake/half.bin") << "half";
+            }
+            const Snapshot there = snapshot(bare);
+            manager.set_card(bare.string());
+            CHECK(manager.install("fake"));
+            const auto last = last_of(manager, "install", "fake");
+            CHECK(!bool(last["ok"]));
+            CHECK_SAYS(text(last["why"]), "card");
+            const int fetched = count("/catalog/release-metadata.json");
+            CHECK(manager.refresh());
+            CHECK(wait_until([&] {
+                const auto now = state_of(manager);
+                return count("/catalog/release-metadata.json") > fetched && now["job"].isVoid() && now["queue"].size() == 0;
+            }));
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            CHECK(bool(state_of(manager)["catalog"]["live"]) && snapshot(bare) == there && !fetched_for_modules());
+            manager.release_card();
+        }
         fs::remove_all(bare);
     }
 
     const fs::path card = fresh_card("jobs-card"), root = card / "Melodee/Schwung/modules";
-    const fs::path cache = card / "Melodee/Schwung/manager-cache", away = fs::path(work) / "jobs-card-away";
-    fs::remove_all(away);
-    schwung::Manager manager;
-    // What the view was given (the manager's thread), with what was on the card then.
-    struct Shown { std::string top; bool unpack_left, file_open; };
-    std::mutex shown_lock;
-    std::vector<Shown> shown;
-    manager.set_view([&](const std::string& top) {
-        const Shown now {top, fs::exists(root / ".installing/unpack"), open_under(away) || open_under(card)};
-        std::lock_guard<std::mutex> held(shown_lock);
-        shown.push_back(now);
-        return top.empty() ? top : top + "/Melodee/Schwung";
-    });
-    // Each time it was given a card that differs from the one before (it is given the same card again every few
-    // seconds, as a card not read whole is read again).
-    const auto changes = [&] {
-        std::lock_guard<std::mutex> held(shown_lock);
-        std::vector<Shown> out;
-        for (const auto& s : shown)
-            if (out.empty() || out.back().top != s.top) out.push_back(s);
-        return out;
-    };
+    const fs::path cache = card / "Melodee/Schwung/manager-cache";
+    schwung::Manager manager(schwung::schwung_sources(), test_limits());
     manager.start();
     CHECK(manager.running());
     if (!manager.running()) return;
     manager.set_card(card.string());
-    const auto version_of = [&](const fs::path& folder) {
-        return text(juce::JSON::parse(juce::String(read(folder / "module.json")))["version"]);
-    };
 
     // What a module needs, first: one, then two, each from its own release (release.json's multi-module shape).
     get(plain_site + "/clear");
@@ -1597,21 +1700,33 @@ void test_manager_jobs() {
     const int asked_asset = logged_at(log, "plain /github/test/flat/releases/latest/download/flat-module.tar.gz");
     CHECK(asked_release >= 0 && asked_asset > asked_release && logged_at(log, "secure /files/flat.tar.gz") > asked_asset);
 
-    // An update cut part-way, the network asked and the download tried once more: the old version as it was, the reason.
+    // An update cut part-way: the network asked, with nothing of the manager's open on the card meanwhile, and the
+    // download tried once more; the old version as it was, the reason.
     std::string id, why;
     CHECK(schwung::install_archive(archive("good-1.tar.gz"), root.string(), "fake", "1.0.0", id, why));
     CHECK(manager.refresh()); // a module copied onto the card: seen once the card is looked at again
     CHECK(wait_until([&] { return text(module_in(state_of(manager), "fake")["installed_version"]) == "1.0.0"; }));
     state = state_of(manager);
     CHECK(text(module_in(state, "fake")["installed_version"]) == "1.0.0" && bool(module_in(state, "fake")["update"]));
-    int asked = 0;
-    manager.set_network([&] { ++asked; return true; });
+    std::atomic<int> asked {0};
+    std::atomic<bool> open_while_asked {false}, there {true};
+    manager.set_network([&](const std::atomic<bool>&) {
+        ++asked;
+        open_while_asked = open_while_asked || open_under(card);
+        return bool(there);
+    });
     control("fake=cut");
     CHECK(manager.install("fake"));
     last = last_of(manager, "install", "fake");
-    CHECK(!bool(last["ok"]) && !text(last["why"]).empty() && count("/cut/good-2.tar.gz") == 2 && asked == 1);
+    CHECK(!bool(last["ok"]) && !text(last["why"]).empty() && count("/cut/good-2.tar.gz") == 2 && asked == 1 && !open_while_asked);
     CHECK(read(root / "sound_generators/fake/dsp.so") == "dsp one" && version_of(root / "sound_generators/fake") == "1.0.0");
     CHECK(!fs::exists(cache / "download.tar.gz") && !fs::exists(root / ".installing"));
+    // The hook says there is no network: not tried again.
+    there = false;
+    CHECK(manager.install("fake"));
+    last = last_of(manager, "install", "fake");
+    CHECK(!bool(last["ok"]) && count("/cut/good-2.tar.gz") == 3 && asked == 2 && !open_while_asked);
+    CHECK(!fs::exists(cache / "download.tar.gz"));
     manager.set_network({});
     // Update all: each module the catalog has a newer release of. A module playing while it is updated runs from a copy
     // in RAM, its other files linked to the card (mpc_device.h stage()), mapped or open: the update never writes into
@@ -1645,20 +1760,44 @@ void test_manager_jobs() {
     CHECK(manager.install_file(upload.string()));
     CHECK(bool(last_of(manager, "install_file", "fake")["ok"]) && !fs::exists(upload));
     CHECK(version_of(root / "sound_generators/fake") == "1.0.0");
-
-    // The card going mid-download: where it was mounted is the MPC's own storage again, and empty, before the service
-    // thread notices. The download goes on into the file opened on the card that went, never there; set_card("") ends
-    // it within a second, and nothing is written after, on either.
-    control("fake=slow");
-    {
-        std::lock_guard<std::mutex> held(shown_lock);
-        shown.clear();
-    }
+    // Installed, and part of the old version held (here a carry list no install wrote, found in it): ok, and the
+    // installer's reason kept for the page.
+    std::ofstream(root / "sound_generators/fake/.melodee-carry") << "not a list Melodee wrote\n";
+    control("fake=good");
     CHECK(manager.install("fake"));
-    CHECK(wait_until([&] {
-        const auto job = state_of(manager)["job"];
-        return text(job["step"]) == "download" && juce::int64(job["done"]) > (64 << 10);
-    }));
+    last = last_of(manager, "install", "fake");
+    CHECK(bool(last["ok"]) && version_of(root / "sound_generators/fake") == "2.0.0");
+    CHECK_SAYS(text(last["why"]), "half-changed");
+    fs::remove_all(root / ".installing/held"); // as a person would, as the reason says
+    manager.stop();
+    fs::remove_all(card);
+}
+
+// The card going during a download, as it is pulled (where it was mounted is the MPC's own storage again, and empty,
+// before the service thread notices) or lent; another card, or the same one, at once after; uploads dropped with it.
+void test_card_comes_and_goes() {
+    const fs::path card = fresh_card("moving-card"), other = fresh_card("moving-other");
+    const fs::path away = fs::path(work) / "moving-card-away", root = card / "Melodee/Schwung/modules";
+    const fs::path cache = card / "Melodee/Schwung/manager-cache";
+    fs::remove_all(away);
+    std::string id, why;
+    CHECK(schwung::install_archive(archive("good-1.tar.gz"), root.string(), "fake", "1.0.0", id, why));
+    schwung::Manager manager(schwung::schwung_sources(), test_limits());
+    ViewLog view;
+    view.attach(manager, {card, away, other});
+    manager.start();
+    CHECK(manager.running());
+    if (!manager.running()) return;
+    manager.set_card(card.string());
+    control("fake=slow");
+
+    // Pulled: the download goes on into the file opened on the card that went, never where it was mounted. set_card("")
+    // waits for nothing (the view here slow to let go); the job ends within a second, the view is told last, and
+    // nothing is written after, on either. What the cut left stays on the card until it comes back.
+    view.slow_away = 300;
+    view.clear();
+    CHECK(manager.install("fake"));
+    CHECK(downloading(manager));
     CHECK(juce::int64(state_of(manager)["job"]["total"]) == juce::int64(fs::file_size(archive("slow.tar.gz"))));
     CHECK(manager.busy_with_card());
     fs::rename(card, away);
@@ -1667,13 +1806,15 @@ void test_manager_jobs() {
     CHECK(wait_until([&] { return juce::int64(state_of(manager)["job"]["done"]) > done_then; }, 10));
     auto start = std::chrono::steady_clock::now();
     manager.set_card("");
-    CHECK(seconds_since(start) < 1 && !manager.busy_with_card() && !open_under(away) && !open_under(card));
-    auto seen = changes(); // let go of, then taken from modules' view
+    CHECK(seconds_since(start) < 0.1 && manager.busy_with_card());
+    CHECK(wait_until([&] { return !manager.busy_with_card(); }, 1.5));
+    CHECK(!open_under(away) && !open_under(card));
+    auto seen = view.changes();
     CHECK(!seen.empty() && seen.back().top.empty() && !seen.back().file_open);
     const Snapshot then = snapshot(away);
     std::this_thread::sleep_for(std::chrono::milliseconds(1500));
-    CHECK(fs::is_empty(card) && snapshot(away) == then);
-    last = last_of(manager, "install", "fake");
+    CHECK(fs::is_empty(card) && snapshot(away) == then && fs::exists(away / "Melodee/Schwung/manager-cache/download.tar.gz"));
+    auto last = last_of(manager, "install", "fake");
     CHECK(!bool(last["ok"]));
     CHECK_SAYS(text(last["why"]), "card");
     CHECK(text(state_of(manager)["card"]).empty());
@@ -1685,15 +1826,151 @@ void test_manager_jobs() {
     std::ofstream(root / ".installing/unpack/fake/half.bin") << "half";
     manager.set_card(card.string());
     CHECK(wait_until([&] { return !text(state_of(manager)["card"]).empty() && !manager.busy_with_card(); }));
-    seen = changes();
+    seen = view.changes();
     CHECK(seen.size() >= 2 && seen[seen.size() - 2].top.empty() && seen.back().top == card.string() && seen.back().unpack_left);
     CHECK(!fs::exists(root / ".installing") && !fs::exists(cache / "download.tar.gz"));
     CHECK(read(root / "sound_generators/fake/dsp.so") == "dsp one" && version_of(root / "sound_generators/fake") == "1.0.0");
-    // Lent with nothing running: let go at once.
+
+    // Lent: release_card() waits until the manager has let go and the view was told; what was being fetched is
+    // removed through the folder still open, so nothing of the manager's is left on the lent card.
+    view.clear();
+    CHECK(manager.install("fake"));
+    CHECK(downloading(manager));
+    start = std::chrono::steady_clock::now();
+    CHECK(manager.release_card());
+    CHECK(seconds_since(start) >= 0.3 && seconds_since(start) < 2 && !manager.busy_with_card() && !open_under(card));
+    seen = view.changes();
+    CHECK(!seen.empty() && seen.back().top.empty() && !seen.back().file_open);
+    CHECK(!fs::exists(cache / "download.tar.gz") && read(root / "sound_generators/fake/dsp.so") == "dsp one");
+    CHECK_SAYS(text(last_of(manager, "install", "fake")["why"]), "lent");
+    // Lent with nothing running: let go at once (the view's own time).
+    manager.set_card(card.string());
+    CHECK(wait_until([&] { return !text(state_of(manager)["card"]).empty() && !manager.busy_with_card(); }));
+    start = std::chrono::steady_clock::now();
+    CHECK(manager.release_card() && seconds_since(start) < 1 && !open_under(card) && view.changes().back().top.empty());
+
+    // Pulled, and another card in at once: the first let go of and taken from the view, then the other shown and used.
+    manager.set_card(card.string());
+    CHECK(wait_until([&] { return !text(state_of(manager)["card"]).empty() && !manager.busy_with_card(); }));
+    view.clear();
+    CHECK(manager.install("fake"));
+    CHECK(downloading(manager));
     start = std::chrono::steady_clock::now();
     manager.set_card("");
-    CHECK(seconds_since(start) < 1 && !open_under(card) && changes().back().top.empty());
+    manager.set_card(other.string());
+    CHECK(seconds_since(start) < 0.1);
+    CHECK(wait_until([&] { return text(state_of(manager)["card"]) == (other / "Melodee/Schwung").string() && !manager.busy_with_card(); }));
+    seen = view.changes();
+    CHECK(seen.size() == 2 && seen[0].top.empty() && !seen[0].file_open && seen[1].top == other.string());
+    CHECK_SAYS(text(last_of(manager, "install", "fake")["why"]), "card");
+    // The same card out and in again at once (another card in the same slot, at the same mount point): let go of,
+    // taken from the view and shown again, what the cut left finished.
+    manager.set_card(card.string());
+    CHECK(wait_until([&] { return text(state_of(manager)["card"]) == (card / "Melodee/Schwung").string() && !manager.busy_with_card(); }));
+    view.clear();
+    CHECK(manager.install("fake"));
+    CHECK(downloading(manager));
+    manager.set_card("");
+    manager.set_card(card.string());
+    CHECK(wait_until([&] {
+        const auto now = view.changes();
+        return now.size() == 2 && !manager.busy_with_card() && !text(state_of(manager)["card"]).empty();
+    }));
+    seen = view.changes();
+    CHECK(seen.size() == 2 && seen[0].top.empty() && seen[1].top == card.string());
+    CHECK(!fs::exists(cache / "download.tar.gz") && read(root / "sound_generators/fake/dsp.so") == "dsp one");
+    view.slow_away = 0;
     manager.stop();
+
+    // An upload queued behind a refresh, the card lent: dropped, deleted, and named by its file's name; one queued
+    // when stop() comes: deleted too.
+    auto stalling = schwung::schwung_sources();
+    stalling.catalog = plain_site + "/stall";
+    {
+        schwung::Manager slow(stalling, test_limits());
+        slow.start();
+        slow.set_card(card.string());
+        const fs::path upload = card / "upload one.tar.gz";
+        fs::copy_file(archive("good-1.tar.gz"), upload);
+        const int stalls = count("/stall");
+        CHECK(slow.refresh());
+        CHECK(wait_until([&] { return count("/stall") == stalls + 1; }));
+        CHECK(slow.install_file(upload.string()));
+        CHECK(slow.release_card());
+        const auto dropped = state_of(slow)["last"];
+        CHECK(text(dropped["do"]) == "install_file" && text(dropped["id"]) == "upload one.tar.gz" && !bool(dropped["ok"]));
+        CHECK(!fs::exists(upload));
+        slow.set_card(card.string());
+        const fs::path second = card / "upload two.tar.gz";
+        fs::copy_file(archive("good-1.tar.gz"), second);
+        CHECK(wait_until([&] { return count("/stall") >= stalls + 2; }));
+        CHECK(slow.install_file(second.string()));
+        slow.stop();
+        CHECK(!fs::exists(second));
+    }
+    control("fake=good");
+    fs::remove_all(card);
+    fs::remove_all(other);
+}
+
+// A module's download: ended when nothing comes for a while, or after its time in all; the room the card must keep,
+// by the length the server says and as it comes. Limits made small, the card's room as the test says.
+void test_limits_and_room() {
+    const fs::path card = fresh_card("limits-card"), root = card / "Melodee/Schwung/modules";
+    const fs::path cache = card / "Melodee/Schwung/manager-cache";
+    auto limits = test_limits();
+    limits.module_idle_seconds = 1;
+    limits.module_most_seconds = 10;
+    limits.reserve = 256 << 10;
+    std::atomic<bool> unsized_room {false};
+    limits.room = [&](int file) -> uint64_t {
+        struct stat about {};
+        const uint64_t written = ::fstat(file, &about) == 0 ? uint64_t(about.st_size) : 0;
+        const uint64_t room = 512u << 10; // the slow archive (over 1 MB) and the reserve do not fit
+        return unsized_room ? room - std::min(written, room) : room;
+    };
+    schwung::Manager manager(schwung::schwung_sources(), limits);
+    manager.set_network([](const std::atomic<bool>&) { return false; }); // no network: no second try
+    manager.start();
+    CHECK(manager.running());
+    if (!manager.running()) return;
+    manager.set_card(card.string());
+    // Its length said, more than the room leaves: refused before it comes.
+    control("fake=slow");
+    auto start = std::chrono::steady_clock::now();
+    CHECK(manager.install("fake"));
+    auto last = last_of(manager, "install", "fake");
+    CHECK(!bool(last["ok"]) && seconds_since(start) < 2 && !fs::exists(cache / "download.tar.gz") && !fs::exists(root / "sound_generators/fake"));
+    CHECK_SAYS(text(last["why"]), "room");
+    // Its length not said: stopped once what came leaves less than the reserve.
+    unsized_room = true;
+    control("fake=unsized");
+    CHECK(manager.install("fake"));
+    last = last_of(manager, "install", "fake");
+    CHECK(!bool(last["ok"]) && !fs::exists(cache / "download.tar.gz") && !fs::exists(root / "sound_generators/fake"));
+    CHECK_SAYS(text(last["why"]), "room");
+    unsized_room = false;
+    // Nothing coming for a second: ended.
+    control("fake=pause");
+    start = std::chrono::steady_clock::now();
+    CHECK(manager.install("fake"));
+    last = last_of(manager, "install", "fake");
+    CHECK(!bool(last["ok"]) && seconds_since(start) < 4 && !fs::exists(cache / "download.tar.gz"));
+    manager.stop();
+    // Coming, but slower than its time in all allows (2 s here, 30 minutes on the MPC): ended.
+    auto timed = test_limits();
+    timed.module_idle_seconds = 30;
+    timed.module_most_seconds = 2;
+    schwung::Manager slow(schwung::schwung_sources(), timed);
+    slow.set_network([](const std::atomic<bool>&) { return false; });
+    slow.start();
+    slow.set_card(card.string());
+    control("fake=slow");
+    start = std::chrono::steady_clock::now();
+    CHECK(slow.install("fake"));
+    last = last_of(slow, "install", "fake");
+    CHECK(!bool(last["ok"]) && seconds_since(start) < 4.5 && !fs::exists(cache / "download.tar.gz"));
+    slow.stop();
     control("fake=good");
     fs::remove_all(card);
 }
@@ -1704,7 +1981,8 @@ int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "--fetch") {
         const std::atomic<bool> never {false};
         const auto result = melodee::net::fetch(argv[2], 10, 1 << 20, [](const char*, size_t) { return true; }, never);
-        std::cout << melodee::net::error_name(result.error) << ": " << result.why << "\n";
+        std::cout << (result.error == melodee::net::FetchError::None ? "ok" : melodee::net::error_name(result.error)) << ": "
+                  << result.why << "\n";
         return 0;
     }
     if (argc != 4) {
@@ -1729,13 +2007,19 @@ int main(int argc, char** argv) {
     const char* plain = std::getenv("MELODEE_TEST_PLAIN");
     const char* secure = std::getenv("MELODEE_TEST_SECURE");
     const char* wrong = std::getenv("MELODEE_TEST_WRONG");
-    if (plain && secure && wrong) {
+    const char* dead = std::getenv("MELODEE_TEST_DEAD");
+    const char* handshake = std::getenv("MELODEE_TEST_HANDSHAKE");
+    if (plain && secure && wrong && dead && handshake) {
         plain_site = plain;
         secure_site = secure;
         wrong_site = wrong;
+        dead_site = dead;
+        handshake_site = handshake;
         test_fetch();
         test_catalog_fetched();
         test_manager_jobs();
+        test_card_comes_and_goes();
+        test_limits_and_room();
     } else {
         std::cout << "schwung-manager: no stand-in server given: fetching and the manager not checked\n";
     }
