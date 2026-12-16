@@ -50,6 +50,7 @@ For the complete control reference, see [MELODEE.md](MELODEE.md).
    - [Plug-in effects](guide/plug-ins.md#plug-in-effects)
    - [MIDI FX plug-ins](guide/plug-ins.md#midi-fx-plug-ins)
    - [A plug-in's own screen](guide/plug-ins.md#a-plug-ins-own-screen)
+   - [Schwung modules](guide/plug-ins.md#schwung-modules)
    - [Neural Amp Modeler](guide/plug-ins.md#neural-amp-modeler)
    - [Plugin Data](guide/plug-ins.md#plugin-data)
    - [Latency and sample rate](guide/plug-ins.md#latency-and-sample-rate)

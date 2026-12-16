@@ -25,6 +25,8 @@ sample-base runtime in the `base/` submodule. Layering follows
 | `model/` | The project: tracks, clips (event lists), song, mix, motion, kits, limits (`limits.h`). Plain data, no threads. |
 | `engine/` | Audio: DSP pieces, the sampler, PLUGIN tracks' engine and MIDI's silent one, effects and punches, the Looper (`looper.*`), the engine host (16 tracks and L1–L4, mixer, sequencer clock, MIDI out timing) and the command queue that feeds it. |
 | `plugin/` | Plug-ins (below, "Plug-ins"): the rack that loads them on its own thread, JUCE's headless VST3 and LV2 hosts, Melodee's own CLAP host (`clap_instance.*`) and VST2 host with its 32-bit bridge (`bridge32/`), the GUI-library stubs and bridge runtime carried in the binary. Only `plugin_runner.h` reaches the engine host. |
+| `schwung/` | Schwung's modules (below, "Schwung modules"): the module host, shared with melodee-move; on the MPC, its device (`mpc_device.*`), the view, the catalog's manager and installer. |
+| `net/` | The internet a computer shares over the cable (`usb_lease.*`) and HTTPS through the MPC's libcurl (`https.*`), for the manager. |
 | `ui/` | The design system: tokens, the Rubik typeface, the components every page is built from. |
 | `pages/` | One file per page: what it draws from a snapshot and what its pads, pots, wheel and soft keys do. |
 | `shell/` | The control grammar and everything around the pages: printed buttons and their Shift jobs, Shift + pad (`shift_pad_jobs`), Pad Bank, mute mode, Note Repeat, the Seq layer (`seq_layer`), undo, the fader, takeover, lights, MIDI in and out, the card (`project_store`, `sample_library`, `card_access`), audio input and renders, and the snapshot handed to the screen. |
@@ -3213,6 +3215,136 @@ it is moved, or from the old folder while it is still there (`card_plugin_path()
   plug-in on the MPC before loading it in Melodee (its README has
   measurements).
 
+## Schwung modules
+
+[Schwung](https://github.com/charlesvestal/schwung)'s sound generators,
+audio effects and MIDI effects, a device's own plug-in kind
+(`plugin/plugin_kinds.h`) beside VST3, LV2, CLAP and VST2. The module host
+(`schwung/`) is shared with melodee-move, which gives it the Move as its
+`schwung::Device`; `main()` gives it the MPC's (`schwung::use_mpc()`,
+`schwung/mpc_device.*`), in this repository's build alone. Design:
+[the spec](superpowers/specs/2026-12-16-schwung-modules-design.md). The
+user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
+
+- **In the pickers.** A `Schwung` folder at the top of `Melodee/Plugins`
+  while a module is installed, with `Synths`, `Audio FX` and `MIDI FX` for
+  each kind there is one of (`folders()` in `schwung/module_plugin.cpp`),
+  rows tagged SCHWUNG. A MIDI effect is listed in the MIDI FX list by
+  itself and refused elsewhere (MIDI FX only, `insert_why()`). Synths and
+  audio effects open at 44.1 kHz, the rack converting as for Open MPC
+  (`fixed_rate`); MIDI effects at the device's rate (`midi_fx.*`:
+  `process_midi` a message, `tick` once a block). On the MPC sound
+  generators also get Melodee's Start, Stop and clock as MIDI
+  (`Device::sounds_clocked`; Breakbeat plays from it). A project keeps each
+  module's values, its preset, a synth's `state` and its pages' places.
+  Pages: above, "A plug-in's own screen", and `schwung/host.js`.
+- **The tab** (`web/schwung_routes.*`, `web/static/modules.*`): GET
+  `/modules`, `/modules.js`, `/schwung/state`; POST `/schwung/refresh`,
+  `/schwung/install?id=`, `/schwung/remove?id=`, `/schwung/update-all`,
+  `/schwung/upload?name=` (the body a `.tar.gz` or `.tgz`, streamed onto
+  the card). A post answers 202 once queued, 400 an id or file name it
+  does not take, 409 the card away or the queue full, 413 an upload larger
+  than a module may be (1 GB), 507 no room on the card; each needs
+  X-Melodee. Without a manager (melodee-move) every one is 404 and no menu
+  has the tab (`bundled_reply()`).
+- **The manager** (`schwung/manager.*`), started where modules live on a
+  card (`Device::on_card`): its own thread, one job at a time; the page
+  only queues and reads `state_json()`. `module-catalog.json`
+  (raw.githubusercontent.com) and `release-metadata.json` (Schwung's
+  catalog site) are kept 5 minutes, the last good copy in
+  `Melodee/Schwung/manager-cache/` with its age; lists take 15 s and 8 MB
+  at the most, an archive ends after 30 s with nothing coming or 30
+  minutes in all. Install takes what `requires_modules` names first, the
+  module's `release.json` on its default branch, else
+  `releases/latest/download/<asset>`; stable releases only. `catalog.cpp`
+  decides what is offered: `sound_generator`, `audio_fx` and `midi_fx`;
+  `tool` and `overtake` are Move only; `min_host_version` is compared with
+  1.10.0, the Schwung whose code Melodee carries; `not_working` lists
+  modules found not to work on the MPC, with the reason the tab shows
+  (`tools/schwung_check.py` runs the catalog's modules in the build
+  image). An upload goes to `manager-cache/upload-<n>.tar.gz` and installs
+  alone, without what it needs.
+- **The installer** (`schwung/installer.*`, `archive.*`): a new version is
+  unpacked beside the old one (`modules/.installing`), checked and swapped
+  in whole, keeping `config.json`, `secrets/` and every file the new
+  version does not ship; markers and a carry list make each step one a
+  pulled card or a power cut can stop at, and what is in doubt is held in
+  `.installing/held/<id>`, never deleted. An archive with a path or a link
+  outside its folder, or a device file, is refused; links become copies
+  (exFAT holds none), and a name the card cannot hold refuses the install
+  with the name, the old version untouched.
+- **The view** (`schwung/private_view.*`). Modules name
+  `/data/UserData/schwung` and folders beside it in their code. In a mount
+  namespace of Melodee's own, made in `main()` before the first thread,
+  `/data/UserData` is a folder in RAM (`/run/melodee-schwung/view`): the
+  real one is never read or written. In it `schwung/` (RAM) holds links:
+  `shared/`, `shadow/` and `host/` to Schwung's screen code (carried in the
+  binary, `tools/schwung_pack.py`, unpacked into
+  `/run/melodee-schwung/root` when first wanted); `modules`, `presets`, the
+  data folders and files modules write by name (`cache`, `config`,
+  `surge-config`, `forge_kits.dat` ...: `wanted[]`) and every other entry to
+  the card's `Melodee/Schwung`. Beside it `UserLibrary`, `pianoteq`,
+  `war_bells_presets` and every other entry of the card's
+  `Melodee/Schwung/UserData` are links there; `breakbeat-samples` is a
+  folder in RAM of links (Breakbeat makes links, exFAT holds none);
+  `move-anything` is a link to `schwung`. What a module makes under a new
+  name is in RAM, gone at the next start. Not shown, no module opens
+  ("Schwung's folder is not set up", `Device::held_back`). The view holds
+  no reference to the card, so lending it lets go as before; the manager
+  lets go first (`release_card()`, up to 10 s).
+- **Running from RAM.** The card is `noexec`: as a module loads, its ELF
+  files and scripts are copied into `/run/melodee-schwung/stage/<n>` and
+  the rest linked to the card. Refused with "Not enough memory for it"
+  where MemAvailable is less than the copy and 300 MB
+  (`memory_reserve`), or `/run` less than the copy and 16 MB. Radio
+  Garden takes about 133 MB, Webstream about 356 MB. A module with
+  programs of its own, or libraries it opens itself, is told its RAM copy
+  as its folder. SIGPIPE is ignored from the first copy on, so a module
+  writing to a program that has gone gets EPIPE.
+- **The internet** (`net/usb_lease.*`). The MPC's `usb0` is
+  192.168.155.1/28 with a DHCP server and no router. A computer that
+  shares its internet answers DHCP in a range of its own (macOS
+  192.168.2.1, Windows 192.168.137.1, Linux 10.42.0.1). Every 30 s while
+  no one answers ARP in the MPC's own range, at once when the cable comes
+  up or the tab asks (`need()`, Try again), BusyBox `udhcpc` asks for a
+  lease: a second address on `usb0` (label `usb0:melodee`) and a default
+  route (metric 2048, protocol 77), for this run only, taken away when
+  the lease ends or Melodee stops; 192.168.155.1 and its DHCP server stay.
+  The lease's router is looked at every 30 s; three looks unanswered end
+  the lease. melodee.local answers each computer with the address in its
+  own range (`web/mdns.cpp` `address_for()`).
+- **Who the page answers** (`WebApp::only_from()`, `UsbLease::may_ask()`):
+  loopback, the lease's router, and in 192.168.155.0/28 anyone while no
+  lease is held, only the router's hardware address while one is; others
+  get 403 ("Only the computer joined to the MPC by its cable"). File
+  sharing (SMB) and Screen Mirror's stream (port 8090) are the base's and
+  answer anyone on the network the computer shares to; a device that
+  forges the computer's addresses is not told apart. A Mac that shares has
+  no address in 192.168.155.0/28, so 192.168.155.1 does not answer it, and
+  firmware 1.3's SSH (listening there alone) cannot be reached:
+  `device.py` needs sharing off. Turned off, macOS can be left with no
+  working address on the cable until it is plugged in again.
+- **Names and HTTPS** (`net/https.*`). Fetches go through the MPC's own
+  `libcurl.so.4`, opened at run time (none: each fetch fails with
+  NoLibrary), https only, certificates always checked against the
+  system's CA bundle; a refusal before 2026 says the clock is wrong. The
+  MPC's `/etc/resolv.conf` names connman's resolver on localhost, which
+  knows nothing of `usb0`: libcurl is told the lease's name servers
+  (CURLOPT_DNS_SERVERS), and in Melodee's namespace alone a file naming
+  them (`/run/melodee-schwung/resolv.conf`) is shown in place of the one
+  `/etc/resolv.conf` leads to, for the programs modules start
+  (`give_name_servers()`).
+- **Tests' settings.** `$MELODEE_SCHWUNG_CATALOG`, `_METADATA`, `_RAW` and
+  `_GITHUB` name other sources, `$MELODEE_NET_PLAIN` the plain-http origins
+  allowed, `$MELODEE_NET_CA` a CA bundle, `$MELODEE_CURL` the library;
+  `$MELODEE_SCHWUNG_RUN` stands in for `/run/melodee-schwung`,
+  `$MELODEE_SCHWUNG_MEMINFO` for `/proc/meminfo`, and
+  `$MELODEE_SCHWUNG_CUT=<step>` ends an install at a step, as a pulled card
+  would.
+- **Not covered.** As for every plug-in, a module's values take no undo
+  and no Motion. Schwung's My Presets names a preset on Schwung's own
+  keyboard (encoder, push, B1 cancels), not Melodee's naming screen.
+
 ## Files on the card
 
 - `Melodee/Projects/**.mldp`: tagged sections, so older files stay
@@ -3236,6 +3368,14 @@ it is moved, or from the old folder while it is still there (`card_plugin_path()
 - `Melodee/Plugins/`: plug-ins, read only (above, "Plug-ins").
 - `Melodee/Plugin Data/`: the plug-ins' home: their presets and settings
   (above, "Plug-ins").
+- `Melodee/Schwung/`: Schwung's folder as modules see it through the view
+  (above, "Schwung modules"): `modules/<sound_generators|audio_fx|midi_fx>/<id>/`
+  as Schwung lays them out, `presets/<id>/` (My Presets), the data folders
+  and files modules write by name (`config`, `cache`, `module_data` ...),
+  `UserData/` for what modules keep beside Schwung's folder
+  (`UserLibrary`, `pianoteq` ...), and `manager-cache/`: the last good
+  catalog and release metadata, and an archive while it comes. Made when
+  a module is first installed or loaded; never on internal storage.
 - `Melodee/settings`: Melodee's settings, MIDI Config, Input Config, the
   favourites, the project to open at start (`start=`) and the one last
   opened or saved (`last=`), opened at start when none is set. Written
@@ -3493,7 +3633,8 @@ Melodee stops the stock web server
 (`az0x-webserver`, Akai's updater) as the page starts and takes port 80; the
 base's `restore-stock.sh` starts it again whenever Melodee stops, a crash
 too. If port 80 is still held, the page is on port 8080.
-It has four tabs: **Device**, **Files**, **Quickstart** and **Manual**.
+It has five tabs: **Device**, **Files**, **Modules** (above, "Schwung
+modules"), **Quickstart** and **Manual**.
 **Files** (`web/card_files.*`) lists the card's folders (hidden files and
 System Volume Information left out), plays audio files in the browser,
 downloads any file, uploads files by button or drop into the folder open
@@ -3503,7 +3644,7 @@ folders and deletes files or folders after the browser asks. `autorun/` and
 (their real place, so a link or another case does not reach them either);
 the card's top and `Melodee/` cannot be deleted. Paths are checked to stay on the card (no `..`, no hidden parts,
 links followed). A change makes the sample browser and the project list look
-again. The last two
+again. **Quickstart** and **Manual**
 are this repository's `QUICKSTART.md`, `GUIDE.md` and `guide/*.md` with
 their images, turned into pages by `tools/web_bundle.py` at build time and
 carried in the binary (`web/web_bundle.*`, about 5 MB); they read the same

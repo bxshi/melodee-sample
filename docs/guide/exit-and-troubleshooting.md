@@ -57,7 +57,11 @@ plug-in that loads but cannot open shows **WON'T OPEN** or **MISSING
 LIBRARY** on Stage's **EDIT** page. If a 32-bit plug-in crashes, its page says
 **STOPPED**: pick it again to reopen it. A plug-in with **Stopped Melodee** on
 its row stopped Melodee while the list looked at it (see
-[Plug-in instruments](plug-ins.md#plug-in-instruments)).
+[Plug-in instruments](plug-ins.md#plug-in-instruments)). For a Schwung
+module, see [When a module does not load](plug-ins.md#when-a-module-does-not-load).
+
+**melodee.local does not open after a Mac stops sharing its internet.**
+Unplug the USB-C cable, wait a few seconds and plug it back in.
 
 **An instrument or a long sample loads slowly.** An instrument's FLAC,
 Ogg, AIFF and SoundFont samples, and long MP3, FLAC, Ogg and AIFF samples,

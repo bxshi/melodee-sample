@@ -59,6 +59,10 @@ https://github.com/keremimo/mpc-vst-melodee-poly/releases/latest
 https://github.com/keremimo/mpc-vst-melodee-pd/releases/latest
 https://github.com/keremimo/mpc-vst-melodee-chip/releases/latest
 
+Schwung modules, synths and effects made for Ableton Move: on
+http://melodee.local, Modules. Share your computer's internet with the
+MPC first; the page shows how. They are kept in Melodee/Schwung on the card.
+
 New to Melodee? The quickstart, with pictures of each screen:
 https://github.com/keremimo/melodee-sample/blob/main/docs/QUICKSTART.md
 The user guide, with every page and control:
@@ -116,4 +120,6 @@ program, stems/melodee-stems, built on SpleeterRT (GPL 3.0) and OpenBLAS
 Record to notes on Guitar and Piano runs notes/melodee-notes on ONNX Runtime
 (MIT), with the guitar and piano networks Xavier Riley publishes (MIT) beside
 it; see licenses/notes/.
+Schwung modules' pages run Schwung's screen code (MIT) on QuickJS (MIT);
+see licenses/Schwung-LICENSE.txt and licenses/QuickJS-LICENSE.txt.
 Not affiliated with or endorsed by inMusic or Akai Professional.

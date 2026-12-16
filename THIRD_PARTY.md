@@ -106,32 +106,43 @@ melodee-move, which gives it the Ableton Move as its device.
 - A module's pages are Schwung's own screen code (its shadow UI's grid host
   and My Presets, `src/shadow/shadow_ui_param_pages.mjs`,
   `shadow_ui_presets.mjs`, `shadow_ui_settings.mjs`, and its shared
-  libraries, `src/shared`), run by `host.js` (`schwung_pages.*`) and
-  imported at run time from the Schwung installed on the device. It is never
-  shipped or tracked here: `src/melodee/dependencies.py` fetches Schwung
-  v1.10.0 (commit `753ee1ab6c8b67743eabfe0a6583a5cd707d00aa`, checked
-  against a pinned SHA-256) into ignored `build/deps/schwung/` for the
-  tests, its screen font drawn from Schwung's own table of it
-  (`tools/param-pages/font5x7.json`). What Schwung's `src/shadow/shadow_ui.js`
-  gives that code (its `ctx`, views, input routing, tick and draw order) is
-  adapted from it in `host.js`; Schwung's screen, its shapes and font, is
+  libraries, `src/shared`), run by `host.js` (`schwung_pages.*`).
+  `src/melodee/dependencies.py` fetches Schwung v1.10.0 (commit
+  `753ee1ab6c8b67743eabfe0a6583a5cd707d00aa`, checked against a pinned
+  SHA-256) into ignored `build/deps/schwung/`: its `src/shared` and
+  `src/shadow`, its `LICENSE`, and its screen font, drawn from Schwung's own
+  table of it (`tools/param-pages/font5x7.json`; Schwung's
+  `scripts/generate_font.py` says that font is adapted from
+  https://github.com/noopkat/oled-font-5x7, MIT). None of it is tracked
+  here. On the MPC, Melodee's binary carries those files unchanged
+  (`tools/schwung_pack.py`, `src/melodee/schwung/schwung_pack.S`) and
+  unpacks them into RAM the first time a module wants them; melodee-move
+  reads them from the Schwung installed on the Move. As two of them are read,
+  `canvas_page.cpp` puts in three seams of Melodee's own (footers in the
+  device's words, a page described as its controller describes it); the
+  files stay as they are. What Schwung's `src/shadow/shadow_ui.js` gives that
+  code (its `ctx`, views, input routing, tick and draw order) is adapted from
+  it in `host.js`; Schwung's screen, its shapes and font, is
   `schwung_display.*`, adapted from its `src/host/js_display.c`. Both say so
-  at their top, with Schwung's copyright line.
+  at their top, with Schwung's copyright line. Release zips include
+  Schwung's `LICENSE` as `licenses/Schwung-LICENSE.txt`.
 - Schwung's canvas page contract (`canvas_overlay` and its hooks, the `ctx`
   a page draws and reads through, `handleBack`'s true, the entering push
   kept by the host) and its bitmap font's file format are written in
   `canvas_page.*` from Schwung's `docs/CANVAS_PAGES.md`,
   `src/host/js_display.c` and the pages Radio Garden and Webstream ship. No
-  code is copied; the font is read from the device's Schwung at run time,
-  never shipped.
+  code is copied; the font is read at run time from Schwung's folder (on
+  the MPC, the copy the binary carries, above).
 - Installing modules from Schwung's catalog follows Schwung Manager
   (`schwung-manager/` at v1.10.0, MIT, Copyright (c) 2025-2026 Charles
   Vestal): `catalog.cpp` adapts its catalog, release.json and release
   metadata reading, version compare, update rule and host check
-  (`main.go`, `module_channel.go`), and `installer.cpp` its dependency
+  (`main.go`, `module_channel.go`), `installer.cpp` its dependency
   order, dependents, kind folders, kept user state, version pin and
-  file-by-file merge (`main.go`, `module_config.go`, `atomic_install.go`).
-  Both say so at their top, with Schwung's copyright line. The archive
+  file-by-file merge (`main.go`, `module_config.go`, `atomic_install.go`),
+  and `manager.cpp` its catalog service (the copies kept, how old they are)
+  and `installModuleWithDeps()` (`main.go`). Each says so at its top, with
+  Schwung's copyright line. The archive
   reader (`archive.cpp`) is Melodee's own; `tests/schwung/catalog/` is cut
   from Schwung's `module-catalog.json` and the release metadata Schwung
   Manager reads.
@@ -139,9 +150,15 @@ melodee-move, which gives it the Ableton Move as its device.
   Charlie Gordon, MIT), the release Schwung builds (its
   `libs/quickjs/quickjs-2025-04-26`, file for file), runs those pages:
   `src/melodee/dependencies.py` fetches it into ignored `build/deps/quickjs/`
-  against a pinned SHA-256; it is linked into the binary.
+  against a pinned SHA-256; it is linked into the binary. Release zips
+  include its `LICENSE` as `licenses/QuickJS-LICENSE.txt`.
+- On the MPC, the catalog and modules come over HTTPS
+  (`src/melodee/net/https.cpp`) through the MPC's own libcurl
+  (`libcurl.so.4`, curl licence), opened at run time. Nothing of curl is
+  shipped or linked: the option numbers and codes Melodee uses are declared
+  from its public `curl.h`.
 
-melodee-move's packages carry Schwung's and QuickJS's licences
+melodee-move's packages carry Schwung's and QuickJS's licences too
 (`licenses/Schwung-LICENSE.txt`, `licenses/QuickJS-LICENSE.txt`).
 
 ## Stem separator

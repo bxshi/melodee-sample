@@ -4,6 +4,8 @@ Previous: [Kits and sampling](kits-and-sampling.md) Â· [Contents](../GUIDE.md) Â
 
 Melodee hosts VST3, LV2, CLAP and VST2 plug-ins, instruments and effects.
 CLAP and 64-bit VST2 plug-ins can also be [MIDI FX](#midi-fx-plug-ins).
+Melodee also plays [Schwung modules](#schwung-modules), synths and effects
+made for Ableton Move.
 
 ## What runs
 
@@ -92,7 +94,8 @@ pick the plug-in again with **SAMPLE SELECT**.
 
 ![The plug-in picker](../images/screens/plugins.png)
 
-The picker tags each plug-in with its format (VST3, LV2, CLAP, VST2, ARMV7) and shows
+The picker tags each plug-in with its format (VST3, LV2, CLAP, VST2, ARMV7,
+SCHWUNG) and shows
 a keyboard for instruments or sliders for effects. A check marks the plug-in
 loaded. A bundle with many plug-ins shows as one row with a count; push to
 open it. **K1** jumps through the list.
@@ -367,6 +370,167 @@ yourself.
   need the screen.
 
 Screen makers: [Companion screens](../PLUGIN_COMPANIONS.md).
+
+## Schwung modules
+
+[Schwung](https://github.com/charlesvestal/schwung) is a module system for
+Ableton Move. Its synths, audio effects and MIDI effects play in Melodee.
+Install them from the **Modules** tab of the web page, then pick them as
+you pick a plug-in.
+
+### Install a module
+
+1. Connect the MPC to your computer with USB-C, and share the computer's
+   internet with the MPC (see
+   [Share your computer's internet](#share-your-computers-internet)).
+2. Open **http://melodee.local** and click **Modules**. The tab lists
+   Schwung's catalog.
+3. Search, or click **Synths**, **Audio FX**, **MIDI FX**, **Installed** or
+   **Updates** to narrow the list.
+4. Click **Install**. The modules it needs install first.
+
+The MPC installs one module at a time, onto the card, and the tab shows how
+far it is. You can close the page meanwhile. Modules install only while the
+card is in the MPC, not while SD card access lends it to the computer.
+
+- **Update** installs a module's newer version, **Update all** every one.
+  Files you added to a module's folder stay.
+- **Remove** deletes a module's folder from the card, files you added
+  included, once you confirm. A module that another installed module needs
+  stays: remove that one first.
+- **Check again** reads the catalog again. Without the internet the tab
+  shows the catalog as the MPC last read it, and how old it is.
+
+Modules need the internet to be found and installed, not to play. A module
+that uses the internet itself, such as internet radio or a YouTube search,
+needs it while it plays.
+
+**Install from a file**, under the list, takes a module's archive
+(`.tar.gz` or `.tgz`) you downloaded on the computer: drop it on the page or
+click to choose it. The MPC needs no internet for it. The modules it needs
+do not come with it: install them too.
+
+### Share your computer's internet
+
+The MPC has no Wi-Fi: it goes online through the computer it is connected
+to by USB-C. Turn sharing on once. The **Modules** tab shows these steps
+when the MPC has no internet.
+
+Share to the MPC's USB network alone: not to Wi-Fi as well, and not as a
+bridge. Every device on the network you share to could reach the MPC.
+
+**macOS**
+
+1. Open **System Settings**, then **General**, then **Sharing**.
+2. Click the **i** next to **Internet Sharing**.
+3. Under **Share your connection from**, choose how your Mac is online, such
+   as Wi-Fi.
+4. Under **To devices using**, turn on only the USB network that appeared
+   when you plugged the MPC in.
+5. Click **Done**, then turn **Internet Sharing** on.
+
+**Windows**
+
+1. Press Windows+R, type `ncpa.cpl` and press Enter.
+2. Right-click the connection your computer is online with, such as Wi-Fi,
+   and choose **Properties**.
+3. On the **Sharing** tab, tick **Allow other network users to connect
+   through this computer's Internet connection**. Do not use **Bridge
+   Connections**.
+4. If it asks for a **Home networking connection**, choose the USB network
+   that appeared when you plugged the MPC in. Click **OK**.
+
+**Linux**
+
+1. Open your network settings and find the wired connection that appeared
+   when you plugged the MPC in (`nm-connection-editor` shows it on most
+   desktops).
+2. In its **IPv4** settings, set the method to **Shared to other
+   computers** and save.
+3. Turn that connection off and on again, or unplug the cable and plug it
+   back in.
+
+The MPC finds the internet within about a minute. **Try again** on the tab
+asks at once.
+
+- Your computer's address on the cable changes when sharing starts or
+  stops. **http://melodee.local** opens either way, up to about a minute
+  after the change. While a Mac shares, **http://192.168.155.1** does not
+  open.
+- If melodee.local does not open after you turn sharing off on a Mac,
+  unplug the USB-C cable, wait a few seconds and plug it back in.
+- While your computer shares, the web page answers that computer alone.
+  File sharing, and Screen Mirror over the network while it is on, answer
+  any device on the network your computer shares to. A device made to copy your computer's
+  addresses could still reach the page.
+
+### Play a module
+
+Installed modules are in the plug-in picker's **Schwung** folder, at the
+top of **PLUGINS**: **Synths**, **Audio FX** and **MIDI FX**, each while
+one of its kind is installed. Their rows say **SCHWUNG**.
+
+- A synth is a track's instrument: pick it as any
+  [plug-in instrument](#plug-in-instruments).
+- An audio effect goes on an effect chain: open the effect picker's
+  **Plug-ins**, then **Schwung** (see [Plug-in effects](#plug-in-effects)).
+- A MIDI effect goes in a track's MIDI FX: the MIDI FX list has every one
+  installed (see [MIDI FX plug-ins](#midi-fx-plug-ins)). In the plug-in
+  picker it is dimmed, with **MIDI FX only**.
+
+Modules draw their own pages, worked with the MPC's controls (see
+[A plug-in's own screen](#a-plug-ins-own-screen)). The project keeps each
+module's settings. As on any plug-in, undo and motion do not cover a
+module's knobs. Synths and audio effects run at 44.1 kHz: at 48 or 96 kHz
+Melodee converts them, as it does Open MPC plug-ins. MIDI effects run at
+Melodee's own rate.
+
+### Where modules keep their files
+
+Modules, and everything they save, are on the card in `Melodee/Schwung`,
+never on the MPC's internal storage. Without a card, nothing installs.
+
+| Folder | Contents |
+| --- | --- |
+| `Melodee/Schwung/modules/` | The modules, a folder each, in `sound_generators`, `audio_fx` and `midi_fx` |
+| `Melodee/Schwung/presets/` | What you save in a module's **My Presets**, a folder a module |
+| `Melodee/Schwung/UserData/` | What modules keep beside Schwung on the Move, such as `UserLibrary` |
+| `Melodee/Schwung/` | Settings and data modules save, in `config`, `cache` and other folders |
+
+A module that needs files of its own (sound banks, ROM dumps, samples) says
+so on its row in the tab, with the folder they go in: its own folder,
+`Melodee/Schwung/modules/<kind>/<module>/`. Once it is installed, **Open the
+folder in Files** opens that folder on the **Files** tab. Copy the files
+there, or with SD card access or file sharing. Modules that read the Move's
+User Library find it in `Melodee/Schwung/UserData/UserLibrary`.
+
+### Not on the MPC
+
+- **Move only**: tools and overtake modules take over the Move's pads,
+  steps and screen. The tab lists them at the end, under **Move only**, and
+  does not install them.
+- **Can't run here**: a few modules show this on their row, with the
+  reason, for example one that crashes Melodee or needs a newer Schwung
+  than Melodee carries. The tab does not install them.
+
+### When a module does not load
+
+The picker shows a module that cannot load dimmed, with the reason. A
+module that does not open shows **WON'T OPEN** on its page, with the
+reason.
+
+- **Not enough memory for it**: a module is copied into the MPC's memory
+  as it loads, and Melodee keeps 300 MB free. Most modules are small; Radio
+  Garden takes about 133 MB, Webstream about 356 MB. Remove modules or
+  plug-ins the project does not need, then pick it again.
+- **Schwung's folder is not set up**: Melodee could not set up the folder
+  modules read from as it started, and opens no module. Switch the MPC off
+  and on. If it still says so, report it (see
+  [Troubleshooting](exit-and-troubleshooting.md#troubleshooting)).
+- **Needs Schwung's v2 API**: the module is made for an older Schwung. Look
+  for a newer version of it.
+- **No dsp library**: the module's folder lacks its sound code. Install it
+  again.
 
 ## Neural Amp Modeler
 

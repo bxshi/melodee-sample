@@ -354,6 +354,7 @@ again and Melodee asks whether to eject anyway.
 | `Melodee/Cache/` | Decoded instrument samples, and long MP3, FLAC, Ogg and AIFF samples as WAV. Safe to delete: Melodee makes them again. |
 | `Melodee/Plugins/` | VST3, LV2, CLAP and VST2 plug-ins |
 | `Melodee/Plugin Data/` | Plug-in settings and presets |
+| `Melodee/Schwung/` | Schwung modules, their presets and what they save (see [Where modules keep their files](plug-ins.md#where-modules-keep-their-files)) |
 | `Melodee/Crashes/` | Crash reports, one file a crash (see [Troubleshooting](exit-and-troubleshooting.md#troubleshooting)) |
 | `Melodee/SysEx/` | `.syx` files for MIDI tracks |
 | `Melodee/settings` | Melodee's settings |
@@ -367,7 +368,7 @@ the new place.
 
 While Melodee runs, connect the MPC to a computer with USB-C and open
 **http://melodee.local** (or **http://192.168.155.1**) in a browser. It has
-four tabs:
+five tabs:
 
 - **Device**: the version running, the card's free space and the plug-ins
   in `Melodee/Plugins`. Drop a Melodee release zip on **Update** and press
@@ -379,6 +380,8 @@ four tabs:
   list), make folders and delete files or folders. The browser asks before
   it deletes. An upload never replaces a file of the same name. The
   `autorun` folder is not shown.
+- **Modules**: Schwung's catalog of synths and effects. Install, update and
+  remove modules on the card (see [Schwung modules](plug-ins.md#schwung-modules)).
 - **Quickstart** and **Manual**: the quickstart and this guide. They work
   without an internet connection.
 

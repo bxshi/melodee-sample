@@ -33,6 +33,8 @@ page and control, read the [user guide](docs/GUIDE.md).
 - **Melodee synths**: three Open MPC instruments of its own, Melodee Poly
   (analog-style polysynth), Melodee PD (phase distortion) and Melodee Chip
   (chip voice), each with factory presets.
+- **Schwung modules**: synths and effects made for Ableton Move's
+  [Schwung](https://github.com/charlesvestal/schwung), installed from the web page.
 - **Kits** of 128 pads in 8 banks, with the stock Sample mode pages (Trim,
   Mix, Amp Env, Tune, Play, Filter, Filt Env) plus Layers, Follow (tempo
   follow), Cloud (granular) and a kit filter (Shift on Filter). Each pad has

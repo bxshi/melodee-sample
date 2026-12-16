@@ -16,6 +16,12 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 - **Two more loops for kit pads.** **LOOP** now goes through On, Ping-pong, Quantum and Off.
   - **Ping-pong** plays to the end, back to the loop point and up again (issue 167).
   - **Quantum** holds the tail of the sound at its level, so a bass note, a chord or a cymbal sustains for as long as the pad plays. **END** sets where it is held.
+- **Schwung modules.** Synths, audio effects and MIDI effects made for [Schwung](https://github.com/charlesvestal/schwung) on Ableton Move play in Melodee.
+  - Install, update and remove them on the web page's new **Modules** tab. Share your computer's internet with the MPC first: the tab shows how on macOS, Windows and Linux. **Install from a file** takes a module's archive without the internet.
+  - They are in the plug-in picker's **Schwung** folder: synths as instruments, audio effects in effect chains, MIDI effects in the MIDI FX list.
+  - Their own pages and **My Presets** work with the MPC's controls. The project keeps each module's settings.
+  - Modules and everything they save are in `Melodee/Schwung` on the card.
+  - Tools and overtake modules are Move only, and the tab says which few others cannot run on the MPC, and why.
 
 ### Changed
 

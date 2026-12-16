@@ -174,3 +174,35 @@ address:
 - Turning on Internet Sharing on the Mac once, to check the real thing.
 - Listening to modules on the MPC.
 - Pushing and releasing.
+
+## As built (2026-12-17)
+
+Where the build differs from the design above. docs/MELODEE.md, "Schwung
+modules", describes it as it is.
+
+- No `resolvectl`, and nothing set system-wide for names: libcurl is told
+  the lease's name servers (`CURLOPT_DNS_SERVERS`), and programs a module
+  starts see them in Melodee's mount namespace alone, in place of
+  `/etc/resolv.conf`. The route is added with `ip`, labelled and marked
+  (metric 2048, protocol 77), for this run only.
+- While a lease is held, the page answers only the computer that shares
+  (the lease's router, by its hardware address): others on the network it
+  shares to are refused. File sharing and Screen Mirror are not Melodee's
+  and answer anyone there.
+- The view covers all of `/data/UserData`, a folder in RAM with links,
+  not only Schwung's folder: modules name folders beside it. Their data
+  folders and files go to `Melodee/Schwung` on the card, and what they keep
+  beside Schwung's folder (`UserLibrary` and the like) to
+  `Melodee/Schwung/UserData`.
+- Schwung's screen code and font are carried in Melodee's binary and
+  unpacked into RAM when first wanted; release zips carry Schwung's and
+  QuickJS's licences.
+- A module's ELF files and scripts are copied into RAM, the rest linked;
+  a load that would leave less than 300 MB of memory free is refused
+  ("Not enough memory for it").
+- The catalog's modules were run in the build image
+  (`tools/schwung_check.py`); two are not offered on the MPC, with the
+  reason the tab shows: structor and streamrtsp (`catalog.cpp`
+  `not_working`).
+- An archive installed from a file installs alone: what it needs is not
+  fetched.
