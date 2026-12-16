@@ -1876,7 +1876,7 @@ void test_manager_jobs() {
     CHECK(manager.remove("one"));
     last = last_of(manager, "remove", "one");
     CHECK(!bool(last["ok"]) && fs::exists(root / "audio_fx/one/module.json"));
-    CHECK_SAYS(text(last["why"]), "two");
+    CHECK_SAYS(text(last["why"]), "One is needed by Two"); // by the catalog's names, not the ids
     CHECK(manager.remove("two"));
     CHECK(bool(last_of(manager, "remove", "two")["ok"]) && !fs::exists(root / "midi_fx/two"));
     CHECK(manager.remove("one"));
@@ -1920,6 +1920,11 @@ void test_manager_jobs() {
     last = last_of(manager, "install", "fake");
     CHECK(!bool(last["ok"]) && count("/cut/good-2.tar.gz") == 3 && asked == 2 && !open_while_asked);
     CHECK(!fs::exists(cache / "download.tar.gz"));
+    // Update all, the update failing: the module named as the catalog names it.
+    CHECK(manager.update_all());
+    last = last_of(manager, "update_all", "");
+    CHECK(!bool(last["ok"]) && version_of(root / "sound_generators/fake") == "1.0.0");
+    CHECK_SAYS(text(last["why"]), "Fake: ");
     manager.set_network({});
     // Update all: each module the catalog has a newer release of. A module playing while it is updated runs from a copy
     // in RAM, its other files linked to the card (mpc_device.h stage()), mapped or open: the update never writes into

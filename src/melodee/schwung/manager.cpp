@@ -43,7 +43,7 @@ constexpr const char* cache_folder = "manager-cache";
 constexpr const char* catalog_copy = "catalog.json";
 constexpr const char* metadata_copy = "release-metadata.json";
 constexpr const char* download_file = "download.tar.gz";
-constexpr const char* upload_prefix = "upload-"; // upload-<n>-<the name sent>: each upload's own file
+constexpr const char* upload_prefix = "upload-"; // upload-<n>.tar.gz: each upload's own file (the name sent only shown)
 
 constexpr auto failed_again = std::chrono::minutes(1); // a catalog that would not come: asked again after
 constexpr auto look_again = std::chrono::seconds(3);   // the view given the card again, while nothing else is done
@@ -70,13 +70,14 @@ std::string joined(const std::vector<std::string>& items) {
     return out;
 }
 
-// A file a job installs, as the page shows it: its name, an upload's as it was sent (upload-<n>- left out).
-std::string file_label(const std::string& path) {
-    std::string name = fs::path(path).filename().string();
-    if (name.rfind(upload_prefix, 0) != 0) return name;
-    size_t at = std::strlen(upload_prefix);
-    while (at < name.size() && std::isdigit(static_cast<unsigned char>(name[at]))) ++at;
-    return at > std::strlen(upload_prefix) && at < name.size() && name[at] == '-' ? name.substr(at + 1) : name;
+// A name a person reads, kept as the catalog keeps a module's (catalog.cpp: at most 128 bytes, no character cut in two),
+// control characters as '?': a module's in a reason, an upload's as it was sent.
+std::string shown_name(const std::string& text) {
+    size_t at = std::min<size_t>(text.size(), 128);
+    while (at > 0 && at < text.size() && (static_cast<unsigned char>(text[at]) & 0xc0) == 0x80) --at;
+    std::string out;
+    for (unsigned char c : text.substr(0, at)) out += c < 0x20 || c == 0x7f ? '?' : char(c);
+    return out;
 }
 
 bool json_object(const std::string& text) {
@@ -311,7 +312,7 @@ void Manager::change_card(const std::string& top) {
             ++it;
             continue;
         }
-        last = {int(it->kind), it->kind == Job::Kind::File ? file_label(it->id) : it->id, reason, false};
+        last = {int(it->kind), it->shown(), reason, false};
         have_last = true;
         if (it->kind == Job::Kind::File) dropped.push_back({it->id, was});
         it = jobs.erase(it);
@@ -335,7 +336,7 @@ bool Manager::queue(Job job) {
     else if ((job.kind == Job::Kind::Install || job.kind == Job::Kind::Remove) && !valid_id(job.id))
         refused = "'" + shown(job.id) + "' is not a module's id";
     if (!refused.empty()) {
-        last = {int(job.kind), job.kind == Job::Kind::File ? file_label(job.id) : job.id, refused, false};
+        last = {int(job.kind), job.shown(), refused, false};
         have_last = true;
         return false;
     }
@@ -345,11 +346,11 @@ bool Manager::queue(Job job) {
     return true;
 }
 
-bool Manager::refresh() { return queue({Job::Kind::Refresh, "", true}); }
-bool Manager::install(const std::string& id) { return queue({Job::Kind::Install, id, true}); }
-bool Manager::remove(const std::string& id) { return queue({Job::Kind::Remove, id, true}); }
-bool Manager::update_all() { return queue({Job::Kind::UpdateAll, "", true}); }
-bool Manager::install_file(const std::string& path) { return queue({Job::Kind::File, path, true}); }
+bool Manager::refresh() { return queue({Job::Kind::Refresh, "", true, ""}); }
+bool Manager::install(const std::string& id) { return queue({Job::Kind::Install, id, true, ""}); }
+bool Manager::remove(const std::string& id) { return queue({Job::Kind::Remove, id, true, ""}); }
+bool Manager::update_all() { return queue({Job::Kind::UpdateAll, "", true, ""}); }
+bool Manager::install_file(const std::string& path) { return queue({Job::Kind::File, path, true, shown_name(fs::path(path).filename().string())}); }
 
 bool Manager::take_changed() { return changed.exchange(false); }
 
@@ -408,7 +409,7 @@ void Manager::pass(std::unique_lock<std::mutex>& held) {
         again = false;
         working = true;
         card_busy = !current.empty();
-        doing = {int(job.kind), job.kind == Job::Kind::File ? file_label(job.id) : job.id, "", 0, 0};
+        doing = {int(job.kind), job.shown(), "", 0, 0};
         held.unlock();
         std::string fault;
         try {
@@ -556,7 +557,7 @@ void Manager::work(const Job& job) {
     case Job::Kind::Install: ok = install_with_needs(job.id, why); break;
     case Job::Kind::Remove: ok = remove_one(job.id, why); break;
     case Job::Kind::UpdateAll: ok = update_every(why); break;
-    case Job::Kind::File: ok = install_upload(job.id, id, why); break;
+    case Job::Kind::File: ok = install_upload(job, id, why); break;
     default: break;
     }
     if (!ok && halt) why = stopped_why();
@@ -853,6 +854,14 @@ std::vector<Installed> Manager::installed_now() {
     return found;
 }
 
+// A module as a person knows it, for a reason: the catalog's name, else the card's (its module.json's), else its id.
+std::string Manager::name_of(const std::string& id, const std::vector<Installed>& here) const {
+    if (const auto* module = held_catalog ? find_module(catalog, id) : nullptr; module && !module->name.empty()) return shown_name(module->name);
+    for (const auto& one : here)
+        if (one.id == id && !one.name.empty()) return shown_name(one.name);
+    return shown_name(id);
+}
+
 bool Manager::install_with_needs(const std::string& id, std::string& why) {
     if (!card_ready(why) || !have_catalog(why)) return false;
     std::vector<std::string> order;
@@ -861,14 +870,14 @@ bool Manager::install_with_needs(const std::string& id, std::string& why) {
     for (const auto& each : order) {
         const auto* module = find_module(catalog, each);
         if (!module) {
-            why = each + " is not in the catalog";
+            why = shown_name(each) + " is not in the catalog";
             return false;
         }
         if (!install_module(*module, why)) {
-            if (each != id && !halt) why = id + " needs " + each + ", which did not install: " + why;
+            if (each != id && !halt) why = name_of(id) + " needs " + name_of(each) + ", which did not install: " + why;
             return false;
         }
-        if (!why.empty()) notes += (notes.empty() ? "" : "; ") + each + ": " + why; // installed, part of the old one held
+        if (!why.empty()) notes += (notes.empty() ? "" : "; ") + name_of(each) + ": " + why; // installed, part of the old one held
     }
     why = notes;
     return true;
@@ -989,9 +998,12 @@ bool Manager::remove_one(const std::string& id, std::string& why) {
     std::string top, schwung;
     if (!card_mounted(top, schwung, why)) return false;
     // Refused while an installed module needs it (main.go's removal rule): Remove it first.
-    const auto by = needing(id, installed_now());
+    const auto here = installed_now();
+    const auto by = needing(id, here);
     if (!by.empty()) {
-        why = id + " is needed by " + joined(by) + ": remove " + (by.size() > 1 ? "those" : "it") + " first";
+        std::vector<std::string> names;
+        for (const auto& each : by) names.push_back(name_of(each, here));
+        why = name_of(id, here) + " is needed by " + joined(names) + ": remove " + (by.size() > 1 ? "those" : "it") + " first";
         return false;
     }
     step(id, "remove");
@@ -1011,7 +1023,7 @@ bool Manager::update_every(std::string& why) {
     std::string failed, notes;
     for (const auto& id : newer) {
         std::string reason;
-        if (!install_with_needs(id, reason)) failed += (failed.empty() ? "" : "; ") + id + ": " + reason;
+        if (!install_with_needs(id, reason)) failed += (failed.empty() ? "" : "; ") + name_of(id) + ": " + reason;
         else if (!reason.empty()) notes += (notes.empty() ? "" : "; ") + reason;
         if (halt) break;
     }
@@ -1020,8 +1032,9 @@ bool Manager::update_every(std::string& why) {
 }
 
 // Deleted afterwards, whatever came of it (on the card it was sent for: through that card while it is still there).
-bool Manager::install_upload(const std::string& path, std::string& id, std::string& why) {
-    id = file_label(path);
+bool Manager::install_upload(const Job& job, std::string& id, std::string& why) {
+    const std::string& path = job.id;
+    id = job.label;
     std::string top, schwung, installed_id;
     {
         std::lock_guard<std::mutex> held(lock);
@@ -1039,26 +1052,27 @@ bool Manager::install_upload(const std::string& path, std::string& id, std::stri
 
 // The page's thread. The file is the card's from the start: opened in the cache folder opened from the card's top
 // (checked to be a mount of its own), never by a path, so what comes goes to that card or nowhere, as a download does.
+// Lock held.
+std::string Manager::upload_refused() const {
+    if (wanted.empty()) return "no card: put one in (modules are kept on it)";
+    if (!started || stopping) return "the manager is not running";
+    if (!taken_up || current != wanted || current_turn != wanted_turn) return "the card is still being read: try again in a moment";
+    if (jobs.size() >= most_jobs) return "the queue is full: try again once a job is done";
+    return "";
+}
+
 Manager::Upload Manager::upload(const std::string& sent, uint64_t length, const std::function<long(char*, size_t)>& read, std::string& why) {
     why.clear();
-    std::string name = fs::path(sent).filename().string(); // one plain name, nothing hidden (web_server.h safe_name())
-    if (name.empty() || name[0] == '.' || name.size() > 200) name = "module.tar.gz";
+    const std::string label = shown_name(sent); // only shown: the card's file is named here
     if (length > limits.most_module) {
         why = "it is " + megabytes(length) + ", and a module is " + megabytes(limits.most_module) + " at the most";
         return Upload::TooLarge;
     }
-    const char* busy = "the queue is full: try again once a job is done";
     uint64_t turn = 0;
     {
         std::lock_guard<std::mutex> held(lock);
-        if (wanted.empty()) {
-            why = "no card: put one in (modules are kept on it)";
-            return Upload::NoCard;
-        }
-        if (!started || stopping) why = "the manager is not running";
-        else if (!taken_up || current != wanted || current_turn != wanted_turn) why = "the card is still being read: try again in a moment";
-        else if (jobs.size() >= most_jobs) why = busy;
-        if (!why.empty()) return Upload::Busy;
+        why = upload_refused();
+        if (!why.empty()) return wanted.empty() ? Upload::NoCard : Upload::Busy;
         turn = wanted_turn;
         ++uploading;
     }
@@ -1086,20 +1100,26 @@ Manager::Upload Manager::upload(const std::string& sent, uint64_t length, const 
         settled.notify_all();
         return result;
     };
+    // A write that fails as the card goes (pulled between one part's check and its write) is the card gone, said so.
+    const auto failed = [&](const std::string& reason) {
+        if (gone()) return done(Upload::CardGone);
+        why = reason;
+        return done(Upload::Failed);
+    };
     cache = open_cache(true, why);
-    if (cache < 0) return done(Upload::Failed);
+    if (cache < 0) return failed(why);
     for (int tries = 0; file < 0 && tries < 1000; ++tries) { // a name no other upload has, nor one a cut left
         {
             std::lock_guard<std::mutex> held(lock);
-            file_name = upload_prefix + std::to_string(++uploads_made) + "-" + name;
+            file_name = upload_prefix + std::to_string(++uploads_made) + ".tar.gz";
         }
         file = ::openat(cache, file_name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0644);
         if (file < 0 && errno != EEXIST) break;
     }
     if (file < 0) {
-        why = std::string("the card cannot be written: ") + std::strerror(errno);
+        const int error = errno;
         file_name.clear();
-        return done(Upload::Failed);
+        return failed(std::string("the card cannot be written: ") + std::strerror(error));
     }
     // Room for it and for what its unpack must leave free (archive.h unpack_reserve), by the length sent, then every so
     // often by what is left as it comes (a download of the manager's may be filling the card meanwhile).
@@ -1116,10 +1136,7 @@ Manager::Upload Manager::upload(const std::string& sent, uint64_t length, const 
             return done(Upload::Cut);
         }
         int error = 0;
-        if (!write_all(file, buffer.data(), size_t(n), error)) {
-            why = std::string("the card cannot be written: ") + std::strerror(error);
-            return done(Upload::Failed);
-        }
+        if (!write_all(file, buffer.data(), size_t(n), error)) return failed(std::string("the card cannot be written: ") + std::strerror(error));
         got += uint64_t(n);
         if (got - checked >= room_step) {
             checked = got;
@@ -1129,10 +1146,8 @@ Manager::Upload Manager::upload(const std::string& sent, uint64_t length, const 
             }
         }
     }
-    if (::fsync(file) != 0) { // on the card before it is queued, as the page's other uploads are
-        why = std::string("the card cannot be written: ") + std::strerror(errno);
-        return done(Upload::Failed);
-    }
+    if (::fsync(file) != 0) // on the card before it is queued, as the page's other uploads are
+        return failed(std::string("the card cannot be written: ") + std::strerror(errno));
     if (gone()) return done(Upload::CardGone);
     auto result = Upload::Queued;
     { // queued for the card it was written to, checked in the same hold, or not at all
@@ -1141,11 +1156,10 @@ Manager::Upload Manager::upload(const std::string& sent, uint64_t length, const 
             result = Upload::CardGone;
             keep = !stopping && !lending;
             why = stopping ? "Melodee stopped" : lending ? "the card was lent as the file came" : "the card was taken out as the file came";
-        } else if (!started || jobs.size() >= most_jobs) {
+        } else if (!(why = upload_refused()).empty()) {
             result = Upload::Busy;
-            why = started ? busy : "the manager is not running";
         } else {
-            jobs.push_back({Job::Kind::File, folder + "/" + cache_folder + "/" + file_name, true});
+            jobs.push_back({Job::Kind::File, folder + "/" + cache_folder + "/" + file_name, true, label});
             wake.notify_all();
             keep = true;
         }
@@ -1158,7 +1172,7 @@ Manager::Upload Manager::upload(const std::string& sent, uint64_t length, const 
 std::string Manager::state_json() {
     std::lock_guard<std::mutex> held(lock);
     if (started && !stopping && due() && !refreshing() && jobs.size() < most_jobs) {
-        jobs.push_back({Job::Kind::Refresh, "", false});
+        jobs.push_back({Job::Kind::Refresh, "", false, ""});
         wake.notify_all();
     }
     auto* root = new juce::DynamicObject();
@@ -1193,7 +1207,7 @@ std::string Manager::state_json() {
         if (j.kind == Job::Kind::Refresh && !j.forced) continue; // the state's own asking
         auto* one = new juce::DynamicObject();
         one->setProperty("do", kind_name(int(j.kind)));
-        one->setProperty("id", str(j.kind == Job::Kind::File ? file_label(j.id) : j.id));
+        one->setProperty("id", str(j.shown()));
         queued.add(juce::var(one));
     }
     root->setProperty("queue", queued);
@@ -1207,6 +1221,10 @@ std::string Manager::state_json() {
     } else {
         root->setProperty("last", juce::var());
     }
+    auto* upload = new juce::DynamicObject();
+    upload->setProperty("most", juce::int64(limits.most_module));
+    upload->setProperty("refused", str(upload_refused()));
+    root->setProperty("upload", juce::var(upload));
     root->setProperty("host_version", host_version);
     juce::var taxonomy;
     if (held_catalog && !catalog.taxonomy_json.empty())

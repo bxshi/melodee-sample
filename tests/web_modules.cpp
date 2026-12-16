@@ -7,7 +7,8 @@
 //   web_modules ARCHIVES WORK          the checks; ARCHIVES the module archives tests/test_schwung_manager.py makes,
 //                                      WORK an empty folder (the card is made in it)
 //   web_modules --serve PORT WORK      the whole page served on PORT (the bundle, the tab, a stand-in /status), and
-//                                      /test/card?to=home|none|lent to take the card away: for a browser to look at
+//                                      /test/card?to=home|none|lent to take the card away, /test/network?wait=S for a
+//                                      check that fails for the network's sake after S seconds: for a browser to look at
 //
 // The stand-in's addresses come from the environment (MELODEE_SCHWUNG_*, MELODEE_NET_*, MELODEE_TEST_PLAIN). Each
 // request goes through the handler WebApp::handle() is (web_app.cpp): modules_request() first, then the bundle by
@@ -20,9 +21,12 @@
 #include <juce_core/juce_core.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -31,6 +35,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <regex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -138,6 +143,16 @@ Answer ask(uint16_t port, const std::string& method, const std::string& target, 
     return parsed(c.answer());
 }
 juce::var state(uint16_t port) { return ask(port, "GET", "/schwung/state").json(); }
+// A query's value as the page's encodeURIComponent() sends it: every byte but letters and digits as %XX.
+std::string encoded(const std::string& text) {
+    std::string out;
+    for (unsigned char c : text) {
+        char hex[4];
+        std::snprintf(hex, sizeof(hex), "%%%02X", c);
+        out += std::isalnum(c) ? std::string(1, char(c)) : std::string(hex);
+    }
+    return out;
+}
 std::string text(const juce::var& value) { return value.toString().toStdString(); }
 juce::var module_in(const juce::var& state, const std::string& id) {
     if (auto* each = state["modules"].getArray())
@@ -261,6 +276,9 @@ void test_with_manager(const fs::path& archives, const fs::path& work) {
     CHECK(got.status == 200 && got.type == "application/json; charset=utf-8" && got.head.find("X-Content-Type-Options: nosniff") != std::string::npos);
     auto now = got.json();
     CHECK(now.isObject() && now["lent"].isBool() && !bool(now["lent"]) && !text(now["card"]).empty() && text(now["host_version"]) == "1.10.0");
+    // What an upload may be, and nothing to refuse one for now: the page checks a file before it sends it.
+    CHECK(juce::int64(now["upload"]["most"]) == juce::int64(limits.most_module) && now["upload"]["refused"].isString()
+          && text(now["upload"]["refused"]).empty());
     const auto hostile = module_in(now, "hostile");
     CHECK(text(hostile["name"]) == hostile_name && text(hostile["description"]) == hostile_text && text(hostile["author"]) == hostile_text
           && text(hostile["requires"]) == hostile_text);
@@ -287,7 +305,7 @@ void test_with_manager(const fs::path& archives, const fs::path& work) {
     CHECK(ask(port, "POST", "/schwung/remove?id=one").status == 202);
     last = last_of(port, "remove", "one");
     CHECK(!bool(last["ok"]));
-    CHECK_SAYS(text(last["why"]), "needed by two");
+    CHECK_SAYS(text(last["why"]), "One is needed by Two"); // by name, not by id
     CHECK(ask(port, "POST", "/schwung/remove?id=two").status == 202 && bool(last_of(port, "remove", "two")["ok"]));
     CHECK(ask(port, "POST", "/schwung/update-all").status == 202);
     CHECK(bool(last_of(port, "update_all", "")["ok"]));
@@ -312,6 +330,7 @@ void test_with_manager(const fs::path& archives, const fs::path& work) {
     full_why = got.error();
     CHECK(queued == 16 && full);
     CHECK_SAYS(full_why, "busy");
+    CHECK_SAYS(text(state(port)["upload"]["refused"]), "queue is full");
     control("fake=good");
     CHECK(settled(port));
 
@@ -339,8 +358,8 @@ void test_with_manager(const fs::path& archives, const fs::path& work) {
     CHECK(settled(port));
 
     // Uploads: by name a module's archive, not empty, not more than a module may be, room on the card for it.
-    for (const char* target : {"/schwung/upload?name=fake.zip", "/schwung/upload?name=", "/schwung/upload?name=../fake.tar.gz",
-                               "/schwung/upload?name=.fake.tar.gz", "/schwung/upload"})
+    for (const char* target : {"/schwung/upload?name=fake.zip", "/schwung/upload?name=", "/schwung/upload?name=.tgz",
+                               "/schwung/upload?name=faketar.gz", "/schwung/upload"})
         CHECK(ask(port, "POST", target, archive).status == 400);
     CHECK(ask(port, "POST", "/schwung/upload?name=fake.tar.gz", "").status == 400);
     {
@@ -361,20 +380,36 @@ void test_with_manager(const fs::path& archives, const fs::path& work) {
     CHECK(bool(last["ok"]) && uploads_in(cache).empty());
     CHECK(wait_until([&] { return bool(module_in(state(port), "fake")["installed"]); }, 5));
 
-    // Two of one name while another job runs: a file each, the page shown the name sent (not the card's).
+    // Two of one name, and names no card's file could have, while another job runs: any .tar.gz or .tgz taken, a file
+    // each named by the manager, the page shown the name sent (as a catalog's name is kept: 128 bytes, control
+    // characters as '?').
     control("fake=slow");
     CHECK(ask(port, "POST", "/schwung/install?id=fake").status == 202);
     CHECK(wait_until([&] { return text(state(port)["job"]["step"]) == "download"; }));
-    CHECK(ask(port, "POST", "/schwung/upload?name=same.tar.gz", archive).status == 202);
-    CHECK(ask(port, "POST", "/schwung/upload?name=same.tar.gz", archive).status == 202);
-    const auto two = uploads_in(cache);
-    CHECK(two.size() == 2 && two[0].first != two[1].first);
-    for (const auto& [name, size] : two) CHECK(name.size() > 12 && name.substr(name.size() - 12) == "-same.tar.gz" && size == archive.size());
+    const std::vector<std::string> names = {"same.tar.gz", "same.tar.gz", "a:b?*\"<>|.tar.gz", " lead.TGZ", "../up.tar.gz",
+                                            ".hidden.tgz", std::string(250, 'x') + ".tar.gz", "bell\x07.tgz"};
+    const std::vector<std::string> shown = {"same.tar.gz", "same.tar.gz", "a:b?*\"<>|.tar.gz", " lead.TGZ", "../up.tar.gz",
+                                            ".hidden.tgz", std::string(128, 'x'), "bell?.tgz"};
+    for (const auto& name : names) {
+        got = ask(port, "POST", "/schwung/upload?name=" + encoded(name), archive);
+        CHECK(got.status == 202);
+        if (got.status != 202) std::cerr << "  refused: " << name << ": " << got.error() << "\n";
+    }
+    const auto files = uploads_in(cache);
+    CHECK(files.size() == names.size());
+    std::vector<std::string> on_card;
+    for (const auto& [name, size] : files) {
+        CHECK(std::regex_match(name, std::regex("upload-[0-9]+\\.tar\\.gz")) && size == archive.size());
+        on_card.push_back(name);
+    }
+    std::sort(on_card.begin(), on_card.end());
+    CHECK(std::adjacent_find(on_card.begin(), on_card.end()) == on_card.end());
     now = state(port);
-    int labelled = 0;
+    std::vector<std::string> labels;
     if (auto* each = now["queue"].getArray())
-        for (const auto& job : *each) labelled += text(job["do"]) == "install_file" && text(job["id"]) == "same.tar.gz";
-    CHECK(labelled == 2);
+        for (const auto& job : *each)
+            if (text(job["do"]) == "install_file") labels.push_back(text(job["id"]));
+    CHECK(labels == shown);
     control("fake=good");
     CHECK(settled(port) && uploads_in(cache).empty());
 
@@ -429,6 +464,42 @@ void test_with_manager(const fs::path& archives, const fs::path& work) {
     }
     manager.set_card(card.string());
     CHECK(wait_until([&] { return !text(state(port)["card"]).empty(); }));
+    CHECK(settled(port) && wait_until([&] { return text(state(port)["upload"]["refused"]).empty(); }));
+
+    // The card pulled between a part's check and its write: the write fails (here by the file size limit, the card
+    // taken out as it fails: SIGXFSZ comes to this thread as the write returns), and that is said as the card gone, not
+    // as a card that cannot be written.
+    {
+        static schwung::Manager* pulled_from = nullptr;
+        static rlimit before {};
+        pulled_from = &manager;
+        ::getrlimit(RLIMIT_FSIZE, &before);
+        struct sigaction pull {}, was {};
+        pull.sa_handler = [](int) {
+            ::setrlimit(RLIMIT_FSIZE, &before);
+            pulled_from->set_card("");
+        };
+        ::sigaction(SIGXFSZ, &pull, &was);
+        size_t at = 0;
+        int parts = 0;
+        std::string why;
+        const auto result = manager.upload("pulled.tar.gz", big.size(), [&](char* into, size_t most) -> long {
+            if (++parts == 2) { // the first part is on the card: the next write fails
+                const rlimit cap {rlim_t(at), before.rlim_max};
+                ::setrlimit(RLIMIT_FSIZE, &cap);
+            }
+            const size_t n = std::min(most, big.size() - at);
+            std::memcpy(into, big.data() + at, n);
+            at += n;
+            return long(n);
+        }, why);
+        ::sigaction(SIGXFSZ, &was, nullptr);
+        ::setrlimit(RLIMIT_FSIZE, &before);
+        CHECK(parts == 2 && result == schwung::Manager::Upload::CardGone);
+        CHECK_SAYS(why, "taken out");
+    }
+    manager.set_card(card.string());
+    CHECK(wait_until([&] { return !text(state(port)["card"]).empty() && uploads_in(cache).empty(); }));
 
     server.stop(); // the page's thread first, as in the app (MelodeeApp: web after modules)
     manager.stop();
@@ -456,6 +527,14 @@ int serve(uint16_t port, const fs::path& work) {
             page.lent = to == "lent";
             manager.set_card(to == "home" ? card.string() : std::string());
             return Reply {200, "text/plain", to};
+        }
+        if (r.path == "/test/network") { // the computer's internet asked for (as net/usb_lease.h is): none, `wait` s on
+            const int wait = r.query.count("wait") ? std::atoi(r.query.at("wait").c_str()) : 0;
+            manager.set_network([wait](const std::atomic<bool>& stop) {
+                for (int i = 0; i < wait * 10 && !stop; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                return false;
+            });
+            return Reply {200, "text/plain", "network"};
         }
         return page(r, b);
     }, error);

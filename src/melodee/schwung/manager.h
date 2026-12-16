@@ -106,13 +106,15 @@ public:
                                                 // dropped or cleared by stop(): deleted too)
     // A module's archive sent from the web page, on the page's thread (web/schwung_routes.h): `length` bytes, read by
     // `read` (web_server.h's Body: the bytes read, -1 when the computer stopped sending), streamed into a file of its
-    // own in the card's manager-cache/, upload-<n>-<name>, opened there as a download is (never whole in memory, never
-    // anywhere but on the card taken up), then queued as install_file(). Refused before anything is read or written
+    // own in the card's manager-cache/, upload-<n>.tar.gz (`name`, whatever it is, only shown: shown_name() in the
+    // state's job, queue and last), opened there as a download is (never whole in memory, never anywhere but on the
+    // card taken up), then queued as install_file(). Refused before anything is read or written
     // with no card given (NoCard), the card not taken up yet, the queue full or the manager not running (Busy), more
     // than a module may be (TooLarge), or less room on the card than the archive and what an unpack must leave
     // (NoRoom; also once less than that is left as it comes). A card that goes ends it at the next part that comes
     // (CardGone): a lent one, what came is removed through the card still mounted (release_card() waits for it); one
-    // pulled, it stays there and is cleared when the card is back, with every upload a cut left. `why` says why not.
+    // pulled, it stays there and is cleared when the card is back, with every upload a cut left (a write that fails as
+    // the card goes is CardGone too). `why` says why not.
     enum class Upload { Queued, NoCard, Busy, TooLarge, NoRoom, Cut, CardGone, Failed };
     Upload upload(const std::string& name, uint64_t length, const std::function<long(char*, size_t)>& read, std::string& why);
     // Whether the page may name `id`: a module of the catalog held, or (`installed_too`) one installed on the card.
@@ -123,13 +125,15 @@ public:
     // failed).
     //
     //   {"catalog": {"live", "at", "age", "error"}, "network": {"state", "why"}, "card", "job", "queue", "last",
-    //    "host_version", "taxonomy", "modules": [...]}
+    //    "upload": {"most", "refused"}, "host_version", "taxonomy", "modules": [...]}
     //
     // catalog.at: when the copy held was fetched (the card's copy: its file's time), seconds since 1970, 0 none; age: how
     // old it is by the MPC's clock, seconds (null none). network.state: unknown, online, offline, certificate or
     // no_library. card: the card's Schwung folder, "" none. job: null, or {do, id, step, done, total} (step: catalog,
     // release, download, install, remove; done and total in bytes while downloading, total 0 until known). queue: [{do,
     // id}]. last: null, or the last job's {do, id, ok, why} (ok with a why: installed, part of the old version held).
+    // upload: the most bytes an upload may be, and why one would be refused now before it is read ("" none), for the
+    // page to say so before it sends one.
     // taxonomy: the catalog's. modules: each of the catalog's, and each installed one it does not list, with its fields
     // (id, name, description, author, type, subcategory, repo, branch, asset, min_host, requires, tags, needs, latest,
     // published, in_catalog) and installed, installed_version, update, support (yes, move_only, not_working), why_not,
@@ -146,6 +150,8 @@ private:
         enum class Kind { Refresh, Install, Remove, UpdateAll, File } kind = Kind::Refresh;
         std::string id; // the module, or the file
         bool forced = true; // a refresh asked for (not one state_json() queued)
+        std::string label;  // a file's, as the page shows it: an upload's name as it was sent (shown_name())
+        const std::string& shown() const { return kind == Kind::File ? label : id; }
     };
     using Clock = std::chrono::steady_clock;
 
@@ -194,7 +200,9 @@ private:
     bool install_module(const CatalogModule& module, std::string& why);
     bool remove_one(const std::string& id, std::string& why);
     bool update_every(std::string& why);
-    bool install_upload(const std::string& path, std::string& id, std::string& why);
+    bool install_upload(const Job& job, std::string& id, std::string& why);
+    std::string name_of(const std::string& id, const std::vector<Installed>& here = {}) const;
+    std::string upload_refused() const; // lock held: why an upload would be refused before it is read, "" none
 
     const ManagerSources sources;
     const ManagerLimits limits;

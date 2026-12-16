@@ -18,12 +18,14 @@ class Manager;
 //   POST /schwung/install?id=     a module of the catalog installed, or updated, with what it needs first
 //   POST /schwung/remove?id=      a module removed (refused in the state's "last" while another installed one needs it)
 //   POST /schwung/update-all      each module installed that the catalog has newer
-//   POST /schwung/upload?name=    the body a module's .tar.gz, streamed onto the card (Manager::upload()), then installed
+//   POST /schwung/upload?name=    the body a module's .tar.gz or .tgz, streamed onto the card (Manager::upload()), then
+//                                 installed; the name only shown (the card's file is the manager's own)
 //
-// A post answers 202 once queued; 400 for an id the catalog does not have (remove: nor the card), or a file that is no
-// module's archive by its name or is empty; 409 with the card away (none, or lent) or the queue full; 413 for an upload
-// larger than a module may be, 507 for one the card has no room for. Each post needs X-Melodee (web_server.h). Without
-// a manager (melodee-move, where Schwung has its own page) every one of them is 404, and no page's menu has the tab.
+// A post answers 202 once queued; 400 for an id the catalog does not have (remove: nor the card), or a file whose name
+// ends in neither .tar.gz nor .tgz, or that is empty; 409 with the card away (none, or lent) or the queue full; 413 for
+// an upload larger than a module may be, 507 for one the card has no room for. Each post needs X-Melodee
+// (web_server.h). Without a manager (melodee-move, where Schwung has its own page) every one of them is 404, and no
+// page's menu has the tab.
 namespace melodee::web {
 
 // `request` answered into `out` where it is the tab's (the paths above); false for any other. `card_lent`: the card is

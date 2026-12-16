@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/web/schwung_routes.h"
 #include "melodee/schwung/manager.h"
+#include <cctype>
 #include <cstring>
 #include <functional>
 #include <string>
@@ -40,16 +41,21 @@ Reply queue(schwung::Manager& manager, bool lent, bool needs_card, const std::fu
 }
 
 Reply upload(schwung::Manager& manager, bool lent, const Request& request, const Body& body) {
-    // A module's archive by its name, as Schwung Manager takes one (.tar.gz, .tgz).
+    // A module's archive by its name, as Schwung Manager takes one (.tar.gz, .tgz), whatever else the name holds: the
+    // card's file is named by the manager, the name sent only shown.
     const std::string sent = query_of(request, "name");
-    std::string name = safe_name(sent, ".tar.gz");
-    if (name.empty()) name = safe_name(sent, ".tgz");
-    if (name.empty()) return refused(400, "Choose a module's .tar.gz file");
+    const auto ends = [&](const std::string& end) {
+        if (sent.size() <= end.size()) return false;
+        for (size_t i = 0; i < end.size(); ++i)
+            if (std::tolower(static_cast<unsigned char>(sent[sent.size() - end.size() + i])) != end[i]) return false;
+        return true;
+    };
+    if (!ends(".tar.gz") && !ends(".tgz")) return refused(400, "Choose a module's .tar.gz or .tgz file");
     if (request.length == 0) return refused(400, "The file is empty");
     if (!manager.has_card()) return refused(409, no_card(lent)); // nothing of it read, nothing stored
     std::string why;
-    switch (manager.upload(name, request.length, body, why)) {
-    case schwung::Manager::Upload::Queued: return queued(name);
+    switch (manager.upload(sent, request.length, body, why)) {
+    case schwung::Manager::Upload::Queued: return queued(sent);
     case schwung::Manager::Upload::NoCard: return refused(409, no_card(lent));
     case schwung::Manager::Upload::Busy: return refused(409, why.find("queue") != std::string::npos ? busy : sentence(why));
     case schwung::Manager::Upload::TooLarge: return refused(413, "Too big for a module: " + why);
