@@ -154,5 +154,27 @@ class ModulesPageTests(unittest.TestCase):
         self.assertEqual(melodee.count("use_manager("), 1)
 
 
+class PeerTests(unittest.TestCase):
+    """With the computer's shared internet (net/usb_lease.h) the MPC has an address in a network others share too: the
+    page answers the computer joined by the cable alone. What may ask is the lease's (UsbLease::may_ask(), whose
+    answers tests/test_usb_lease.py checks as the lease changes); here, that the page refuses the rest before anything
+    else and that the app gives it the rule before the lease can add an address."""
+
+    def test_the_page_answers_the_joined_computer_alone(self):
+        app = (ROOT / "src/melodee/web/web_app.cpp").read_text()
+        handle = app[app.index("Reply WebApp::handle("):]
+        handle = handle[:handle.index("\n}\n")]
+        first = handle.index("request.peer")
+        self.assertLess(first, handle.index("modules_request("))  # before any route, page or upload body
+        self.assertIn("403", handle[:handle.index("modules_request(")])
+        melodee = (ROOT / "src/melodee/melodee_app.cpp").read_text()
+        service = melodee[melodee.index("void MelodeeApp::modules_service("):]
+        service = service[:service.index("\n}\n")]
+        shared = service[service.index("schwung::device().shared_internet"):]
+        self.assertLess(shared.index("web.only_from("), shared.index("lease->start()"))
+        self.assertIn("may_ask(", shared[shared.index("web.only_from("):shared.index("lease->start()")])
+        self.assertEqual(melodee.count("only_from("), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

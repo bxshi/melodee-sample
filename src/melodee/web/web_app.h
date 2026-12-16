@@ -7,6 +7,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 
@@ -62,6 +63,9 @@ public:
     bool take_files_changed() { return files_changed.exchange(false); } // the page changed the card: look again
     // The Modules tab's manager, which outlives the page (MelodeeApp stops the page first); null: no tab.
     void use_manager(schwung::Manager* modules) { manager = modules; }
+    // Any thread: who may ask (Request::peer, as the MPC's lease says: net/usb_lease.h may_ask()); anyone else is
+    // refused (403) before any route, page or upload body. Unset (melodee-move, the tests): whoever reaches it.
+    void only_from(std::function<bool(uint32_t peer)> allowed);
 
 private:
     Reply handle(const Request& request, const Body& body);
@@ -85,6 +89,7 @@ private:
     std::string note;
     std::atomic<bool> rescan {false}, files_changed {false};
     std::atomic<schwung::Manager*> manager {nullptr};
+    std::function<bool(uint32_t)> allowed; // under `lock`; empty: anyone
     bool closing = false; // under `lock`
 };
 

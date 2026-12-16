@@ -131,7 +131,9 @@ struct Here { OwnAddress at; unsigned index; };
 
 // The MPC's IPv4 addresses on interfaces that are up, loopback aside (usb0; the radios are off): an interface's own
 // address before those with a label of their own (name:label, as the lease's, net/usb_lease.h), else as the kernel
-// lists them, so the first is the MPC's own.
+// lists them, so the first is the MPC's own. Only the first's interface's: the group is joined there alone
+// (join_group()), so only what is answered is announced. With one address an interface, as before there were more
+// (a Move's USB-C beside its Wi-Fi: the first alone).
 std::vector<Here> own_addresses() {
     std::vector<Here> found, labelled;
     ifaddrs* all = nullptr;
@@ -147,6 +149,10 @@ std::vector<Here> own_addresses() {
     }
     freeifaddrs(all);
     found.insert(found.end(), labelled.begin(), labelled.end());
+    if (!found.empty()) {
+        const unsigned first = found.front().index;
+        found.erase(std::remove_if(found.begin(), found.end(), [&](const Here& one) { return one.index != first; }), found.end());
+    }
     return found;
 }
 

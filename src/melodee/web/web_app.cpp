@@ -108,7 +108,18 @@ Facts WebApp::current() {
     return facts;
 }
 
+void WebApp::only_from(std::function<bool(uint32_t)> rule) {
+    std::lock_guard<std::mutex> held(lock);
+    allowed = std::move(rule);
+}
+
 Reply WebApp::handle(const Request& request, const Body& body) {
+    std::function<bool(uint32_t)> rule;
+    {
+        std::lock_guard<std::mutex> held(lock);
+        rule = allowed;
+    }
+    if (rule && !rule(request.peer)) return fail(403, "Only the computer joined to the MPC by its cable");
     const bool get = request.method == "GET" || request.method == "HEAD";
     if (Reply reply; modules_request(manager.load(), current().card_lent, request, body, reply)) return reply;
     if (get && request.path == "/status") return status();

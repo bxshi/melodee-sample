@@ -908,9 +908,13 @@ void MelodeeApp::modules_service(Hardware& hardware) {
         });
         if (const char* shared = schwung::device().shared_internet) {
             lease = std::make_unique<melodee::net::UsbLease>(shared);
-            lease->start(); // here too: its thread starts where this one is kept
             melodee::net::UsbLease* asked = lease.get();
-            // Twenty seconds at the most: a patient ask (three DISCOVERs two seconds apart) ends well before.
+            // The page answers the computer joined by the cable alone, from before the lease can add an address that
+            // others on its shared network reach too (the lease outlives the page).
+            web.only_from([asked](uint32_t peer) { return asked->may_ask(peer); });
+            lease->start(); // here too: its thread starts where this one is kept
+            // Twenty seconds at the most: the router asked (three seconds), or a patient ask (three DISCOVERs two
+            // seconds apart), ends well before.
             modules.set_network([asked](const std::atomic<bool>& stop) { return asked->need(20000, stop); });
         }
         web.use_manager(&modules); // the page's Modules tab: only here, where the modules are Melodee's to manage

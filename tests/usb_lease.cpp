@@ -2,20 +2,27 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // The lease on the MPC's USB-C network (src/melodee/net/usb_lease.h), for tests/test_usb_lease.py:
 //
-//   usb_lease --checks                                       what an offer and a name server list may be (plain C++)
-//   usb_lease IFACE RUN UDHCPC IP EVERY_MS PROBE_MS VERIFY_MS a UsbLease on IFACE, driven by lines on stdin:
+//   usb_lease --checks       what an offer, a program's path and a name server list may be (plain C++)
+//   usb_lease IFACE RUN UDHCPC IP EVERY_MS EARLY_MS SELDOM_MS VERIFY_MS
+//                            a UsbLease on IFACE (UDHCPC and IP each a comma-separated list of where to look), driven
+//                            by lines on stdin:
 //
-//     start | stop | need MS | state | names | mdns | quit
+//     start | stop | need MS | need MS stop | state | names | peer A.B.C.D | mdns | quit
 //
-// each answered with one line on stdout: "started", "stopped", "need yes|no MS", "state NAME ADDRESS DNS" ("-" for
-// none), "names LIST" (https.h name_servers(), "-" none), "mdns ok" (melodee.local answered, web/mdns.h).
+// each answered with one line on stdout: "started", "stopped", "need yes|no MS" (with "stop": the stop flag set
+// before it asks), "state NAME ADDRESS DNS" ("-" for none), "names LIST" (https.h name_servers(), "-" none),
+// "peer yes|no" (UsbLease::may_ask()), "mdns ok" (melodee.local answered, web/mdns.h). It holds RUN.marker open, as
+// Melodee holds its files, without O_CLOEXEC: no child of the lease's may have it.
 #include "melodee/net/https.h"
 #include "melodee/net/usb_lease.h"
 #include "melodee/web/mdns.h"
 #include <arpa/inet.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -36,6 +43,15 @@ uint32_t a(const char* text) {
     in_addr out {};
     inet_pton(AF_INET, text, &out);
     return out.s_addr;
+}
+std::vector<std::string> list_of(const std::string& text) {
+    std::vector<std::string> out;
+    for (size_t at = 0; at <= text.size();) {
+        const size_t end = std::min(text.find(',', at), text.size());
+        out.push_back(text.substr(at, end - at));
+        at = end + 1;
+    }
+    return out;
 }
 std::string names_of(const std::vector<uint32_t>& list) {
     std::string out;
@@ -96,6 +112,11 @@ int run_checks() {
     const std::vector<Range> more = {kept[0], {a("10.0.0.1"), a("255.0.0.0")}}; // another address the interface has
     check(!check_offer("10.42.0.17", "255.255.255.0", "10.42.0.1", "", more, o, why), "a range the interface has already");
 
+    // Where udhcpc and ip are: the first absolute path that is a program.
+    check(program_at({"/no/such/udhcpc", "/bin/sh"}) == "/bin/sh", "the first program there");
+    check(program_at({"sh", "bin/sh", "./sh", "", "/no/such/sh"}).empty(), "a path not absolute is never taken");
+    check(program_at({"/etc", "/etc/passwd", "/bin/sh"}) == "/bin/sh", "a folder or a file that does not run is passed over");
+
     // The name servers libcurl is given (https.h).
     check(use_name_servers("192.168.2.1,8.8.8.8") && name_servers() == "192.168.2.1,8.8.8.8", "name servers taken");
     check(use_name_servers("") && name_servers().empty(), "name servers cleared");
@@ -113,20 +134,26 @@ int run_checks() {
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--checks") return run_checks();
-    if (argc != 8) {
-        std::cerr << "usage: usb_lease --checks | IFACE RUN UDHCPC IP EVERY_MS PROBE_MS VERIFY_MS\n";
+    if (argc != 9) {
+        std::cerr << "usage: usb_lease --checks | IFACE RUN UDHCPC IP EVERY_MS EARLY_MS SELDOM_MS VERIFY_MS\n";
         return 2;
     }
     LeaseSetup setup;
     setup.run = argv[2];
-    setup.udhcpc = argv[3];
-    setup.ip = argv[4];
+    setup.udhcpc = list_of(argv[3]);
+    setup.ip = list_of(argv[4]);
     setup.every_ms = unsigned(std::atoi(argv[5]));
-    setup.probe_ms = unsigned(std::atoi(argv[6]));
-    setup.verify_ms = unsigned(std::atoi(argv[7]));
+    setup.early_ms = unsigned(std::atoi(argv[6]));
+    setup.seldom_ms = unsigned(std::atoi(argv[7]));
+    setup.verify_ms = unsigned(std::atoi(argv[8]));
+    const int marker = ::open((setup.run + ".marker").c_str(), O_RDWR | O_CREAT, 0600); // inherited by any child not closing it
+    if (marker < 0) {
+        std::perror("marker");
+        return 2;
+    }
     UsbLease lease(argv[1], setup);
     melodee::web::Mdns mdns;
-    const std::atomic<bool> never {false};
+    const std::atomic<bool> never {false}, stopped {true};
     const auto shown = [](const std::string& text) { return text.empty() ? std::string("-") : text; };
     for (std::string line; std::getline(std::cin, line);) {
         if (line == "start") {
@@ -137,7 +164,8 @@ int main(int argc, char** argv) {
             std::cout << "stopped" << std::endl;
         } else if (line.rfind("need ", 0) == 0) {
             const auto from = std::chrono::steady_clock::now();
-            const bool held = lease.need(unsigned(std::atoi(line.c_str() + 5)), never);
+            const bool halted = line.size() > 5 && line.compare(line.size() - 5, 5, " stop") == 0;
+            const bool held = lease.need(unsigned(std::atoi(line.c_str() + 5)), halted ? stopped : never);
             const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - from).count();
             std::cout << "need " << (held ? "yes " : "no ") << took << std::endl;
         } else if (line == "state") {
@@ -145,6 +173,10 @@ int main(int argc, char** argv) {
                       << std::endl;
         } else if (line == "names") {
             std::cout << "names " << shown(name_servers()) << std::endl;
+        } else if (line.rfind("peer ", 0) == 0) {
+            uint32_t peer = 0;
+            ipv4_text(line.substr(5), peer);
+            std::cout << "peer " << (lease.may_ask(peer) ? "yes" : "no") << std::endl;
         } else if (line == "mdns") {
             std::string why;
             std::cout << (mdns.start(why) ? "mdns ok" : "mdns failed: " + why) << std::endl;
@@ -156,5 +188,6 @@ int main(int argc, char** argv) {
     }
     mdns.stop();
     lease.stop();
+    ::close(marker);
     return 0;
 }

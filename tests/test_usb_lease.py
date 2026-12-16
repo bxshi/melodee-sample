@@ -13,7 +13,8 @@ rights to make namespaces and BusyBox, and is skipped with the reason without th
         apt-get install -y --no-install-recommends busybox iproute2 && python3 -m unittest tests.test_usb_lease -v'
 
 The lease looks every 30 s; here every 4 s, and the waits of 40 s and 90 s are cut to match. $MELODEE_LEASE_REAL=1
-runs them at the real interval."""
+runs them at the real interval. The tests print nothing of their own: what they measure is in what they assert."""
+import json
 import os
 from pathlib import Path
 import select
@@ -33,6 +34,12 @@ from sources import source  # noqa: E402
 
 REAL = os.environ.get("MELODEE_LEASE_REAL") == "1"
 EVERY = 30.0 if REAL else 4.0
+EARLY, SELDOM = (180.0, 300.0) if REAL else (120.0, 300.0)  # asks at each look for EARLY, then once each SELDOM
+# What the lease promises (usb_lease.h): a computer that stops answering in the MPC's range and shares its internet has
+# a lease within a look, three ARP requests a second apart and its DHCP answer (BusyBox's udhcpd offers after its own
+# two-second ARP check).
+PROMISED = EVERY + 7
+SLACK = 1.0
 LEASED = "192.168.2."  # what the stand-in server offers: .100 to .110
 
 
@@ -79,33 +86,43 @@ def missing():
 
 @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which(os.environ.get("CXX", "c++")), "needs Linux and a compiler")
 class OfferTests(unittest.TestCase):
-    def test_offers_and_name_servers(self):
+    def test_offers_programs_and_name_servers(self):
         with tempfile.TemporaryDirectory() as temp:
             result = subprocess.run([str(build(temp)), "--checks"], capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertRegex(result.stdout, r"usb-lease checks: (\d+) of \1 passed")
 
 
-# Counts, in the computer's namespace, what the MPC sends it for SECONDS: DHCP (to port 67) and the lease's look for a
-# computer (an empty UDP packet to port 9).
-COUNTER = r"""
-import socket, struct, sys, time
+# Notes, on an interface of a namespace for SECONDS, what comes in: DHCP (to port 67), ARP requests (with the address
+# they ask from) and mDNS (from port 5353, with its source), each with its time from the start. Prints "counting" once
+# it listens, then all of it as JSON.
+SNIFF = r"""
+import json, socket, struct, sys, time
 s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
 s.bind((sys.argv[1], 0))
 s.settimeout(0.25)
-end, dhcp, looks = time.time() + float(sys.argv[2]), 0, 0
+start = time.time()
+end, seen = start + float(sys.argv[2]), {"dhcp": [], "arp": [], "mdns": []}
 print("counting", flush=True)
 while time.time() < end:
     try:
         frame, where = s.recvfrom(65535)
     except socket.timeout:
         continue
-    if where[2] == socket.PACKET_OUTGOING or frame[12:14] != b"\x08\x00" or frame[23] != 17:
+    if where[2] == socket.PACKET_OUTGOING:
         continue
-    port = struct.unpack("!H", frame[14 + (frame[14] & 15) * 4 + 2:][:2])[0]
-    dhcp += port == 67
-    looks += port == 9
-print(dhcp, looks, flush=True)
+    at = round(time.time() - start, 2)
+    kind = frame[12:14]
+    if kind == b"\x08\x06" and frame[20:22] == b"\x00\x01":
+        seen["arp"].append([at, socket.inet_ntoa(frame[28:32])])
+    elif kind == b"\x08\x00" and frame[23] == 17:
+        head = 14 + (frame[14] & 15) * 4
+        source, dest = struct.unpack("!HH", frame[head:head + 4])
+        if dest == 67:
+            seen["dhcp"].append(at)
+        if source == 5353:
+            seen["mdns"].append([at, socket.inet_ntoa(frame[26:30])])
+print(json.dumps(seen), flush=True)
 """
 
 # A legacy mDNS question for melodee.local from ADDRESS (a port of its own, so the answer comes back to it alone):
@@ -179,10 +196,12 @@ class LeaseTests(unittest.TestCase):
                               " && mount -o remount,rw /proc/sys && echo 2 > /proc/sys/net/ipv4/conf/m0/rp_filter"
                               " && echo 2 > /proc/sys/net/ipv4/conf/all/rp_filter")
         self.inside(self.pc, "ip link set lo up && ip link set c0 up")
-        for _ in range(50):  # IPv6's own addresses settled (duplicate address detection), so a snapshot holds still
-            if not any(self.inside(ns, "ip -6 addr show tentative").strip() for ns in (self.mpc, self.pc)):
-                break
-            time.sleep(0.1)
+        self.settled()
+
+    def settled(self):
+        """IPv6's own addresses settled (duplicate address detection), so a snapshot of the network holds still."""
+        self.poll(lambda: not any(self.inside(ns, "ip -6 addr show tentative").strip() for ns in (self.mpc, self.pc)), 10,
+                  "IPv6 addresses settled")
 
     def tearDown(self):
         if self.driver and self.driver.poll() is None:
@@ -222,16 +241,31 @@ class LeaseTests(unittest.TestCase):
         self.processes.append(p)
         return p
 
-    def start_driver(self, every=EVERY, probe=0, verify=2000):
+    def poll(self, ready, seconds, what):
+        """The seconds until `ready()` is true; fails after `seconds`."""
+        start = time.monotonic()
+        while True:
+            if ready():
+                return time.monotonic() - start
+            if time.monotonic() - start > seconds:
+                self.fail(f"{what}: not within {seconds:g} s")
+            time.sleep(0.1)
+
+    def start_driver(self, every=EVERY, early=EARLY, seldom=SELDOM, verify=2000, udhcpc=None, ip=None):
         if self.driver:
             self.processes.append(self.driver)
         log = open(self.work / "driver.log", "a")
         self.addCleanup(log.close)
         self.driver = subprocess.Popen(
-            ["ip", "netns", "exec", self.mpc, str(self.binary), "m0", str(self.run_folder), str(self.bin / "udhcpc"),
-             str(self.bin / "ip"), str(int(every * 1000)), str(probe), str(verify)],
+            ["ip", "netns", "exec", self.mpc, str(self.binary), "m0", str(self.run_folder),
+             udhcpc or str(self.bin / "udhcpc"), ip or str(self.bin / "ip"),
+             str(int(every * 1000)), str(int(early * 1000)), str(int(seldom * 1000)), str(verify)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True)
         self.assertEqual(self.say("start"), "started")
+
+    def looked(self):
+        """Once the lease's thread has looked (and taken away what an earlier run left): it says off until then."""
+        self.poll(lambda: self.state()[0] != "off", 10, "the lease's first look")
 
     def say(self, line, wait=60):
         self.driver.stdin.write(line + "\n")
@@ -240,17 +274,21 @@ class LeaseTests(unittest.TestCase):
         self.assertTrue(ready, f"no answer to {line}")
         return self.driver.stdout.readline().strip()
 
+    def need(self, ms, stop=False):
+        """need() as the manager asks it: (held, milliseconds it took)."""
+        answer = self.say(f"need {ms}" + (" stop" if stop else ""), wait=ms / 1000 + 30).split()
+        self.assertEqual(answer[0], "need", answer)
+        return answer[1] == "yes", int(answer[2])
+
     def state(self):
         return self.say("state").split()[1:]
 
     def wait_for(self, name, seconds):
         """The seconds until the lease's state is `name`; fails after `seconds`."""
-        start = time.monotonic()
-        while time.monotonic() - start < seconds:
-            if self.state()[0] == name:
-                return time.monotonic() - start
-            time.sleep(0.25)
-        self.fail(f"not {name} within {seconds} s: {self.state()}")
+        return self.poll(lambda: self.state()[0] == name, seconds, f"the lease {name} (now {self.state()})")
+
+    def log(self):
+        return (self.work / "driver.log").read_text()
 
     def serve(self, first="192.168.2.100", last="192.168.2.110", mask="255.255.255.0", router="192.168.2.1"):
         conf = self.work / "udhcpd.conf"
@@ -264,9 +302,17 @@ class LeaseTests(unittest.TestCase):
         self.inside(self.pc, "ip addr flush dev c0 && ip addr add 192.168.2.1/24 dev c0")
         return self.serve()
 
-    def plain_computer(self):
-        """The computer as one that does not: 192.168.155.3 from the MPC's server, and talking to the MPC."""
-        self.inside(self.pc, "ip addr flush dev c0 && ip addr add 192.168.155.3/28 dev c0 && ping -c 1 -W 2 192.168.155.1")
+    def plain_computer(self, talks=True):
+        """The computer as one that does not: 192.168.155.3 from the MPC's server, and (`talks`) talking to the MPC,
+        which leaves the MPC an ARP entry for it."""
+        self.inside(self.pc, "ip addr flush dev c0 && ip addr add 192.168.155.3/28 dev c0"
+                    + (" && ping -c 1 -W 2 192.168.155.1" if talks else ""))
+
+    def stops_sharing(self, server):
+        """Internet sharing turned off: the server and 192.168.2.1 gone, the computer back in the MPC's range."""
+        server.kill()
+        server.wait()
+        self.plain_computer(talks=False)
 
     def mpc_network(self):
         """What the MPC's namespace has: its addresses and routes (every table), and its resolver's file."""
@@ -279,10 +325,14 @@ class LeaseTests(unittest.TestCase):
         route = self.inside(self.mpc, "ip -4 route show default proto 77 metric 2048")
         return address.strip(), route.strip()
 
-    def count(self, seconds):
-        p = self.background(self.pc, sys.executable, "-c", COUNTER, "c0", str(seconds))
+    def sniff(self, seconds, ns=None, device="c0"):
+        p = self.background(ns or self.pc, sys.executable, "-c", SNIFF, device, str(seconds))
         self.assertEqual(p.stdout.readline().strip(), "counting")
         return p
+
+    def heard(self, sniffer, seconds):
+        out, _ = sniffer.communicate(timeout=seconds + 30)
+        return json.loads(out.strip().splitlines()[-1])
 
     def ask_name(self, from_address):
         return self.sh(["ip", "netns", "exec", self.pc, sys.executable, "-c", ASK_NAME, from_address]).split()
@@ -297,13 +347,17 @@ class LeaseTests(unittest.TestCase):
                 return int(entry.name)
         return 0
 
+    def held(self):
+        self.assertEqual(self.need(20000)[0], True, self.log()[-2000:])
+        return self.state()[1]
+
     # ------------------------------------------------------------------ the lease
 
     def test_lease_held_beside_the_own_address(self):
         self.sharing()
-        self.start_driver(every=600)
-        answer = self.say("need 20000").split()
-        self.assertEqual(answer[:2], ["need", "yes"], answer)
+        nowhere = str(self.work / "nowhere")  # where the MPC has none: the next place is looked at (/sbin, /bin)
+        self.start_driver(every=600, udhcpc=f"{nowhere}/udhcpc,{self.bin}/udhcpc", ip=f"{nowhere}/ip,{self.bin}/ip")
+        address = self.held()
         name, address, dns = self.state()
         self.assertEqual(name, "held")
         self.assertTrue(address.startswith(LEASED), address)
@@ -315,48 +369,82 @@ class LeaseTests(unittest.TestCase):
         self.assertIn("192.168.155.0/28 dev m0 proto kernel", self.inside(self.mpc, "ip -4 route"))
         self.assertEqual(self.ours()[0].split()[3], f"{address}/24")
         self.assertIn("default via 192.168.2.1 dev m0", self.ours()[1])  # as ours() asks: protocol 77, metric 2048
-        self.assertEqual(self.say("need 1000").split()[1], "yes")  # held: at once
+        held, took = self.need(5000)  # held, its router answering: at once
+        self.assertTrue(held)
+        self.assertLess(took, 1500)
         self.assertEqual(self.inside(self.pc, f"ping -c 1 -W 2 {address} >/dev/null && echo up").strip(), "up")
+
+    def test_who_may_ask_while_the_lease_changes(self):
+        # The web page answers the computer joined by the cable alone (WebApp::only_from(), from UsbLease::may_ask()).
+        always = {"192.168.155.3": "yes", "192.168.155.14": "yes", "127.0.0.1": "yes", "192.168.155.17": "no",
+                  "192.168.2.50": "no", "10.0.0.1": "no", "0.0.0.0": "no"}
+        server = self.sharing()
+        self.start_driver(every=EVERY)
+        for peer, answer in {**always, "192.168.2.1": "no"}.items():  # no lease yet: no router
+            self.assertEqual(self.say(f"peer {peer}"), f"peer {answer}", peer)
+        self.held()
+        for peer, answer in {**always, "192.168.2.1": "yes"}.items():  # the lease's router: the computer itself
+            self.assertEqual(self.say(f"peer {peer}"), f"peer {answer}", peer)
+        self.stops_sharing(server)
+        self.poll(lambda: self.state()[0] != "held", 3 * (EVERY + 3) + 3, "the lease ended")
+        self.assertEqual(self.say("peer 192.168.2.1"), "peer no")
 
     def test_an_offer_in_the_own_range_is_refused(self):
         self.inside(self.pc, "ip addr add 192.168.155.3/28 dev c0")
         server = self.serve("192.168.155.5", "192.168.155.10", "255.255.255.240", "192.168.155.3")
-        self.start_driver(every=600)
-        self.assertEqual(self.say("need 20000").split()[1], "no")
+        self.start_driver(every=2)  # asked again at each look meanwhile: nobody answers in the range
+        self.assertFalse(self.need(20000)[0])
         self.assertEqual(self.state(), ["none", "-", "-"])
         self.assertEqual(self.ours(), ("", ""))
         self.assertNotIn("default", self.inside(self.mpc, "ip -4 route show table all"))
         self.assertEqual(self.inside(self.mpc, "ip -4 -o addr show dev m0").count("inet "), 1)
-        self.assertIn("refused", (self.work / "driver.log").read_text())
         self.assertIsNone(server.poll())  # it did offer
+        dhcp = self.heard(self.sniff(12), 12)["dhcp"]
+        self.assertGreaterEqual(len(dhcp), 4, dhcp)  # offered and refused again meanwhile
+        self.assertEqual(self.log().count("refused"), 1, self.log())  # the same refusal said once
 
     def test_a_server_started_late_is_found_with_nobody_asking(self):
         self.inside(self.pc, "ip addr add 192.168.2.1/24 dev c0")
         self.start_driver()
-        time.sleep(2)
-        self.assertNotEqual(self.state()[0], "held")
+        self.poll(self.udhcpc_running, 5, "the first ask")
+        self.poll(lambda: not self.udhcpc_running(), 15, "the first ask over")
+        self.assertNotEqual(self.state()[0], "held")  # none, or asking again at the next look
         self.serve()
-        took = self.wait_for("held", 40 if REAL else EVERY + 10)
-        print(f"\nfound {took:.1f} s after the server started, every {EVERY:g} s", flush=True)
+        self.wait_for("held", PROMISED + SLACK)
 
     def test_quiet_while_a_computer_answers_in_the_own_range(self):
         self.plain_computer()
         seconds = 90 if REAL else 5 * EVERY
-        counter = self.count(seconds)
+        sniffer = self.sniff(seconds)
         self.start_driver()
-        out, _ = counter.communicate(timeout=seconds + 30)
-        dhcp, looks = map(int, out.split())
-        print(f"\n{seconds:g} s: {dhcp} DHCP packets, {looks} looks", flush=True)
-        self.assertEqual(dhcp, 0)
-        self.assertGreaterEqual(looks, 2)
-        self.assertLessEqual(looks, seconds / EVERY + 1)  # one empty packet a look
+        heard = self.heard(sniffer, seconds)
+        looks = [at for at, sender in heard["arp"] if sender == "192.168.155.1"]
+        self.assertEqual(heard["dhcp"], [])
+        self.assertGreaterEqual(len(looks), 2, heard)
+        self.assertLessEqual(len(looks), seconds / EVERY + 1, heard)  # one ARP request a look: it answers the first
         self.assertEqual(self.state()[0], "none")
+
+    def test_quiet_without_a_word_from_the_computer(self):
+        # A computer that took its address from the MPC's server and never sent the MPC a packet leaves no ARP entry:
+        # nothing tells it is there. Asked at each look at first, then seldom; at once again for need().
+        self.plain_computer(talks=False)
+        every, early, seldom, seconds = 1, 8, 20, 40
+        sniffer = self.sniff(seconds)
+        self.start_driver(every=every, early=early, seldom=seldom)
+        dhcp = self.heard(sniffer, seconds)["dhcp"]
+        self.assertGreaterEqual(len([at for at in dhcp if at < early + 4]), 3, dhcp)  # the first ask: three DISCOVERs
+        self.assertLessEqual(len([at for at in dhcp if at >= early + 4]), (seconds - early) // seldom + 1, dhcp)
+        sniffer = self.sniff(10)
+        held, took = self.need(15000)
+        self.assertFalse(held)
+        dhcp = self.heard(sniffer, 10)["dhcp"]
+        self.assertTrue(dhcp and dhcp[0] < 2, dhcp)  # asked at once
 
     def test_stop_leaves_everything_as_it_was(self):
         self.sharing()
         before = self.mpc_network()
         self.start_driver(every=600)
-        self.assertEqual(self.say("need 20000").split()[1], "yes")
+        self.held()
         self.assertNotEqual(self.mpc_network(), before)
         self.assertTrue(self.udhcpc_running())
         self.assertEqual(self.say("stop"), "stopped")
@@ -373,33 +461,44 @@ class LeaseTests(unittest.TestCase):
         self.inside(self.pc, "ip link set c0 down")
         self.wait_for("no_cable", 5)
         self.assertEqual(self.ours(), ("", ""))
-        self.assertEqual(self.say("need 2000").split()[1], "no")
+        self.assertFalse(self.need(2000)[0])
         self.inside(self.pc, "ip link set c0 up")
-        took = self.wait_for("held", 20)
-        print(f"\nheld again {took:.1f} s after the cable came up", flush=True)
+        self.wait_for("held", 20)
         self.assertTrue(self.ours()[0])
 
     def test_sharing_turned_on_while_plugged_in(self):
         # Review focus 3: the computer at 192.168.155.3 turns on internet sharing and is on 192.168.2.1 alone. The page
-        # opens at melodee.local within about a minute, nothing asked for first.
+        # opens at melodee.local within a look and a few seconds (usb_lease.h), nothing asked for first.
         listener = self.background(self.mpc, sys.executable, "-c", LISTEN)
         self.assertEqual(listener.stdout.readline().strip(), "listening")
         self.plain_computer()
         self.start_driver()
         self.assertEqual(self.say("mdns"), "mdns ok")
-        time.sleep(1.5)
-        self.assertEqual(self.ask_name("192.168.155.3"), ["192.168.155.1", "192.168.155.1"])
+        self.poll(lambda: self.ask_name("192.168.155.3") == ["192.168.155.1", "192.168.155.1"], 10, "melodee.local answered")
         self.sharing()
-        changed = time.monotonic()
         self.assertEqual(self.ask_name("192.168.2.1"), ["none"])  # nothing heard from outside the range, yet
-        self.wait_for("held", 45 + EVERY + 20)  # the old entry may be fresh for up to 45 s
-        took = time.monotonic() - changed
+        self.wait_for("held", PROMISED + SLACK - 3)  # the ask above took up to 3 s of it
         address = self.state()[1]
         self.assertEqual(self.ask_name("192.168.2.1"), [address, address])  # answered from the lease's address
-        print(f"\nheld {took:.1f} s after the computer changed, every {EVERY:g} s", flush=True)
         said = self.sh(["ip", "netns", "exec", self.pc, sys.executable, "-c",
                         f"import socket; print(socket.create_connection(('{address}', 8088), 5).recv(16))"])
         self.assertEqual(said.strip(), "b'melodee'")
+
+    def test_only_what_is_answered_is_announced(self):
+        # A second interface (as the Move's Wi-Fi beside its USB): the group is joined on the first's alone, so only its
+        # addresses are announced, as before there were more.
+        self.sh(["ip", "link", "add", "x0", "netns", self.mpc, "type", "veth", "peer", "name", "x1", "netns", self.pc])
+        self.inside(self.mpc, "ip link set x0 up && ip addr add 10.77.0.1/24 dev x0")
+        self.inside(self.pc, "ip link set x1 up && ip addr add 10.77.0.2/24 dev x1")
+        self.settled()
+        self.plain_computer()
+        on_usb, on_other = self.sniff(4), self.sniff(4, device="x1")
+        self.start_driver(every=600)
+        self.assertEqual(self.say("mdns"), "mdns ok")
+        usb, other = self.heard(on_usb, 4)["mdns"], self.heard(on_other, 4)["mdns"]
+        self.assertTrue(usb and all(source == "192.168.155.1" for _, source in usb), usb)
+        self.assertEqual(other, [])
+        self.assertEqual(self.ask_name("192.168.155.3"), ["192.168.155.1", "192.168.155.1"])
 
     def test_what_an_earlier_run_left_is_taken_away_and_nothing_else(self):
         # Its own (the label, the protocol and metric) as run/held names them: taken away at the start.
@@ -407,14 +506,15 @@ class LeaseTests(unittest.TestCase):
         (self.run_folder / "held").write_text("192.168.2.77/24 192.168.2.1\n")
         self.inside(self.mpc, "ip addr add 192.168.2.77/24 dev m0 label m0:melodee"
                               " && ip route add default via 192.168.2.1 dev m0 metric 2048 proto 77")
+        script = str(self.run_folder / "udhcpc.sh")
         leftover = subprocess.Popen(["ip", "netns", "exec", self.mpc, str(self.bin / "udhcpc"), "-f", "-i", "m0", "-s",
-                                     str(self.run_folder / "udhcpc.sh"), "-t", "1000", "-T", "5"],
+                                     script, "-t", "1000", "-T", "5"],
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         self.processes.append(leftover)
+        self.poll(lambda: script.encode() in Path(f"/proc/{leftover.pid}/cmdline").read_bytes(), 5, "the leftover udhcpc")
         (self.run_folder / "udhcpc.pid").write_text(f"{leftover.pid}\n")
-        time.sleep(0.5)
         self.start_driver(every=600)
-        time.sleep(1)
+        self.looked()
         self.assertEqual(self.ours(), ("", ""))
         leftover.wait(5)
         self.say("stop")
@@ -424,41 +524,116 @@ class LeaseTests(unittest.TestCase):
         self.inside(self.mpc, "ip addr add 192.168.2.77/24 dev m0 && ip route add default via 192.168.2.1 dev m0 metric 2048")
         before = self.mpc_network()
         self.say("start")
-        time.sleep(1)
+        self.looked()
         self.say("stop")
         self.assertEqual(self.mpc_network(), before)
+
+    def test_a_pid_file_naming_another_process(self):
+        # Neither a process that is no udhcpc nor a udhcpc run with another script is ended for what run/ says.
+        self.run_folder.mkdir(mode=0o700)
+        other = subprocess.Popen(["sleep", "600"])
+        self.processes.append(other)
+        theirs = subprocess.Popen(["ip", "netns", "exec", self.mpc, str(self.bin / "udhcpc"), "-f", "-i", "m0", "-s",
+                                   str(self.work / "their.sh"), "-t", "1000", "-T", "60"],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.processes.append(theirs)
+        self.poll(lambda: b"their.sh" in Path(f"/proc/{theirs.pid}/cmdline").read_bytes(), 5, "their udhcpc")
+        for named in (other, theirs):
+            (self.run_folder / "udhcpc.pid").write_text(f"{named.pid}\n")
+            self.start_driver(every=600)
+            self.looked()
+            self.say("stop")
+            self.assertTrue(alive(named.pid), "a process run/udhcpc.pid named that was not ours was ended")
+            self.assertFalse((self.run_folder / "udhcpc.pid").exists())
 
     def test_taken_away_and_put_back(self):
         # As systemd-networkd does with foreign addresses and routes when it configures the link again.
         self.sharing()
         self.start_driver(every=600, verify=1000)
-        self.assertEqual(self.say("need 20000").split()[1], "yes")
-        address = self.state()[1]
+        address = self.held()
         self.inside(self.mpc, "ip route del default via 192.168.2.1 dev m0 metric 2048 proto 77")
-        time.sleep(3)
-        self.assertIn("default via 192.168.2.1", self.ours()[1])
+        self.poll(lambda: "default via 192.168.2.1" in self.ours()[1], 3, "the route put back")
         self.inside(self.mpc, f"ip addr del {address}/24 dev m0")
-        time.sleep(3)
-        self.assertTrue(self.ours()[0] and self.ours()[1], self.ours())
+        self.poll(lambda: all(self.ours()), 3, "the address and route put back")
         self.assertEqual(self.state()[0], "held")
 
     def test_udhcpc_ends_with_melodee(self):
         self.sharing()
         self.start_driver(every=600)
-        self.assertEqual(self.say("need 20000").split()[1], "yes")
+        self.held()
         child = self.udhcpc_running()
         self.assertTrue(child)
         self.driver.send_signal(signal.SIGKILL)  # ip netns exec runs it in its own place: the driver itself
-        self.driver.wait(5)
-        for _ in range(60):
-            if not alive(child):
-                break
-            time.sleep(0.05)
-        self.assertFalse(alive(child), "udhcpc outlived Melodee")
-        self.assertTrue(self.ours()[0])  # left behind: the next start takes it away
-        self.start_driver(every=600)
-        time.sleep(1)
+        self.assertEqual(self.driver.wait(5), -signal.SIGKILL)
+        # Nothing of stop()'s ran: what it takes away is all still there, so what ends udhcpc is the kernel
+        # (PR_SET_PDEATHSIG).
+        self.assertTrue(all(self.ours()), self.ours())
+        for name in ("udhcpc.sh", "held", "udhcpc.pid"):
+            self.assertTrue((self.run_folder / name).exists(), name)
+        self.poll(lambda: not alive(child), 3, "udhcpc ended with Melodee")
+        self.start_driver(every=600)  # the next start takes away what it left
+        self.looked()
         self.say("stop")
+        self.assertEqual(self.ours(), ("", ""))
+
+    def test_udhcpc_holds_nothing_of_melodees(self):
+        self.sharing()
+        self.start_driver(every=600)
+        self.held()
+        child = self.udhcpc_running()
+        fds = {int(fd.name): os.readlink(fd) for fd in Path(f"/proc/{child}/fd").iterdir()}
+        self.assertEqual(fds[0], "/dev/null")
+        self.assertEqual(fds[1], str(self.run_folder / "udhcpc.log"))
+        self.assertEqual(fds[2], str(self.run_folder / "udhcpc.log"))
+        marker = str(self.run_folder) + ".marker"  # held open by the driver, as Melodee holds its files
+        self.assertNotIn(marker, fds.values())
+        self.assertTrue(all(fd < 3 or not target.startswith("/") for fd, target in fds.items()), fds)  # its own sockets alone
+
+    def test_the_router_gone_ends_the_lease(self):
+        server = self.sharing()
+        self.start_driver()
+        address = self.held()
+        # A look the router does not answer (three ARP requests) is not enough to end it.
+        self.inside(self.pc, "ip link set c0 arp off")
+        sniffer = self.sniff(EVERY + 3.5)  # at least one look, at most two, unanswered
+        asked = [at for at, sender in self.heard(sniffer, EVERY + 3.5)["arp"] if sender == address]
+        self.inside(self.pc, "ip link set c0 arp on")
+        self.assertGreaterEqual(len(asked), 3, asked)
+        self.assertEqual(self.state()[:2], ["held", address])
+        # Sharing turned off: a few looks unanswered, and the lease ends.
+        self.stops_sharing(server)
+        self.poll(lambda: self.state()[0] != "held", 3 * (EVERY + 3) + 3, "the lease ended")
+        self.assertEqual(self.ours(), ("", ""))
+        self.assertEqual(self.say("names"), "names -")
+
+    def test_need_looks_at_the_router_at_once(self):
+        server = self.sharing()
+        self.start_driver(every=600)  # no look of its own meanwhile
+        self.held()
+        self.stops_sharing(server)
+        held, took = self.need(20000)  # three ARP requests, then a patient ask that finds no lease
+        self.assertFalse(held)
+        self.assertLess(took, 3000 + 7000 + 1500)
+        self.assertEqual(self.ours(), ("", ""))
+
+    def test_need_with_the_stop_flag(self):
+        self.sharing()
+        self.start_driver(every=600)
+        self.looked()
+        self.assertLess(self.need(20000, stop=True)[1], 300)  # asking nothing, waiting for nothing
+        self.held()
+        self.assertLess(self.need(20000, stop=True)[1], 300)
+
+    def test_no_udhcpc_anywhere(self):
+        self.sharing()
+        nowhere = self.work / "nowhere"
+        self.start_driver(every=1, udhcpc=f"{nowhere}/udhcpc,{nowhere}/sbin/udhcpc", ip=f"{nowhere}/ip,{self.bin}/ip")
+        held, took = self.need(5000)
+        self.assertFalse(held)
+        self.assertLess(took, 1000)
+        for _ in range(3):  # asked again: said once
+            self.assertFalse(self.need(5000)[0])
+        self.assertEqual(self.log().count("no udhcpc"), 1, self.log())
         self.assertEqual(self.ours(), ("", ""))
 
 
