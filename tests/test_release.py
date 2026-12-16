@@ -68,6 +68,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn(b"section 7", files["autorun/melodee/licenses/NOTICE.txt"])
         self.assertIn(b"MIT License", files["autorun/melodee/licenses/ellic-core-LICENSE.txt"])
 
+    def test_schwung_and_quickjs_licences_ship(self):
+        # A module's pages run Schwung's screen code, carried in the binary (tools/schwung_pack.py), on QuickJS, linked
+        # in: both MIT, each licence as its pinned source has it (THIRD_PARTY.md, "Schwung's modules").
+        files = self.collect()
+        licenses = "autorun/melodee/licenses/"
+        self.assertEqual(files[licenses + "Schwung-LICENSE.txt"], (ROOT / "build/deps/schwung/LICENSE").read_bytes())
+        self.assertEqual(files[licenses + "QuickJS-LICENSE.txt"], (ROOT / "build/deps/quickjs/LICENSE").read_bytes())
+        self.assertIn(b"Copyright (c) 2025-2026 Charles Vestal", files[licenses + "Schwung-LICENSE.txt"])
+        self.assertIn(b"Fabrice Bellard", files[licenses + "QuickJS-LICENSE.txt"])
+
     def test_the_note_program_ships_in_a_folder_of_its_own(self):
         files = self.collect()
         self.assertEqual(files["autorun/melodee/notes/melodee-notes"], b"\x7fELF of notes") # where Melodee looks for it

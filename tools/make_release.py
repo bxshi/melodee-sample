@@ -130,6 +130,10 @@ def collect(binary, version, commit, stems=ROOT / "build/stems", notes=ROOT / "b
         files[f"{licenses}/LV2-{lib}-COPYING.txt"] = (lv2_sdk / lib / "COPYING").read_bytes()
     for path in sorted((ROOT / "build/plugin-support/licenses").glob("*")):
         files[f"{licenses}/armhf-runtime/{path.name}"] = path.read_bytes()
+    # Schwung's modules (src/melodee/schwung/): Schwung's screen code, packed into the binary (tools/schwung_pack.py),
+    # and QuickJS, linked in, that runs it; both as src/melodee/dependencies.py fetched them at their pins.
+    files[f"{licenses}/Schwung-LICENSE.txt"] = (ROOT / "build/deps/schwung/LICENSE").read_bytes()
+    files[f"{licenses}/QuickJS-LICENSE.txt"] = (ROOT / "build/deps/quickjs/LICENSE").read_bytes()
     # Stems (src/melodee/shell/stems.h): the separating program and its model stay on the card, in a folder of
     # their own; Melodee copies the program into RAM for a job. SpleeterRT, Deezer's Spleeter model and OpenBLAS:
     # their licences beside the others.
