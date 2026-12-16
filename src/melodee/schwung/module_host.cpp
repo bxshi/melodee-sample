@@ -3,6 +3,8 @@
 #include "melodee/schwung/module_host.h"
 #include <juce_core/juce_core.h>
 #include <dlfcn.h>
+#include <elf.h>
+#include <link.h>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -15,6 +17,7 @@
 #include <iterator>
 #include <map>
 #include <thread>
+#include <vector>
 
 namespace schwung {
 namespace {
@@ -292,6 +295,87 @@ void* open_library(const ModuleInfo& info, std::string& folder, std::string& sta
     return opened;
 }
 
+// The library loaded at `base` (a load address, as dl_iterate_phdr gives it): its segments in memory, and its file.
+struct LoadedObject {
+    std::string file;
+    uintptr_t base = 0;
+    std::vector<std::pair<uintptr_t, uintptr_t>> segments, code; // [from, to): all its loaded segments; those it runs
+};
+
+// The loaded library holding `address`, if one does.
+bool object_holding(const void* address, LoadedObject& out) {
+    struct Search { uintptr_t at; LoadedObject* out; bool found; } search {reinterpret_cast<uintptr_t>(address), &out, false};
+    dl_iterate_phdr([](dl_phdr_info* info, size_t, void* data) {
+        auto& s = *static_cast<Search*>(data);
+        LoadedObject object;
+        object.file = info->dlpi_name ? info->dlpi_name : "";
+        object.base = info->dlpi_addr;
+        bool holds = false;
+        for (int n = 0; n < info->dlpi_phnum; ++n) {
+            const auto& segment = info->dlpi_phdr[n];
+            if (segment.p_type != PT_LOAD) continue;
+            const uintptr_t from = info->dlpi_addr + segment.p_vaddr, to = from + segment.p_memsz;
+            object.segments.emplace_back(from, to);
+            if (segment.p_flags & PF_X) object.code.emplace_back(from, to);
+            holds = holds || (s.at >= from && s.at < to);
+        }
+        if (!holds) return 0;
+        *s.out = std::move(object);
+        s.found = true;
+        return 1;
+    }, &search);
+    return search.found;
+}
+
+// The size of the data object in `file` (an ELF library) holding the place `offset` from its load address, by its
+// symbol tables (.symtab, else .dynsym): -1 when it has none for it (stripped), or the file is not one this reads.
+long object_size_at(const std::string& file, uintptr_t offset) {
+    std::ifstream in(file, std::ios::binary);
+    ElfW(Ehdr) header {};
+    if (!in.read(reinterpret_cast<char*>(&header), sizeof header) || std::memcmp(header.e_ident, ELFMAG, SELFMAG) != 0
+        || header.e_ident[EI_CLASS] != (sizeof(void*) == 8 ? ELFCLASS64 : ELFCLASS32) || header.e_shentsize != sizeof(ElfW(Shdr))
+        || header.e_shnum == 0 || header.e_shnum > 4096)
+        return -1;
+    std::vector<ElfW(Shdr)> sections(header.e_shnum);
+    in.seekg(std::streamoff(header.e_shoff));
+    if (!in.read(reinterpret_cast<char*>(sections.data()), std::streamsize(sections.size() * sizeof(ElfW(Shdr))))) return -1;
+    for (const uint32_t type : {uint32_t(SHT_SYMTAB), uint32_t(SHT_DYNSYM)})
+        for (const auto& table : sections) {
+            if (table.sh_type != type || table.sh_entsize != sizeof(ElfW(Sym)) || table.sh_size > (64u << 20)) continue;
+            std::vector<ElfW(Sym)> symbols(table.sh_size / sizeof(ElfW(Sym)));
+            in.clear();
+            in.seekg(std::streamoff(table.sh_offset));
+            if (!in.read(reinterpret_cast<char*>(symbols.data()), std::streamsize(symbols.size() * sizeof(ElfW(Sym))))) continue;
+            for (const auto& symbol : symbols)
+                if (ELF64_ST_TYPE(symbol.st_info) == STT_OBJECT && symbol.st_shndx != SHN_UNDEF && symbol.st_size > 0
+                    && offset >= symbol.st_value && offset < symbol.st_value + symbol.st_size)
+                    return long(symbol.st_size);
+        }
+    return -1;
+}
+
+// An audio effect's on_midi, if its table has one. Schwung's audio_fx_api_v2.h added it after the six fields before
+// it, and modules built before have tables of six (CloudSeed, Clap, Filter, Gate, Junologue Chorus, PSX Verb, Tape
+// Delay, Tapescam, Vocoder in Schwung's catalog): the word after theirs is what the library keeps next (a count in
+// Clap's) or past its end (CloudSeed's). Known by the table's symbol where the library has its symbols (its size);
+// else the word must lie in the library's own memory and lead to its own code.
+using FxMidi = void (*)(void*, const uint8_t*, int, int);
+FxMidi fx_on_midi(const audio_fx_api_v2_t* table) {
+    LoadedObject object;
+    if (!object_holding(table, object)) return nullptr;
+    const uintptr_t at = reinterpret_cast<uintptr_t>(table);
+    const long size = object_size_at(object.file, at - object.base);
+    if (size >= 0) return size >= long(sizeof(audio_fx_api_v2_t)) ? table->on_midi : nullptr;
+    const uintptr_t word = at + offsetof(audio_fx_api_v2_t, on_midi);
+    auto inside = [](const std::vector<std::pair<uintptr_t, uintptr_t>>& ranges, uintptr_t from, uintptr_t to) {
+        return std::any_of(ranges.begin(), ranges.end(), [&](const auto& r) { return from >= r.first && to <= r.second; });
+    };
+    if (!inside(object.segments, word, word + sizeof(FxMidi))) return nullptr;
+    const auto midi = table->on_midi;
+    const uintptr_t code = reinterpret_cast<uintptr_t>(midi);
+    return midi && inside(object.code, code, code + 1) ? midi : nullptr;
+}
+
 } // namespace
 
 std::unique_ptr<LoadedModule> LoadedModule::load(const ModuleInfo& info, std::string& error) {
@@ -334,7 +418,15 @@ std::unique_ptr<LoadedModule> LoadedModule::load_audio_fx(const ModuleInfo& info
     std::unique_ptr<LoadedModule> module(new LoadedModule());
     module->about = info;
     module->staged = staged;
-    module->fx_api = fx;
+    // Its table as far as it has one (fx_on_midi()), kept here: the rest of the host reads this.
+    module->fx_table.api_version = fx->api_version;
+    module->fx_table.create_instance = fx->create_instance;
+    module->fx_table.destroy_instance = fx->destroy_instance;
+    module->fx_table.process_block = fx->process_block;
+    module->fx_table.set_param = fx->set_param;
+    module->fx_table.get_param = fx->get_param;
+    module->fx_table.on_midi = fx_on_midi(fx);
+    module->fx_api = &module->fx_table;
     module->instance = instance;
     module->set_param = fx->set_param;
     module->get_param = fx->get_param;

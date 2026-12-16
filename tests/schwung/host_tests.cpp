@@ -1986,6 +1986,46 @@ void test_mpc_device() {
 
 } // namespace
 
+// Audio effects built against Schwung's table before it had on_midi (tests/schwung/fake_fx/old-table.c): six fields, and
+// after them what the library keeps there (CloudSeed's table ends its segment, Clap's is followed by a count). The host
+// takes on_midi from a table that has it, whether the library keeps its symbols or not, and from no other.
+void test_old_effect_tables() {
+    const auto* kind = melodee::plugin_kind("SCHWUNG");
+    CHECK(kind != nullptr);
+    if (!kind) return;
+    const std::string root = "build/test-modules-old/audio_fx/";
+    std::map<std::string, schwung::ModuleInfo> infos;
+    for (const auto& info : schwung::scan_modules("build/test-modules-old", "audio_fx")) infos[info.id] = info;
+    CHECK(infos.size() == 3);
+    // What the stand-in counts, read through another instance of the same library (its counts are the library's).
+    auto param = [&](const std::string& id, const char* key) {
+        std::string error;
+        auto other = infos.count(id) ? schwung::LoadedModule::load_audio_fx(infos[id], error) : nullptr;
+        char value[64] = "?";
+        if (other && other->get_param) other->get_param(other->instance, key, value, int(sizeof value));
+        return std::string(value);
+    };
+    for (const auto& [id, takes] : {std::pair<const char*, bool> {"old-code", false}, {"old-count", false}, {"full-table", true}}) {
+        melodee::PluginFile file;
+        file.path = root + id;
+        std::string why;
+        CHECK(kind->describe(file.path, file) && file.loadable());
+        auto fx = kind->open(file, 44100.0, 128, why);
+        CHECK(fx && why.empty());
+        if (!fx) { std::cerr << id << ": " << why << '\n'; continue; }
+        CHECK(param(id, "after") == "1"); // the stand-in laid out as it means to be
+        fx->prepareToPlay(44100.0, 128);
+        CHECK(fx->acceptsMidi() == takes);
+        if (fx->acceptsMidi() != takes) { std::cerr << id << ": its on_midi " << (takes ? "not taken" : "taken") << '\n'; continue; }
+        juce::AudioBuffer<float> buffer(2, 128);
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(100)), 0);
+        std::thread([&] { fx->processBlock(buffer, midi); }).join();
+        CHECK(param(id, "wrong") == "0");
+        CHECK(param(id, "notes") == (takes ? "1" : "0"));
+    }
+}
+
 int main(int argc, char** argv) {
     code_folder = argc > 1 ? std::filesystem::absolute(argv[1]).string() : std::string();
     // A build without Schwung's code for the MPC linked in (this one, as the Brick's and melodee-move's): use_mpc(),
@@ -1998,6 +2038,7 @@ int main(int argc, char** argv) {
     test_device_stage();
     test_mpc_device();
     test_schwung_modules();
+    test_old_effect_tables();
     test_midi_fx();
     test_midi_fx_clock();
     test_module_pages_shown();

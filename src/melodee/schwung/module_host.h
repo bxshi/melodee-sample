@@ -172,6 +172,7 @@ private:
     void read_parameters();
     ModuleInfo about;
     std::string staged; // the library as Device::stage gave it, handed back when this goes
+    audio_fx_api_v2_t fx_table {}; // an audio effect's table, as far as it has one: what fx_api leads to
 };
 
 // The audio side of one synth track.

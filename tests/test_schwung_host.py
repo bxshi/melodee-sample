@@ -7,6 +7,7 @@ build/deps/schwung (src/melodee/dependencies.py). Runs where those objects are: 
 
 MELODEE_SCHWUNG_CODE names another release's screen code to run against (a folder with shared/, shadow/ and host/, as
 src/melodee/dependencies.py lays it out), as a release Schwung users still run is tried."""
+import json
 import os
 from pathlib import Path
 import platform
@@ -59,6 +60,15 @@ def stand_ins(folder):
     (effect / "module.json").write_bytes((tests / "fake_fx/module.json").read_bytes())
     (arp / "module.json").write_bytes((tests / "fake_midi_fx/module.json").read_bytes())
     (source / "module.json").write_bytes((tests / "fake_source/module.json").read_bytes())
+    # Audio effects built against Schwung's table before on_midi (tests/schwung/fake_fx/old-table.c), in a folder of
+    # their own.
+    for id, flags in (("old-code", ["-DOLD_TABLE_CODE"]), ("old-count", ["-s"]), ("full-table", ["-DFULL_TABLE", "-s"])):
+        old = folder / "build/test-modules-old/audio_fx" / id
+        old.mkdir(parents=True)
+        subprocess.run([cc, *MODULE_FLAGS, "-fno-toplevel-reorder", *flags, str(tests / "fake_fx/old-table.c"),
+                        "-o", str(old / f"{id}.so")], check=True)
+        (old / "module.json").write_text(json.dumps({"id": id, "name": id, "version": "1.0.0", "api_version": 2,
+                                                     "component_type": "audio_fx", "capabilities": {"chainable": True}}))
     (folder / "tests").symlink_to(ROOT / "tests")
 
 
