@@ -913,6 +913,7 @@ void MelodeeApp::modules_service(Hardware& hardware) {
             // Twenty seconds at the most: a patient ask (three DISCOVERs two seconds apart) ends well before.
             modules.set_network([asked](const std::atomic<bool>& stop) { return asked->need(20000, stop); });
         }
+        web.use_manager(&modules); // the page's Modules tab: only here, where the modules are Melodee's to manage
         modules.start(); // here, after keep_rest_off(): its thread starts where this one is kept
     }
     if (modules.running()) modules.set_card(top);
@@ -1143,6 +1144,7 @@ void MelodeeApp::web_service(Hardware& hardware) {
     facts.card_free = machine.card_free.load(std::memory_order_relaxed);
     facts.card_total = machine.card_total.load(std::memory_order_relaxed);
     facts.file_sharing = FileShareState(session().file_share.load()) == FileShareState::Serving;
+    facts.card_lent = hardware.card.status().state != CardShareState::Home;
     auto mirror_state = MirrorState(session().mirror.state.load());
     if (session().mirror.network.load() && (mirror_state == MirrorState::Waiting || mirror_state == MirrorState::Streaming))
         facts.mirror_port = session().mirror.port.load();

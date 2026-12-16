@@ -1,0 +1,87 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright (C) 2026 Kerem Kilic (Ellic Studio) -->
+<!-- The Modules tab: Schwung's catalog of synths and effects, installed onto the card. modules.js fills it in, every
+     word of the catalog as text. -->
+<div class="modules" id="modules">
+  <div class="mod-head">
+    <h1>Modules</h1>
+    <div class="catalog-line" id="catalog-line" data-state="wait">
+      <span class="led"></span><span id="catalog-words">Reading the catalog</span>
+      <button type="button" class="quiet small" id="refresh">Check again</button>
+    </div>
+  </div>
+  <p class="mod-lead">Synths and effects for Melodee, from Schwung's catalog. They install onto the SD card, ready in the rack's slots.</p>
+  <p class="note bad" id="catalog-error" hidden></p>
+
+  <div id="card-note" class="note" role="status" hidden></div>
+
+  <section class="panel offline" id="offline" aria-labelledby="offline-title" hidden>
+    <h2 id="offline-title">The MPC can't reach the internet</h2>
+    <p id="offline-lead">It goes online through your computer, over the USB cable. Share your computer's internet with the USB network that appeared when you plugged the MPC in (it may be listed as MPC Sample), then try again.</p>
+    <div class="os-pick" role="group" aria-label="Your computer">
+      <button type="button" class="quiet small" data-os="mac" aria-pressed="false">macOS</button>
+      <button type="button" class="quiet small" data-os="windows" aria-pressed="false">Windows</button>
+      <button type="button" class="quiet small" data-os="linux" aria-pressed="false">Linux</button>
+    </div>
+    <ol class="os-steps" data-for="mac">
+      <li>Open <strong>System Settings</strong>, then <strong>General</strong>, then <strong>Sharing</strong>.</li>
+      <li>Click the <strong>i</strong> button next to <strong>Internet Sharing</strong>.</li>
+      <li>Under <strong>Share your connection from</strong>, choose how your Mac is online, such as Wi-Fi.</li>
+      <li>Under <strong>To devices using</strong>, turn on the USB network that appeared when you plugged the MPC in.</li>
+      <li>Click <strong>Done</strong>, then turn <strong>Internet Sharing</strong> on.</li>
+    </ol>
+    <ol class="os-steps" data-for="windows" hidden>
+      <li>Open <strong>Network Connections</strong>: press Windows+R, type <kbd>ncpa.cpl</kbd> and press Enter.</li>
+      <li>Right-click the connection your computer is online with, such as Wi-Fi, and choose <strong>Properties</strong>.</li>
+      <li>On the <strong>Sharing</strong> tab, tick <strong>Allow other network users to connect through this computer's Internet connection</strong>.</li>
+      <li>Under <strong>Home networking connection</strong>, choose the USB network that appeared when you plugged the MPC in, then click <strong>OK</strong>.</li>
+    </ol>
+    <ol class="os-steps" data-for="linux" hidden>
+      <li>Open your network settings and find the wired connection that appeared when you plugged the MPC in. <kbd>nm-connection-editor</kbd> shows it on most desktops.</li>
+      <li>On its <strong>IPv4</strong> settings, set the method to <strong>Shared to other computers</strong> and save.</li>
+      <li>Turn that connection off and on again, or unplug the cable and plug it back in.</li>
+    </ol>
+    <p class="aside">Once sharing is on, your computer's address on the cable changes, and this page may stop answering. Open <a href="http://melodee.local/modules">melodee.local</a> again.</p>
+    <div class="offline-why" id="offline-why"></div>
+    <button type="button" id="try-again">Try again</button>
+  </section>
+
+  <section class="job" id="job" aria-live="polite" hidden>
+    <div class="job-line"><span class="job-words" id="job-words"></span><span class="job-size" id="job-size"></span></div>
+    <span class="gauge wide"><i id="job-bar"></i></span>
+    <p class="job-next" id="job-next" hidden></p>
+  </section>
+
+  <div class="note" id="last" role="status" hidden>
+    <span class="note-words" id="last-words"></span>
+    <button type="button" class="dismiss" id="last-close" aria-label="Dismiss"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+  </div>
+
+  <div class="browse" id="browse" hidden>
+    <div class="kinds" id="kinds" role="group" aria-label="Show"></div>
+    <div class="mod-tools">
+      <label class="search">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 13l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <input type="search" id="search" placeholder="Search by name, author or sound" aria-label="Search modules" autocomplete="off" spellcheck="false">
+      </label>
+      <button type="button" id="update-all" hidden>Update all</button>
+    </div>
+    <div class="subs" id="subs" role="group" aria-label="Kind of sound" hidden></div>
+    <div id="groups"></div>
+    <p class="empty-list" id="none-found" hidden></p>
+  </div>
+
+  <section class="panel from-file" id="from-file" aria-labelledby="from-file-title" hidden>
+    <header><h2 class="label" id="from-file-title">Install from a file</h2><span class="aside">.tar.gz or .tgz</span></header>
+    <label class="drop" id="file-drop" data-drop>
+      <input type="file" id="file-input" accept=".tar.gz,.tgz,application/gzip,application/x-gzip,application/x-tar" hidden>
+      <svg class="glyph" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 22V8 M10 14l6-6 6 6 M7 26h18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="drop-name">A module's archive you downloaded</span>
+      <span class="drop-hint">Drop it here or choose it. It installs like one from the catalog.</span>
+    </label>
+    <div class="action" id="file-action" hidden><span class="gauge wide"><i id="file-bar"></i></span></div>
+    <p class="say" id="file-say"></p>
+  </section>
+  <div class="page-veil" id="page-veil" hidden><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 22V8 M10 14l6-6 6 6 M7 26h18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Drop to install the module</span></div>
+</div>
+<script src="/modules.js" defer></script>

@@ -27,7 +27,11 @@ Pages:
 
 and the test's own: /count?path=<path> (how often it was asked), /log (each page asked, in order, as "<server>
 <path>"), /agents (each User-Agent seen), /headers (each header's name seen), /control?<module>=<release> (what
-release.json says of a module: good, cut, slow, unsized, pause, http), /clear (the log emptied). Nothing here reaches the internet."""
+release.json says of a module: good, cut, slow, unsized, pause, http), /clear (the log emptied). Nothing here reaches the internet.
+
+With `page` (the web page's tests, tests/test_web_server.py), the catalog also holds Schwung's own cut to eleven
+(tests/schwung/catalog/, its taxonomy and release dates too, none installable here) and modules whose text is HTML, as
+a hostile catalog could send."""
 import http.server
 import json
 import socket
@@ -43,14 +47,17 @@ ASSETS = {"fake-module.tar.gz": "good-2.tar.gz", "pair-module.tar.gz": "two.tar.
 OWN_PAGES = ("/count", "/agents", "/headers", "/control", "/clear", "/log")
 
 
-def catalog():
+ROOT = Path(__file__).resolve().parent
+
+
+def catalog(page=False):
     def module(id, kind, repo, asset, **more):
         entry = {"id": id, "name": id.title(), "description": f"The {id} stand-in", "author": "tests",
                  "component_type": kind, "subcategory": "test", "github_repo": repo, "default_branch": "main",
                  "asset_name": asset, "min_host_version": "0.3.0", "tags": ["test"]}
         entry.update(more)
         return entry
-    return {
+    out = {
         "catalog_version": 2,
         "taxonomy": {"categories": [{"id": "test", "label": "Test"}]},
         "modules": [
@@ -62,14 +69,33 @@ def catalog():
             module("future", "audio_fx", "test/future", "future-module.tar.gz", min_host_version="9.0.0"),
         ],
     }
+    if page:
+        schwung = json.loads((ROOT / "catalog/module-catalog.json").read_text())
+        out["taxonomy"] = schwung["taxonomy"]
+        own = {m["id"] for m in out["modules"]}
+        out["modules"] += [m for m in schwung["modules"] if m["id"] not in own]
+        out["modules"].append(module("hostile", "audio_fx", "test/hostile", "hostile-module.tar.gz",
+                                     name=HOSTILE_NAME, description=HOSTILE_TEXT, author=HOSTILE_TEXT,
+                                     subcategory=HOSTILE_WORD, tags=[HOSTILE_WORD], requires=HOSTILE_TEXT))
+    return out
 
 
-def metadata():
+# A module's name and other text as HTML that runs where a page puts it in as HTML (tests/web_modules.cpp).
+HOSTILE_NAME = "<img src=x onerror=alert(1)>"
+HOSTILE_TEXT = '<script>alert("text")</script><b onmouseover=alert(2)>bold</b>'
+HOSTILE_WORD = "<svg onload=alert(3)>"  # a subcategory or a tag: 64 bytes at the most
+
+
+def metadata(page=False):
     def dated(*releases):
         return {"version": "v" + releases[-1][0],
                 "releases": [{"tag": "v" + v, "published_at": at, "prerelease": False} for v, at in releases]}
-    return {"fake": dated(("1.0.0", "2026-01-10T10:00:00Z"), ("2.0.0", "2026-06-01T10:00:00Z")),
-            "one": dated(("1.0.0", "2026-02-01T10:00:00Z")), "two": dated(("2.0.0", "2026-02-01T10:00:00Z"))}
+    out = {"fake": dated(("1.0.0", "2026-01-10T10:00:00Z"), ("2.0.0", "2026-06-01T10:00:00Z")),
+           "one": dated(("1.0.0", "2026-02-01T10:00:00Z")), "two": dated(("2.0.0", "2026-02-01T10:00:00Z"))}
+    if page:
+        schwung = json.loads((ROOT / "catalog/release-metadata.json").read_text())
+        out.update({k: v for k, v in schwung.items() if k not in out})
+    return out
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -126,9 +152,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 site.log.clear()
             return self.send(200, b"ok", "text/plain")
         if path == "/catalog/module-catalog.json":
-            return self.send(200, json.dumps(catalog()).encode(), "application/json")
+            return self.send(200, json.dumps(catalog(site.page)).encode(), "application/json")
         if path == "/catalog/release-metadata.json":
-            return self.send(200, json.dumps(metadata()).encode(), "application/json")
+            return self.send(200, json.dumps(metadata(site.page)).encode(), "application/json")
         if path.startswith("/raw/") and path.endswith("/release.json"):
             release = site.release(path[len("/raw/"):-len("/release.json")])
             return self.send(200, json.dumps(release).encode(), "application/json") if release else self.send(404)
@@ -256,10 +282,12 @@ def certificates(folder):
 
 
 class CatalogServer:
-    """The three servers over `archives` (the test's archives), certificates made in `folder`."""
+    """The three servers over `archives` (the test's archives), certificates made in `folder`; with `page`, the web
+    page's catalog."""
 
-    def __init__(self, archives, folder):
+    def __init__(self, archives, folder, page=False):
         self.archives = Path(archives)
+        self.page = page
         self.lock = threading.Lock()
         self.log = []
         self.control = {}

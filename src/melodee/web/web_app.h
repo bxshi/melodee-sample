@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #pragma once
 #include "melodee/web/mdns.h"
+#include "melodee/web/schwung_routes.h"
 #include "melodee/web/web_server.h"
 #include <atomic>
 #include <condition_variable>
@@ -27,6 +28,10 @@
 //
 // The page's thread writes the card only while the base has it home; the
 // service thread says so in publish().
+//
+// Where Schwung's modules live on the card (melodee-sample), a Modules tab
+// too: its requests go to the manager (schwung_routes.h); without one
+// (melodee-move: Schwung has a page of its own there) the tab is in no menu.
 namespace melodee::web {
 
 // Port 80, which the stock web server gives up while Melodee runs (melodee_app.cpp); 8080 when it is held.
@@ -42,6 +47,7 @@ struct Facts {
     uint64_t card_free = 0, card_total = 0; // bytes, as System reads them
     bool file_sharing = false;           // the SMB server serves the card (base drivers/file_share.h): offered by name
     uint16_t mirror_port = 0;            // Screen Mirror's network stream listens there (base drivers/mirror_stream.h)
+    bool card_lent = false;              // the card is with the computer (base drivers/card_share.h), not only away
 };
 
 class WebApp {
@@ -54,6 +60,8 @@ public:
     bool take_rescan() { return rescan.exchange(false); } // an update zip came: check the card again now
     bool take_note(std::string& text);                    // "Installed Melodee Poly", for the header
     bool take_files_changed() { return files_changed.exchange(false); } // the page changed the card: look again
+    // The Modules tab's manager, which outlives the page (MelodeeApp stops the page first); null: no tab.
+    void use_manager(schwung::Manager* modules) { manager = modules; }
 
 private:
     Reply handle(const Request& request, const Body& body);
@@ -76,6 +84,7 @@ private:
     Facts facts;
     std::string note;
     std::atomic<bool> rescan {false}, files_changed {false};
+    std::atomic<schwung::Manager*> manager {nullptr};
     bool closing = false; // under `lock`
 };
 

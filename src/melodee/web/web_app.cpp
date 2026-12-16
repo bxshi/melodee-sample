@@ -110,6 +110,7 @@ Facts WebApp::current() {
 
 Reply WebApp::handle(const Request& request, const Body& body) {
     const bool get = request.method == "GET" || request.method == "HEAD";
+    if (Reply reply; modules_request(manager.load(), current().card_lent, request, body, reply)) return reply;
     if (get && request.path == "/status") return status();
     if (get && request.path == "/plugins") return plugins();
     if (get && request.path == "/mirror") return mirror();
@@ -122,7 +123,7 @@ Reply WebApp::handle(const Request& request, const Body& body) {
     if (request.method == "POST" && request.path == "/mkdir") return make_folder(request);
     if (request.method == "POST" && request.path == "/delete") return delete_entry(request);
     if (get)
-        if (auto file = bundled(request.path)) return {200, file.type, std::string(file.data, file.size)};
+        if (auto file = bundled(request.path)) return bundled_reply(file, manager.load() != nullptr);
     if (get && request.path == "/favicon.ico") return {204, "image/x-icon", ""}; // the page names its own icon
     return fail(404, "Not found");
 }

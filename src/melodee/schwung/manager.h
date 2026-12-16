@@ -104,6 +104,20 @@ public:
     bool update_all();
     bool install_file(const std::string& path); // an uploaded archive, deleted afterwards (not queued: the caller's;
                                                 // dropped or cleared by stop(): deleted too)
+    // A module's archive sent from the web page, on the page's thread (web/schwung_routes.h): `length` bytes, read by
+    // `read` (web_server.h's Body: the bytes read, -1 when the computer stopped sending), streamed into a file of its
+    // own in the card's manager-cache/, upload-<n>-<name>, opened there as a download is (never whole in memory, never
+    // anywhere but on the card taken up), then queued as install_file(). Refused before anything is read or written
+    // with no card given (NoCard), the card not taken up yet, the queue full or the manager not running (Busy), more
+    // than a module may be (TooLarge), or less room on the card than the archive and what an unpack must leave
+    // (NoRoom; also once less than that is left as it comes). A card that goes ends it at the next part that comes
+    // (CardGone): a lent one, what came is removed through the card still mounted (release_card() waits for it); one
+    // pulled, it stays there and is cleared when the card is back, with every upload a cut left. `why` says why not.
+    enum class Upload { Queued, NoCard, Busy, TooLarge, NoRoom, Cut, CardGone, Failed };
+    Upload upload(const std::string& name, uint64_t length, const std::function<long(char*, size_t)>& read, std::string& why);
+    // Whether the page may name `id`: a module of the catalog held, or (`installed_too`) one installed on the card.
+    bool knows(const std::string& id, bool installed_too) const;
+    bool has_card() const; // a card given (set_card()), taken up or not yet
     // Any thread, never waiting for the network or the card: what the manager knows, as JSON (below). Asking also
     // queues a fetch of the catalog when the copy held is due (5 minutes old, never fetched, or a minute after one
     // failed).
@@ -194,6 +208,11 @@ private:
     std::atomic<bool> lending {false}; // the card going is lent (release_card()), not pulled: still mounted
     std::atomic<bool> changed {false}, card_busy {false};
     std::vector<Dropped> dropped;    // uploads of jobs dropped, deleted on the manager's thread
+    // Uploads coming in (upload(), on the page's thread), and how many were made, for each a name of its own; the card
+    // taken up whole (what an earlier cut left cleared): no upload begins before.
+    unsigned uploading = 0;
+    uint64_t uploads_made = 0;
+    bool taken_up = false;
     std::function<std::string(const std::string&)> show;
     std::function<bool(const std::atomic<bool>&)> need;
     std::deque<Job> jobs;
