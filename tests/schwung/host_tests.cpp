@@ -1982,6 +1982,28 @@ void test_mpc_device() {
     }
     fs::remove_all(broken);
 
+    // A module.json naming no API version (Libpo32's): the entry its library has for its kind says which, read from
+    // the file, none of it run. A synth's library with a synth's entry: v2; one without (an effect's): v1, refused
+    // before anything is copied; an effect's with an effect's: v2.
+    const fs::path unnamed = schwung / "modules/sound_generators/unnamed", unlike = schwung / "modules/sound_generators/unlike",
+                   unnamed_fx = schwung / "modules/audio_fx/unnamed-fx";
+    for (const auto& folder : {unnamed, unlike, unnamed_fx}) fs::create_directories(folder);
+    fs::copy_file(module / "dsp.so", unnamed / "dsp.so");
+    fs::copy_file("build/test-modules/audio_fx/fake-fx/fake-fx.so", unlike / "dsp.so");
+    fs::copy_file("build/test-modules/audio_fx/fake-fx/fake-fx.so", unnamed_fx / "dsp.so");
+    for (const auto& folder : {unnamed, unlike, unnamed_fx})
+        std::ofstream(folder / "module.json") << R"({"id": ")" << folder.filename().string() << R"(", "name": "Unnamed"})";
+    auto scanned = [&](const std::string& kind, const std::string& id) {
+        for (auto& m : schwung::scan_modules(schwung::device().modules_root(), kind))
+            if (m.id == id) return m;
+        return schwung::ModuleInfo {};
+    };
+    CHECK(scanned("sound_generators", "unnamed").api == 2 && scanned("audio_fx", "unnamed-fx").api == 2);
+    const auto refused = scanned("sound_generators", "unlike");
+    CHECK(refused.api == 1 && !schwung::LoadedModule::load(refused, error) && error == "needs Schwung's v2 API"
+          && !fs::exists(run / "stage/5"));
+    for (const auto& folder : {unnamed, unlike, unnamed_fx}) fs::remove_all(folder);
+
     // A new build copied onto the card while the old one plays: a copy of its own, loaded as itself (its square half
     // as long), the old one playing on.
     CHECK(found.size() == 1 && found[0].id == "fake");

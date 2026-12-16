@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -158,6 +159,37 @@ bool param_from(const juce::var& entry, ModuleParam& out) {
     return true;
 }
 
+// Whether `file` (an ELF library) exports `name`, by its dynamic symbols, read from the file: none of it is run.
+bool exports(const std::string& file, const char* name) {
+    std::ifstream in(file, std::ios::binary);
+    ElfW(Ehdr) header {};
+    if (!in.read(reinterpret_cast<char*>(&header), sizeof header) || std::memcmp(header.e_ident, ELFMAG, SELFMAG) != 0
+        || header.e_ident[EI_CLASS] != (sizeof(void*) == 8 ? ELFCLASS64 : ELFCLASS32) || header.e_shentsize != sizeof(ElfW(Shdr))
+        || header.e_shnum == 0 || header.e_shnum > 4096)
+        return false;
+    std::vector<ElfW(Shdr)> sections(header.e_shnum);
+    in.seekg(std::streamoff(header.e_shoff));
+    if (!in.read(reinterpret_cast<char*>(sections.data()), std::streamsize(sections.size() * sizeof(ElfW(Shdr))))) return false;
+    const size_t length = std::strlen(name);
+    for (const auto& table : sections) {
+        if (table.sh_type != SHT_DYNSYM || table.sh_entsize != sizeof(ElfW(Sym)) || table.sh_size > (16u << 20)
+            || table.sh_link >= sections.size() || sections[table.sh_link].sh_size > (16u << 20))
+            continue;
+        std::vector<ElfW(Sym)> symbols(table.sh_size / sizeof(ElfW(Sym)));
+        std::string names(sections[table.sh_link].sh_size, '\0');
+        in.clear();
+        in.seekg(std::streamoff(table.sh_offset));
+        if (!in.read(reinterpret_cast<char*>(symbols.data()), std::streamsize(symbols.size() * sizeof(ElfW(Sym))))) continue;
+        in.seekg(std::streamoff(sections[table.sh_link].sh_offset));
+        if (!in.read(names.data(), std::streamsize(names.size()))) continue;
+        for (const auto& symbol : symbols)
+            if (symbol.st_shndx != SHN_UNDEF && ELF64_ST_TYPE(symbol.st_info) == STT_FUNC && symbol.st_name + length < names.size()
+                && names.compare(symbol.st_name, length + 1, std::string_view(name, length + 1)) == 0)
+                return true;
+    }
+    return false;
+}
+
 } // namespace
 
 bool plays_modules() { return on_audio_thread; }
@@ -196,7 +228,6 @@ std::vector<ModuleInfo> scan_modules(const std::string& modules_root, const std:
         if (info.abbrev.empty()) {
             for (char c : info.name) if (std::isalnum(static_cast<unsigned char>(c)) && info.abbrev.size() < 4) info.abbrev += char(std::toupper(static_cast<unsigned char>(c)));
         }
-        info.api = has(manifest, "api_version") ? int(field(manifest, "api_version")) : 1;
         info.dsp = (folder.path() / (has(manifest, "dsp") ? text_of(field(manifest, "dsp")) : std::string("dsp.so"))).string();
         if (kind == "audio_fx") { // Signal Chain ignores "dsp": <id>/<id>.so, where there is one
             auto chain_library = folder.path() / (info.id + ".so");
@@ -204,6 +235,11 @@ std::vector<ModuleInfo> scan_modules(const std::string& modules_root, const std:
             if (fs::exists(chain_library, missing)) info.dsp = chain_library.string();
         }
         if (kind == "midi_fx") info.dsp = (folder.path() / "dsp.so").string(); // and loads a MIDI effect's from dsp.so
+        // A manifest naming no version (Libpo32's): the v2 entry its kind has, where its library exports it.
+        const char* entry = kind == "audio_fx" ? schwung::audio_fx_init_v2_symbol : schwung::init_v2_symbol;
+        info.api = has(manifest, "api_version") ? int(field(manifest, "api_version"))
+                   : kind != "midi_fx" && exports(info.dsp, entry) ? 2
+                                                                   : 1;
         found.push_back(std::move(info));
     }
     std::sort(found.begin(), found.end(), [](const ModuleInfo& a, const ModuleInfo& b) { return lower(a.name) < lower(b.name); });
