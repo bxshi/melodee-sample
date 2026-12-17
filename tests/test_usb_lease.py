@@ -1194,6 +1194,33 @@ class LeaseTests(unittest.TestCase):
                 self.assertEqual(list(folder.iterdir()), [])
         self.assertEqual(self.log().count(RELINKED), 2, self.log())
 
+    def test_networkd_whose_answer_never_says_manual_is_waited_for_two_seconds(self):
+        # A drop-in of another's that networkd reads after the lease's sets always-up again, so its answer never says
+        # manual: the lease looks at it again and again for POLICY s from the reload, then says so once, takes its own
+        # drop-in away (networkd reloaded, as it read it) and leaves the link alone. The other's stays.
+        folder = (self.drop_ins / DROP_IN).parent
+        folder.mkdir(mode=0o755)
+        theirs = folder / "zz-theirs.conf"
+        theirs.write_text("[Link]\nActivationPolicy=always-up\n")
+        theirs.chmod(0o644)
+        self.computer(asks=False)
+        server = self.sharing()
+        self.start_driver(every=600, router=600)
+        self.ended_by_need(server)
+        self.poll(lambda: "could not be told" in self.log(), 1 + 1 + POLICY + SLACK, "said so")
+        self.assertIn("could not be told to leave the link down (its answer still ActivationPolicy=always-up"
+                      f" {POLICY:g} s after the reload): the link is left as it is", self.log())
+        self.assertGreater(self.calls().count("--json=short status m0"), 3)  # looked at again and again, not once
+        self.poll(lambda: not (self.run_folder / "down").exists(), 1, "run/down gone")
+        self.assertEqual(self.calls().count("reload"), 2)
+        self.networkd_as_it_was(folder_stays=True)
+        self.assertEqual(self.in_force()["dropins"], [str(theirs)])
+        self.assertEqual(theirs.read_text(), "[Link]\nActivationPolicy=always-up\n")
+        self.assertEqual(self.changes(), [])
+        self.assertTrue(self.mpc_link_up())
+        self.assertEqual(self.guard(), 0)
+        self.assertNotIn(RELINKED, self.log())
+
     def test_networkd_that_will_not_reload(self):
         # networkctl reload refused before the link goes down: said once (for two leases ended so), the link left alone
         # and nothing left in networkd's folder. Refused as the drop-in goes away, after the pause: the link comes up all

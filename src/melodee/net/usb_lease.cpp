@@ -1165,15 +1165,18 @@ bool UsbLease::tell_networkd(std::string& why) {
     if (status > 0) reload_due = false;
     if (status != 0) return why = "networkctl reload " + (status < 0 ? std::string("did not finish") : "ended with " + std::to_string(status)), false;
     // networkd 255 takes a reload a moment after it answered (it asks the kernel about each link first): its answer
-    // looked at until it says so.
-    std::string network, policy;
+    // looked at until it says so. What it said last is what is said where it never does (a look the time cut short
+    // says nothing).
+    std::string network, policy, said;
     for (;;) {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - Clock::now()).count();
-        policy.clear();
-        if (networkd_answer(unsigned(std::max<long long>(left, 0)), network, policy) && policy == "manual") return true;
+        if (networkd_answer(unsigned(std::max<long long>(left, 0)), network, policy)) {
+            if (policy == "manual") return true;
+            said = policy.empty() ? "no ActivationPolicy" : "ActivationPolicy=" + policy;
+        }
         if (Clock::now() >= until)
-            return why = (policy.empty() ? std::string("no answer from networkctl") : "its answer still ActivationPolicy=" + policy)
-                       + " " + std::to_string((setup.policy_ms + 999) / 1000) + " s after the reload", false;
+            return why = (said.empty() ? std::string("no answer from networkctl") : "its answer still " + said) + " "
+                       + std::to_string((setup.policy_ms + 999) / 1000) + " s after the reload", false;
         if (!pause(100)) return why = "stopped", false;
     }
 }
