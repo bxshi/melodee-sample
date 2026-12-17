@@ -129,10 +129,12 @@ bool move(const fs::path& from, const fs::path& to, std::string& why) {
 
 bool read_text(const fs::path& path, std::string& out, uintmax_t most = most_note) {
     std::error_code error;
-    if (what_is(path) != Is::File || fs::file_size(path, error) > most || error) return false;
+    if (what_is(path) != Is::File) return false;
+    const auto size = fs::file_size(path, error);
+    if (error || size > most) return false;
     std::ifstream in(path, std::ios::binary);
     out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    return !in.bad() && !out.empty();
+    return !in.bad() && !out.empty() && out.size() == size;
 }
 
 struct Card {
@@ -171,6 +173,7 @@ bool is_library(const fs::path& file, const Library& library) {
 constexpr const char* record_head = "Melodee plug-in files 1";
 struct Record {
     bool whole = false;
+    bool unreadable = false; // one is there, and what it says cannot be known: neither whole nor damaged
     std::set<std::string> files; // folded
 };
 bool write_record(const fs::path& folder, const std::string& id, const std::vector<std::string>& files) {
@@ -183,7 +186,15 @@ Record read_record(const fs::path& folder, const std::string& id) {
     constexpr size_t sum = 65; // 64 digits and a line's end
     const std::string head = std::string(record_head) + "\n" + id + "\n";
     std::string text;
-    if (!read_text(folder / record_file, text, most_record) || text.size() < head.size() + sum || text.compare(0, head.size(), head) != 0) return {};
+    if (!read_text(folder / record_file, text, most_record)) {
+        std::error_code error;
+        const auto is = what_is(folder / record_file);
+        const auto size = is == Is::File ? fs::file_size(folder / record_file, error) : 0;
+        Record out; // an empty file, or one larger than any record, is a damaged one
+        out.unreadable = is != Is::Nothing && (is != Is::File || error || (size != 0 && size <= most_record));
+        return out;
+    }
+    if (text.size() < head.size() + sum || text.compare(0, head.size(), head) != 0) return {};
     const auto end = text.size() - sum;
     if (text.substr(end) != schwung::sha256_hex(text.data(), end) + "\n") return {};
     Record out;
@@ -640,8 +651,7 @@ Placed placed(const std::string& card_path, const Entry& entry) {
         const auto library = folder / library_below(entry);
         const bool recorded = !read_record(folder, entry.id).files.empty(); // one naming none: what a removal left
         if (is_library(library, entry.library)) return {OnCard::Same, folder.string(), recorded};
-        const auto is = what_is(library);
-        if (recorded || is == Is::File || is == Is::Unknown) return {OnCard::Other, folder.string(), recorded};
+        if (recorded || what_is(library) == Is::File) return {OnCard::Other, folder.string(), recorded};
     }
     return {};
 }
@@ -677,6 +687,10 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
     const auto named = live.lexically_relative(card.plugins).generic_string();
     if (!is_gone(live) && !is_folder(live)) {
         why = "Melodee/Plugins/" + named + " is not a folder";
+        return false;
+    }
+    if (read_record(live, entry.id).unreadable) {
+        why = "Melodee/Plugins/" + named + "/" + record_file + " cannot be read, so your own files there cannot be told from the plug-in's";
         return false;
     }
     if (found.state == OnCard::Absent && !is_gone(live) && !left_over(live)) {
@@ -791,9 +805,14 @@ bool remove_plugin(const std::string& card_path, const Entry& entry, std::string
         return false;
     }
     const fs::path live = found.folder;
+    const auto record = read_record(live, entry.id);
+    if (record.unreadable) {
+        why = std::string(record_file) + " in the folder of " + name_of(entry) + " cannot be read, so your own files there cannot be told from the plug-in's";
+        return false;
+    }
     // What stays: the kept folders with files in them and, where a record says which files are the plug-in's, all others.
     std::vector<std::string> leaves;
-    if (found.recorded && !others(live, {}, entry.keep, read_record(live, entry.id).files, leaves)) {
+    if (found.recorded && !others(live, {}, entry.keep, record.files, leaves)) {
         why = "the folder of " + name_of(entry) + " cannot be read";
         return false;
     }
@@ -838,8 +857,10 @@ bool remove_plugin(const std::string& card_path, const Entry& entry, std::string
     if (!begin_change(card, note, why, panel_why)) {
         why = name_of(entry) + " cannot be removed: " + why;
         finish_interrupted(card_path);
-        if (placed(card_path, entry).folder == live.string()) return false;
-        why = unfinished(card, entry); // finished by it after all, where the card takes it again
+        // Finished by it after all, where the card takes it again: seen on the card, which may have gone instead.
+        const auto left = read_record(live, entry.id);
+        if (!(is_gone(live) || (left.whole && left.files.empty())) || !is_folder(card.plugins)) return false;
+        why = unfinished(card, entry);
         return true;
     }
     const auto end = finish_change(card, note);

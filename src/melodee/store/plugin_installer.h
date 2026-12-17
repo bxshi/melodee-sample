@@ -47,10 +47,10 @@ struct Placed {
     bool recorded = false; // .melodee-files there says which files are the plug-in's
 };
 // The plug-in's copy on the card: at entry.folder, else directly in Plugins under its last name (copied there by
-// hand). A folder is the plug-in's only where it has a whole record of this id, or a file at entry.library.path's place
-// below it. Same: that file has the entry's size and SHA-256 (read only where the size is right). Other: it has not, or
-// cannot be read. Absent: no such folder; what remove_plugin() leaves (a record naming no file) is none, nor is a
-// folder of others' plug-ins.
+// hand). A folder is the plug-in's only where it has a whole record of this id, or a file at entry.library.path's
+// place below it. Same: that file has the entry's size and SHA-256 (read only where the size is right). Other: it has
+// not. Absent: no such folder; what remove_plugin() leaves (a record naming no file) is none, nor is a folder of
+// others' plug-ins.
 Placed placed(const std::string& card, const Entry& entry);
 
 // Installs or updates the plug-in from `zip`, whose SHA-256 the caller has checked. An update goes where placed()
@@ -65,7 +65,8 @@ Placed placed(const std::string& card, const Entry& entry);
 // "..", a name exFAT cannot hold or one starting ".melodee-", or is there twice; a zip without entry.library.path, or
 // with another library than the entry's; less room than the plug-in takes (entry.card at the least), what is copied
 // over, and 64 MiB; a folder there that is not the plug-in's and holds files that are not in `keep`; a file there
-// where the zip has a folder, or the other way round; a change of the plug-in left in doubt.
+// where the zip has a folder, or the other way round; a .melodee-files there that cannot be read; a change of the
+// plug-in left in doubt.
 // `panels`: the panels' zip, empty for none; only entry.panel's folder of it is used, in place of one already there.
 // `stop` set before the first rename: false, `why` "stopped", and what was unpacked is left for finish_interrupted()
 // (the card may be going). After it, the change is finished.
@@ -77,7 +78,7 @@ bool install_plugin(const std::string& card, const Entry& entry, const std::stri
 // copy is `recorded`, so does every file the record does not name. Without a record all but `keep` goes: the question
 // before it is to say that files added to the folder go too. What stays is put in place as an update is, a folder of
 // copies (it needs that room on the card, and 4 MiB); empty folders go, also the one the plug-in was in
-// (GreasyCratez). True with `why` as install_plugin().
+// (GreasyCratez). Refused where the record is there and cannot be read. True with `why` as install_plugin().
 bool remove_plugin(const std::string& card, const Entry& entry, std::string& why);
 
 // Finishes or undoes what a cut or a stop left (above). At a card's arrival; install_plugin() and remove_plugin() call

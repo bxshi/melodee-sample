@@ -434,6 +434,85 @@ void test_user_files() {
     }
 }
 
+// The card taken away once the change is noted, before the old folder goes aside: not done, and not said to be.
+void test_card_taken() {
+    std::string why;
+    for (const bool removal : {true, false}) {
+        bool taken = false;
+        for (int attempt = 0; attempt < 50 && !taken; ++attempt) { // a race: once more where the change was over first
+            Card card(removal ? "the card taken in a removal" : "the card taken in an update");
+            const auto away = fs::path(work) / "away";
+            CHECK(install(card, entry("one"), "one", why));
+            add_user_files(card.plugins / "Good");
+            std::atomic<bool> over {false};
+            std::thread takes([&] {
+                while (!over && ::access((card.hidden / "good.json").c_str(), F_OK) != 0) {}
+                ::rename(card.top.c_str(), away.c_str());
+            });
+            const bool done = removal ? store::remove_plugin(card.path(), entry("one"), why) : install(card, entry("two"), "two", why);
+            const auto said = why;
+            over = true;
+            takes.join();
+            fs::remove_all(card.top);
+            fs::rename(away, card.top);
+            taken = fs::exists(card.hidden) && !fs::exists(card.hidden / "old/good");
+            store::finish_interrupted(card.path());
+            CHECK(user_files_kept(card.plugins / "Good") && clean(card));
+            if (!taken) continue;
+            CHECK(!done);
+            CHECK(!said.empty());
+            CHECK(is_version(card.plugins / "Good", "one"));
+        }
+        CHECK(taken);
+    }
+}
+
+// What is there but cannot be read: nothing is replaced or removed on a guess.
+void test_unreadable() {
+    std::string why;
+    const auto refused = [&](Card& card) {
+        const auto before = tree(card.plugins / "Good/Presets");
+        CHECK(!install(card, entry("two"), "two", why));
+        CHECK_SAYS(why, "cannot be read");
+        CHECK(!store::remove_plugin(card.path(), entry("one"), why));
+        CHECK_SAYS(why, "cannot be read");
+        CHECK(is_version(card.plugins / "Good", "one") && tree(card.plugins / "Good/Presets") == before && !fs::exists(card.hidden));
+    };
+    {
+        Card card("a folder where the record is");
+        CHECK(install(card, entry("one"), "one", why));
+        add_user_files(card.plugins / "Good");
+        fs::remove(card.plugins / "Good/.melodee-files");
+        fs::create_directory(card.plugins / "Good/.melodee-files");
+        refused(card);
+    }
+    {
+        Card card("an empty record"); // it reads: damaged, so none
+        CHECK(install(card, entry("one"), "one", why));
+        write(card.plugins / "Good/.melodee-files", "");
+        CHECK(install(card, entry("two"), "two", why) && store::placed(card.path(), entry("two")).recorded);
+    }
+    if (::geteuid() == 0) return; // root reads everything
+    {
+        Card card("a record without read permission");
+        CHECK(install(card, entry("one"), "one", why));
+        add_user_files(card.plugins / "Good");
+        fs::permissions(card.plugins / "Good/.melodee-files", fs::perms::none);
+        refused(card);
+    }
+    {
+        Card card("a library that cannot be seen");
+        write(card.plugins / "Good/lib/good.so", "library one");
+        write(card.plugins / "Good/notes.txt", "mine");
+        fs::permissions(card.plugins / "Good/lib", fs::perms::none);
+        CHECK(store::placed(card.path(), entry("one")).state == store::OnCard::Absent);
+        CHECK(!store::remove_plugin(card.path(), entry("one"), why));
+        CHECK(!install(card, entry("two"), "two", why));
+        fs::permissions(card.plugins / "Good/lib", fs::perms::owner_all);
+        CHECK(read(card.plugins / "Good/lib/good.so") == "library one" && read(card.plugins / "Good/notes.txt") == "mine" && clean(card));
+    }
+}
+
 void test_refusals() {
     const struct { const char* zip; const char* says; } bad[] {
         {"dotdot", ".."}, {"absolute", "absolute"}, {"link", "link"}, {"colon", "cannot hold"}, {"backslash", "cannot hold"},
@@ -751,6 +830,8 @@ int main(int argc, char** argv) {
     test_panel();
     test_remove_keeps();
     test_user_files();
+    test_card_taken();
+    test_unreadable();
     test_refusals();
     test_stop();
     test_no_card();
