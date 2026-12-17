@@ -2512,6 +2512,87 @@ void test_old_effect_tables() {
     }
 }
 
+// The stand-in synth in a folder of its own whose name ends in -slow (tests/schwung/fake_module/dsp.c: a preset set
+// takes it a second), with its own id.
+std::string slow_synth(const std::string& id) {
+    const std::string dir = "build/test-modules-slow/sound_generators/" + id;
+    std::filesystem::create_directories(dir);
+    std::filesystem::copy_file("build/test-modules/sound_generators/fake/dsp.so", dir + "/dsp.so", std::filesystem::copy_options::overwrite_existing);
+    std::ifstream in("build/test-modules/sound_generators/fake/module.json");
+    std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (auto at = json.find("\"id\": \"fake\""); at != std::string::npos) json.replace(at, 12, "\"id\": \"" + id + "\"");
+    std::ofstream(dir + "/module.json") << json;
+    return dir;
+}
+
+// Issue 6 of the final review at its bound: notes for blocks refused while another thread holds the synth (a preset
+// set, a second long) are kept for its next block within a fixed number, nothing allocated. Past it, a note-off is
+// still kept (a note-on is not): a key pressed first and let go past the bound, and the last note-on kept whose off
+// came past it, both end, so no note is left on.
+void test_kept_notes_bound() {
+    const auto* kind = melodee::plugin_kind("SCHWUNG");
+    CHECK(kind != nullptr);
+    if (!kind) return;
+    melodee::PluginFile file;
+    file.path = slow_synth("bound-slow");
+    CHECK(kind->describe(file.path, file) && file.instrument == 1);
+    std::string why;
+    auto plugin = kind->open(file, 44100.0, 128, why);
+    CHECK(plugin && why.empty());
+    if (!plugin) { std::cerr << "slow synth: " << why << '\n'; return; }
+    plugin->prepareToPlay(44100.0, 128);
+    std::this_thread::sleep_for(std::chrono::milliseconds(60)); // no block lately: the preset goes to it directly
+    std::thread holder([&] { plugin->setCurrentProgram(5); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    juce::AudioBuffer<float> buffer(2, 128);
+    juce::MidiBuffer midi;
+    midi.ensureSize(16384);
+    float held = 0, after = 0;
+    allocations = 0;
+    std::thread([&] { // as the rack's audio thread
+        auto block = [&](const std::vector<std::pair<uint8_t, uint8_t>>& notes) {
+            midi.clear();
+            for (const auto& [status, key] : notes) {
+                const uint8_t bytes[3] {status, key, uint8_t(status == 0x90 ? 100 : 0)};
+                midi.addEvent(bytes, 3, 0);
+            }
+            buffer.clear();
+            counting = true;
+            plugin->processBlock(buffer, midi);
+            counting = false;
+            return buffer.getMagnitude(0, 0, 128);
+        };
+        // 60 first; then pairs of on and off up to the bound, the last of them an on, its off past it; 60's off last.
+        held = std::max(held, block({{0x90, 60}}));
+        for (unsigned pair = 0; pair < 200; pair += 8) {
+            std::vector<std::pair<uint8_t, uint8_t>> notes;
+            for (unsigned n = pair; n < pair + 8 && n < 200; ++n) {
+                notes.push_back({0x90, uint8_t(61 + n % 10)});
+                notes.push_back({0x80, uint8_t(61 + n % 10)});
+            }
+            held = std::max(held, block(notes));
+        }
+        held = std::max(held, block({{0x80, 60}}));
+    }).join();
+    holder.join();
+    std::thread([&] { // let go: each kept, in order, then the offs past the bound
+        for (int b = 0; b < 20; ++b) {
+            midi.clear();
+            buffer.clear();
+            counting = true;
+            plugin->processBlock(buffer, midi);
+            counting = false;
+            if (b >= 10) after = std::max(after, buffer.getMagnitude(0, 0, 128));
+        }
+    }).join();
+    CHECK(held == 0.0f);   // refused while held
+    CHECK(after == 0.0f);  // and none left on
+    CHECK(allocations == 0);
+    if (held != 0.0f || after != 0.0f || allocations != 0)
+        std::cerr << "kept notes at the bound: " << held << " while held, " << after << " after, " << allocations << " allocations\n";
+    plugin.reset();
+}
+
 int main(int argc, char** argv) {
     code_folder = argc > 1 ? std::filesystem::absolute(argv[1]).string() : std::string();
     // A build without Schwung's code for the MPC linked in (this one, as the Brick's and melodee-move's): use_mpc(),
@@ -2529,6 +2610,7 @@ int main(int argc, char** argv) {
     test_midi_fx_clock();
     test_sound_clock();
     test_module_input();
+    test_kept_notes_bound();
     test_module_fork();
     test_module_pages_shown();
     test_schwung_display();

@@ -34,7 +34,9 @@
  * built with it: a new build of it copied onto the card sounds as one.
  * Built with FAKE_LATE_BLOCKS as well as FAKE_SOURCE, the source is silent
  * for that many blocks of its own rendering, as a stream that is late to
- * sound (Radio Garden connecting).
+ * sound (Radio Garden connecting). In a folder whose name ends in "-slow",
+ * setting its preset holds the caller up for a second, as a module whose call
+ * does not return at once.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -94,6 +96,7 @@ typedef struct {
     int midi_out;
     int pipe_error;
     long rendered; /* blocks rendered */
+    int slow;      /* its folder's name ends in "-slow" */
     char dir[256];
 } fake_t;
 
@@ -142,6 +145,7 @@ static void *create(const char *module_dir, const char *json_defaults) {
     fake->echo = getenv("FAKE_MODULE_ECHO") != NULL;
     const size_t dir_length = strlen(fake->dir);
     fake->thru = getenv("FAKE_MODULE_THRU") != NULL || (dir_length >= 5 && strcmp(fake->dir + dir_length - 5, "-thru") == 0);
+    fake->slow = dir_length >= 5 && strcmp(fake->dir + dir_length - 5, "-slow") == 0;
 #ifdef FAKE_SOURCE
     fake->note = 60; /* a source: it sounds by itself */
     fake->velocity = 100;
@@ -186,7 +190,11 @@ static void set_param(void *instance, const char *key, const char *val) {
     else if (!strcmp(key, "attack")) fake->attack = (float)atof(val);
     else if (!strcmp(key, "wave")) fake->wave = atoi(val);
     else if (!strcmp(key, "voices")) fake->voices = atoi(val);
-    else if (!strcmp(key, "preset")) { fake->preset = atoi(val); fake->level = (float)fake->preset / 10.0f; }
+    else if (!strcmp(key, "preset")) {
+        fake->preset = atoi(val);
+        fake->level = (float)fake->preset / 10.0f;
+        if (fake->slow) usleep(1000 * 1000); /* a call that does not return at once */
+    }
     else if (!strcmp(key, "table")) fake->table = atoi(val);
     else if (!strcmp(key, "searched")) { snprintf(fake->searched, sizeof fake->searched, "%s", val); ++fake->searched_sets; }
     else if (!strcmp(key, "stall")) usleep((useconds_t)atoi(val) * 1000); /* a module slow to set: milliseconds */

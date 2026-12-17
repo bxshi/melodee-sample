@@ -318,9 +318,9 @@ public:
 
     // ------------------------------------------------ the audio thread
     // Melodee's tempo and transport told first (the modules read them through the host table); then, unless a caller
-    // holds the module now (silence then, an effect's input passed on), the values set since, the notes, and whole
-    // 128-frame blocks of the module (an instrument's handed out as the engine asks for them), or the effect over the
-    // frames given.
+    // holds the module now (silence then, an effect's input passed on, its notes kept for the next block: KeptNotes),
+    // the values set since, the notes kept, the notes, and whole 128-frame blocks of the module (an instrument's handed
+    // out as the engine asks for them), or the effect over the frames given.
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override {
         schwung::module_audio_thread();
         if (auto* head = getPlayHead())
@@ -334,10 +334,16 @@ public:
         if (midi_fx) { play_notes(buffer, midi); return; }
         if (!calls.begin(*module)) {
             if (instrument) buffer.clear();
+            for (const auto meta : midi) kept_notes.keep(meta.data, meta.numBytes);
+            notes_kept.store(kept_notes.any(), std::memory_order_relaxed);
             return;
         }
         void* instance = module->instance;
         set_values();
+        auto note = [&](const uint8_t* data, int size) {
+            if (module->api && module->api->on_midi) module->api->on_midi(instance, data, size, 0);
+            else if (module->fx_api && module->fx_api->on_midi) module->fx_api->on_midi(instance, data, size, 0);
+        };
         // Move's clock and transport, where the device plays sound generators by them: the change first, each pulse
         // before the block of the module's it falls in is made (the rest of the buffer's at its end).
         const bool clocked = instrument && module->api && module->api->on_midi && schwung::device().sounds_clocked;
@@ -356,12 +362,15 @@ public:
             unsigned at;
             while (clocked && sound_clock.next(last, at)) module->api->on_midi(instance, &schwung::TransportClock::pulse, 1, 0);
         };
+        if (kept_notes.any()) { // what came while a caller held it, first
+            kept_notes.play(note);
+            notes_kept.store(false, std::memory_order_relaxed);
+        }
         for (const auto meta : midi) {
             const auto m = meta.getMessage();
             const int size = std::min(m.getRawDataSize(), 3);
             if (size <= 0 || m.getRawData()[0] >= 0xf0) continue;
-            if (module->api && module->api->on_midi) module->api->on_midi(instance, m.getRawData(), size, 0);
-            else if (module->fx_api && module->fx_api->on_midi) module->fx_api->on_midi(instance, m.getRawData(), size, 0);
+            note(m.getRawData(), size);
         }
         const int frames = buffer.getNumSamples();
         float* left = buffer.getWritePointer(0);
@@ -595,7 +604,8 @@ public:
     // A source (Webstream, Radio Garden) always, while it is open: it reads its stream only as it renders, so one
     // silent for a while (connecting, buffering) would never sound again if it slept.
     bool wantsProcess() const override {
-        return source || calls.pending() || dirty_any.load(std::memory_order_acquire) || (hears_input && schwung::module_input_loud());
+        return source || notes_kept.load(std::memory_order_relaxed) || calls.pending() || dirty_any.load(std::memory_order_acquire)
+            || (hears_input && schwung::module_input_loud());
     }
 
     // For --melodee-plugin-open: frames drawn and inputs taken; and what it says of the play head it was given (its
@@ -1072,6 +1082,68 @@ private:
     std::array<Clock::time_point, 8> touched_at {};
     melodee::ScreenKnobs shown_knobs;
     std::array<int, 3> set_params {-1, -1, -1};
+    // Notes for blocks a caller held the module through (a page's read, a state being read, a preset set while it
+    // slept): kept for its next block, in order, `most` at most, in place (the audio thread's alone, nothing
+    // allocated). Past that, a message that ends something is still kept as a flag, sent after the rest in that next
+    // block: a note-off (or an on of velocity 0) as an off for its key, the sustain pedal let go, All Sound Off, Reset
+    // All Controllers, All Notes Off. Anything else past it (a note-on, a value) is dropped, so a note-on dropped
+    // never sounds and no note kept is left on.
+    struct KeptNotes {
+        static constexpr unsigned most = 256;
+        std::array<std::array<uint8_t, 3>, most> messages {};
+        std::array<uint8_t, most> sizes {};
+        unsigned count = 0;
+        std::array<uint64_t, 16 * 128 / 64> offs {}; // a bit a channel's key: its off came past `most`
+        uint16_t pedals = 0, sound_off = 0, reset = 0, notes_off = 0; // a bit a channel: CC 64 let go, 120, 121, 123
+        bool over = false;
+        bool any() const { return count > 0 || over; }
+        void keep(const uint8_t* data, int size) {
+            if (size <= 0 || data[0] >= 0xf0) return;
+            size = std::min(size, 3);
+            if (count < most) {
+                for (int k = 0; k < size; ++k) messages[count][size_t(k)] = data[k];
+                sizes[count++] = uint8_t(size);
+                return;
+            }
+            if (size < 3) return;
+            const uint8_t kind = data[0] & 0xf0, channel = data[0] & 0x0f;
+            const uint16_t bit = uint16_t(1u << channel);
+            if (kind == 0x80 || (kind == 0x90 && data[2] == 0)) {
+                const unsigned at = unsigned(channel) * 128 + (data[1] & 0x7f);
+                offs[at / 64] |= uint64_t(1) << (at % 64);
+            } else if (kind == 0xb0 && data[1] == 64 && data[2] < 64) pedals |= bit;
+            else if (kind == 0xb0 && data[1] == 120) sound_off |= bit;
+            else if (kind == 0xb0 && data[1] == 121) reset |= bit;
+            else if (kind == 0xb0 && data[1] == 123) notes_off |= bit;
+            else return;
+            over = true;
+        }
+        template <typename Send> void play(Send& send) {
+            for (unsigned n = 0; n < count; ++n) send(messages[n].data(), int(sizes[n]));
+            count = 0;
+            if (!over) return;
+            for (unsigned w = 0; w < offs.size(); ++w)
+                for (uint64_t bits = offs[w]; bits; bits &= bits - 1) {
+                    const unsigned at = w * 64 + unsigned(__builtin_ctzll(bits));
+                    const uint8_t off[3] {uint8_t(0x80 | at / 128), uint8_t(at % 128), 0};
+                    send(off, 3);
+                }
+            for (unsigned channel = 0; channel < 16; ++channel) {
+                const uint8_t status = uint8_t(0xb0 | channel);
+                const uint16_t bit = uint16_t(1u << channel);
+                for (const auto& [flags, number] : {std::pair<uint16_t, uint8_t> {pedals, 64}, {sound_off, 120}, {reset, 121}, {notes_off, 123}})
+                    if (flags & bit) {
+                        const uint8_t cc[3] {status, number, 0};
+                        send(cc, 3);
+                    }
+            }
+            offs.fill(0);
+            pedals = sound_off = reset = notes_off = 0;
+            over = false;
+        }
+    };
+    KeptNotes kept_notes;
+    std::atomic<bool> notes_kept {false}; // kept_notes holds any: run it (wantsProcess())
     // A source's thread and the blocks it made ahead (render_ahead(), play_ahead()).
     static constexpr uint64_t ahead_blocks = 12; // 35 ms: Webstream was seen to stall 22 ms
     using Block = std::array<int16_t, 2 * app_frames>;

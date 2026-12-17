@@ -30,6 +30,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <thread>
@@ -868,6 +869,59 @@ void schwung_echo(const std::string& builds) {
     dsp::device_rate = rate_was;
 }
 
+// The stand-in synth's module.json from the test's builds, its id `id` (one folder each).
+std::string fake_json(const std::string& builds, const std::string& id) {
+    std::ifstream in(std::filesystem::path(builds) / "module.json");
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::string was = "\"id\": \"fake\"";
+    if (auto at = text.find(was); at != std::string::npos) text.replace(at, was.size(), "\"id\": \"" + id + "\"");
+    return text;
+}
+
+// Issue 6: notes for a Schwung synth whose block is refused, as another thread holds the module (a preset set on the
+// rack's thread while it slept, which the stand-in takes a second over in a folder named -slow): kept for its next
+// block, in order, note-offs included. On, off, on while it is held: the second sounds once it is let go, and its off
+// ends it.
+void schwung_kept_notes(const std::string& builds) {
+    namespace fs = std::filesystem;
+    const float rate_was = dsp::device_rate;
+    dsp::device_rate = 44100;
+    const fs::path card = fs::path(builds) / "kept card";
+    fs::remove_all(card);
+    const auto module = module_on(builds, card, "sound_generators", "keep-slow", "dsp.so", "dsp.so", fake_json(builds, "keep-slow"));
+    schwung::set_card(card.string());
+    {
+        ModuleTrack t(card.string(), module);
+        CHECK(t.open());
+        t.render(300); // asleep, no block for a while: a call goes to the module itself
+        CHECK(t.rack->idle(0));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        t.rack->select_program(0, 5);
+        std::this_thread::sleep_for(std::chrono::milliseconds(150)); // the rack's thread in it now, for a second
+        auto sounding = [&](unsigned blocks) {
+            std::vector<int32_t> left;
+            t.render(blocks, &left);
+            return std::any_of(left.end() - long(EngineHost::block * std::min(blocks, 10u)), left.end(), [](int32_t v) { return v != 0; });
+        };
+        t.host->send({Command::Type::NoteOn, 0, 0, 60, 100});
+        t.render(5, nullptr, true);
+        t.host->send({Command::Type::NoteOff, 0, 0, 60, 0});
+        t.render(5, nullptr, true);
+        t.host->send({Command::Type::NoteOn, 0, 0, 62, 100});
+        const bool held = !sounding(5); // refused: silent
+        CHECK(held);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1200)); // let go
+        const bool heard = sounding(40);
+        CHECK(heard);
+        if (!held || !heard) std::fprintf(stderr, "kept notes: silent while held %d, heard after %d\n", int(held), int(heard));
+        t.host->send({Command::Type::NoteOff, 0, 0, 62, 0});
+        CHECK(!sounding(40)); // no note left on
+    }
+    schwung::set_card("");
+    fs::remove_all(card);
+    dsp::device_rate = rate_was;
+}
+
 // A clip of four bars on the first track, a note each 1/8 rising, played as the song.
 void clip_of_notes(Project& project, PatternBank& bank) {
     auto& pattern = bank.at[0][0];
@@ -1105,6 +1159,7 @@ int main(int argc, char** argv) {
     schwung_input(builds);
     schwung_late_source(builds);
     schwung_echo(builds);
+    schwung_kept_notes(builds);
     schwung_midi_fx(builds);
     if (failures) return 1;
     std::puts("rack ok");
