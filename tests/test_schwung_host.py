@@ -102,6 +102,12 @@ class SchwungHostTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr[-4000:])
             self.assertRegex(result.stdout, r"schwung-host: (\d+) of \1 checks passed")
             self.assertNotIn("skipped", result.stderr)  # the pages and the font were tried, not passed over
+            # What modules' forks were, once a library (src/melodee/schwung/module_fork.h): the stand-in's not read,
+            # then read; its copy's, forked on a thread that plays modules, said by another a moment later.
+            for line in ("schwung: fake forks with the C library's fork: its library is not one Melodee read",
+                         "schwung: fake forks shared: its library is one Melodee read",
+                         "schwung: fake-audio forks shared: its library is one Melodee read"):
+                self.assertEqual(result.stderr.count(line + "\n"), 1, line)
 
     @unittest.skipUnless((ROOT / "build/melodee").is_file(), "needs make's build/melodee")
     def test_mpc_controls(self):

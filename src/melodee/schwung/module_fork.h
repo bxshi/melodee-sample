@@ -20,8 +20,11 @@
 namespace schwung {
 
 // A module's library opened (module_host.cpp, any thread but the audio thread's): `inside` an address in it, `file`
-// what was opened. Its forks are shared from now on if its content is one of those read.
-void trust_forks(const void* inside, const std::string& file);
+// what was opened, `name` its module's (as said on stderr). Its forks are shared from now on if its content is one of
+// those read. Once a library, on stderr: its first shared fork, and its first fork that was the C library's, with why
+// (its library not read; its thread's stack not known, or too deep to keep). Never from a thread that plays modules
+// (plays_modules()): what a fork there did is said a moment later from a thread of this file's own; never in a child.
+void trust_forks(const void* inside, const std::string& file, const std::string& name);
 // The tests': `file`'s content counts as read.
 void forks_read(const std::string& file);
 
@@ -31,6 +34,8 @@ void forks_read(const std::string& file);
 pid_t shared_fork();
 // How many forks shared_fork() made shared since Melodee started.
 unsigned shared_forks();
+// Notes of forks made on threads that play modules, not said yet (the tests').
+unsigned fork_notes_due();
 
 } // namespace schwung
 

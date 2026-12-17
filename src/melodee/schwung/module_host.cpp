@@ -337,7 +337,7 @@ void* open_library(const ModuleInfo& info, std::string& folder, std::string& sta
     device().lock_code();
     // Its forks shared, where its code was read (module_fork.h): a program it starts costs the audio nothing.
     link_map* map = nullptr;
-    if (dlinfo(opened, RTLD_DI_LINKMAP, &map) == 0 && map) trust_forks(map->l_ld, staged);
+    if (dlinfo(opened, RTLD_DI_LINKMAP, &map) == 0 && map) trust_forks(map->l_ld, staged, info.id);
     return opened;
 }
 

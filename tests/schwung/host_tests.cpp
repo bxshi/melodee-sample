@@ -1887,6 +1887,38 @@ void test_module_fork() {
     int status = 0;
     CHECK(page > 0 && waitpid(page, &status, 0) == page && WIFEXITED(status) && WEXITSTATUS(status) == 5);
     CHECK(schwung::shared_forks() == before + 3);
+
+    // A copy of it as another module, forking on a thread that plays modules (a source's, the audio thread's): shared,
+    // and what it did said a moment later by another thread (tests/test_schwung_host.py reads stderr for each line).
+    namespace fs = std::filesystem;
+    const fs::path other = "build/test-fork-modules/sound_generators/fake-audio";
+    fs::remove_all(other.parent_path().parent_path());
+    fs::create_directories(other);
+    fs::copy_file(info.dsp, other / "dsp.so");
+    {
+        std::ifstream in("build/test-modules/sound_generators/fake/module.json");
+        std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const auto at = json.find("\"id\": \"fake\"");
+        CHECK(at != std::string::npos);
+        if (at != std::string::npos) json.replace(at, 12, "\"id\": \"fake-audio\"");
+        std::ofstream(other / "module.json") << json;
+    }
+    auto copies = schwung::scan_modules("build/test-fork-modules");
+    CHECK(copies.size() == 1 && copies[0].id == "fake-audio");
+    if (copies.size() != 1) return;
+    std::string error;
+    auto copy = schwung::LoadedModule::load(copies[0], error);
+    CHECK(copy && error.empty());
+    if (!copy) return;
+    std::string answer;
+    std::thread([&] {
+        schwung::module_audio_thread();
+        copy->set_now("fork", "exec");
+        answer = copy->get_now("fork");
+    }).join();
+    CHECK(answer == "7 1" && schwung::shared_forks() == before + 4);
+    for (int n = 0; n < 400 && schwung::fork_notes_due(); ++n) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    CHECK(schwung::fork_notes_due() == 0);
 }
 
 // The input the app hears, on the page a module reads (module_input_heard(), as MelodeeApp::render() hands it once a
