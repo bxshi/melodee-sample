@@ -34,7 +34,12 @@ class ReleaseTests(unittest.TestCase):
             (notes / "guitar.onnx").write_bytes(b"no weights here")
             (notes / "piano.onnx").write_bytes(b"nor here")
             (notes / "licenses/README.txt").write_text("where the network is from\n")
-            return make_release.collect(binary, "v0.1.0-alpha.1", "0123456789ab", stems, notes)
+            iphone = Path(temp) / "iphone" # as tools/iphone/build.py leaves it
+            (iphone / "licenses").mkdir(parents=True)
+            (iphone / "usbmuxd").write_bytes(b"\x7fELF of usbmuxd")
+            (iphone / "iphone-link").write_bytes(b"\x7fELF of the link")
+            (iphone / "licenses/README.txt").write_text("where its sources are\n")
+            return make_release.collect(binary, "v0.1.0-alpha.1", "0123456789ab", stems, notes, iphone)
 
     def test_autorun_is_signed_and_starts_the_melodee_folder(self):
         files = self.collect()
@@ -95,6 +100,13 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(files["autorun/melodee/notes/piano.onnx"], b"nor here")
         self.assertIn("autorun/melodee/licenses/notes/README.txt", files)
         self.assertNotIn("melodee-notes", files["autorun/melodee/SHA256SUMS"].decode())
+
+    def test_the_iphones_programs_ship_in_a_folder_of_their_own(self):
+        files = self.collect()
+        self.assertEqual(files["autorun/melodee/iphone/usbmuxd"], b"\x7fELF of usbmuxd") # where Melodee looks for them
+        self.assertEqual(files["autorun/melodee/iphone/iphone-link"], b"\x7fELF of the link")
+        self.assertIn("autorun/melodee/licenses/iphone/README.txt", files)
+        self.assertNotIn("usbmuxd", files["autorun/melodee/SHA256SUMS"].decode())
 
     def test_the_stem_separator_ships_in_a_folder_of_its_own(self):
         files = self.collect()

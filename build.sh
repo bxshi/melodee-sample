@@ -3,7 +3,8 @@
 # Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 # Build Melodee for the MPC Sample (linux/arm64) in its build image (the base's
 # plus tools/plugin_support/Dockerfile),
-# and the stem separator and the note program beside it (make stems, tools/stems/build.py; make notes, tools/notes/build.py),
+# and the stem separator, the note program and the iPhone's programs beside it (make stems, tools/stems/build.py; make
+# notes, tools/notes/build.py; make iphone, tools/iphone/build.py),
 # then run the tests, the sound self-test, the monkey test (random hands on every
 # control, src/melodee/monkey.cpp) and the page previews, the MPC's and Ableton Move's (build/melodee-move-preview).
 set -eu
@@ -17,4 +18,4 @@ docker build --platform linux/arm64 -t sample-base-builder base/tools
 # Melodee's own image on top: the plug-in support pack's cross compiler and GUI libraries.
 docker build --platform linux/arm64 -t melodee-builder tools/plugin_support
 docker run --rm --platform linux/arm64 -v "$PWD:/work" -e MELODEE_VERSION melodee-builder \
-    sh -c 'make -j4 && make stems && make notes && python3 -m unittest discover -s tests -v && python3 -m unittest discover -s core/tests -v && build/melodee --self-test build/test.wav && build/melodee --melodee-monkey && build/melodee --melodee-move-jobs && build/melodee --melodee-record-notes && mkdir -p build/melodee-preview && build/melodee --melodee-preview build/melodee-preview && build/melodee --melodee-move-preview build/melodee-move-preview'
+    sh -c 'make -j4 && make stems && make notes && make iphone && python3 -m unittest discover -s tests -v && python3 -m unittest discover -s core/tests -v && build/melodee --self-test build/test.wav && build/melodee --melodee-monkey && build/melodee --melodee-move-jobs && build/melodee --melodee-record-notes && mkdir -p build/melodee-preview && build/melodee --melodee-preview build/melodee-preview && build/melodee --melodee-move-preview build/melodee-move-preview'

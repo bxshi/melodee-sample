@@ -241,6 +241,27 @@ beside it. Release zips carry them as files beside Melodee
 Release zips carry the MIT texts, ONNX Runtime's notices and these
 addresses in `licenses/notes/`.
 
+## An iPhone's internet
+
+An iPhone in the USB hub (`src/melodee/net/iphone_tether.h`) is reached by two
+programs of their own. Release zips carry them as files beside Melodee
+(`autorun/melodee/iphone/`); none is linked into Melodee's binary.
+`tools/iphone/build.py` builds both, from sources that
+`src/melodee/dependencies.py` pins by commit and SHA-256, all unchanged:
+
+- `usbmuxd`, https://github.com/libimobiledevice/usbmuxd, GPL 2.0 or 3.0 (used
+  under 3.0). It uses the MPC's own OpenSSL 3.
+- Linked into it: libimobiledevice, libusbmuxd, libplist and
+  libimobiledevice-glue (https://github.com/libimobiledevice) and libusb
+  (https://github.com/libusb/libusb), LGPL 2.1 or later.
+- `iphone-link`, `tools/iphone/iphone_link.cpp`, Melodee's own
+  (AGPL-3.0-only), written after how Linux's `ipheth` driver speaks to the
+  phone. libusbmuxd, libimobiledevice-glue, libplist and libusb are linked
+  into it.
+
+Release zips carry the GPL and LGPL texts, and each source's address at the
+commit built, in `licenses/iphone/`.
+
 ## Rubik
 
 Melodee embeds Rubik, Copyright 2015 The Rubik Project Authors, under the

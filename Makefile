@@ -186,3 +186,12 @@ notes: $(NOTES)
 $(NOTES): tools/notes/build.py tools/notes/notes_engine.cpp $(CORE)/src/melodee/engine/note_sections.cpp $(CORE)/src/melodee/engine/note_sections.h \
         $(CORE)/src/melodee/engine/audio_notes.h $(CORE)/src/melodee/engine/sound_rate.h $(CORE)/src/melodee/engine/fft.h build/deps/notes-model/guitar.onnx build/deps/notes-model/piano.onnx
 	python3 tools/notes/build.py build/notes
+
+# An iPhone's internet (src/melodee/net/iphone_tether.h): usbmuxd and the link program, files of their own in the release
+# too (tools/iphone/build.py), from build/deps/iphone.
+IPHONE := build/iphone/iphone-link
+.PHONY: iphone
+iphone: $(IPHONE)
+$(IPHONE): tools/iphone/build.py tools/iphone/iphone_link.cpp tools/iphone/libusb/config.h src/melodee/net/phone_frames.h \
+        src/melodee/net/phone_state.h src/melodee/dependencies.py
+	python3 tools/iphone/build.py build/iphone

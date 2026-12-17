@@ -10,6 +10,8 @@ The CLAP host (src/melodee/plugin/clap_instance.cpp) includes
 build/deps/clap/include. tools/stems/build.py builds the stem separator from
 build/deps/spleeterrt, build/deps/openblas and build/deps/spleeter-4stems.
 The note program's runtime and networks (tools/notes/build.py) are in build/deps/onnxruntime and build/deps/notes-model.
+The iPhone tethering programs (tools/iphone/build.py) are built from build/deps/iphone: usbmuxd (GPL-3.0), libimobiledevice,
+its helper libraries and libusb (LGPL-2.1-or-later).
 Schwung's modules (src/melodee/schwung/): QuickJS (MIT), the release Schwung builds (its libs/quickjs/quickjs-2025-04-26,
 identical file for file), so a module's page script runs on the same engine here as under Schwung, built into the
 binary from build/deps/quickjs; and Schwung's own screen code (MIT), build/deps/schwung, for the tests and the product
@@ -177,6 +179,45 @@ def prepare_notes(root):
             raise RuntimeError(f"no {name} network at build/deps/notes-model/{name}.onnx: tools/notes/convert_model.py makes it")
 
 
+# iPhone tethering (tools/iphone/build.py): usbmuxd, which pairs with the phone, and what it is linked with. Each the
+# archive of one commit: the repository, the commit, the archive's SHA-256.
+IPHONE = {
+    "usbmuxd": ("libimobiledevice/usbmuxd", "78a75a31a6c016782a7aeb82cc14b331a7adbc83",
+                "4026b417ae50000ea9f885f66ccfb27a959d16ba1c4da3bd9595261afef12a60"),
+    "libimobiledevice": ("libimobiledevice/libimobiledevice", "844a88b8acaf531c6b80f8163b7a2f7ebb76b200",
+                         "42a69711e91c9f8b70d9983bcd740a0e416130af82c50cafc3c8811ab93f4c8a"),
+    "libusbmuxd": ("libimobiledevice/libusbmuxd", "9e277ffea2f43d95e1c39af5a181958547b88592",
+                   "b3fb6b4febff45398348fb9e6df7a8a4138607fff56542084386bcdfb0c52c81"),
+    "libplist": ("libimobiledevice/libplist", "5f87f0618b7f05508f990c366d6b4bb4ef3349c5",
+                 "4d73cd2e4a5097ae778ed3cabdecea0e7ef567d0395b22d8810e0160e7e9a07b"),
+    "libimobiledevice-glue": ("libimobiledevice/libimobiledevice-glue", "864943c7ad090ca1d90f49d1cd1321a84e9db617",
+                              "f4a7ed316c6bf57e182765f4190a0b9f549ed7c728860d130aa94c4235647fe1"),
+    "libusb": ("libusb/libusb", "87a55632db62c9bdc58cd31d3ccfa673f1bb017f", # 1.0.30
+               "26733c3eee2475c062e14f80a62ece4b33ee3b33fc0c88b2758964412a42b7e0"),
+}
+
+
+def prepare_iphone(root):
+    folder = Path(root) / "build/deps/iphone"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, (repository, commit, digest) in IPHONE.items():
+        path = folder / name
+        marker = path / "MELODEE_REVISION"
+        if marker.is_file() and marker.read_text().strip() == digest:
+            continue
+        archive = folder / f"{name}.tar.gz"
+        fetch(f"https://github.com/{repository}/archive/{commit}.tar.gz", archive, digest, name)
+        staging = folder / "staging"
+        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(path, ignore_errors=True)
+        with tarfile.open(archive) as tar:
+            tar.extractall(staging, filter="data")
+        (staging / f"{repository.split('/')[1]}-{commit}").rename(path)
+        staging.rmdir()
+        archive.unlink()
+        marker.write_text(digest + "\n")
+
+
 # Schwung's modules: QuickJS, and Schwung's screen code at the release Melodee is tried against (v1.10.0; a module's
 # min_host_version is compared with it).
 QUICKJS_VERSION = "2025-04-26"
@@ -272,6 +313,7 @@ def prepare(root):
     prepare_clap(root)
     prepare_stems(root)
     prepare_notes(root)
+    prepare_iphone(root)
     prepare_quickjs(root)
     prepare_schwung(root)
     folder = Path(root) / "build/deps/rubik"

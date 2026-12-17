@@ -120,6 +120,9 @@ program, stems/melodee-stems, built on SpleeterRT (GPL 3.0) and OpenBLAS
 Record to notes on Guitar and Piano runs notes/melodee-notes on ONNX Runtime
 (MIT), with the guitar and piano networks Xavier Riley publishes (MIT) beside
 it; see licenses/notes/.
+An iPhone's internet runs iphone/usbmuxd (GPL 3.0) and iphone/iphone-link,
+with the libimobiledevice project's libraries and libusb (LGPL 2.1) in them;
+see licenses/iphone/.
 Schwung modules' pages run Schwung's screen code (MIT) on QuickJS (MIT),
 with a font from oled-font-5x7 (MIT); see licenses/Schwung-LICENSE.txt,
 licenses/QuickJS-LICENSE.txt and licenses/oled-font-5x7-LICENSE.txt.
