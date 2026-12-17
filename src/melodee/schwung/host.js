@@ -157,6 +157,8 @@ globalThis.move_midi_internal_send = (bytes) => {
 };
 globalThis.shadow_restore_knob_leds = () => { tell("knob", "-1 0"); return true; };
 globalThis.unified_log = (source, message) => { if (std.getenv("MELODEE_SCHWUNG_LOG")) console.log("[" + source + "] " + message); };
+const to_log = console.log; // the grid counts its draws and knob turns into the log every few seconds: only where asked for
+console.log = (...words) => { if (!String(words[0]).startsWith("param_pages ") || std.getenv("MELODEE_SCHWUNG_LOG")) to_log(...words); };
 globalThis.unified_log_enabled = () => !!std.getenv("MELODEE_SCHWUNG_LOG");
 globalThis.host_log = (message) => log("host", message);
 globalThis.host_file_exists = (path) => {
