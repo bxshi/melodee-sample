@@ -359,6 +359,7 @@ Device mpc_device() {
     d.page_keys = &keys;
     d.knob_sets = true;
     d.own_naming = true;
+    d.app_input = true; // the input Melodee hears, from MelodeeApp::render()
     return d;
 }
 

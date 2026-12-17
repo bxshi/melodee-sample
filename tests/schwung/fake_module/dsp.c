@@ -20,7 +20,9 @@
  * packets as they are, on midi_send_external, get_param("midi_out") what
  * it answered; get_param("dir") is the folder it was created with;
  * set_param("pipe") writes to a pipe whose reader is gone, get_param("pipe")
- * the errno it got. Its
+ * the errno it got. With FAKE_MODULE_THRU set in its environment, it plays
+ * the audio input instead, as a module that takes the line in reads it (the
+ * host's mapped page, at audio_in_offset), each frame as it is. Its
  * square's period is 100 frames (441 Hz at 44.1 kHz), or FAKE_PERIOD's when
  * built with it: a new build of it copied onto the card sounds as one.
  */
@@ -77,6 +79,7 @@ typedef struct {
     char searched[256];
     int searched_sets; /* how many times "searched" was set: a file loaded once is one */
     int echo;
+    int thru;
     int midi_out;
     int pipe_error;
     char dir[256];
@@ -102,6 +105,7 @@ static void *create(const char *module_dir, const char *json_defaults) {
     fake->voices = 4;
     fake->note = -1;
     fake->echo = getenv("FAKE_MODULE_ECHO") != NULL;
+    fake->thru = getenv("FAKE_MODULE_THRU") != NULL;
 #ifdef FAKE_SOURCE
     fake->note = 60; /* a source: it sounds by itself */
     fake->velocity = 100;
@@ -227,6 +231,11 @@ static int get_error(void *instance, char *buf, int buf_len) {
 
 static void render(void *instance, int16_t *out, int frames) {
     fake_t *fake = instance;
+    if (fake->thru) { /* the input, little-endian as the device page holds it */
+        const uint8_t *in = host && host->mapped_memory ? host->mapped_memory + host->audio_in_offset : NULL;
+        for (int n = 0; n < 2 * frames; ++n) out[n] = in ? (int16_t)(uint16_t)(in[2 * n] | in[2 * n + 1] << 8) : 0;
+        return;
+    }
     for (int n = 0; n < frames; ++n) {
         int16_t value = 0;
         if (fake->note >= 0) {

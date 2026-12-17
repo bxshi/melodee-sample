@@ -77,6 +77,10 @@ struct Device {
     // past the last the next page), a knob that is no value of the module's turned by detents, touched while it moves
     // and let go a second after. Off (the Move's): its eight touch knobs, the box's first three as the cards.
     bool knob_sets = false;
+    // The app hands modules the input it hears (module_input_heard(), from MelodeeApp::render(): the MPC's). Off (the
+    // Move's): the device's own audio loop puts its input on the page (melodee-move drivers/audio.cpp, module_input()),
+    // and the app leaves the page alone.
+    bool app_input = false;
     // A name a module's page asks for (a search, a list's name) typed on the app's own naming screen
     // (ScreenAction::Kind::Name), where Schwung's pages let it. Off (the Move's): Schwung's keyboard on the pads.
     bool own_naming = false;

@@ -19,6 +19,7 @@
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/plugin_kinds.h"
 #include "melodee/plugin/screen_source.h"
+#include "melodee/model/input_config.h"
 #include <juce_audio_processors_headless/juce_audio_processors_headless.h>
 #include <juce_core/juce_core.h>
 #include <juce_graphics/juce_graphics.h>
@@ -1843,6 +1844,117 @@ void test_sound_clock() {
     schwung::use_device(tests_device());
 }
 
+// The input the app hears, on the page a module reads (module_input_heard(), as MelodeeApp::render() hands it once a
+// block where the device leaves it to the app: the MPC's): the stand-in synth playing its input through, through the
+// plug-in kind, gives back each frame of it, block after block, whole and in order; the microphone's two sides
+// averaged, one rear side on both, USB-C's in place of the jacks', the gain (clipped); silence at 48 kHz, for a source
+// inside Melodee (Resample, a track), and for the microphone while the ADC is routed away. Where the device's own loop
+// puts the input on the page (the Move's, module_input()), the app's leaves it as that put it. Nothing allocated.
+void test_module_input() {
+    using melodee::InputSource;
+    for (const bool app : {true, false}) {
+        schwung::Device device = tests_device();
+        device.app_input = app;
+        schwung::use_device(device);
+        schwung::register_modules();
+        const auto* kind = melodee::plugin_kind("SCHWUNG");
+        melodee::PluginFile file;
+        file.path = "build/test-modules/sound_generators/fake";
+        CHECK(kind && kind->describe(file.path, file));
+        std::string why;
+        setenv("FAKE_MODULE_THRU", "1", 1);
+        auto plugin = kind ? kind->open(file, 44100.0, 128, why) : nullptr;
+        unsetenv("FAKE_MODULE_THRU");
+        CHECK(plugin && why.empty());
+        if (!plugin) continue;
+        plugin->prepareToPlay(44100.0, 128);
+        juce::AudioBuffer<float> buffer(2, 128);
+        juce::MidiBuffer midi;
+        AudioBlock input {}, device_input {};
+        std::array<float, 2 * schwung::audio_frames> usb {};
+        unsigned allocated = 0;
+        // One block as MelodeeApp::render() has it: the app's input, then the module (the track) rendered.
+        auto block = [&](const schwung::HeardInput& heard) {
+            counting = true;
+            const unsigned before = allocations.load();
+            schwung::module_input_heard(heard);
+            allocated += allocations.load() - before;
+            counting = false;
+            buffer.clear();
+            plugin->processBlock(buffer, midi);
+        };
+        auto frame = [&](unsigned f) { // what the module played, as the page's 16-bit samples
+            return std::make_pair(int(std::lround(buffer.getSample(0, int(f)) * 32768.0f)), int(std::lround(buffer.getSample(1, int(f)) * 32768.0f)));
+        };
+        auto fill = [&](int left, int right) {
+            for (unsigned f = 0; f < schwung::audio_frames; ++f) { input[2 * f] = left * 65536; input[2 * f + 1] = right * 65536; }
+        };
+        auto heard = [&](InputSource source, float gain = 1, unsigned rate = 44100, bool taken = false) {
+            return schwung::HeardInput {input.data(), usb.data(), unsigned(source), taken, gain, rate};
+        };
+        std::thread([&] { // as the audio thread
+            if (!app) { // the Move's: the device's loop put its own input there, the app's call changes nothing
+                for (unsigned n = 0; n < device_input.size(); ++n) device_input[n] = (n % 2 ? -1234 : 4321) * 65536;
+                schwung::module_input(device_input);
+                fill(1000, 3000);
+                block(heard(InputSource::Rear));
+                CHECK(frame(0) == std::make_pair(4321, -1234) && frame(127) == std::make_pair(4321, -1234));
+                return;
+            }
+            // A ramp over twenty blocks, each frame its own value on each side: every one comes back, in order.
+            unsigned wrong = 0;
+            for (unsigned b = 0, n = 0; b < 20; ++b) {
+                for (unsigned f = 0; f < schwung::audio_frames; ++f, ++n) {
+                    input[2 * f] = int32_t(int(n * 37 % 60000) - 30000) * 65536;
+                    input[2 * f + 1] = int32_t(30000 - int(n * 53 % 60000)) * 65536;
+                }
+                block(heard(InputSource::Rear));
+                for (unsigned f = 0; f < schwung::audio_frames; ++f)
+                    if (frame(f) != std::make_pair(input[2 * f] / 65536, input[2 * f + 1] / 65536)) ++wrong;
+            }
+            CHECK(wrong == 0);
+            if (wrong) std::cerr << "module input: " << wrong << " of 2560 frames not the input's\n";
+            fill(1000, 3000);
+            block(heard(InputSource::Mic));
+            CHECK(frame(0) == std::make_pair(2000, 2000) && frame(127) == std::make_pair(2000, 2000));
+            block(heard(InputSource::RearL));
+            CHECK(frame(5) == std::make_pair(1000, 1000));
+            block(heard(InputSource::RearR));
+            CHECK(frame(5) == std::make_pair(3000, 3000));
+            block(heard(InputSource::Rear, 2.0f));
+            CHECK(frame(5) == std::make_pair(2000, 6000));
+            fill(30000, -30000);
+            block(heard(InputSource::Rear, 2.0f));
+            CHECK(frame(5) == std::make_pair(32767, -32768));
+            fill(1000, 3000);
+            block(heard(InputSource::Rear, 1, 48000));
+            CHECK(frame(5) == std::make_pair(0, 0));
+            block(heard(InputSource::Resample));
+            CHECK(frame(5) == std::make_pair(0, 0));
+            block(heard(InputSource::Track));
+            CHECK(frame(5) == std::make_pair(0, 0));
+            block(heard(InputSource::Mic, 1, 44100, true));
+            CHECK(frame(5) == std::make_pair(0, 0));
+            for (unsigned f = 0; f < schwung::audio_frames; ++f) { usb[2 * f] = 0.25f; usb[2 * f + 1] = -0.5f; }
+            block(heard(InputSource::Usb, 1, 44100, true));
+            CHECK(frame(5) == std::make_pair(8192, -16384));
+            block(heard(InputSource::UsbR));
+            CHECK(frame(5) == std::make_pair(-16384, -16384));
+            auto none = heard(InputSource::Usb);
+            none.usb = nullptr; // no USB source chosen
+            block(none);
+            CHECK(frame(5) == std::make_pair(0, 0));
+            auto quiet = heard(InputSource::Rear);
+            quiet.input = nullptr; // no capture block
+            block(quiet);
+            CHECK(frame(5) == std::make_pair(0, 0));
+        }).join();
+        CHECK(allocated == 0);
+        plugin.reset();
+    }
+    schwung::use_device(tests_device());
+}
+
 void test_mpc_device() {
     namespace fs = std::filesystem;
     const fs::path run = fs::absolute("build/test-mpc-run"), card = fs::absolute("build/test-mpc-card"),
@@ -2253,6 +2365,7 @@ int main(int argc, char** argv) {
     test_midi_fx();
     test_midi_fx_clock();
     test_sound_clock();
+    test_module_input();
     test_module_pages_shown();
     test_schwung_display();
     test_schwung_pages();

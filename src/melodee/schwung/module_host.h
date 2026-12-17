@@ -307,6 +307,26 @@ private:
 // module reading the device page looks for it.
 void module_input(const AudioBlock& input);
 
+// What the app hears of its input this block, for module_input_heard(): the capture block (S32, null: silence), what
+// a computer plays over USB-C (interleaved floats, null: none), the input source as the engine has it
+// (melodee::InputSource, EngineHost::record_source()), whether the ADC is routed away from it
+// (EngineHost::input_taken()), Input Config's gain as a factor, and the device's rate.
+struct HeardInput {
+    const int32_t* input = nullptr;
+    const float* usb = nullptr;
+    unsigned source = 0;
+    bool taken = false;
+    float gain = 1;
+    unsigned rate = 0;
+};
+// Audio thread, once a block before anything renders, where the device leaves the input to the app
+// (Device::app_input; else nothing): the input source as Melodee's Sample Record takes it (core's
+// EngineHost::select_input(): the microphone's two sides averaged, one side of the rear inputs or USB-C on both, the
+// gain), on the page as module_input() puts it. Modules run at 44.1 kHz and read it 128 frames at a time, a block of
+// Melodee's at 44.1 kHz: whole and in order. At another rate, and for a source inside Melodee (Resample, a track),
+// silence. Allocates nothing, waits for nothing.
+void module_input_heard(const HeardInput& heard);
+
 // The calling thread plays modules (an audio thread, outside SynthPlayer: the plug-in kind, module_plugin.cpp): a
 // module's log() writes nothing from it, and plays_modules() says so.
 void module_audio_thread();

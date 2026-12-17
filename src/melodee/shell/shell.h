@@ -25,7 +25,9 @@
 #include "melodee/shell/ui_state.h"
 #include "runtime/app.h"
 #include "surface/leds.h"
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -97,6 +99,8 @@ public:
     unsigned usb_dev_out() const { return dev_out.load(std::memory_order_relaxed); }
     float usb_dev_out_gain() const { return dev_out_gain.load(std::memory_order_relaxed); }
     float usb_dev_in_gain() const { return dev_in_gain.load(std::memory_order_relaxed); }
+    // Any thread: Input Config's gain as a factor, as the engine applies it to the input source (Command RecordGain).
+    float input_gain() const { return in_gain.load(std::memory_order_relaxed); }
     // MIDI thread: the USB audio devices on the port, from the service thread.
     void usb_cards(const std::vector<std::string>& names, uint32_t now_ms);
     unsigned screen() const { return screen_wanted.load(std::memory_order_relaxed); } // brightness %, 0: leave it
@@ -230,7 +234,7 @@ private:
     std::atomic<bool> usb_full {true}, usb_direct {true}, usb_submixes {false}, file_sharing_wanted {true};
     std::atomic<float> direct_gain {1.0f};
     std::atomic<uint8_t> dev_out {2};
-    std::atomic<float> dev_out_gain {1.0f}, dev_in_gain {1.0f};
+    std::atomic<float> dev_out_gain {1.0f}, dev_in_gain {1.0f}, in_gain {1.0f};
     void want_audio_format() {
         audio_wanted.store(ui_.settings.audio_rate | uint32_t(ui_.settings.audio_periods) << 20, std::memory_order_relaxed);
         mirror_wanted.store(uint32_t(ui_.settings.mirror) | uint32_t(ui_.settings.mirror_size & 7) << 1 | uint32_t(ui_.settings.mirror_fps == 60) << 4,
@@ -243,6 +247,7 @@ private:
         dev_out.store(ui_.settings.usb_dev_out % 3, std::memory_order_relaxed);
         dev_out_gain.store(ui_.settings.usb_dev_level_gain(), std::memory_order_relaxed);
         dev_in_gain.store(ui_.settings.usb_dev_in_gain(), std::memory_order_relaxed);
+        in_gain.store(std::pow(10.0f, std::clamp<int>(ui_.settings.input.gain, -24, 24) / 20.0f), std::memory_order_relaxed);
     }
     std::atomic<unsigned> power {0};
     unsigned power_seen = 0;

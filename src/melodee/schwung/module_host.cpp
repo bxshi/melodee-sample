@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/schwung/module_host.h"
+#include "melodee/model/input_config.h"
 #include <juce_core/juce_core.h>
 #include <dlfcn.h>
 #include <elf.h>
@@ -1059,6 +1060,39 @@ void module_input(const AudioBlock& input) {
         auto sample = uint16_t(int16_t(input[n] >> 16));
         mapped_page[audio_in_offset + 2 * n] = uint8_t(sample);
         mapped_page[audio_in_offset + 2 * n + 1] = uint8_t(sample >> 8);
+    }
+}
+
+void module_input_heard(const HeardInput& heard) {
+    if (!device().app_input) return;
+    using melodee::InputSource;
+    const auto source = InputSource(heard.source);
+    const bool usb_source = melodee::from_usb(source);
+    // As the engine's select_input(): the microphone or the rear inputs while the ADC is routed to the other, silence;
+    // a source of Melodee's own sound is not the app's to see (silence); nor is any at a rate modules do not run at.
+    const int32_t* input = heard.taken && (source == InputSource::Mic || melodee::from_rear(source)) ? nullptr : heard.input;
+    const bool heard_here = heard.rate == unsigned(host_table().sample_rate) && source != InputSource::Resample && source != InputSource::Track
+                            && (usb_source ? heard.usb != nullptr : input != nullptr);
+    constexpr float scale = 1.0f / 2147483648.0f;
+    auto put = [](unsigned n, float value) {
+        const auto sample = uint16_t(int16_t(std::clamp(std::floor(value * 32768.0f), -32768.0f, 32767.0f)));
+        mapped_page[audio_in_offset + 2 * n] = uint8_t(sample);
+        mapped_page[audio_in_offset + 2 * n + 1] = uint8_t(sample >> 8);
+    };
+    for (unsigned f = 0; f < audio_frames; ++f) {
+        float l = 0, r = 0;
+        if (heard_here) {
+            if (usb_source) { l = heard.usb[2 * f]; r = heard.usb[2 * f + 1]; }
+            else { l = float(input[2 * f]) * scale; r = float(input[2 * f + 1]) * scale; }
+            switch (source) {
+            case InputSource::Mic: l = r = (l + r) * 0.5f; break; // one microphone on both ADC sides: their average
+            case InputSource::RearL: case InputSource::UsbL: r = l; break;
+            case InputSource::RearR: case InputSource::UsbR: l = r; break;
+            default: break;
+            }
+        }
+        put(2 * f, l * heard.gain);
+        put(2 * f + 1, r * heard.gain);
     }
 }
 

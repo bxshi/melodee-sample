@@ -19,10 +19,12 @@
 #include "melodee/shell/update.h"
 #include "melodee/shell/screen_view.h"
 #include "melodee/shell/voice.h"
+#include "melodee/engine/dsp.h"
 #include "melodee/pages/page.h"
 #include "melodee/move_screens/common.h"
 #include "melodee/move_screens/move_screens.h"
 #include "melodee/note_fx_screens/screens.h"
+#include "melodee/schwung/module_host.h"
 #include "melodee/schwung/mpc_device.h"
 #include "melodee/ui/paint.h"
 #include "melodee/schwung/private_view.h"
@@ -175,8 +177,11 @@ void MelodeeApp::render(const AudioBlock& input, AudioBlock& output) {
     const bool direct = shell.usb_direct_on();
     host.set_usb_direct(direct);
     host.set_usb_submixes(shell.usb_submixes_on());
-    host.render(output.data(), audio_frames, shell.volume(), input.data(), &stem_block.track[0][0], input_route.usb_block(audio_frames),
-                usb_full ? usb_block.data() : nullptr);
+    const float* usb = input_route.usb_block(audio_frames);
+    // The input as Melodee hears it, where a Schwung module reads it, before anything renders (the MPC's; the Move's
+    // own loop puts its input there itself).
+    schwung::module_input_heard({input.data(), usb, host.record_source(), host.input_taken(), shell.input_gain(), unsigned(melodee::dsp::sample_rate())});
+    host.render(output.data(), audio_frames, shell.volume(), input.data(), &stem_block.track[0][0], usb, usb_full ? usb_block.data() : nullptr);
     // The USB DEVICE page (a device on the port while it is a USB host): the main mix, after MAIN VOLUME, to the device
     // at OUT LEVEL when OUT TO is it or Both; the jacks go quiet when it is the device alone and the device plays.
     input_route.set_host_gain(shell.usb_dev_in_gain());

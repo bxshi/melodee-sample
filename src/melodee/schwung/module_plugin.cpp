@@ -36,7 +36,8 @@
 // renders about twelve blocks (35 ms) ahead, so a stall of its (a stream starting) is never the audio thread's, which
 // takes the next finished block. Everything else reaches it through module_calls.h (queued values, reads answered by
 // the next block); the rack's screen thread runs its pages; the rack destroys it off the audio thread. The audio input
-// a module reads (its mapped page) is put there by the device's audio (the Move's SPI cycle: module_input()).
+// a module reads (its mapped page) is put there by the device's audio (the Move's SPI cycle: module_input()) or by
+// the app (the MPC's: module_input_heard(), from MelodeeApp::render()).
 #include "melodee/schwung/module_plugin.h"
 #include "melodee/schwung/midi_fx.h"
 #include "melodee/schwung/module_calls.h"
