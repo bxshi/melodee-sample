@@ -134,7 +134,7 @@ public:
     SchwungModule(std::unique_ptr<schwung::LoadedModule> loaded, bool is_instrument, double rate = 44100.0)
         : AudioPluginInstance(buses(is_instrument, loaded->midi_api != nullptr)),
           module(std::move(loaded)), instrument(is_instrument), source(is_instrument && module->source), midi_fx(module->midi_api != nullptr),
-          pages_possible(!schwung::SchwungPages::shared_folder().empty()), device_rate(rate) {
+          hears_input(is_instrument && module->declared("audio_in") == "true"), pages_possible(!schwung::SchwungPages::shared_folder().empty()), device_rate(rate) {
         if (midi_fx) notes_fx.reset(new MidiFx {schwung::MidiFxPlayer(*module->midi_api, module->instance), {}});
         // Its values as hosted parameters: the knobs on its box in the Device View first (Schwung's chain editor),
         // then the rest in the module's order; a selector (set first, from its list) and an action are not values.
@@ -586,7 +586,12 @@ public:
         actions.erase(actions.begin());
         return true;
     }
-    bool wantsProcess() const override { return calls.pending() || dirty_any.load(std::memory_order_acquire); }
+    // Run for a call or a value waiting for it; and a sound generator that reads the device's input (module.json's
+    // "audio_in": Belt In, Smack In) while that input is louder than IdleGate's quiet level, so the rack wakes it in the
+    // block the input arrives in and lets it sleep again once both are quiet. An effect hears its input in its block.
+    bool wantsProcess() const override {
+        return calls.pending() || dirty_any.load(std::memory_order_acquire) || (hears_input && schwung::module_input_loud());
+    }
 
     // For --melodee-plugin-open: frames drawn and inputs taken; and what it says of the play head it was given (its
     // "bpm" and "clock", where it answers them: the stand-in synth does) and how much modules sent out (the device's
@@ -1015,6 +1020,7 @@ private:
     const bool instrument;
     const bool source;         // a sound source rendered ahead on its own thread (render_ahead())
     const bool midi_fx;        // a MIDI effect (play_notes())
+    const bool hears_input;    // a sound generator that reads the device's input page (module.json's "audio_in")
     const bool pages_possible; // Schwung's shared code is there (Device::code_root)
     double device_rate;        // a MIDI effect's: the device's, as the rack prepared it
     double sound_rate = 44100.0; // a sound generator's, as the rack prepared it (Schwung's 44.1 kHz)

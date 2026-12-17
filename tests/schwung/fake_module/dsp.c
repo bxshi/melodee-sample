@@ -20,9 +20,10 @@
  * packets as they are, on midi_send_external, get_param("midi_out") what
  * it answered; get_param("dir") is the folder it was created with;
  * set_param("pipe") writes to a pipe whose reader is gone, get_param("pipe")
- * the errno it got. With FAKE_MODULE_THRU set in its environment, it plays
- * the audio input instead, as a module that takes the line in reads it (the
- * host's mapped page, at audio_in_offset), each frame as it is.
+ * the errno it got. With FAKE_MODULE_THRU set in its environment, or in a
+ * folder whose name ends in "-thru", it plays the audio input instead, as a
+ * module that takes the line in reads it (the host's mapped page, at
+ * audio_in_offset), each frame as it is.
  * set_param("fork", "exec") starts a program as Webstream does (fork(),
  * then execl() of a shell that exits 7), "stay" forks a child that runs on
  * without one (as Osirus's emulator) and ends with 3; each child first
@@ -135,7 +136,8 @@ static void *create(const char *module_dir, const char *json_defaults) {
     fake->voices = 4;
     fake->note = -1;
     fake->echo = getenv("FAKE_MODULE_ECHO") != NULL;
-    fake->thru = getenv("FAKE_MODULE_THRU") != NULL;
+    const size_t dir_length = strlen(fake->dir);
+    fake->thru = getenv("FAKE_MODULE_THRU") != NULL || (dir_length >= 5 && strcmp(fake->dir + dir_length - 5, "-thru") == 0);
 #ifdef FAKE_SOURCE
     fake->note = 60; /* a source: it sounds by itself */
     fake->velocity = 100;

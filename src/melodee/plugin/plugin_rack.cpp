@@ -818,6 +818,11 @@ bool PluginRack::asleep(unsigned entry) const {
     return entry < max_plugins && entries[entry].asleep;
 }
 
+bool PluginRack::idle(unsigned entry) const {
+    std::lock_guard<std::mutex> held(lock);
+    return entry < max_plugins && entries[entry].live && entries[entry].live->asleep.load(std::memory_order_relaxed);
+}
+
 void PluginRack::sync(const Project& project, uint32_t asleep, uint32_t senders) {
     double rate = dsp::sample_rate();
     std::vector<Job> wanted;

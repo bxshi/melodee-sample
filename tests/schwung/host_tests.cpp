@@ -1941,9 +1941,14 @@ void test_module_input() {
             if (!app) { // the Move's: the device's loop put its own input there, the app's call changes nothing
                 for (unsigned n = 0; n < device_input.size(); ++n) device_input[n] = (n % 2 ? -1234 : 4321) * 65536;
                 schwung::module_input(device_input);
+                CHECK(schwung::module_input_loud()); // over IdleGate's quiet level: a module that reads it is run
                 fill(1000, 3000);
                 block(heard(InputSource::Rear));
                 CHECK(frame(0) == std::make_pair(4321, -1234) && frame(127) == std::make_pair(4321, -1234));
+                CHECK(schwung::module_input_loud());
+                device_input.fill(0);
+                schwung::module_input(device_input);
+                CHECK(!schwung::module_input_loud());
                 return;
             }
             // A ramp over twenty blocks, each frame its own value on each side: every one comes back, in order.
@@ -1962,6 +1967,7 @@ void test_module_input() {
             fill(1000, 3000);
             block(heard(InputSource::Mic));
             CHECK(frame(0) == std::make_pair(2000, 2000) && frame(127) == std::make_pair(2000, 2000));
+            CHECK(schwung::module_input_loud());
             block(heard(InputSource::RearL));
             CHECK(frame(5) == std::make_pair(1000, 1000));
             block(heard(InputSource::RearR));
@@ -1979,7 +1985,16 @@ void test_module_input() {
             block(heard(InputSource::Track));
             CHECK(frame(5) == std::make_pair(0, 0));
             block(heard(InputSource::Mic, 1, 44100, true));
-            CHECK(frame(5) == std::make_pair(0, 0));
+            CHECK(frame(5) == std::make_pair(0, 0) && !schwung::module_input_loud());
+            fill(1, 0); // one step of the page's 16 bits on one side: over -100 dB
+            block(heard(InputSource::Rear));
+            CHECK(schwung::module_input_loud());
+            fill(0, 0);
+            block(heard(InputSource::Rear));
+            CHECK(!schwung::module_input_loud());
+            fill(1000, 3000);
+            block(heard(InputSource::Rear, 1, 48000));
+            CHECK(!schwung::module_input_loud()); // silence on the page at a rate modules do not run at
             for (unsigned f = 0; f < schwung::audio_frames; ++f) { usb[2 * f] = 0.25f; usb[2 * f + 1] = -0.5f; }
             block(heard(InputSource::Usb, 1, 44100, true));
             CHECK(frame(5) == std::make_pair(8192, -16384));

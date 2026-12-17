@@ -9,11 +9,13 @@
 // module.json), a new build of it (dsp-50.so) and the stand-in MIDI effect (midi_fx.so, midi_fx.json).
 #include "melodee/engine/dsp.h"
 #include "melodee/engine/engine_host.h"
+#include "melodee/model/input_config.h"
 #include "melodee/model/project_file.h"
 #include "melodee/plugin/note_fx_files.h"
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/plugin_kinds.h"
 #include "melodee/plugin/plugin_rack.h"
+#include "melodee/schwung/module_host.h"
 #include "melodee/schwung/module_plugin.h"
 #include "melodee/schwung/mpc_device.h"
 
@@ -637,6 +639,81 @@ void schwung_modules(const std::string& builds) {
     fs::remove_all(card);
 }
 
+// A Schwung synth that plays the input it reads (its module.json says "audio_in"), on a PLUGIN track, the transport
+// stopped and no key held: asleep after half a second of silence (plugin/idle_gate.h), the input wakes it in the block
+// it arrives in, as the app hands it over (schwung/module_host.h module_input_heard(), at Schwung's 44.1 kHz), and
+// silence puts it to sleep again. One whose module.json says nothing of input sleeps through it.
+void schwung_input(const std::string& builds) {
+    namespace fs = std::filesystem;
+    const float rate_was = dsp::device_rate;
+    dsp::device_rate = 44100;
+    const fs::path card = fs::path(builds) / "input card", modules = card / "Melodee/Schwung/modules/sound_generators";
+    fs::remove_all(card);
+    fs::create_directories(card / "Melodee/Plugins");
+    for (const bool hears : {true, false}) {
+        // Its folder's name ends in -thru: the stand-in plays the page's input (tests/schwung/fake_module/dsp.c).
+        const std::string id = hears ? "hears-thru" : "deaf-thru";
+        const fs::path module = modules / id;
+        fs::create_directories(module);
+        fs::copy_file(fs::path(builds) / "dsp.so", module / "dsp.so");
+        std::ofstream(module / "module.json") << "{\"id\": \"" << id << "\", \"name\": \"" << id << "\", \"version\": \"1.0.0\", "
+            << "\"api_version\": 2, \"component_type\": \"sound_generator\", \"dsp\": \"dsp.so\", \"capabilities\": {\"audio_out\": true, "
+            << "\"midi_in\": true" << (hears ? ", \"audio_in\": true" : "") << "}}";
+    }
+    schwung::set_card(card.string());
+    for (const bool hears : {true, false}) {
+        const std::string what = hears ? "a module that reads the input" : "one that says nothing of input";
+        const fs::path module = modules / (hears ? "hears-thru" : "deaf-thru");
+        auto project = std::make_unique<Project>();
+        auto bank = std::make_unique<PatternBank>();
+        auto host = std::make_unique<EngineHost>();
+        auto rack = std::make_unique<PluginRack>(*host, "input-");
+        rack->set_card(card.string());
+        std::snprintf(project->plugins[0].path, sizeof(project->plugins[0].path), "%s", module.c_str());
+        load_sound(project->tracks[0], EngineKind::Plugin, 0);
+        project->tracks[0].plugin = 0;
+        host->load(*project, *bank);
+        // As MelodeeApp::render(): the input handed to the modules, then the block made; the microphone, at `level`.
+        std::vector<int32_t> out(EngineHost::block * 2), input(EngineHost::block * 2);
+        auto render = [&](unsigned blocks, float level) {
+            std::fill(input.begin(), input.end(), int32_t(level * 2147483647.0f));
+            bool all = true, none = true; // of the last block: every frame of it sounding, or none
+            for (; blocks > 0; --blocks) {
+                schwung::module_input_heard({input.data(), nullptr, unsigned(InputSource::Mic), false, 1.0f, 44100});
+                host->render(out.data(), EngineHost::block, 1.0f);
+                all = none = true;
+                for (size_t f = 0; f < EngineHost::block; ++f) { all = all && out[2 * f] != 0; none = none && out[2 * f] == 0; }
+            }
+            return std::pair<bool, bool>(all, none);
+        };
+        const unsigned before = rack->changes();
+        rack->sync(*project);
+        for (int n = 0; n < 3000 && (rack->status(0) == PluginStatus::Loading || rack->changes() - before < 2); ++n) {
+            render(1, 0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        CHECK(rack->status(0) == PluginStatus::Ready);
+        render(200, 0); // 0.58 s of silence
+        CHECK(rack->idle(0));
+        if (!rack->idle(0)) std::fprintf(stderr, "%s: awake after 0.58 s of silence\n", what.c_str());
+        const auto first = render(1, 0.25f);
+        if (hears) {
+            CHECK(first.first && !rack->idle(0));
+            if (!first.first) std::fprintf(stderr, "%s: the input's first block not heard (asleep: %d)\n", what.c_str(), int(rack->idle(0)));
+            CHECK(render(20, 0.25f).first && !rack->idle(0)); // awake while it hears it
+        } else {
+            CHECK(first.second && rack->idle(0));
+            CHECK(render(20, 0.25f).second && rack->idle(0)); // asleep through it
+        }
+        CHECK(render(200, 0).second && rack->idle(0)); // silence again: asleep again
+        if (hears) CHECK(render(1, 0.25f).first); // and woken again by the next
+        rack.reset();
+    }
+    schwung::set_card("");
+    fs::remove_all(card);
+    dsp::device_rate = rate_was;
+}
+
 // A clip of four bars on the first track, a note each 1/8 rising, played as the song.
 void clip_of_notes(Project& project, PatternBank& bank) {
     auto& pattern = bank.at[0][0];
@@ -871,6 +948,7 @@ int main(int argc, char** argv) {
     schwung::use_device(schwung::mpc_device());
     schwung::register_modules();
     schwung_modules(builds);
+    schwung_input(builds);
     schwung_midi_fx(builds);
     if (failures) return 1;
     std::puts("rack ok");

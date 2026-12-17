@@ -85,6 +85,8 @@ public:
     // plug-ins stay awake.
     void sync(const Project& project, uint32_t asleep = 0, uint32_t senders = 0);
     bool asleep(unsigned entry) const;
+    // Whether the plug-in of `entry` slept through its last render (plugin/idle_gate.h): not run at all. Any thread.
+    bool idle(unsigned entry) const;
     // A project's file was read: the states it carried, each used the next
     // time its entry loads (sync() right after).
     void set_states(PluginStates states);

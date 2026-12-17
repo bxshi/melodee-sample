@@ -3,6 +3,7 @@
 #include "melodee/schwung/module_host.h"
 #include "melodee/schwung/module_fork.h"
 #include "melodee/model/input_config.h"
+#include "melodee/plugin/idle_gate.h"
 #include <juce_core/juce_core.h>
 #include <dlfcn.h>
 #include <elf.h>
@@ -33,6 +34,10 @@ namespace fs = std::filesystem;
 // copy, refreshed with each block's input before the module renders.
 alignas(64) uint8_t mapped_page[4096] {};
 constexpr int audio_out_offset = 256, audio_in_offset = 2048 + 256;
+// Whether the input on the page is louder than IdleGate's quiet level (module_input_loud()): set by whoever put it there
+// each block. A page sample is that loud once it is not zero (1 of 32768 is over -100 dB).
+std::atomic<bool> input_loud {false};
+constexpr int quiet_sample = int(melodee::IdleGate::quiet_level * 32768.0f);
 std::atomic<float> tempo {120.0f};
 // Melodee's transport as the modules read it (set_module_transport()): playing, where, the time signature.
 std::atomic<bool> transport_playing {false};
@@ -1060,12 +1065,18 @@ void SynthPlayer::note_off(int note) { midi(0x80, uint8_t(std::clamp(note, 0, 12
 void SynthPlayer::pressure(int note, int value) { midi(0xa0, uint8_t(std::clamp(note, 0, 127)), uint8_t(std::clamp(value, 0, 127))); }
 
 void module_input(const AudioBlock& input) {
+    bool loud = false;
     for (unsigned n = 0; n < input.size(); ++n) {
-        auto sample = uint16_t(int16_t(input[n] >> 16));
+        const auto value = int16_t(input[n] >> 16);
+        loud = loud || std::abs(int(value)) > quiet_sample;
+        const auto sample = uint16_t(value);
         mapped_page[audio_in_offset + 2 * n] = uint8_t(sample);
         mapped_page[audio_in_offset + 2 * n + 1] = uint8_t(sample >> 8);
     }
+    input_loud.store(loud, std::memory_order_release);
 }
+
+bool module_input_loud() { return input_loud.load(std::memory_order_acquire); }
 
 void module_input_heard(const HeardInput& heard) {
     if (!device().app_input) return;
@@ -1078,8 +1089,11 @@ void module_input_heard(const HeardInput& heard) {
     const bool heard_here = heard.rate == unsigned(host_table().sample_rate) && source != InputSource::Resample && source != InputSource::Track
                             && (usb_source ? heard.usb != nullptr : input != nullptr);
     constexpr float scale = 1.0f / 2147483648.0f;
-    auto put = [](unsigned n, float value) {
-        const auto sample = uint16_t(int16_t(std::clamp(std::floor(value * 32768.0f), -32768.0f, 32767.0f)));
+    bool loud = false;
+    auto put = [&loud](unsigned n, float value) {
+        const auto held = int16_t(std::clamp(std::floor(value * 32768.0f), -32768.0f, 32767.0f));
+        loud = loud || std::abs(int(held)) > quiet_sample;
+        const auto sample = uint16_t(held);
         mapped_page[audio_in_offset + 2 * n] = uint8_t(sample);
         mapped_page[audio_in_offset + 2 * n + 1] = uint8_t(sample >> 8);
     };
@@ -1098,6 +1112,7 @@ void module_input_heard(const HeardInput& heard) {
         put(2 * f, l * heard.gain);
         put(2 * f + 1, r * heard.gain);
     }
+    input_loud.store(loud, std::memory_order_release);
 }
 
 bool SynthPlayer::next_block() {
