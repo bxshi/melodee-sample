@@ -12,6 +12,7 @@
 #include "melodee/engine/engine_info.h"
 #include "melodee/pages/common.h"
 #include "melodee/pages/sampler_common.h"
+#include "melodee/shell/bindings.h"
 #include "melodee/shell/device_view.h"
 #include "melodee/shell/features.h"
 #include "melodee/shell/new_track.h"
@@ -202,7 +203,9 @@ void draw_stage(Screen& s, const Snapshot& snap) {
         detail(s, track_name(snap, snap.ui.track));
         return;
     }
-    switch (page.picture) {
+    // A kit pad's PLAY: a value on each of the eight knobs, so their cells, not the waveform.
+    const bool own_knobs = pad_play_knobs(snap.project, snap.ui).on;
+    switch (own_knobs ? StagePicture::Bars : page.picture) {
     case StagePicture::Wave:
         if (snap.sample.instrument) break; // an instrument's map: its cells
         wave(s, snap, 11, 42);

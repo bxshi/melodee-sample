@@ -333,6 +333,31 @@ Binding Shell::console_card(unsigned n, bool shift) {
     return page_bindings(*project_, ui_, context_.pattern(), shift)[n];
 }
 
+Binding Shell::console_knob(unsigned n, bool& on) {
+    std::lock_guard<std::mutex> guard(lock);
+    const auto play = pad_play_knobs(*project_, ui_);
+    on = play.on;
+    return on && n < play.knobs.size() ? play.knobs[n] : Binding {};
+}
+
+bool Shell::console_knob_turn(unsigned n, int steps, bool fine, uint32_t now) {
+    std::lock_guard<std::mutex> guard(lock);
+    const auto play = pad_play_knobs(*project_, ui_);
+    if (!play.on || n >= play.knobs.size()) return false;
+    ++context_.heavy_serial;
+    context_.now = now;
+    last_input_ = now;
+    if (!steps || ui_.loading || ui_.update.phase != 0 || card_owns_controls(ui_)) return true;
+    if (ui_.menu || ui_.history || ui_.options != UiState::Options::None || ui_.ask != UiState::Ask::None) return true; // a sheet over it
+    const auto& b = play.knobs[n];
+    if (!b.bound()) return true;
+    if (ui_.shift) ui_.shift_used = true;
+    ui_.knob_turned = int8_t(n); ui_.knob_turned_at = now; ui_.turning = -1;
+    if (fine) context_.fine_edit(b, steps);
+    else context_.apply(b, std::clamp(b.value + steps, b.min, b.max));
+    return true;
+}
+
 // As pot() turns a card, the pot's position left out: the console turns it by steps (melodee/console/).
 void Shell::console_turn(unsigned n, bool shift, int steps, bool fine, uint32_t now) {
     std::lock_guard<std::mutex> guard(lock);

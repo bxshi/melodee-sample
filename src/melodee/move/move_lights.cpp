@@ -191,7 +191,7 @@ void pads(const LightScene& s, MoveLights& out) {
         if (s.where.screen == Screen::Session) shown = session_light(s, at);
         else if (play_screen && t.engine == EngineKind::Sampler && !t.levels) shown = ui.pitches && shell >= 16 ? pitch_pad_light(s, at) : kit_pad_light(s, at, sounding_pads);
         else if (play_screen) shown = note_pad_light(s, at);
-        else if (shell < 16 && s.mpc_pads) { // a page that keeps the MPC's sixteen (the Looper's rows, Chop, Pad FX, Song, PRINT...): as the MPC lights them
+        else if (shell < 16 && s.mpc_pads) { // a page that keeps the MPC's sixteen (the Looper's columns, Chop, Pad FX, Song, PRINT...): as the MPC lights them
             const Rgb m = (*s.mpc_pads)[shell];
             shown = {uint8_t(std::min(255, m.r * 2)), uint8_t(std::min(255, m.g * 2)), uint8_t(std::min(255, m.b * 2))};
         }
@@ -311,13 +311,8 @@ void buttons(const LightScene& s, MoveLights& out) {
     const auto& track = c.project.tracks[t];
     const bool playing = c.host.playing();
     // The track buttons: the bank's four, each its colour, the selected one bright; soloed blue, muted grey, empty dark.
-    // On the Looper: L1-L4 in theirs.
     static constexpr MB rows[4] {MB::Row1, MB::Row2, MB::Row3, MB::Row4};
     for (unsigned n = 0; n < 4; ++n) {
-        if (s.where.screen == Screen::Looper) {
-            out.button(rows[n], ui.loop % loop_tracks == n ? loop_colour(n) : loop_colour(n, sh::dim));
-            continue;
-        }
         const unsigned at = (ui.track_bank * 4u + n) % track_count;
         const auto& row = c.project.tracks[at];
         const bool selected = at == t;
@@ -333,7 +328,7 @@ void buttons(const LightScene& s, MoveLights& out) {
     const bool taking = take == TakeRecorder::State::Recording;
     out.button(MB::Sample, s.where.screen == Screen::Sampling ? (taking && !blink(s.now, 300) ? MoveRgb::of(0xff0000, sh::dim) : sh::red)
                            : track.engine == EngineKind::Sampler || track.engine == EngineKind::Audio ? sh::dark_grey : sh::off);
-    out.button(MB::Capture, c.capture_ring && c.capture_ring->count() ? sh::white_bright : 0);
+    out.button(MB::Capture, ui.fill || (c.capture_ring && c.capture_ring->count()) ? sh::white_bright : 0);
     // Shift: bright while held, blinking while locked (a double press).
     out.button(MB::Shift, s.shift_locked ? (blink(s.now, 300) ? sh::white_bright : sh::white_dim) : s.shift ? sh::white_bright : sh::white_dim);
     out.button(MB::Mute, c.track_muted(t) || ui.mute_mode() ? sh::white_bright : has_job(s, Control::Mute) ? sh::white_dim : 0);

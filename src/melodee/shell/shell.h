@@ -80,6 +80,10 @@ public:
     // down, Trim's handles by the view). The knob's own position is let go: it picks the value up again.
     Binding console_card(unsigned n, bool shift);
     void console_turn(unsigned n, bool shift, int steps, bool fine, uint32_t now_ms);
+    // A page where each of a device's eight knobs has a value of its own (pad_play_knobs()): knob `n`'s, `on` false on
+    // the pages of cards; turned, false there too.
+    Binding console_knob(unsigned n, bool& on);
+    bool console_knob_turn(unsigned n, int steps, bool fine, uint32_t now_ms);
     // MIDI thread (parity phase 9, shell/midi_io.cpp): MIDI in from an external port, its loss, and the timed output.
     void midi(const MidiPortInfo& port, const MidiPacket& packet, uint32_t now_ms);
     void midi_lost();

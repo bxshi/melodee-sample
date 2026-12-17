@@ -33,7 +33,7 @@ namespace move {
 // under its lock (Shell::console()), each an undo step where it edits.
 //
 // The knobs (Kerem, 2026-11-30): knobs 1-3 are the page's K1-K3, 4-6 their Shift cards, 7 the fader's job;
-// knob 8 has none.
+// knob 8 has none. A kit pad's PLAY page has a value on each of the eight (Kerem, 2026-12-17, pad_play_knobs()).
 //
 // input() and tick() run on the MIDI thread.
 class MoveLayer {
@@ -90,6 +90,7 @@ private:
     bool key_job(bindings::Job job, const bindings::Use& u, const bindings::Where& w, uint32_t now);
     bool more_job(bindings::Job job, const bindings::Use& u, const bindings::Where& w, uint32_t now); // move_jobs_more.cpp
     bool rest_job(bindings::Job job, const bindings::Use& u, const bindings::Where& w, uint32_t now); // move_jobs_rest.cpp
+    bool track_picked(unsigned to, uint32_t now); // the track options' COPY or MOVE waiting for its track: done; false when none waits
     bool chop_pad(const bindings::Use& u, uint8_t velocity, uint32_t now); // a Chop pad: its slice of the 32 in view
     // A shell job under its lock as one undo step (Shell::console(), shell/undo_scope.h's PageEdit).
     // What each pad plays straight away (direct_pads.cpp), worked out on the MIDI thread under the shell's lock after
@@ -116,7 +117,7 @@ private:
     int copy_track_from = -1;  // Copy held: the track (0-15) a track button or a step picked to copy or move, until the next
     unsigned song_page = 0;    // Song: the eight bars on the pads
     unsigned print_choice = 0; // PRINT's wheel: FREEZE, DEEP FREEZE, ALL, NONE, UNFREEZE
-    bool filling = false;      // Loop held while playing: Fill until it is let go
+    bool filling = false;      // Capture held while playing: Fill until it is let go
     int fader_position = 64;   // knob 7 as the MPC's absolute fader, 0-127
     std::array<int16_t, 16> soloed_pad {}; // by track: the kit pad Shift + Mute + a pad soloed + 1, 0 none (solos_off())
     std::array<int8_t, move_surface::pads> sounding {}; // the shell pad (0-31) a Move pad holds down + 1, 0 none

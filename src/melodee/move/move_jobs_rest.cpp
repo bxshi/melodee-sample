@@ -11,6 +11,7 @@
 #include "melodee/shell/set_overview.h"
 #include "melodee/shell/input_rows.h"
 #include "melodee/shell/options_sheet.h"
+#include "melodee/shell/track_copy.h"
 #include "melodee/shell/pad_bank.h"
 #include "melodee/shell/pads_in_view.h"
 #include "melodee/shell/shell.h"
@@ -44,6 +45,24 @@ bool MoveLayer::chop_pad(const Use& u, uint8_t velocity, uint32_t now) {
     return true;
 }
 
+// The track options' COPY or MOVE (shell/options_sheet.cpp) waits for its track: this one, one undo step.
+bool MoveLayer::track_picked(unsigned to, uint32_t now) {
+    int from = -1;
+    bool move = false;
+    look(now, [&](Context& c) {
+        auto& ui = c.ui;
+        if (ui.tracks_shown != UiState::TracksShown::Latched) return;
+        from = ui.track_pick_from;
+        move = ui.track_pick_move;
+        if (from < 0) return;
+        ui.track_pick_from = -1;
+        ui.tracks_shown = UiState::TracksShown::None;
+    });
+    if (from < 0) return false;
+    if (unsigned(from) != to) edit(now, [&](Context& c) { if (move) move_track(c, unsigned(from), to); else copy_track(c, unsigned(from), to); });
+    return true;
+}
+
 bool MoveLayer::rest_job(Job job, const Use& u, const Where& w, uint32_t now) {
     const int way = u.control == Control::Minus || u.control == Control::Left ? -1 : 1;
     switch (job) {
@@ -67,6 +86,7 @@ bool MoveLayer::rest_job(Job job, const Use& u, const Where& w, uint32_t now) {
     case J::TracksOverview: // Shift + Note/Session: latched, again (or Back) away
         look(now, [](Context& c) {
             auto& shown = c.ui.tracks_shown;
+            c.ui.track_pick_from = -1; // a COPY or MOVE left waiting: called off
             shown = shown == UiState::TracksShown::Latched ? UiState::TracksShown::None : UiState::TracksShown::Latched;
         });
         return true;
@@ -135,7 +155,12 @@ bool MoveLayer::rest_job(Job job, const Use& u, const Where& w, uint32_t now) {
     case J::BrowserOptions: look(now, [](Context& c) { options_open(c, UiState::Options::Browser); }); return true;
     case J::PunchOptions: look(now, [](Context& c) { options_open(c, UiState::Options::Punch); }); return true;
     case J::SliceOptions: look(now, [](Context& c) { options_open(c, UiState::Options::Slice); }); return true;
-    case J::SampleOptions: look(now, [](Context& c) { options_open(c, UiState::Options::Sample); }); return true;
+    case J::SampleOptions: case J::DeviceOptions: look(now, [](Context& c) { options_open_here(c); }); return true;
+    case J::KnobFxOptions: look(now, [](Context& c) { options_open(c, UiState::Options::KnobFx); }); return true;
+    case J::SongOptions: look(now, [](Context& c) { options_open(c, UiState::Options::Song); }); return true;
+    case J::TrackOptions: // Shift + the push on the Mixer and the sixteen tracks: the one selected (a track button's: track_job())
+        look(now, [](Context& c) { if (!(c.ui.page == PageId::Mixer && c.ui.mixer_bank)) options_open_track(c, c.ui.track); });
+        return true;
     case J::TypeTurn: look(now, [&](Context& c) { c.ui.name.strip_turn(u.delta); }); return true;
     case J::InputTurn: look(now, [&](Context& c) { input_row_turn(c, u.delta); }); return true;
     case J::InputPush: look(now, [](Context& c) { input_row_push(c); }); return true;
@@ -182,7 +207,6 @@ bool MoveLayer::rest_job(Job job, const Use& u, const Where& w, uint32_t now) {
         });
         return true;
     case J::RemoveEffect: edit(now, [](Context& c) { device_remove(c); }); return true;
-    case J::ModuleMenu: look(now, [](Context& c) { device_swap(c); }); return true; // the REPLACE question once picked
 
     // ------------------------------------------------ a module's own pages (the Canvas)
     // Schwung's jog, click and Back as its shim hands them to its pages; Shift (held or locked) goes with them, as
@@ -200,7 +224,11 @@ bool MoveLayer::rest_job(Job job, const Use& u, const Where& w, uint32_t now) {
         look(now, [](Context& c) { if (c.ui.held_step >= 0) c.ui.held_trig = !c.ui.held_trig; });
         return true;
     case J::SecondParameter: { // Shift + a knob touched: its card in full, its handle closed in on
-        if (u.index >= 6 || !deliver) return true; // knobs 7 and 8: the fader's and none
+        if (!deliver) return true;
+        bool own = false;
+        shell.console_knob(unsigned(u.index), own);
+        if (own) { look(now, [&](Context& c) { c.ui.knob_turned = int8_t(u.index); c.ui.knob_turned_at = now; }); return true; }
+        if (u.index >= 6) return true; // knobs 7 and 8: the fader's and none
         const melodee::Binding b = shell.console_card(unsigned(u.index % 3), u.index >= 3);
         look(now, [&](Context& c) {
             c.ui.card_fine = int8_t(u.index);

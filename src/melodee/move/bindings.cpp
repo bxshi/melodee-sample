@@ -183,7 +183,8 @@ std::vector<Binding> make_table() {
         {"Wheel turn (Play)", S::Play, T::Any, H::none, C::WheelTurn, G::Turn, J::Focus, St::Done},
         {"Wheel push (Play)", S::Play, T::Any, H::none, C::WheelPush, G::Press, J::OpenBrowser, St::Done},
         {"Shift + Wheel push (Play, kit)", S::Play, T::Kit, H::shift, C::WheelPush, G::Press, J::SampleOptions, St::Done},
-        {"Shift + Wheel push (Play, synth)", S::Play, T::Synth, H::shift, C::WheelPush, G::Press, J::ModuleMenu, St::Done},
+        {"Shift + Wheel push (Play, synth)", S::Play, T::Synth, H::shift, C::WheelPush, G::Press, J::DeviceOptions, St::Done},
+        {"Shift + Wheel push (Play, audio)", S::Play, T::Audio, H::shift, C::WheelPush, G::Press, J::DeviceOptions, St::Done},
         {"Shift + Wheel turn (Play)", S::Play, T::Any, H::shift, C::WheelTurn, G::Turn, J::Page, St::Done},
         {"Mute held + Wheel push (Play)", S::Play, T::Any, H::mute, C::WheelPush, G::Press, J::BypassEffect, St::Done},
         {"Delete held + Wheel push (Play)", S::Play, T::Any, H::del, C::WheelPush, G::Press, J::RemoveEffect, St::Done},
@@ -191,22 +192,23 @@ std::vector<Binding> make_table() {
         {"Copy held + Wheel turn (Play)", S::Play, T::Any, H::copy, C::WheelTurn, G::Turn, J::Focus, St::Done},
         {"Wheel turn (Mixer)", S::Mixer, T::Any, H::none, C::WheelTurn, G::Turn, J::MixerPage, St::Done},
         {"Wheel push (Mixer)", S::Mixer, T::Any, H::none, C::WheelPush, G::Press, J::OpenChain, St::Done},
+        {"Shift + Wheel push (Mixer)", S::Mixer, T::Any, H::shift, C::WheelPush, G::Press, J::TrackOptions, St::Done},
         {"Wheel turn (Knob FX)", S::KnobFx, T::Any, H::none, C::WheelTurn, G::Turn, J::KnobFxChoose, St::Done},
         {"Wheel push (Knob FX)", S::KnobFx, T::Any, H::none, C::WheelPush, G::Press, J::KnobFxLoad, St::Done},
-        {"Shift + Wheel push (Knob FX)", S::KnobFx, T::Any, H::shift, C::WheelPush, G::Press, J::KnobFxAll, St::Done},
+        {"Shift + Wheel push (Knob FX)", S::KnobFx, T::Any, H::shift, C::WheelPush, G::Press, J::KnobFxOptions, St::Done},
         {"Mute held + Wheel push (Knob FX)", S::KnobFx, T::Any, H::mute, C::WheelPush, G::Press, J::BypassEffect, St::Done},
         {"Wheel turn (Pad FX)", S::PadFx, T::Any, H::none, C::WheelTurn, G::Turn, J::PunchBank, St::Done},
         {"Wheel push (Pad FX)", S::PadFx, T::Any, H::none, C::WheelPush, G::Press, J::KeepPunches, St::Done},
         {"Shift + Wheel push (Pad FX)", S::PadFx, T::Any, H::shift, C::WheelPush, G::Press, J::PunchOptions, St::Done},
         {"Wheel turn (Browser)", S::Browser, T::Any, H::none, C::WheelTurn, G::Turn, J::BrowseTurn, St::Done},
         {"Wheel push (Browser)", S::Browser, T::Any, H::none, C::WheelPush, G::Press, J::BrowsePush, St::Done},
-        {"Shift + Wheel push (Browser)", S::Browser, T::Any, H::shift, C::WheelPush, G::Press, J::StarFile, St::Done},
-        {"Shift held (Browser)", S::Browser, T::Any, H::none, C::Shift, G::Hold, J::BrowserOptions, St::Done},
+        {"Shift + Wheel push (Browser)", S::Browser, T::Any, H::shift, C::WheelPush, G::Press, J::BrowserOptions, St::Done},
         {"Wheel turn (list)", S::List, T::Any, H::none, C::WheelTurn, G::Turn, J::ListTurn, St::Done},
         {"Shift + Wheel turn (list)", S::List, T::Any, H::shift, C::WheelTurn, G::Turn, J::ListTurnFine, St::Done},
         {"Shift + Wheel push (list)", S::List, T::Any, H::shift, C::WheelPush, G::Press, J::ListPush, St::Done}, // never Play's below
         {"Wheel push (list)", S::List, T::Any, H::none, C::WheelPush, G::Press, J::ListPush, St::Done},
         {"Pad held + Wheel push (list)", S::List, T::Any, H::pad, C::WheelPush, G::Press, J::ListPush, St::Done},
+        {"Shift + Wheel push (Tracks)", S::Tracks, T::Any, H::shift, C::WheelPush, G::Press, J::TrackOptions, St::Done},
         {"Wheel push (Tracks)", S::Tracks, T::Any, H::none, C::WheelPush, G::Press, J::ListPush, St::Done}, // a track's question: yes
         {"Wheel turn (Chop)", S::Chop, T::Any, H::none, C::WheelTurn, G::Turn, J::ChopAmount, St::Done},
         {"Wheel push (Chop)", S::Chop, T::Any, H::none, C::WheelPush, G::Press, J::ToPads, St::Done},
@@ -224,6 +226,7 @@ std::vector<Binding> make_table() {
         {"Shift held + Wheel push (Typing)", S::Typing, T::Any, H::shift, C::WheelPush, G::Press, J::TypeDone, St::Done},
         {"Wheel turn (Session)", S::Session, T::Any, H::none, C::WheelTurn, G::Turn, J::Playhead, St::Done},
         {"Wheel push (Session)", S::Session, T::Any, H::none, C::WheelPush, G::Press, J::LaunchScene, St::Done},
+        {"Shift + Wheel push (Session)", S::Session, T::Any, H::shift, C::WheelPush, G::Press, J::ClipOptions, St::Done},
         {"Loop held + Wheel turn", S::Play, T::Any, H::loop, C::WheelTurn, G::Turn, J::LoopLength, St::Done},
         {"Shift + Loop held + Wheel turn", S::Play, T::Any, H::shift | H::loop, C::WheelTurn, G::Turn, J::LoopLengthFine, St::Done},
         {"Wheel turn (Typing)", S::Typing, T::Any, H::none, C::WheelTurn, G::Turn, J::TypeTurn, St::Done},
@@ -239,15 +242,15 @@ std::vector<Binding> make_table() {
         {"Rec (Sampling)", S::Sampling, T::Audio, H::none, C::Rec, G::Press, J::RecordAudio, St::Done},
 
         // Capture and Sampling
-        {"Capture", S::Any, T::Any, H::none, C::Capture, G::Press, J::Recall, St::Done},
+        {"Capture", S::Any, T::Any, H::none, C::Capture, G::Tap, J::Recall, St::Done},
+        {"Capture held", S::Any, T::Any, H::none, C::Capture, G::Hold, J::Fill, St::Done},
         {"Shift + Capture", S::Any, T::Any, H::shift, C::Capture, G::Press, J::ClearRecall, St::Done},
         {"Sampling", S::Any, T::Any, H::none, C::Sampling, G::Press, J::SamplingMode, St::Done},
         {"Shift + Sampling", S::Any, T::Any, H::shift, C::Sampling, G::Press, J::AudioRecall, St::Done},
 
         // Loop, Mute, Undo, Copy, Delete
         {"Loop", S::Play, T::Any, H::none, C::Loop, G::Tap, J::LoopMode, St::Done},
-        {"Shift + Loop", S::Any, T::Any, H::shift, C::Loop, G::Tap, J::SeqPages, St::Done}, // a tap: held with the wheel, the length
-        {"Loop held", S::Play, T::Any, H::none, C::Loop, G::Hold, J::Fill, St::Done},
+        {"Shift + Loop", S::Any, T::Any, H::shift, C::Loop, G::Tap, J::ClipOptions, St::Done}, // a tap: held with the wheel, the length
         {"Mute", S::Play, T::Any, H::none, C::Mute, G::Tap, J::MuteSelected, St::Done},
         {"Shift + Mute", S::Any, T::Any, H::shift, C::Mute, G::Tap, J::UnmuteAll, St::Done},
         {"Undo", S::Any, T::Any, H::none, C::Undo, G::Tap, J::Undo, St::Done},
@@ -305,12 +308,6 @@ std::vector<Binding> make_table() {
         // Loop held: the whole pattern (Play and Loop Mode)
         {"Loop held + Left", S::Play, T::Any, H::loop, C::Left, G::Press, J::HalfLength, St::Done},
         {"Loop held + Right", S::Play, T::Any, H::loop, C::Right, G::Press, J::DoubleLength, St::Done},
-        {"Shift + Loop held + Left or Right", S::Play, T::Any, H::shift | H::loop, C::Left, G::Press, J::HalfSpeed, St::Done},
-        {"Shift + Loop held + Left or Right", S::Play, T::Any, H::shift | H::loop, C::Right, G::Press, J::DoubleSpeed, St::Done},
-        {"Loop held + Plus or Minus", S::Play, T::Any, H::loop, C::Plus, G::Tap, J::TransposePattern, St::Done},
-        {"Loop held + Plus or Minus", S::Play, T::Any, H::loop, C::Minus, G::Tap, J::TransposePattern, St::Done},
-        {"Loop held + long Plus or Minus", S::Play, T::Any, H::loop, C::Plus, G::Hold, J::TransposePatternOctave, St::Done},
-        {"Loop held + long Plus or Minus", S::Play, T::Any, H::loop, C::Minus, G::Hold, J::TransposePatternOctave, St::Done},
         {"Left or Right (Session)", S::Session, T::Any, H::none, C::Left, G::Press, J::PatternPage, St::Done},
         {"Left or Right (Session)", S::Session, T::Any, H::none, C::Right, G::Press, J::PatternPage, St::Done},
         {"Left or Right (Chop)", S::Chop, T::Any, H::none, C::Left, G::Press, J::SliceStep, St::Done},
@@ -320,27 +317,25 @@ std::vector<Binding> make_table() {
         {"Plus or Minus (Pad FX)", S::PadFx, T::Any, H::none, C::Plus, G::Press, J::PunchBank, St::Done},
         {"Plus or Minus (Pad FX)", S::PadFx, T::Any, H::none, C::Minus, G::Press, J::PunchBank, St::Done},
 
-        // The Looper (Shift + Step 12): a pad row and a track button a loop, L1 on top
+        // The Looper (Shift + Step 12): a pad column a loop, L1 the left one; the track buttons stay the tracks
         {"Pad, left 16 (Looper)", S::Looper, T::Any, H::none, C::Pad, G::Press, J::LoopPad, St::Done, "", left_16},
         {"Shift + Pad, left 16 (Looper)", S::Looper, T::Any, H::shift, C::Pad, G::Press, J::LoopPadNow, St::Done, "", left_16},
         {"Pad, right 16 (Looper, kit)", S::Looper, T::Kit, H::none, C::Pad, G::Press, J::PlayPad, St::Done, "", right_16},
         {"Pad, right 16 (Looper, synth)", S::Looper, T::Synth, H::none, C::Pad, G::Press, J::PlayNote, St::Done, "", right_16},
-        {"Track button (Looper)", S::Looper, T::Any, H::none, C::TrackButton, G::Tap, J::SelectLoop, St::Done},
-        {"Track button held + Volume knob (Looper)", S::Looper, T::Any, H::track, C::Volume, G::Turn, J::LoopLevel, St::Done},
         {"Mute (Looper)", S::Looper, T::Any, H::none, C::Mute, G::Tap, J::MuteLoop, St::Done},
-        {"Mute held + Track button (Looper)", S::Looper, T::Any, H::mute, C::TrackButton, G::Press, J::MuteLoop, St::Done},
-        {"Shift + Mute held + Track button (Looper)", S::Looper, T::Any, H::shift | H::mute, C::TrackButton, G::Press, J::SoloLoop, St::Done},
         {"Rec (Looper)", S::Looper, T::Any, H::none, C::Rec, G::Press, J::LoopRecord, St::Done},
         {"Wheel turn (Looper)", S::Looper, T::Any, H::none, C::WheelTurn, G::Turn, J::PickLoop, St::Done},
         {"Wheel push (Looper)", S::Looper, T::Any, H::none, C::WheelPush, G::Press, J::LoopSheet, St::Done},
         {"Shift + Wheel turn (Looper)", S::Looper, T::Any, H::shift, C::WheelTurn, G::Turn, J::Page, St::Done},
-        {"Shift + Wheel push (Looper)", S::Looper, T::Any, H::shift, C::WheelPush, G::Press, J::Nothing, St::Free},
+        {"Shift + Wheel push (Looper)", S::Looper, T::Any, H::shift, C::WheelPush, G::Press, J::LoopSheet, St::Done},
         {"Step (Looper)", S::Looper, T::Any, H::none, C::Step, G::Tap, J::Nothing, St::Free},
         {"Delete held + Pad, left 16 (Looper)", S::Looper, T::Any, H::del, C::Pad, G::Press, J::ClearLoop, St::Done, "", left_16},
         {"Delete held + Pad, right 16 (Looper)", S::Looper, T::Any, H::del, C::Pad, G::Press, J::Nothing, St::Free, "", right_16},
+        {"Mute held + Pad, left 16 (Looper)", S::Looper, T::Any, H::mute, C::Pad, G::Press, J::MuteLoop, St::Done, "", left_16},
+        {"Mute held + Pad, right 16 (Looper)", S::Looper, T::Any, H::mute, C::Pad, G::Press, J::Nothing, St::Free, "", right_16},
+        {"Shift + Mute held + Pad, left 16 (Looper)", S::Looper, T::Any, H::shift | H::mute, C::Pad, G::Press, J::SoloLoop, St::Done, "", left_16},
+        {"Shift + Mute held + Pad, right 16 (Looper)", S::Looper, T::Any, H::shift | H::mute, C::Pad, G::Press, J::Nothing, St::Free, "", right_16},
         {"Copy held + Pad (Looper)", S::Looper, T::Any, H::copy, C::Pad, G::Press, J::Nothing, St::Free},
-        {"Mute held + Pad (Looper)", S::Looper, T::Any, H::mute, C::Pad, G::Press, J::Nothing, St::Free},
-        {"Shift + Mute held + Pad (Looper)", S::Looper, T::Any, H::shift | H::mute, C::Pad, G::Press, J::Nothing, St::Free},
         {"Step held + Pad (Looper)", S::Looper, T::Any, H::step, C::Pad, G::Press, J::Nothing, St::Free},
         {"Plus or Minus (Overview)", S::Overview, T::Any, H::none, C::Plus, G::Press, J::ProjectPage, St::Done},
         {"Plus or Minus (Overview)", S::Overview, T::Any, H::none, C::Minus, G::Press, J::ProjectPage, St::Done},
@@ -354,8 +349,7 @@ std::vector<Binding> make_table() {
         {"Step held + Step (Song)", S::Song, T::Any, H::step, C::Step, G::Press, J::SongLoopRange, St::Done},
         {"Wheel turn (Song)", S::Song, T::Any, H::none, C::WheelTurn, G::Turn, J::SongCursor, St::Done},
         {"Wheel push (Song)", S::Song, T::Any, H::none, C::WheelPush, G::Press, J::SongPush, St::Done},
-        {"Shift + Wheel push (Song)", S::Song, T::Any, H::shift, C::WheelPush, G::Press, J::SongMarker, St::Done},
-        {"Shift + Wheel turn (Song)", S::Song, T::Any, H::shift, C::WheelTurn, G::Turn, J::SongMarkerName, St::Done},
+        {"Shift + Wheel push (Song)", S::Song, T::Any, H::shift, C::WheelPush, G::Press, J::SongOptions, St::Done},
         {"Delete held + Wheel push (Song)", S::Song, T::Any, H::del, C::WheelPush, G::Press, J::SongMarkerDelete, St::Done},
         {"Copy (Song)", S::Song, T::Any, H::none, C::Copy, G::Tap, J::SongDuplicate, St::Done},
         {"Delete (Song)", S::Song, T::Any, H::none, C::Delete, G::Tap, J::SongDelete, St::Done},
@@ -374,8 +368,6 @@ std::vector<Binding> make_table() {
         {"Capture (Song)", S::Song, T::Any, H::none, C::Capture, G::Press, J::TakeJam, St::Done},
 
         // Print and freeze: the PRINT sheet
-        {"Track button held + Sampling", S::Any, T::Any, H::track, C::Sampling, G::Press, J::Print, St::Done},
-        {"Note/Session held + Sampling", S::Any, T::Any, H::note, C::Sampling, G::Press, J::Print, St::Done}, // the pattern layer's freeze
         {"Pad (Print)", S::Print, T::Any, H::none, C::Pad, G::Press, J::PrintPattern, St::Done},
         {"Plus or Minus (Print)", S::Print, T::Any, H::none, C::Plus, G::Press, J::PrintBank, St::Done},
         {"Plus or Minus (Print)", S::Print, T::Any, H::none, C::Minus, G::Press, J::PrintBank, St::Done},
@@ -567,7 +559,6 @@ uint16_t Gestures::held(Control for_control) const {
         case Control::Delete: bits |= held::del; break;
         case Control::Mute: bits |= held::mute; break;
         case Control::Loop: bits |= held::loop; break;
-        case Control::NoteSession: if (for_control == Control::Sampling) bits |= held::note; break;
         default: break;
         }
     }
@@ -581,7 +572,8 @@ int Gestures::held_step() const {
 }
 
 void Gestures::mark_used() {
-    for (auto& down : downs) down.used = true;
+    for (auto& down : downs)
+        if (down.control != Control::Capture) down.used = true; // no modifier: pads played meanwhile leave its tap and its hold
 }
 
 void Gestures::spend(Control control, int index) {

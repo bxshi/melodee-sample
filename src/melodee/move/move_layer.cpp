@@ -3,6 +3,7 @@
 #include "melodee/move/move_layer.h"
 #include "melodee/move/move_lights.h"
 #include "melodee/shell/context.h"
+#include "melodee/shell/options_sheet.h"
 #include "melodee/shell/screen_view.h"
 #include "melodee/shell/shell.h"
 #include "melodee/shell/undo_scope.h"
@@ -72,6 +73,7 @@ void MoveLayer::edit(uint32_t now, const std::function<void(Context&)>& job) {
     shell.console(now, [&](Context& c) {
         PageEdit step(c, B::WheelPush, false);
         job(c);
+        options_follow(c);
         step.finish();
     });
 }
@@ -90,7 +92,7 @@ void MoveLayer::edit_steps(uint32_t now, const std::function<void(Context&)>& jo
 }
 
 void MoveLayer::look(uint32_t now, const std::function<void(Context&)>& job) {
-    if (deliver) shell.console(now, [&](Context& c) { job(c); });
+    if (deliver) shell.console(now, [&](Context& c) { job(c); options_follow(c); });
 }
 
 // ---------------------------------------------------------------- where the app is
@@ -193,8 +195,8 @@ void MoveLayer::input(const MoveInput& e, uint32_t now) {
         if (pad < 16) mpc_pad(pad, false, 0, now);
         else look(now, [&](Context& c) { c.play_pad(pad, 0, false); });
     }
-    // Loop let go ends Fill.
-    if (filling && e.kind == MoveInput::Kind::Button && e.button() == move_surface::Button::Loop && !e.down) {
+    // Capture let go ends Fill.
+    if (filling && e.kind == MoveInput::Kind::Button && e.button() == move_surface::Button::Capture && !e.down) {
         filling = false;
         look(now, [](Context& c) { c.fill(false); });
     }

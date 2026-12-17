@@ -108,11 +108,17 @@ Cell cell_of(const Snapshot& s, const Binding& b) {
     return c;
 }
 bool turned(const Snapshot& s) { return s.ui.turning >= 0 && s.now - s.ui.turned_at < touched_ms; }
+bool knob_turned(const Snapshot& s) { return s.ui.knob_turned >= 0 && s.now - s.ui.knob_turned_at < touched_ms; }
 bool fader_turned(const Snapshot& s) { return s.ui.fader_moved_at && s.now - s.ui.fader_moved_at < touched_ms; }
 } // namespace
 
 std::array<Cell, 8> knob_cells(const Snapshot& s) {
     std::array<Cell, 8> out;
+    if (const auto play = pad_play_knobs(s.project, s.ui); play.on) { // a value a knob, no cards
+        for (unsigned n = 0; n < 8; ++n) out[n] = cell_of(s, play.knobs[n]);
+        if (knob_turned(s)) out[size_t(s.ui.knob_turned) % 8].turning = true;
+        return out;
+    }
     const auto main = page_bindings(s.project, s.ui, s.pattern, false);
     const auto shifted = page_bindings(s.project, s.ui, s.pattern, true);
     for (unsigned n = 0; n < 3; ++n) {
@@ -143,6 +149,15 @@ std::array<Cell, 8> knob_cells(const Snapshot& s) {
 
 Touched touched(const Snapshot& s) {
     Touched t;
+    if (const auto play = pad_play_knobs(s.project, s.ui); play.on) {
+        if (!knob_turned(s)) return t;
+        const auto& b = play.knobs[size_t(s.ui.knob_turned) % 8];
+        if (!b.bound()) return t;
+        t.knob = int(s.ui.knob_turned) % 8 + 1;
+        t.card.fill = b.fraction();
+        describe_card(s, b, t.card);
+        return t;
+    }
     const bool knob = turned(s), fader = fader_turned(s);
     if (fader && (!knob || s.ui.fader_moved_at >= s.ui.turned_at)) {
         const auto f = fader_shown(s);

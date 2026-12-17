@@ -739,11 +739,24 @@ struct UiState {
         }
     };
     PrintSheet print_sheet;
-    // A device's options over the page (shell/options_sheet.h; Ableton Move's Shift held in a browser, Shift + the
-    // wheel's push on Play, Pad FX and Chop): a short list of jobs, the wheel walks it, Push does one, B1 closes it.
-    enum class Options : uint8_t { None, Browser, Punch, Slice, Sample };
+    // A device's options over the page (shell/options_sheet.h; Ableton Move's Shift + the wheel's push, on every
+    // screen): a short list of jobs, the wheel walks it, Push does one, B1 closes it. A row pushed may take the wheel
+    // (TRANSPOSE, LENGTH) until it is pushed again: `options_turning`, TRANSPOSE's turns so far in `options_by`.
+    enum class Options : uint8_t { None, Browser, Punch, Slice, Sample, Device, KnobFx, MixPages, Track, Clip, Song };
     Options options = Options::None;
     uint8_t options_row = 0;
+    PageId options_page = PageId::Stage; // where it was opened, and on which track: either one another, it closes
+    uint8_t options_on = 0;
+    uint8_t options_track = 0; // Track: whose, the track selected staying so
+    bool options_turning = false;
+    int8_t options_by = 0;
+    // COPY or MOVE there: the track whose place the next step or track button picks while the sixteen tracks are
+    // latched (tracks_shown), -1 none.
+    int8_t track_pick_from = -1;
+    bool track_pick_move = false;
+    // A knob of a page where all eight turn a value (pad_play_knobs(), shell/bindings.h): the last turned, 0-7, and when.
+    int8_t knob_turned = -1;
+    uint32_t knob_turned_at = 0;
     // Record's input rows for a device's wheel (shell/input_rows.h): the row in hand (source, gain, monitor, start,
     // length), and whether the wheel turns its value (gain and start, after a push) instead of moving.
     uint8_t record_row = 0;

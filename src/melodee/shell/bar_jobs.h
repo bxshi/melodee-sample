@@ -15,7 +15,7 @@ unsigned bar_span(const Context& c); // the ticks of one bar of sixteen steps of
 void bar_velocity(Context& c, unsigned bar, int by);     // every note's velocity by `by` (1..127)
 void bar_length(Context& c, unsigned bar, int tenths);   // every note's length by tenths of a step
 void bar_transpose(Context& c, unsigned bar, int semitones); // a synth's keys; a kit pad's pitch
-void pattern_transpose(Context& c, int semitones);           // the same on every note of the pattern (Loop held + Plus / Minus)
+void pattern_transpose(Context& c, int semitones);           // the same on every note of the pattern; the undo step is the caller's
 void bar_nudge(Context& c, unsigned bar, int ticks);     // every note moved within the pattern
 void bar_clear(Context& c, unsigned bar);                // every note out
 void bar_copy(Context& c, unsigned from, unsigned to);   // the bar's notes onto another, the pattern grown to hold it

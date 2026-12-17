@@ -47,7 +47,7 @@ struct Binding {
         EventVelocity, EventLength,                // Step Edit: the selected event (length in steps of Q)
         EventChance,                               // Roll, K3: the note in focus, percent
         // Sample Mode (parity phase 4), the last pad hit; TrimZoom's id is the handle it closes in on (0 start, 1 end, 2 loop)
-        PadLoopPoint, PadLoop, PadMono, PadLink, PadOffset, PadVelSense, PadDecayFrom,
+        PadLoopPoint, PadLoop /* id 1: 0-3, LoopWay */, PadMono, PadLink, PadOffset, PadVelSense, PadDecayFrom,
         PadFilterType, PadCutoff, PadResonance, PadFAttack, PadFDecay, PadFSustain, PadFRelease, PadFAmount,
         PadWarp, PadBeats,                         // PadWarp: 0 Off, 1..151 50..200 %, 152 Seq
         ChopEnd, ChopZoom,                         // Chop (parity phase 5): K2 the slice's end (ms); Shift + K1 / K2 zoom (id 0 start, 1 end)
@@ -200,6 +200,11 @@ Binding stock_card(const Track& track, const Binding& b);
 // turns that one instead, as on the MPC; the card shows a Shift mark.
 std::array<Binding, 3> page_bindings(const Project& project, const UiState& ui, const Pattern& pattern);
 std::array<Binding, 3> page_bindings(const Project& project, const UiState& ui, const Pattern& pattern, bool shift);
+// Stage's PLAY page of a kit pad on a device with eight knobs (melodee/move/): all it has, a knob each: Mono, mute group,
+// offset, Pad Link, Note On, Reverse, the loop (Off, On, Ping-pong, Quantum) and its crossfade. `on` false on any other
+// page, with no sample, a step held (its locks) or Knob FX holding the knobs: the cards then.
+struct PlayKnobs { bool on = false; std::array<Binding, 8> knobs {}; };
+PlayKnobs pad_play_knobs(const Project& project, const UiState& ui);
 // The page's own cards, and its Shift row (unbound where a card has none).
 std::array<Binding, 3> base_bindings(const Project& project, const UiState& ui, const Pattern& pattern);
 std::array<Binding, 3> shift_bindings(const Project& project, const UiState& ui, const Pattern& pattern);

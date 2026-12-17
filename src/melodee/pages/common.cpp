@@ -743,7 +743,10 @@ void describe_card(const Snapshot& s, const Binding& b, ui::KnobCard& c) {
         c.label = b.kind == Kind::ChopZoom ? (b.id ? "ZOOM END" : "ZOOM START") : b.id == 0 ? "ZOOM START" : b.id == 1 ? "ZOOM END" : "ZOOM LOOP";
         c.value = juce::String(b.value); c.unit = "%";
         break;
-    case Kind::PadLoop: c.label = "LOOP"; c.value = b.value ? "On" : "Off"; break;
+    case Kind::PadLoop:
+        c.label = "LOOP";
+        c.value = b.id == 1 && b.value == int(LoopWay::PingPong) ? "Pong" : b.id == 1 && b.value == int(LoopWay::Quantum) ? "Quant" : b.value ? "On" : "Off";
+        break;
     case Kind::PadMono: c.label = "VOICES"; c.value = b.value ? "Mono" : "Poly"; break;
     case Kind::PadLink: {
         char label[4]; pad_label(track.last_pad / 16 * 16 + unsigned(b.value + 15) % 16, label);

@@ -267,25 +267,28 @@ void undo_list(Screen& s, const Snapshot& snap) {
 }
 
 void options_sheet(Screen& s, const Snapshot& snap) {
-    const auto rows = option_rows(snap.project, snap.ui);
+    const auto rows = option_rows(snap.project, snap.ui, &snap.pattern);
     const auto which = snap.ui.options;
+    using O = UiState::Options;
+    const unsigned track = (which == O::Track ? snap.ui.options_track : snap.ui.track) % track_count;
     s.clear();
-    rail(s, which == UiState::Options::Browser ? "OPT" : which == UiState::Options::Punch ? "PFX" : which == UiState::Options::Slice ? "SLC" : "SMP",
-         number(snap.ui.track % track_count + 1), engine_tag(snap.project, snap.track()));
-    title(s, which == UiState::Options::Browser ? "Options" : which == UiState::Options::Punch ? "Pad FX settings"
-             : which == UiState::Options::Slice ? "Slice" : "Sample options");
+    const char* tag = which == O::Punch ? "PFX" : which == O::Slice ? "SLC" : which == O::Sample ? "PAD" : which == O::Device ? "DEV"
+                    : which == O::KnobFx ? "KFX" : which == O::MixPages ? "MIX" : which == O::Track ? "TRK" : which == O::Clip ? "CLIP"
+                    : which == O::Song ? "SONG" : "OPT";
+    rail(s, tag, number(int(track) + 1), engine_tag(snap.project, snap.project.tracks[track]));
+    title(s, options_title(which));
     std::vector<Row> list_rows;
     for (unsigned n = 0; n < rows.count; ++n) {
         Row r;
         const std::string& name = rows.names[n];
         // "QUANTIZE 1/16": a setting's value flush right.
-        const auto space = name.rfind(' ');
-        if (which == UiState::Options::Punch && space != std::string::npos && n > 0) { r.text = name.substr(0, space); r.right = name.substr(space + 1); }
+        if (const unsigned at = rows.value_at[n]) { r.text = name.substr(0, at - 1); r.right = name.substr(at); }
         else r.text = name;
         list_rows.push_back(r);
     }
     list(s, body_x, 10, body_w, 45, list_rows, int(snap.ui.options_row));
-    detail(s, "", "PUSH DO");
+    if (snap.ui.options_turning) detail(s, "TURN WHEEL", "PUSH OK");
+    else detail(s, "", "PUSH DO");
 }
 
 void exit_sheet(Screen& s, const Snapshot& snap) {

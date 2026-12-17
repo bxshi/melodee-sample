@@ -1225,7 +1225,14 @@ void Context::apply(const Binding& b, int value) {
         trim_moved(was);
         break;
     }
-    case Kind::PadLoop: if (pad().loop != (value != 0)) pad().set_loop(value ? LoopWay::On : LoopWay::Off); send_pad(ui.track, t.last_pad); break;
+    case Kind::PadLoop:
+        if (b.id == 1) { // every way it loops; On from Off, Loop Lock on, as the LOOP key
+            const LoopWay was = pad().loop_way(), way = LoopWay(std::clamp(value, 0, int(LoopWay::Quantum)));
+            if (was == LoopWay::Off && way != was) pad().loop_lock = true;
+            pad().set_loop(way);
+        } else if (pad().loop != (value != 0)) pad().set_loop(value ? LoopWay::On : LoopWay::Off);
+        send_pad(ui.track, t.last_pad);
+        break;
     case Kind::PadMono: pad().mono = value != 0; send_pad(ui.track, t.last_pad); break;
     case Kind::PadLink: pad().link = uint8_t(value); send_pad(ui.track, t.last_pad); break;
     case Kind::PadDecayFrom: pad().decay_from_start = value == 0; send_pad(ui.track, t.last_pad); break;

@@ -1212,6 +1212,22 @@ std::array<Binding, 3> page_bindings(const Project& project, const UiState& ui, 
     return cards;
 }
 
+PlayKnobs pad_play_knobs(const Project& project, const UiState& ui) {
+    PlayKnobs out;
+    const auto& t = project.tracks[ui.track % track_count];
+    const auto& pad = t.pads[t.last_pad % sampler_pads];
+    if (ui.page != PageId::Stage || t.engine != EngineKind::Sampler || !pad.used() || ui.held_step >= 0 || ui.name.open() || knob_owns(project, ui)
+        || stage_page_now(ui, t, stage_skip(project, ui, t)).kind != StageKind::Play) return out;
+    using Kind = Binding::Kind;
+    out.on = true;
+    out.knobs = {Binding {Kind::PadMono, 0, 0, 1, pad.mono}, Binding {Kind::PadGroup, 0, 0, 16, pad.group},
+                 Binding {Kind::PadOffset, 0, 0, 100, pad.offset}, Binding {Kind::PadLink, 0, 0, 16, pad.link},
+                 Binding {Kind::PadPlayMode, 0, 0, 1, int(pad.play)}, Binding {Kind::PadReverse, 0, 0, 1, pad.reverse},
+                 Binding {Kind::PadLoop, 1, 0, int(LoopWay::Quantum), int(pad.loop_way())},
+                 pad.loop && (pad.quantum || pad.pong) ? Binding {} : Binding {Kind::PadLoopXfade, 0, 0, int(max_loop_xfade), pad.loop_xfade}};
+    return out;
+}
+
 std::array<Binding, 3> page_bindings(const Project& project, const UiState& ui, const Pattern& pattern) {
     return page_bindings(project, ui, pattern, ui.shift);
 }

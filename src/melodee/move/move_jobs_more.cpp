@@ -52,23 +52,16 @@ template <class Change> bool held_step_notes(Context& c, Change&& change) {
 }
 
 
-// The Looper's grid on the MPC's pads for a Move pad of the left 16: the Move's row a loop (L1 the top row),
-// its column a job; the MPC's column a loop, its row a job (melodee-sample's looper_page). -1 for the right 16.
+// The Looper's grid for a Move pad of the left 16: the MPC's own sixteen, as move_lights.cpp lights them, a column a
+// loop (L1 the left one), a row a job (record on top, clear at the bottom: loop_grid_pad). -1 for the right 16.
 int looper_mpc_pad(int physical) {
-    const unsigned column = column_of(physical);
-    if (column >= 4) return -1;
-    const unsigned loop = row_from_top(physical), job = column;
-    return int((3 - job) * 4 + loop);
+    const unsigned pad = kit_pad(uint8_t(physical));
+    return pad < 16 ? int(pad) : -1;
 }
 
 } // namespace
 
 bool MoveLayer::more_job(Job job, const Use& u, const Where& w, uint32_t now) {
-    auto unfill = [&] { // a Loop-held job: a Fill Loop held began ends
-        if (!filling) return;
-        filling = false;
-        look(now, [](Context& c) { c.fill(false); });
-    };
     switch (job) {
     // ------------------------------------------------ a held step
     case J::StepVelocity:
@@ -223,9 +216,9 @@ bool MoveLayer::more_job(Job job, const Use& u, const Where& w, uint32_t now) {
         return true;
 
     // ------------------------------------------------ the Looper
-    case J::ClearLoop: // Delete held + a pad of a loop's row: that loop cleared, at once
+    case J::ClearLoop: // Delete held + a pad of a loop's column: that loop cleared, at once
         look(now, [&](Context& c) {
-            const unsigned l = row_from_top(u.index) % loop_tracks;
+            const unsigned l = column_of(u.index) % loop_tracks;
             looper_do(c, looper::Do::Clear, l);
             c.notice(ui::Icon::Trash, "L" + std::to_string(l + 1) + " cleared");
         });
@@ -238,15 +231,14 @@ bool MoveLayer::more_job(Job job, const Use& u, const Where& w, uint32_t now) {
         sounding[size_t(u.index)] = int8_t(pad + 1);
         return true;
     }
-    case J::SelectLoop: look(now, [&](Context& c) { c.ui.loop = uint8_t(u.index % loop_tracks); }); return true;
     case J::MuteLoop:
         edit(now, [&](Context& c) {
-            const unsigned l = u.control == Control::TrackButton ? unsigned(u.index) % loop_tracks : c.ui.loop % loop_tracks;
+            const unsigned l = u.control == Control::Pad ? column_of(u.index) % loop_tracks : c.ui.loop % loop_tracks; // a pad of its column, or the one in hand
             set_loop_mute(c, l, !c.project.loop_mix[l].mute);
         });
         return true;
     case J::SoloLoop:
-        edit(now, [&](Context& c) { const unsigned l = unsigned(u.index) % loop_tracks; set_loop_solo(c, l, !c.project.loop_mix[l].solo); });
+        edit(now, [&](Context& c) { const unsigned l = column_of(u.index) % loop_tracks; set_loop_solo(c, l, !c.project.loop_mix[l].solo); });
         return true;
     case J::LoopRecord: tap_unshifted(int(B::WheelPush), now); return true;
     case J::LoopSheet: tap_unshifted(int(B::TopRight), now); return true;
@@ -276,24 +268,6 @@ bool MoveLayer::more_job(Job job, const Use& u, const Where& w, uint32_t now) {
         });
         return true;
     case J::SongDuplicate: edit(now, [](Context& c) { song_copy(c); }); return true;
-    case J::SongMarker: edit(now, [](Context& c) { c.project.song.step_marker(c.ui.song_cursor); c.sync_song(); }); return true;
-    case J::SongMarkerName: // Shift + the wheel: the marker under the cursor through the names, either way, round; a
-        // turn's detents one undo step, as a pot's turns (Context::touch_scope())
-        look(now, [&](Context& c) {
-            auto& song = c.project.song;
-            const int at = song.marker_at(c.ui.song_cursor);
-            if (at < 0 || !u.delta) return;
-            c.touch_scope({UndoScope::Kind::Song, uint8_t(c.ui.track % track_count), 0}, 0x50A6A4E0u | unsigned(at));
-            auto& marker = song.markers[size_t(at)];
-            const int count = int(Song::marker_name_count);
-            int name = -1;
-            for (int n = 0; n < count; ++n) if (std::string(Song::marker_names[n]) == marker.name) name = n;
-            name = name < 0 ? (u.delta > 0 ? 0 : count - 1) : ((name + u.delta) % count + count) % count;
-            std::fill(std::begin(marker.name), std::end(marker.name), '\0');
-            std::snprintf(marker.name, sizeof(marker.name), "%s", Song::marker_names[name]);
-            c.sync_song();
-        });
-        return true;
     case J::SongMarkerDelete: // Delete held + push: the marker under the cursor removed
         edit(now, [](Context& c) {
             auto& song = c.project.song;
@@ -336,12 +310,6 @@ bool MoveLayer::more_job(Job job, const Use& u, const Where& w, uint32_t now) {
     case J::TakeJam: edit(now, [](Context& c) { c.ui.jam_pick = 0; c.take_jam(); }); return true;
 
     // ------------------------------------------------ PRINT
-    case J::Print:
-        look(now, [&](Context& c) {
-            if (held_track >= 0) c.select_track(track_bank * 4 + unsigned(held_track));
-            c.open_print_sheet();
-        });
-        return true;
     case J::PrintPattern:
         look(now, [&](Context& c) {
             auto& sheet = c.ui.print_sheet;
@@ -378,13 +346,6 @@ bool MoveLayer::more_job(Job job, const Use& u, const Where& w, uint32_t now) {
             if (c.track().engine != EngineKind::Sampler) return;
             melodee::Binding b; b.kind = melodee::Binding::Kind::PadLevel; b.max = 127; b.value = c.pad().level;
             c.apply(b, std::clamp(int(c.pad().level) + u.delta, 0, 127));
-        });
-        return true;
-    case J::LoopLevel: // the Looper: a track button held + the Volume knob, that loop's level
-        if (held_track < 0) return true;
-        edit(now, [&](Context& c) {
-            const unsigned l = unsigned(held_track) % loop_tracks;
-            set_loop_mix(c, l, melodee::Binding::Kind::LoopLevel, std::clamp(int(c.project.loop_mix[l].level) + u.delta, 0, 127));
         });
         return true;
     case J::SoloPad: // Shift + Mute held + a kit pad: every other pad with a sound muted; the same pad again, the kit back
@@ -439,27 +400,9 @@ bool MoveLayer::more_job(Job job, const Use& u, const Where& w, uint32_t now) {
         return true;
     }
     case J::DeleteFile: tap_unshifted(int(B::Erase), now); return true; // asks, as the MPC's Erase on Samples
-    // ------------------------------------------------ Loop held: the whole pattern (it ends a Fill Loop held began)
-    case J::HalfLength: case J::DoubleLength: case J::HalfSpeed: case J::DoubleSpeed: case J::TransposePattern:
-    case J::TransposePatternOctave: {
-        unfill();
-        const int way = u.control == Control::Minus ? -1 : 1;
-        edit(now, [&](Context& c) {
-            switch (job) {
-            case J::HalfLength: c.half_length(); break;
-            case J::DoubleLength: c.double_length(); break;
-            case J::HalfSpeed: c.half_speed(true); break;
-            case J::DoubleSpeed: c.double_speed(true); break;
-            default: {
-                const int by = way * (job == J::TransposePatternOctave ? 12 : 1);
-                pattern_transpose(c, by);
-                c.notice(ui::Icon::Pattern, std::string("Transpose ") + (by > 0 ? "+" : "") + std::to_string(by));
-                break;
-            }
-            }
-        });
-        return true;
-    }
+    // ------------------------------------------------ Loop held: the clip's length, alone (its speed and transpose: Clip options)
+    case J::HalfLength: edit(now, [](Context& c) { c.half_length(); }); return true;
+    case J::DoubleLength: edit(now, [](Context& c) { c.double_length(); }); return true;
     case J::RepeatRate: // Shift + Step 11 held + the wheel: Repeat's rate and the arp's, one rate
         edit(now, [&](Context& c) {
             auto& t = c.track();
@@ -472,7 +415,6 @@ bool MoveLayer::more_job(Job job, const Use& u, const Where& w, uint32_t now) {
         });
         return true;
     case J::LoopLength: case J::LoopLengthFine:
-        unfill();
         look(now, [&](Context& c) { // a turn's detents one undo step, as K1's LENGTH
             c.touch_gesture(melodee::Binding {melodee::Binding::Kind::PatternLength});
             auto& p = c.pattern();

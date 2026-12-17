@@ -4405,6 +4405,17 @@ const MovePreview move_previews[] {
     {"move-options-punch", "punch", [](Shell&, Snapshot& s) { s.ui.options = UiState::Options::Punch; s.ui.options_row = 2; }},
     {"move-options-slice", "chop", [](Shell&, Snapshot& s) { s.ui.options = UiState::Options::Slice; }},
     {"move-options-sample", "trim", [](Shell&, Snapshot& s) { s.ui.options = UiState::Options::Sample; s.ui.options_row = 3; }},
+    {"move-options-pad", "stagekitplay", [](Shell&, Snapshot& s) { s.ui.options = UiState::Options::Sample; s.ui.options_row = 2; s.project.tracks[3].pads[s.project.tracks[3].last_pad].set_loop(LoopWay::PingPong); }},
+    {"move-options-device", "stage", [](Shell&, Snapshot& s) { s.ui.options = UiState::Options::Device; s.ui.device_focus = 3; }},
+    {"move-options-knobfx", "stage", [](Shell&, Snapshot& s) { s.ui.options = UiState::Options::KnobFx; }},
+    {"move-options-mix", "stage", [](Shell&, Snapshot& s) { s.ui.options = UiState::Options::MixPages; s.ui.options_row = 1; }},
+    {"move-options-track", "stage", [](Shell&, Snapshot& s) { s.ui.options = UiState::Options::Track; s.ui.options_track = 2; s.ui.options_row = 4; }},
+    {"move-options-clip", "stage", [](Shell&, Snapshot& s) { s.ui.options = UiState::Options::Clip; }},
+    {"move-options-transpose", "stage", [](Shell&, Snapshot& s) { s.ui.options = UiState::Options::Clip; s.ui.options_row = 6; s.ui.options_turning = true; s.ui.options_by = 5; }},
+    {"move-options-song", "stage", [](Shell&, Snapshot& s) { s.ui.options = UiState::Options::Song; }},
+    // A kit pad's PLAY page: a value on each of the eight knobs; the loop's turned.
+    {"move-play-knobs", "stagekitplay", [](Shell&, Snapshot& s) { s.project.tracks[3].pads[s.project.tracks[3].last_pad].set_loop(LoopWay::Quantum); }},
+    {"move-play-loop", "stagekitplay", [](Shell&, Snapshot& s) { s.project.tracks[3].pads[s.project.tracks[3].last_pad].set_loop(LoopWay::PingPong); s.ui.knob_turned = 6; s.ui.knob_turned_at = s.now - 100; }},
     {"move-tracks", "stage", [](Shell&, Snapshot& s) { s.ui.tracks_shown = UiState::TracksShown::Latched; s.ui.track = 4; }},
     {"move-tempo-swing", "stage", [](Shell&, Snapshot& s) { s.ui.page = PageId::Tempo; s.ui.tempo_swing = true; s.project.swing = 58; }},
     {"move-colour", "stage", [](Shell&, Snapshot& s) { s.ui.colour_sheet = true; s.ui.colour_track = 2; s.ui.colour_from = 2; s.ui.track = 2; }},
@@ -5609,6 +5620,378 @@ unsigned move_direct() {
     return failed;
 }
 
+// The Move's simpler layout (Kerem, 2026-12-17): Shift + the wheel's push the options of what is chosen, on every
+// screen; Shift + Loop the clip's, Shift + a track button the track's; a pad's loop and One shot reached; Fill on
+// Capture held; Loop held the length alone; the track buttons tracks on the Looper too; Shift + Step 4 again a list of
+// the three pages behind the Mixer. On a real shell, as the Move sends them. The failures, counted.
+unsigned move_layout() {
+    auto owned_host = std::make_unique<EngineHost>();
+    auto& host = *owned_host;
+    auto owned_shell = std::make_unique<Shell>(host);
+    auto& shell = *owned_shell;
+    starter_project(shell.project(), shell.patterns()); // tracks 1-6 used (6 a kit with a beat), the rest empty
+    shell.load_engine();
+    move::MoveLayer layer(shell);
+    uint32_t now = 1000;
+    shell.console(now, [](Context& c) { c.ui.settings.full_features = true; });
+    using M = move_surface::Button;
+    unsigned failed = 0;
+    auto check = [&](bool ok, const std::string& what) {
+        if (!ok) { std::printf("MOVE_JOBS failed: layout: %s\n", what.c_str()); ++failed; }
+    };
+    std::array<int32_t, 2 * EngineHost::block> out {};
+    auto block = [&] { host.render(out.data(), EngineHost::block, 1.0f); };
+    auto send = [&](MoveInput in) { in.timestamp_ns = uint64_t(now) * 1000000; layer.input(in, now); now += 20; layer.tick(now); };
+    auto key = [&](M b, bool down) { send(move_key(b, down)); };
+    auto press = [&](M b) { now += 400; key(b, true); key(b, false); };
+    auto wait = [&](uint32_t ms) { now += ms; layer.tick(now); };
+    auto pad = [&](unsigned physical, bool down) {
+        MoveInput in; in.kind = MoveInput::Kind::Pad; in.index = uint8_t(physical); in.down = down; in.value = down ? 100 : 0;
+        send(in);
+    };
+    auto tap_step = [&](unsigned n) {
+        MoveInput in; in.kind = MoveInput::Kind::Step; in.index = uint8_t(n); in.down = true; in.value = 100;
+        send(in);
+        in.down = false; in.value = 0;
+        send(in);
+    };
+    auto turn = [&](MoveInput::Kind kind, unsigned index, int delta) {
+        MoveInput in; in.kind = kind; in.index = uint8_t(index); in.delta = delta;
+        send(in);
+    };
+    auto wheel = [&](int delta) { turn(MoveInput::Kind::Wheel, 0, delta); };
+    auto shifted = [&](auto&& what) { now += 400; key(M::Shift, true); what(); key(M::Shift, false); };
+    auto ui = [&] { return shell.console(now, [](Context& c) { return c.ui; }); };
+    auto project = [&]() -> Project { return shell.console(now, [](Context& c) { return c.project; }); };
+    auto undo_steps = [&] { return shell.console(now, [](Context& c) { c.close_gesture(); return int(c.edits.size()); }); };
+    auto page = [&](PageId p) { shell.console(now, [&](Context& c) { c.ui.options = UiState::Options::None; c.open(PageId::Stage); if (p != PageId::Stage) c.open(p); }); };
+    auto on_track = [&](unsigned t) { shell.console(now, [&](Context& c) { c.ui.options = UiState::Options::None; c.open(PageId::Stage); c.select_track(t); c.ui.device_focus = 0; }); };
+    // The options sheet as the screen names it, and a row of it done: the wheel onto the first that starts so, the push.
+    auto rows = [&] {
+        const auto r = option_rows(project(), ui());
+        std::string all;
+        for (unsigned n = 0; n < r.count; ++n) all += (n ? "|" : "") + r.names[n];
+        return all;
+    };
+    auto row = [&](const std::string& name) {
+        const auto r = option_rows(project(), ui());
+        for (unsigned n = 0; n < r.count; ++n) if (r.names[n].rfind(name, 0) == 0) return int(n);
+        return -1;
+    };
+    auto onto = [&](const std::string& name) {
+        const int at = row(name);
+        check(at >= 0, name + " is a row of: " + rows());
+        if (at < 0) return false;
+        wheel(-20);
+        if (at) wheel(at);
+        return true;
+    };
+    auto choose = [&](const std::string& name) { if (!onto(name)) return false; press(M::WheelPush); return true; };
+    auto options = [&] { shifted([&] { press(M::WheelPush); }); };
+    auto kit = [&]() -> PadSound { const auto p = project(); return p.tracks[5].pads[p.tracks[5].last_pad % sampler_pads]; };
+
+    // ------------------------------------------------ a kit pad: its loop and One shot, in its options
+    on_track(5);
+    shell.console(now, [](Context& c) {
+        c.project.samples.edit(sample_slots - 1).frames = 96000;
+        c.track().last_pad = 0;
+        c.pad() = PadSound {};
+        c.pad().sample = uint16_t(sample_slots - 1);
+    });
+    options();
+    for (const char* name : {"CHOP", "REVERSE", "LOOP ", "LOOP LOCK", "PLAY", "TRIM", "NORMALIZE", "SAVE"})
+        check(row(name) >= 0, std::string("a pad's options have ") + name + ": " + rows());
+    check(row("LOOP OFF") >= 0, "the loop says how it is: Off");
+    if (choose("LOOP OFF")) {
+        check(kit().loop_way() == LoopWay::On && row("LOOP ON") >= 0, "LOOP pushed: On, the sheet open");
+        press(M::WheelPush);
+        check(kit().loop_way() == LoopWay::PingPong && row("LOOP PING-PONG") >= 0, "again: Ping-pong");
+        press(M::WheelPush);
+        check(kit().loop_way() == LoopWay::Quantum && row("LOOP QUANTUM") >= 0, "again: Quantum");
+        press(M::WheelPush);
+        check(kit().loop_way() == LoopWay::Off, "again: Off");
+        press(M::WheelPush);
+        const bool lock = kit().loop_lock;
+        choose("LOOP LOCK");
+        check(kit().loop_lock != lock, "LOOP LOCK turns over");
+        const PadPlay was = kit().play;
+        choose("PLAY");
+        check(kit().play != was, "PLAY: One shot or Note On");
+    }
+    press(M::Back);
+    check(ui().options == UiState::Options::None && ui().page == PageId::Stage, "Back closes the options");
+    shell.console(now, [](Context& c) { c.pad().set_loop(LoopWay::Off); c.pad().play = PadPlay::OneShot; c.close_gesture(); });
+
+    // ------------------------------------------------ its PLAY page: all eight knobs
+    shell.console(now, [](Context& c) { stage_go(c.ui, c.track().engine, StageKind::Play); });
+    turn(MoveInput::Kind::Knob, 6, 1);
+    check(kit().loop_way() == LoopWay::On && kit().loop_lock, "PLAY's knob 7: the loop On, locked to the start");
+    turn(MoveInput::Kind::Knob, 6, 1);
+    check(kit().loop_way() == LoopWay::PingPong, "a step on: Ping-pong");
+    turn(MoveInput::Kind::Knob, 6, 5);
+    check(kit().loop_way() == LoopWay::Quantum, "to its end: Quantum");
+    turn(MoveInput::Kind::Knob, 6, -2);
+    check(kit().loop_way() == LoopWay::On, "back: On");
+    turn(MoveInput::Kind::Knob, 7, 4);
+    check(kit().loop_xfade == 4, "knob 8: the crossfade");
+    turn(MoveInput::Kind::Knob, 5, 1);
+    check(kit().reverse, "knob 6: Reverse");
+    turn(MoveInput::Kind::Knob, 4, kit().play == PadPlay::OneShot ? (int(PadPlay::Gate) > int(PadPlay::OneShot) ? 1 : -1) : 0);
+    check(kit().play == PadPlay::Gate, "knob 5: Note On");
+    turn(MoveInput::Kind::Knob, 3, 2);
+    check(kit().link == 2, "knob 4: Pad Link");
+    turn(MoveInput::Kind::Knob, 1, 3);
+    check(kit().group == 3, "knob 2: the mute group, as before");
+    {
+        const Project p = project();
+        shell.console(now, [](Context& c) { stage_go(c.ui, c.track().engine, StageKind::PadMix); });
+        turn(MoveInput::Kind::Knob, 7, 4);
+        check(project().tracks[5].pads[p.tracks[5].last_pad].loop_xfade == 4, "another page: knob 8 has no job there");
+    }
+    press(M::Undo);
+    check(kit().group == 0, "a knob's turn is one undo step");
+    shell.console(now, [](Context& c) { c.pad().set_loop(LoopWay::Off); stage_go(c.ui, c.track().engine, StageKind::Trim); });
+
+    // ------------------------------------------------ a sheet is of what it was opened on
+    options();
+    check(ui().options == UiState::Options::Sample, "the pad's options");
+    press(M::Row1);
+    check(ui().track != 5 && ui().options == UiState::Options::None, "another track: the pad's options closed");
+    on_track(5);
+    options();
+    shifted([&] { tap_step(6); });
+    check(ui().page == PageId::Tempo && ui().options == UiState::Options::None, "another page: the pad's options closed");
+    page(PageId::Stage);
+
+    // ------------------------------------------------ a synth: SWAP, BYPASS, REMOVE
+    auto rack = std::make_unique<PluginRack>(host, "move-layout-"); // the picker's list
+    shell.set_plugins(rack.get());
+    on_track(0);
+    options();
+    check(row("SWAP") == 0 && row("BYPASS") >= 0 && row("REMOVE") >= 0, "a synth's options, SWAP first: " + rows());
+    check(ui().page == PageId::Stage, "nothing swapped yet");
+    if (choose("SWAP")) check(ui().page == PageId::Plugins && ui().options == UiState::Options::None, "SWAP: the picker");
+    press(M::Back);
+
+    // ------------------------------------------------ the browser: STAR, as a row
+    page(PageId::Samples);
+    options();
+    check(row("STAR / UNSTAR") == 0 && row("SAVE KIT") > 0, "Shift + the push in the browser: its options: " + rows());
+    press(M::Back);
+    now += 400; key(M::Shift, true); wait(600); key(M::Shift, false);
+    check(ui().options == UiState::Options::None, "Shift held alone in the browser: nothing");
+
+    // ------------------------------------------------ the Mixer, then the three pages behind it by name
+    page(PageId::Stage);
+    shifted([&] { tap_step(3); });
+    check(ui().page == PageId::Mixer, "Shift + Step 4: the Mixer");
+    shifted([&] { tap_step(3); });
+    check(rows() == "KNOB FX|PAD FX|FLEX BEAT", "again: the three by name: " + rows());
+    if (choose("PAD FX")) check(ui().page == PageId::Punch, "PAD FX opens it");
+    shifted([&] { tap_step(3); });
+    check(ui().page == PageId::Mixer, "Shift + Step 4 on Pad FX: the Mixer again");
+    shifted([&] { tap_step(3); });
+    if (choose("FLEX BEAT")) check(ui().page == PageId::FlexBeat, "FLEX BEAT opens it");
+    shell.console(now, [](Context& c) { c.project.knob_fx.on = true; }); // on already: its page opens, it stays on
+    shifted([&] { tap_step(3); }); shifted([&] { tap_step(3); });
+    if (choose("KNOB FX")) check(ui().page == PageId::KnobFx && project().knob_fx.on, "KNOB FX opens it, on");
+    options();
+    check(row("ALL TRACKS") >= 0 && row("BYPASS") >= 0, "Knob FX's options: " + rows());
+    {
+        const auto on = [&] { const auto p = project(); unsigned n = 0; for (unsigned t = 0; t < track_count; ++t) n += p.knob_fx.track_on(t); return n; };
+        const unsigned was = on();
+        choose("ALL TRACKS");
+        check(on() != was, "ALL TRACKS turns them all over");
+    }
+    page(PageId::Stage);
+    shifted([&] { tap_step(3); }); shifted([&] { tap_step(3); }); shifted([&] { tap_step(3); });
+    check(ui().page == PageId::Stage && ui().options == UiState::Options::None, "Shift + Step 4 on the list: out, where it was opened");
+
+    // ------------------------------------------------ the track's options
+    on_track(0);
+    shifted([&] { press(M::Row2); });
+    check(rows() == "COLOUR|NAME|COPY|MOVE|PRINT|CLEAR" && ui().track == 0, "Shift + a track button: its options, the track selected staying so: " + rows());
+    if (choose("COLOUR")) check(ui().colour_sheet && ui().colour_track == 1, "COLOUR: that track's");
+    shell.console(now, [](Context& c) { c.ui.colour_sheet = false; });
+    shifted([&] { press(M::Row2); });
+    if (choose("NAME")) check(ui().name.open(), "NAME: the typing strip");
+    shell.console(now, [](Context& c) { c.cancel_name(); });
+    shifted([&] { press(M::Row2); });
+    if (choose("COPY")) {
+        check(ui().tracks_shown == UiState::TracksShown::Latched, "COPY: the sixteen tracks to pick from");
+        tap_step(8);
+        const Project p = project();
+        check(p.tracks[8].used() && p.tracks[1].used() && p.tracks[8].engine == p.tracks[1].engine && ui().tracks_shown == UiState::TracksShown::None, "a step: copied there");
+    }
+    shifted([&] { press(M::Row2); });
+    if (choose("MOVE")) {
+        tap_step(9);
+        const Project p = project();
+        check(p.tracks[9].used() && !p.tracks[1].used(), "MOVE, then a step: moved there");
+        press(M::Undo);
+        check(project().tracks[1].used(), "a move is one undo step");
+    }
+    shifted([&] { press(M::Row2); });
+    if (choose("COPY")) {
+        press(M::Back);
+        check(ui().tracks_shown == UiState::TracksShown::None, "Back calls it off");
+        shifted([&] { press(M::Menu); });
+        tap_step(10);
+        check(!project().tracks[10].used(), "called off: the next sixteen tracks only pick");
+        press(M::Back); // the sixteen put away
+    }
+    on_track(0);
+    shifted([&] { press(M::Row2); });
+    if (choose("PRINT")) check(ui().page == PageId::Print && ui().print_sheet.track == 1, "PRINT: that track's");
+    on_track(0);
+    shifted([&] { press(M::Row2); });
+    if (choose("CLEAR")) check(!project().tracks[1].used() && project().tracks[0].used(), "CLEAR: that track's, at once");
+    press(M::Undo);
+    check(project().tracks[1].used(), "its Undo brings it back");
+    page(PageId::Stage);
+    key(M::Row1, true); press(M::Sample); key(M::Row1, false);
+    check(ui().page != PageId::Print, "a track button held + Sampling: no PRINT any more");
+    page(PageId::Mixer);
+    shell.console(now, [](Context& c) { c.select_track(2); });
+    options();
+    check(row("COLOUR") == 0 && row("CLEAR") > 0, "Shift + the push on the Mixer: the channel's track: " + rows());
+
+    // ------------------------------------------------ the clip's options
+    auto pattern = [&] { return shell.console(now, [](Context& c) { return c.pattern(); }); };
+    on_track(5);
+    shifted([&] { press(M::Loop); });
+    check(rows().rfind("STEP EDIT|ROLL|MOTION|MOD|HALF SPEED|DOUBLE SPEED|TRANSPOSE|LENGTH", 0) == 0, "Shift + Loop: the clip's options: " + rows());
+    if (choose("ROLL")) check(ui().page == PageId::Roll, "ROLL opens it");
+    options();
+    check(row("STEP EDIT") == 0, "Shift + the push on an editor: the clip's options too: " + rows());
+    press(M::Back);
+    shifted([&] { press(M::Loop); });
+    check(ui().page == PageId::Stage && ui().options == UiState::Options::None, "Shift + Loop on an editor: back out of it");
+    shifted([&] { press(M::Loop); });
+    check(row("SCENES") < 0, "Sequences Off: no SCENES");
+    shell.console(now, [](Context& c) { c.ui.settings.sequences = true; });
+    if (choose("SCENES")) check(ui().page == PageId::Scenes, "SCENES: the clips' follow actions, on no other key");
+    shifted([&] { press(M::Loop); });
+    check(ui().page == PageId::Stage, "Shift + Loop on Scenes: back out of it");
+    shell.console(now, [](Context& c) { c.ui.settings.sequences = false; });
+    {
+        const auto was = pattern();
+        shifted([&] { press(M::Loop); });
+        choose("HALF SPEED");
+        check(pattern().length == 2 * was.length, "HALF SPEED: twice the length");
+        press(M::Back); press(M::Undo);
+        check(pattern().length == was.length, "it is one undo step");
+        shifted([&] { press(M::Loop); });
+        const int steps = undo_steps();
+        if (choose("TRANSPOSE")) {
+            const unsigned at = ui().options_row;
+            wheel(2); wheel(1);
+            check(pattern().events[0].pitch == was.events[0].pitch + 3 && ui().options_row == at, "TRANSPOSE pushed, the wheel turns it");
+            press(M::WheelPush);
+            wheel(1);
+            check(ui().options_row == at + 1 && pattern().events[0].pitch == was.events[0].pitch + 3, "pushed again, the wheel walks the rows");
+            check(undo_steps() == steps + 1, "the turns are one undo step");
+            check(rows().find("TRANSPOSE +3") != std::string::npos, "TRANSPOSE says how far");
+            press(M::Undo);
+            check(pattern().events[0].pitch == was.events[0].pitch && rows().find("TRANSPOSE +") == std::string::npos, "Undo, the sheet open: back, and it says so");
+            press(M::WheelPush); wheel(1);
+            check(pattern().length == was.length + project().bar_ticks(), "LENGTH pushed, the wheel turns it a bar");
+            press(M::Back);
+            check(ui().options == UiState::Options::None, "Back closes it");
+        }
+        shell.console(now, [&](Context& c) { c.pattern() = was; c.sync_pattern(5, c.track().pattern); });
+    }
+    page(PageId::Patterns);
+    options();
+    check(row("STEP EDIT") == 0, "Shift + the push on Session: the clip's options: " + rows());
+    press(M::Back);
+
+    // ------------------------------------------------ Loop held: the length alone; Fill on Capture held
+    on_track(5);
+    {
+        const auto was = pattern();
+        key(M::Loop, true); press(M::Up); key(M::Loop, false);
+        check(pattern().events[0].pitch == was.events[0].pitch, "Loop held + Plus: no transpose any more");
+        shifted([&] { key(M::Loop, true); press(M::Right); key(M::Loop, false); });
+        check(pattern().length == was.length, "Shift + Loop held + Right: no speed any more");
+        key(M::Loop, true); press(M::Right); key(M::Loop, false);
+        check(pattern().length == 2 * was.length, "Loop held + Right: doubled, as before");
+        shell.console(now, [&](Context& c) { c.pattern() = was; c.sync_pattern(5, c.track().pattern); });
+    }
+    shell.console(now, [](Context& c) { c.play(); });
+    block(); block();
+    check(host.playing(), "playing");
+    key(M::Loop, true); wait(500);
+    check(!ui().fill, "Loop held while playing: no Fill");
+    key(M::Loop, false);
+    now += 400; key(M::Capture, true); wait(500);
+    check(ui().fill, "Capture held while playing: Fill");
+    pad(0, true); pad(0, false);
+    check(ui().fill, "a pad played meanwhile: still Fill");
+    key(M::Capture, false);
+    check(!ui().fill, "let go: no Fill");
+    now += 400; key(M::Capture, true); pad(0, true); pad(0, false); key(M::Capture, false);
+    check(layer.last_job() == "Recall", "Capture tapped while pads play: still keeps them");
+    shell.console(now, [](Context& c) { c.stop(); });
+    block(); block();
+    tap_step(0); tap_step(0);
+    now += 400; key(M::Capture, true); wait(500);
+    check(!ui().fill && layer.last_job() == "Fill", "Capture held stopped: no Fill");
+    key(M::Capture, false);
+
+    // ------------------------------------------------ the Looper: the track buttons tracks, the loops by their pads
+    on_track(5);
+    shell.console(now, [](Context& c) { set_looper(c, true); });
+    for (int n = 0; n < 16; ++n) { host.looper().service(); block(); }
+    page(PageId::Looper);
+    shell.console(now, [](Context& c) { c.ui.loop = 0; });
+    press(M::Row3);
+    check(ui().track == 2 && ui().loop == 0 && ui().page == PageId::Looper, "a track button on the Looper: that track, the loop as it was");
+    wheel(1);
+    check(ui().loop == 1, "the wheel picks the loop");
+    key(M::Mute, true); press(M::Row4); key(M::Mute, false);
+    check(project().tracks[3].mix.mute && !project().loop_mix[3].mute, "Mute held + a track button: that track");
+    key(M::Mute, true); pad(2, true); pad(2, false); key(M::Mute, false);
+    check(project().loop_mix[2].mute && !project().loop_mix[0].mute, "Mute held + a loop's pad: that loop");
+    shifted([&] { key(M::Mute, true); pad(11, true); pad(11, false); key(M::Mute, false); });
+    check(project().loop_mix[3].solo, "Shift + Mute held + a loop's pad: that loop alone");
+    press(M::Mute);
+    check(project().loop_mix[1].mute, "Mute tapped: the loop in hand");
+    options();
+    check(ui().loop_sheet, "Shift + the push on the Looper: the loop's sheet");
+    press(M::Back);
+    shell.console(now, [](Context& c) { set_looper(c, false); });
+    for (int n = 0; n < 16; ++n) { host.looper().service(); block(); }
+
+    // ------------------------------------------------ Song's options
+    page(PageId::Song);
+    shell.console(now, [](Context& c) { c.ui.song_cursor = 0; c.project.song.marker_count = 0; c.sync_song(); });
+    options();
+    check(row("MARKER") == 0 && row("COPY PART") > 0 && row("MOVE CLIP") > 0 && row("INSERT SCENE") > 0, "Song's options: " + rows());
+    if (choose("MARKER")) {
+        check(project().song.marker_count == 1 && row("MARKER INTRO") == 0, "MARKER: one put, named, the sheet open: " + rows());
+        press(M::WheelPush);
+        check(row("MARKER VERSE") == 0, "again: the next name");
+    }
+    press(M::Back);
+    shell.console(now, [](Context& c) {
+        c.track().pattern = 0; c.launch_scene(0);
+        Clip clip; clip.track = 5; clip.pattern = 0; clip.bar = 0; clip.bars = 2;
+        c.select_track(5); c.project.song.count = 0; c.project.song.place(clip); c.sync_song(); c.ui.song_cursor = 1;
+    });
+    options();
+    if (choose("MOVE CLIP")) check(ui().copying == UiState::Copying::Bars && ui().moving, "MOVE CLIP: the clip in hand");
+    press(M::Back);
+    page(PageId::Song);
+    shell.console(now, [](Context& c) { c.ui.stop_copying(); });
+    options();
+    if (choose("COPY PART")) check(ui().copying == UiState::Copying::Bars && !ui().moving, "COPY PART: the part in hand");
+    shell.console(now, [](Context& c) { c.ui.stop_copying(); });
+    check(layer.jobs_missing() == 0, "every job reached is done: " + layer.last_missing());
+    shell.set_plugins(nullptr);
+    return failed;
+}
+
 // The Move layer's arrangement and navigation (the 0.7 audit's, builder B): Session's Copy, Delete, slide and columns,
 // stopped Session launching the transport, track buttons copying and deleting, Shift + Mute's solos first, Shift + a
 // track button's colours, the Mixer's steps, rounds and doors, Back held and Back on the Overview, a locked Shift and
@@ -5761,9 +6144,10 @@ unsigned move_navigation() {
         check(!project().tracks[6].used(), "Delete + a track button: the track cleared");
     }
     shell.console(now, [](Context& c) { c.ui.track_bank = 0; c.select_track(0); });
-    // Shift + a track button: its colours, the track selected staying so.
+    // Shift + a track button: its options, COLOUR first, the track selected staying so.
     shifted([&] { press(M::Row3); });
-    check(ui().colour_sheet && ui().colour_track == 2 && ui().track == 0, "Shift + a track button: its colour sheet, the selection kept");
+    press(M::WheelPush);
+    check(ui().colour_sheet && ui().colour_track == 2 && ui().track == 0, "its options, COLOUR: its colour sheet, the selection kept");
     press(M::Back);
     check(!ui().colour_sheet, "Back closes the colour sheet");
     // Issue 179: with Seq Record on, a track's mute goes into the clip that track plays, whichever track is selected;
@@ -5889,11 +6273,11 @@ unsigned move_navigation() {
     key(M::Row1, false);
     check(!project().tracks[5].mix.mute, "again: unmuted");
     press(M::Left);
-    // The Mixer's round ends outside: Knob FX, Pad FX, Flex Beat, then where it was opened.
-    shifted([&] { tap_step(3); }); shifted([&] { tap_step(3); }); shifted([&] { tap_step(3); });
-    check(ui().page == PageId::FlexBeat, "Shift + Step 4 thrice: Flex Beat");
+    // The Mixer's list of the pages behind it, then out, where it was opened.
     shifted([&] { tap_step(3); });
-    check(ui().page == PageId::Stage, "Shift + Step 4 on Flex Beat: out of the Mixer");
+    check(ui().options == UiState::Options::MixPages, "Shift + Step 4 on the Mixer: the pages behind it");
+    shifted([&] { tap_step(3); });
+    check(ui().page == PageId::Stage, "Shift + Step 4 on the list: out of the Mixer");
 
     // Tempo: Step 5 the tempo, Step 7 the swing on the wheel; the same step closes it.
     shifted([&] { tap_step(4); });
@@ -5928,11 +6312,13 @@ unsigned move_navigation() {
         key(M::Back, true); wait(500); key(M::Back, false);
         check(ui().page == PageId::Mixer && layer.last_job() == "LeaveChop", "Back held in Chop: out of Chop alone, not to Play");
     } else check(false, "Chop opened");
-    // Shift + Loop on Session opens the SEQ editors (Patterns is Session's grid); again it leaves them.
+    // Shift + Loop on Session: the clip's options (Patterns is Session's grid, no editor to leave); again closes them.
     shell.console(now, [](Context& c) { c.open(PageId::Stage); c.open(PageId::Patterns); });
     shifted([&] { press(M::Loop); });
-    check(layer.last_job() == "SeqPages" && ui().page != PageId::Stage, "Shift + Loop on Session: the SEQ editors, not back to Play");
-    // Song: Shift + the wheel through a marker's names, a turn one undo step.
+    check(ui().options == UiState::Options::Clip && ui().page == PageId::Patterns, "Shift + Loop on Session: the clip's options");
+    shifted([&] { press(M::Loop); });
+    check(ui().options == UiState::Options::None && ui().page == PageId::Patterns, "again: closed, Session still there");
+    // Song's options: MARKER puts one, again its next name, each push one undo step.
     shell.console(now, [](Context& c) {
         c.open(PageId::Stage); c.open(PageId::Song);
         c.ui.song_cursor = 0; c.project.song.marker_count = 0; c.sync_song();
@@ -5940,12 +6326,13 @@ unsigned move_navigation() {
     shifted([&] { press(M::WheelPush); });
     {
         auto marker = [&] { const Project p = project(); return p.song.marker_count ? std::string(p.song.markers[0].name) : std::string("?"); };
+        press(M::WheelPush);
         const std::string first = marker();
-        check(first != "?", "Shift + the push on Song: a marker");
-        shifted([&] { wheel(1); wheel(1); wheel(1); });
-        check(marker() != first && layer.last_job() == "SongMarkerName", "Shift + the wheel: the marker's name");
-        press(M::Undo);
-        check(marker() == first, "a turn of the marker's name is one undo step");
+        check(first != "?", "Song's options, MARKER: a marker");
+        press(M::WheelPush);
+        check(marker() != first, "again: the marker's next name");
+        press(M::Back); press(M::Undo);
+        check(marker() == first, "a step of the marker's name is one undo step");
     }
 
     // Back held goes to Play from any depth (the press has gone up one level first).
@@ -6492,15 +6879,18 @@ unsigned move_seq_jobs() {
     check(pattern().length == two_bars / 2 && !ui().loop_mode, "Loop held + Left: Half Seq, no Loop Mode");
     key(M::Loop, true); press(M::Right); key(M::Loop, false);
     check(pattern().length == two_bars, "Loop held + Right: Double Seq");
+    // The clip's options: HALF SPEED twice the length, every note twice as far; DOUBLE SPEED back.
     kit_setup();
-    key(M::Shift, true); key(M::Loop, true); press(M::Left); key(M::Loop, false); key(M::Shift, false);
+    shifted([&] { press(M::Loop); });
+    shell.console(now, [](Context& c) { c.ui.options_row = 4; });
+    press(M::WheelPush);
     {
         const Pattern p = pattern();
-        check(p.length == two_bars * 2 && p.events.size() == 2 && p.events[1].tick == 8 * p.q(), "Shift + Loop held + Left: Half Speed, twice the length, no note lost");
+        check(p.length == two_bars * 2 && p.events.size() == 2 && p.events[1].tick == 8 * p.q(), "HALF SPEED: twice the length, no note lost");
     }
-    now += 400;
-    key(M::Shift, true); key(M::Loop, true); press(M::Right); key(M::Loop, false); key(M::Shift, false);
-    check(pattern().length == two_bars && pattern().events[1].tick == 4 * pattern().q(), "Shift + Loop held + Right: Double Speed, half the length");
+    shell.console(now, [](Context& c) { c.ui.options_row = 5; });
+    press(M::WheelPush); press(M::Back);
+    check(pattern().length == two_bars && pattern().events[1].tick == 4 * pattern().q(), "DOUBLE SPEED: half the length");
     undo();
     check(pattern().length == two_bars * 2, "Double Speed is one undo step");
     // Play's pages of sixteen steps (Kerem, 2026-12-11: which 16 am I on?). A one-bar pattern doubled by Loop held +
@@ -6547,18 +6937,6 @@ unsigned move_seq_jobs() {
         check(ui().step_cursor / int(bar_steps) == 0 && shown() == "Page 1/2" && lit.button_at(M::Left) == 0 && lit.button_at(M::Right) != 0,
               "Left: back to page 1, said, Left dark again");
     }
-    // Loop held + Plus tapped: a semitone up; held: an octave down; one undo step each.
-    kit_setup();
-    key(M::Loop, true); press(M::Up); key(M::Loop, false);
-    check(pattern().events[0].pitch == 1 && pattern().events[1].pitch == 1, "Loop held + Plus: every note a semitone up");
-    key(M::Loop, true); hold(M::Down); key(M::Loop, false);
-    check(pattern().events[0].pitch == -11, "Loop held + long Minus: an octave down");
-    undo();
-    check(pattern().events[0].pitch == 1, "a transpose is one undo step");
-    // Loop held when stopped: no Fill; Loop held + a job ends a Fill.
-    shell.console(now, [](Context& c) { if (c.host.playing()) c.stop(); });
-    hold(M::Loop);
-    check(!ui().fill, "Loop held stopped: no Fill");
     // Loop Mode, a bar held: long Plus an octave, long Right a whole step, Shift + Left a hundredth.
     kit_setup();
     press(M::Loop);
@@ -6677,18 +7055,18 @@ unsigned move_seq_jobs() {
         check(ui().slices.count == 24, "Delete + a right-bank pad in Chop: its cut out");
     } else check(false, "Chop with 24 slices");
     shell.console(now, [](Context& c) { c.ui.slices = {}; c.open(PageId::Stage); });
-    // The browser's Shift options lead with STAR / UNSTAR; Shift + the push on them is theirs, never Play's.
+    // The browser's options lead with STAR / UNSTAR; Shift + the push on them is theirs, never Play's.
     shell.console(now, [](Context& c) { c.open(PageId::Samples); });
-    key(M::Shift, true); now += 500; layer.tick(now);
-    check(ui().options == UiState::Options::Browser && option_rows(project(), ui()).names[0] == "STAR / UNSTAR", "Shift held in the browser: STAR / UNSTAR first");
+    key(M::Shift, true); press(M::WheelPush); now += 400;
+    check(ui().options == UiState::Options::Browser && option_rows(project(), ui()).names[0] == "STAR / UNSTAR", "Shift + the push in the browser: STAR / UNSTAR first");
     press(M::WheelPush); key(M::Shift, false);
     check(layer.last_job() == "ListPush" && ui().options == UiState::Options::None && ui().page == PageId::Samples, "Shift + the push on the options: their row, not Sample Options");
     // On Sounds (Plugins, presets) no STAR / UNSTAR: the Samples page's cursor is not theirs.
     shell.console(now, [](Context& c) { c.open(PageId::Sounds); });
-    now += 400; key(M::Shift, true); now += 500; layer.tick(now);
+    now += 400; key(M::Shift, true); press(M::WheelPush);
     {
         const auto rows = option_rows(project(), ui());
-        check(ui().options == UiState::Options::Browser && rows.count == 3 && rows.names[0] == "SAVE SAMPLE", "Shift held on Sounds: its options, no STAR / UNSTAR");
+        check(ui().options == UiState::Options::Browser && rows.count == 3 && rows.names[0] == "SAVE SAMPLE", "Shift + the push on Sounds: its options, no STAR / UNSTAR");
     }
     key(M::Shift, false);
     shell.console(now, [](Context& c) { c.ui.options = UiState::Options::None; c.open(PageId::Samples); });
@@ -9874,6 +10252,33 @@ int move_jobs() {
     key(M::Shift, true); tap_step(12); key(M::Shift, false);
     check(ui().page == PageId::Song, "Shift + Step 13 opens Song");
     press(M::Back);
+    // The Looper (Shift + Step 12): the left 16 as the MPC's pads, as they light: a loop a column, L1 the left one,
+    // record on the top row down to clear on the bottom one.
+    {
+        std::vector<int32_t> out(EngineHost::block * 2);
+        auto settle = [&] { for (int n = 0; n < 16; ++n) { host.looper().service(); host.render(out.data(), EngineHost::block, 1.0f); } };
+        auto empty = [&](unsigned l) { return host.looper().view(l).state == looper::State::Empty; };
+        shell.console(now, [](Context& c) { set_looper(c, true); });
+        settle();
+        key(M::Shift, true); tap_step(11); key(M::Shift, false);
+        check(ui().page == PageId::Looper, "Shift + Step 12 opens the Looper");
+        for (unsigned l = 0; l < loop_tracks; ++l) {
+            pad(24 + l, true); pad(24 + l, false); settle();
+            check(ui().loop == l && !empty(l), "the Looper's top row records, a loop a column");
+        }
+        pad(0, true);
+        check(ui().loop == 0 && ui().loop_clear == 0, "the bottom-left pad is loop 1's clear");
+        now += 700;
+        SurfaceLights lights;
+        shell.lights(lights, now); // a frame: a held clear is timed there (looper_tick)
+        pad(0, false); settle();
+        check(empty(0) && !empty(1) && !empty(2) && !empty(3), "held, it clears loop 1 alone");
+        key(M::Delete, true); pad(3, true); pad(3, false); key(M::Delete, false); settle();
+        check(empty(3) && !empty(1) && !empty(2), "Delete held + a pad of the fourth column clears loop 4");
+        press(M::Back);
+        shell.console(now, [](Context& c) { set_looper(c, false); });
+        settle();
+    }
     auto turn = [&](MoveInput::Kind kind, unsigned index, int delta) {
         MoveInput in; in.kind = kind; in.index = uint8_t(index); in.delta = delta;
         send(in);
@@ -10024,12 +10429,11 @@ int move_jobs() {
     check(ui().card_fine == 0, "Shift + knob 1 touched: its card in full");
     touch(0, true); touch(0, false);
     check(ui().card_fine == -1, "knob 1 touched alone: the card as it is");
-    // The options sheets: Shift held in a browser, Shift + the wheel's push on a kit's Play, Pad FX and Chop. The
+    // The options sheets: Shift + the wheel's push in a browser, on a kit's Play, Pad FX and Chop. The
     // wheel walks the rows, its push does one, Back closes the sheet.
-    auto hold_shift = [&] { key(M::Shift, true); now += 500; layer.tick(now); key(M::Shift, false); };
     shell.console(now, [](Context& c) { c.select_track(10); c.track().last_pad = 0; c.open(PageId::Samples); });
-    hold_shift();
-    check(ui().options == UiState::Options::Browser, "Shift held in the browser: its options");
+    now += 400; shifted([&] { press(M::WheelPush); });
+    check(ui().options == UiState::Options::Browser, "Shift + the push in the browser: its options");
     turn(MoveInput::Kind::Wheel, 0, 2);
     check(ui().options_row == 2, "the wheel walks the options");
     press(M::Back);
@@ -10190,7 +10594,7 @@ int move_jobs() {
         const auto out = shell.console(now, [](Context& c) { return stage_page_now(c.ui, c.track(), stage_skip(c.project, c.ui, c.track())).kind; });
         check(out == StageKind::PluginEdit, "Back at its top: out to the Device View's sound");
         shifted([&] { press(M::WheelPush); });
-        check(layer.last_job() == "ModuleMenu", "Shift + the push on the module: swapped through the picker");
+        check(layer.last_job() == "DeviceOptions" && ui().options == UiState::Options::Device, "Shift + the push on the module: its options");
         press(M::Back);
         shell.console(now, [](Context& c) { c.open(PageId::Stage); stage_go(c.ui, EngineKind::Plugin, StageKind::PluginEdit); });
         key(M::Mute, true); press(M::WheelPush); key(M::Mute, false);
@@ -10356,6 +10760,7 @@ int move_jobs() {
     failed += move_direct();
     failed += move_seq_jobs();
     failed += move_navigation();
+    failed += move_layout();
     failed += project_file_jobs();
     failed += overview_unsaved();
     failed += failed_saves();
