@@ -526,6 +526,18 @@ bool MoveLayer::wheel_job(Job job, const Use& u, const Where& w, uint32_t now) {
 
 // ---------------------------------------------------------------- the transport and the other keys
 
+// Whether a browser's B1 has somewhere to take Back: up a folder or a list, its sheet down, or CANCEL at the top. Else
+// (the whole sound list; nothing to browse) Back leaves the page itself.
+static bool browser_takes_back(const Context& c) {
+    switch (c.ui.page) {
+    case PageId::Samples: return c.library || c.ui.sheet_open;
+    case PageId::Sounds: return c.ui.sounds_filter != 0;
+    case PageId::Plugins: return c.plugins != nullptr;
+    case PageId::PluginPresets: return true;
+    default: return false;
+    }
+}
+
 bool MoveLayer::key_job(Job job, const Use& u, const Where& w, uint32_t now) {
     switch (job) {
     case J::PlayStop: case J::PlaySong: {
@@ -595,7 +607,8 @@ bool MoveLayer::key_job(Job job, const Use& u, const Where& w, uint32_t now) {
         peeking = true;
         look(now, [](Context& c) { c.open(session_page(c.ui.page) ? PageId::Stage : PageId::Patterns); });
         return true;
-    case J::Back: case J::LeaveChop:
+    case J::Back: case J::LeaveChop: {
+        bool browser_up = false;
         look(now, [&](Context& c) {
             if (c.ui.tracks_shown != UiState::TracksShown::None) { c.ui.tracks_shown = UiState::TracksShown::None; return; } // the tracks first
             if (c.ui.ask != UiState::Ask::None || c.ui.menu || c.ui.name.open() || c.ui.history || c.ui.colour_sheet
@@ -604,10 +617,12 @@ bool MoveLayer::key_job(Job job, const Use& u, const Where& w, uint32_t now) {
                 if (c.ui.overview_asks >= 0) c.ui.overview_asks = -1; else overview_enter(c);
                 return;
             }
-            c.back();
+            browser_up = w.screen == Screen::Browser && browser_takes_back(c);
+            if (!browser_up) c.back();
         });
-        if (w.screen == Screen::List || w.screen == Screen::Typing) tap_unshifted(int(B::TopLeft), now); // a sheet's B1: back, cancel
+        if (browser_up || w.screen == Screen::List || w.screen == Screen::Typing) tap_unshifted(int(B::TopLeft), now); // a sheet's B1: back, cancel
         return true;
+    }
     case J::BackToPlay: look(now, [](Context& c) { c.open(PageId::Stage); }); return true;
     case J::TypeBackspace: look(now, [](Context& c) { c.ui.name.erase(); }); return true;
     case J::TypeCancel: look(now, [](Context& c) { c.cancel_name(); }); return true;

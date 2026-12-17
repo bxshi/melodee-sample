@@ -8769,6 +8769,13 @@ int move_jobs() {
     check(ui().options_row == 2, "the wheel walks the options");
     press(M::Back);
     check(ui().options == UiState::Options::None && ui().page == PageId::Samples, "Back closes the options, the browser stays");
+    // Back in a browser is its page's B1: up a level where there is one, else out of it.
+    shell.console(now, [](Context& c) { c.open(PageId::Stage); c.select_track(0); c.open(PageId::Sounds); c.ui.sounds_filter = 1; });
+    press(M::Back);
+    check(ui().page == PageId::Sounds && ui().sounds_filter == 0, "Back in a filtered sound list: up to the whole list");
+    press(M::Back);
+    check(ui().page == PageId::Stage, "Back on the whole list: out of it");
+    shell.console(now, [](Context& c) { c.select_track(10); c.open(PageId::Samples); });
     shell.console(now, [](Context& c) { // the walk's kit has no audio: its first pad a free slot's length
         c.open(PageId::Stage);
         c.project.samples.edit(sample_slots - 1).frames = 96000;
