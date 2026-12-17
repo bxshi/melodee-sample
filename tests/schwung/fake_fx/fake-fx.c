@@ -5,7 +5,10 @@
  * as a module built against its audio_fx_api_v2.h presents it, and just
  * enough of an effect to see the host's calls arrive. "gain" (0..2) scales
  * the block in place; get_param("blocks") counts the blocks processed and
- * get_param("frames") the frames of the last one.
+ * get_param("frames") the frames of the last one. Built with
+ * FAKE_ECHO_FRAMES, it adds one echo of what came in, that many frames later
+ * (no feedback): a delay longer than the half second an effect was once
+ * given to ring.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -28,6 +31,10 @@ typedef struct {
     float gain;
     long blocks;
     int frames;
+#ifdef FAKE_ECHO_FRAMES
+    int16_t line[2 * FAKE_ECHO_FRAMES]; /* what came in, FAKE_ECHO_FRAMES ago */
+    long at;
+#endif
 } fake_fx_t;
 
 static void *create(const char *dir, const char *config) {
@@ -41,8 +48,17 @@ static void process(void *instance, int16_t *audio, int frames) {
     fake_fx_t *fx = instance;
     for (int n = 0; n < 2 * frames; ++n) {
         float v = audio[n] * fx->gain;
+#ifdef FAKE_ECHO_FRAMES
+        int16_t *was = &fx->line[(fx->at + n) % (2 * FAKE_ECHO_FRAMES)];
+        const int16_t in = audio[n];
+        v += *was; /* the echo, as loud as it came */
+        *was = in;
+#endif
         audio[n] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
     }
+#ifdef FAKE_ECHO_FRAMES
+    fx->at = (fx->at + 2 * frames) % (2 * FAKE_ECHO_FRAMES);
+#endif
     fx->blocks++;
     fx->frames = frames;
 }

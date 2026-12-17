@@ -94,7 +94,10 @@ one owner per piece of state.
   is not run once its output has stayed under -100 dB for half a second;
   an effect sleeps once its input and output have, whether the song plays
   or not. Any MIDI for it, or sound into an effect, runs it again from that
-  block. A sleeping plug-in's load shows 0.
+  block. A Schwung module that plays a stream of its own (a source: Radio
+  Garden) never sleeps while it is open; a Schwung audio effect, which cannot
+  say its tail, stays awake 10 s after its last sound. A sleeping plug-in's
+  load shows 0.
 - **Screen thread** copies a `Snapshot` under a short lock shared with the
   MIDI thread, then draws without it.
 - **Rack thread** (`plugin/plugin_rack.*`) opens and frees plug-ins: it

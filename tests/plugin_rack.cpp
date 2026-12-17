@@ -725,6 +725,149 @@ void schwung_input(const std::string& builds) {
     dsp::device_rate = rate_was;
 }
 
+// A Schwung module on a card of the test's, on a PLUGIN track of its own rack, as the tests below play one: `module`
+// in Melodee/Schwung/modules on `card`, opened on track 0 (with `effect`, a module of its own, in track 0's first
+// effect slot when given), at Schwung's 44.1 kHz. Rendered as the device's audio thread does.
+struct ModuleTrack {
+    std::unique_ptr<Project> project = std::make_unique<Project>();
+    std::unique_ptr<PatternBank> bank = std::make_unique<PatternBank>();
+    std::unique_ptr<EngineHost> host = std::make_unique<EngineHost>();
+    std::unique_ptr<PluginRack> rack;
+    std::vector<int32_t> out = std::vector<int32_t>(EngineHost::block * 2);
+    ModuleTrack(const std::string& card, const std::string& module, const std::string& effect = "") {
+        rack = std::make_unique<PluginRack>(*host, "module-");
+        rack->set_card(card);
+        std::snprintf(project->plugins[0].path, sizeof(project->plugins[0].path), "%s", module.c_str());
+        load_sound(project->tracks[0], EngineKind::Plugin, 0);
+        project->tracks[0].plugin = 0;
+        if (!effect.empty()) {
+            std::snprintf(project->plugins[1].path, sizeof(project->plugins[1].path), "%s", effect.c_str());
+            project->tracks[0].fx.slots[0] = {plugin_effect_kind, false, {1, 0, 0, 0, 0, 0}};
+        }
+        host->load(*project, *bank);
+    }
+    ~ModuleTrack() { rack.reset(); }
+    // Blocks of 128 frames; each one's left channel kept in `left` when given. `paced`: one each 2 ms, as the device
+    // asks for them (a source renders ahead of them on its own thread).
+    void render(unsigned blocks, std::vector<int32_t>* left = nullptr, bool paced = false) {
+        for (; blocks > 0; --blocks) {
+            host->render(out.data(), EngineHost::block, 1.0f);
+            if (left) for (size_t f = 0; f < EngineHost::block; ++f) left->push_back(out[2 * f]);
+            if (paced) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+    bool open(unsigned entries = 1) {
+        const unsigned before = rack->changes();
+        rack->sync(*project);
+        auto ready = [&] {
+            for (unsigned e = 0; e < entries; ++e) if (rack->status(e) != PluginStatus::Ready) return false;
+            return true;
+        };
+        for (int n = 0; n < 3000 && (!ready() || rack->changes() - before < 2); ++n) {
+            render(1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        render(25, nullptr, true); // Ready comes just before the engine host plays it, from its next block
+        return ready();
+    }
+};
+
+// A module's folder on `card` (sound_generators or audio_fx): `library` from the test's builds as its `file`, and a
+// module.json of `json`.
+std::string module_on(const std::string& builds, const std::filesystem::path& card, const std::string& kind, const std::string& id,
+                      const std::string& library, const std::string& file, const std::string& json) {
+    namespace fs = std::filesystem;
+    const fs::path module = card / "Melodee/Schwung/modules" / kind / id;
+    fs::create_directories(module);
+    fs::create_directories(card / "Melodee/Plugins");
+    fs::copy_file(fs::path(builds) / library, module / file, fs::copy_options::overwrite_existing);
+    std::ofstream(module / "module.json") << json;
+    return module.string();
+}
+
+// Issue 1 of the final review: a source (a module that takes no MIDI and renders ahead on its own thread, as Radio
+// Garden) late to sound, as a stream connecting: silent for 400 of its blocks (1.16 s), the transport stopped and no
+// key held. It is never put to sleep while open, so it is heard once it sounds.
+void schwung_late_source(const std::string& builds) {
+    namespace fs = std::filesystem;
+    const float rate_was = dsp::device_rate;
+    dsp::device_rate = 44100;
+    const fs::path card = fs::path(builds) / "late card";
+    fs::remove_all(card);
+    const auto module = module_on(builds, card, "sound_generators", "late", "source-late.so", "dsp.so",
+        "{\"id\": \"late\", \"name\": \"Late Source\", \"version\": \"1.0.0\", \"api_version\": 2, \"component_type\": "
+        "\"sound_generator\", \"dsp\": \"dsp.so\", \"capabilities\": {\"audio_out\": true, \"midi_in\": false}}");
+    schwung::set_card(card.string());
+    {
+        ModuleTrack t(card.string(), module);
+        CHECK(t.open());
+        std::vector<int32_t> left;
+        size_t heard = 0;
+        for (unsigned b = 0; b < 900 && !heard; ++b) {
+            left.clear();
+            t.render(1, &left, true);
+            if (std::any_of(left.begin(), left.end(), [](int32_t v) { return v != 0; })) heard = b + 1;
+            if (b == 300) {
+                CHECK(!t.rack->idle(0)); // 0.87 s of silence in: awake
+                if (t.rack->idle(0)) std::fprintf(stderr, "late source: asleep after %u blocks of silence\n", b);
+            }
+        }
+        CHECK(heard > 0);
+        if (!heard) std::fprintf(stderr, "late source: not heard in 2.6 s, the transport stopped (asleep: %d)\n", int(t.rack->idle(0)));
+    }
+    schwung::set_card("");
+    fs::remove_all(card);
+    dsp::device_rate = rate_was;
+}
+
+// Issue 2: a Schwung effect with a long tail (the stand-in effect built with an echo 44100 frames late, one second at
+// Schwung's rate) after the stand-in synth: a short note, then nothing in the effect's input for a second. Its echo is
+// heard a second after the note, in time, the transport stopped and playing: the effect is not put to sleep in the gap.
+void schwung_echo(const std::string& builds) {
+    namespace fs = std::filesystem;
+    const float rate_was = dsp::device_rate;
+    dsp::device_rate = 44100;
+    const fs::path card = fs::path(builds) / "echo card";
+    fs::remove_all(card);
+    const auto synth = module_on(builds, card, "sound_generators", "fake", "dsp.so", "dsp.so",
+        "{\"id\": \"fake\", \"name\": \"Fake\", \"version\": \"1.0.0\", \"api_version\": 2, \"component_type\": "
+        "\"sound_generator\", \"dsp\": \"dsp.so\", \"capabilities\": {\"audio_out\": true, \"midi_in\": true}}");
+    const auto echo = module_on(builds, card, "audio_fx", "echo", "echo.so", "echo.so",
+        "{\"id\": \"echo\", \"name\": \"Echo\", \"version\": \"1.0.0\", \"api_version\": 2, \"component_type\": "
+        "\"audio_fx\", \"capabilities\": {\"chainable\": true}}");
+    schwung::set_card(card.string());
+    for (const bool playing : {false, true}) {
+        const char* what = playing ? "playing" : "stopped";
+        ModuleTrack t(card.string(), synth, echo);
+        CHECK(t.open(2));
+        if (playing) t.host->send({Command::Type::Play, 0, 0, 0, 0});
+        t.render(300, nullptr, false); // a second of silence: both may sleep
+        std::vector<int32_t> left;
+        t.host->send({Command::Type::NoteOn, 0, 0, 60, 100});
+        t.render(20, &left); // 58 ms
+        t.host->send({Command::Type::NoteOff, 0, 0, 60, 0});
+        t.render(600, &left); // 1.8 s on
+        // The note: from its first frame that sounds. Its echo: the first frame that sounds after a gap of a third of a
+        // second; heard 44100 frames after the note, within a block.
+        size_t note = 0, gap = 0, again = 0;
+        while (note < left.size() && left[note] == 0) ++note;
+        for (size_t f = note; f < left.size() && !again; ++f) {
+            if (left[f] == 0) ++gap;
+            else if (gap > 14700) again = f;
+            else gap = 0;
+        }
+        CHECK(note < left.size() && again > 0);
+        const long late = long(again) - long(note) - 44100;
+        CHECK(again > 0 && std::labs(late) <= long(EngineHost::block));
+        if (!again || std::labs(late) > long(EngineHost::block))
+            std::fprintf(stderr, "echo, transport %s: note at %zu, echo at %zu (asleep: %d)\n", what, note, again, int(t.rack->idle(1)));
+        if (playing) t.host->send({Command::Type::Stop, 0, 0, 0, 0});
+    }
+    schwung::set_card("");
+    fs::remove_all(card);
+    dsp::device_rate = rate_was;
+}
+
 // A clip of four bars on the first track, a note each 1/8 rising, played as the song.
 void clip_of_notes(Project& project, PatternBank& bank) {
     auto& pattern = bank.at[0][0];
@@ -960,6 +1103,8 @@ int main(int argc, char** argv) {
     schwung::register_modules();
     schwung_modules(builds);
     schwung_input(builds);
+    schwung_late_source(builds);
+    schwung_echo(builds);
     schwung_midi_fx(builds);
     if (failures) return 1;
     std::puts("rack ok");

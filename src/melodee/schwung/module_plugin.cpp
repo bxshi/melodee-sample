@@ -179,7 +179,10 @@ public:
         if (rate > 0) sound_rate = rate;
     }
     void releaseResources() override {}
-    double getTailLengthSeconds() const override { return instrument ? 2.0 : midi_fx ? 0.0 : 0.5; }
+    // An effect's: Schwung has no way to ask a module for its tail, so the most the rack's IdleGate holds an effect
+    // awake for after its last sound (plugin/idle_gate.h), so that a delay's echo or a reverb's tail longer than half a
+    // second is not cut off in the gap. Only the IdleGate reads it: a bounce or a print ends on silence, not on a tail.
+    double getTailLengthSeconds() const override { return instrument ? 2.0 : midi_fx ? 0.0 : 10.0; }
     bool acceptsMidi() const override { return instrument || midi_fx || (module->fx_api && module->fx_api->on_midi); }
     bool producesMidi() const override { return midi_fx; }
     bool isMidiEffect() const override { return midi_fx; }
@@ -589,8 +592,10 @@ public:
     // Run for a call or a value waiting for it; and a sound generator that reads the device's input (module.json's
     // "audio_in": Belt In, Smack In) while that input is louder than IdleGate's quiet level, so the rack wakes it in the
     // block the input arrives in and lets it sleep again once both are quiet. An effect hears its input in its block.
+    // A source (Webstream, Radio Garden) always, while it is open: it reads its stream only as it renders, so one
+    // silent for a while (connecting, buffering) would never sound again if it slept.
     bool wantsProcess() const override {
-        return calls.pending() || dirty_any.load(std::memory_order_acquire) || (hears_input && schwung::module_input_loud());
+        return source || calls.pending() || dirty_any.load(std::memory_order_acquire) || (hears_input && schwung::module_input_loud());
     }
 
     // For --melodee-plugin-open: frames drawn and inputs taken; and what it says of the play head it was given (its

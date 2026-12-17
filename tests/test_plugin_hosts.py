@@ -113,6 +113,11 @@ class PluginHostTests(unittest.TestCase):
             for flags, name in (([], "dsp.so"), (["-DFAKE_PERIOD=50"], "dsp-50.so")):
                 subprocess.run([os.environ.get("CC", "cc"), "-O2", "-fPIC", "-shared", *flags, str(synth / "dsp.c"), "-o", str(schwung / name)], check=True)
             (schwung / "module.json").write_bytes((synth / "module.json").read_bytes())
+            # A source late to sound (as Radio Garden connecting), and the stand-in effect with an echo a second later.
+            subprocess.run([os.environ.get("CC", "cc"), "-O2", "-fPIC", "-shared", "-DFAKE_SOURCE", "-DFAKE_LATE_BLOCKS=400",
+                            str(synth / "dsp.c"), "-o", str(schwung / "source-late.so")], check=True)
+            subprocess.run([os.environ.get("CC", "cc"), "-O2", "-fPIC", "-shared", "-DFAKE_ECHO_FRAMES=44100",
+                            str(ROOT / "tests/schwung/fake_fx/fake-fx.c"), "-o", str(schwung / "echo.so")], check=True)
             # The stand-in MIDI effect (tests/schwung/fake_midi_fx).
             arp = ROOT / "tests/schwung/fake_midi_fx"
             subprocess.run([os.environ.get("CC", "cc"), "-O2", "-fPIC", "-shared", str(arp / "midi_fx.c"), "-o", str(schwung / "midi_fx.so")], check=True)

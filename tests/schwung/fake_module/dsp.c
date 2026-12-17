@@ -32,6 +32,9 @@
  * parent's buffer and global were as before, else 0. Its
  * square's period is 100 frames (441 Hz at 44.1 kHz), or FAKE_PERIOD's when
  * built with it: a new build of it copied onto the card sounds as one.
+ * Built with FAKE_LATE_BLOCKS as well as FAKE_SOURCE, the source is silent
+ * for that many blocks of its own rendering, as a stream that is late to
+ * sound (Radio Garden connecting).
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -90,6 +93,7 @@ typedef struct {
     int thru;
     int midi_out;
     int pipe_error;
+    long rendered; /* blocks rendered */
     char dir[256];
 } fake_t;
 
@@ -265,6 +269,12 @@ static int get_error(void *instance, char *buf, int buf_len) {
 
 static void render(void *instance, int16_t *out, int frames) {
     fake_t *fake = instance;
+#ifdef FAKE_LATE_BLOCKS
+    if (fake->rendered++ < FAKE_LATE_BLOCKS) { /* late to sound */
+        memset(out, 0, sizeof *out * 2 * (size_t)frames);
+        return;
+    }
+#endif
     if (fake->thru) { /* the input, little-endian as the device page holds it */
         const uint8_t *in = host && host->mapped_memory ? host->mapped_memory + host->audio_in_offset : NULL;
         for (int n = 0; n < 2 * frames; ++n) out[n] = in ? (int16_t)(uint16_t)(in[2 * n] | in[2 * n + 1] << 8) : 0;
