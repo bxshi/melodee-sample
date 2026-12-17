@@ -5,6 +5,7 @@
 #include "melodee/schwung/archive.h"
 #include "melodee/schwung/catalog.h"
 #include "melodee/schwung/installer.h"
+#include "melodee/schwung/manager_state.h"
 #include "melodee/schwung/python.h"
 #include <atomic>
 #include <chrono>
@@ -156,6 +157,9 @@ public:
     // again: "", or why an installed one is to be installed again (its Python is not there); settings: an installed
     // one's [{key, label, help, url, set}] (installer.h Setting: whether one is kept, never what).
     std::string state_json();
+    // The same, typed (manager_state.h): state_json() is written from it. Any thread, never waiting for the network or
+    // the card; asking queues a fetch of the catalog when it is due, as state_json() does.
+    ManagerState state();
     bool take_changed();         // modules installed or removed since: plug-ins look again
     bool busy_with_card() const; // a job is using the card, or the card has not been let go yet
 
@@ -269,6 +273,7 @@ private:
     bool working = false;
     struct Last { int kind = 0; std::string id, why; bool ok = false; } last;
     bool have_last = false;
+    uint64_t lasts = 0; // results so far (ManagerState::lasts)
 };
 
 } // namespace schwung

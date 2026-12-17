@@ -317,6 +317,7 @@ void Manager::change_card(const std::string& top) {
         }
         last = {int(it->kind), it->shown(), reason, false};
         have_last = true;
+    ++lasts;
         if (it->kind == Job::Kind::File) dropped.push_back({it->id, was});
         it = jobs.erase(it);
     }
@@ -344,6 +345,7 @@ bool Manager::queue(Job job) {
     if (!refused.empty()) {
         last = {int(job.kind), job.shown(), refused, false};
         have_last = true;
+    ++lasts;
         return false;
     }
     if (jobs.size() >= most_jobs) return false;
@@ -437,6 +439,7 @@ void Manager::pass(std::unique_lock<std::mutex>& held) {
             } else {
                 last = {int(job.kind), doing.id, "Melodee failed: " + fault, false};
                 have_last = true;
+                ++lasts;
                 changed = true;
             }
         }
@@ -577,6 +580,7 @@ void Manager::work(const Job& job) {
     changed = true; // plug-ins look again, whatever part of it was done
     last = {int(job.kind), id, why, ok};
     have_last = true;
+    ++lasts;
 }
 
 void Manager::look_at_card() {
@@ -1247,117 +1251,53 @@ Manager::Upload Manager::upload(const std::string& sent, uint64_t length, const 
 
 // ---------------------------------------------------------------- the state
 
-std::string Manager::state_json() {
+ManagerState Manager::state() {
     std::lock_guard<std::mutex> held(lock);
     if (started && !stopping && due() && !refreshing() && jobs.size() < most_jobs) {
         jobs.push_back({Job::Kind::Refresh, "", false, "", ""});
         wake.notify_all();
     }
-    auto* root = new juce::DynamicObject();
-    const juce::var state(root);
-
-    auto* about = new juce::DynamicObject();
-    about->setProperty("live", live);
-    about->setProperty("at", juce::int64(held_catalog ? catalog_at : 0));
-    about->setProperty("age", held_catalog && catalog_at ? juce::var(juce::int64(std::max<std::time_t>(0, std::time(nullptr) - catalog_at))) : juce::var());
-    about->setProperty("error", str(catalog_error));
-    root->setProperty("catalog", juce::var(about));
-
-    auto* network = new juce::DynamicObject();
-    network->setProperty("state", str(network_state));
-    network->setProperty("why", str(network_why));
-    root->setProperty("network", juce::var(network));
-
-    root->setProperty("card", str(folder));
-    if (working) {
-        auto* job = new juce::DynamicObject();
-        job->setProperty("do", kind_name(doing.kind));
-        job->setProperty("id", str(doing.id));
-        job->setProperty("step", str(doing.step));
-        job->setProperty("done", juce::int64(doing.done));
-        job->setProperty("total", juce::int64(doing.total));
-        root->setProperty("job", juce::var(job));
-    } else {
-        root->setProperty("job", juce::var());
-    }
-    juce::Array<juce::var> queued;
+    ManagerState out;
+    out.live = live;
+    out.catalog_at = held_catalog ? catalog_at : 0;
+    out.catalog_age = held_catalog && catalog_at ? int64_t(std::max<std::time_t>(0, std::time(nullptr) - catalog_at)) : -1;
+    out.catalog_error = catalog_error;
+    out.network = network_state;
+    out.network_why = network_why;
+    out.card = folder;
+    out.working = working;
+    if (working) out.job = {kind_name(doing.kind), doing.id, doing.step, doing.done, doing.total};
     for (const auto& j : jobs) {
         if (j.kind == Job::Kind::Refresh && !j.forced) continue; // the state's own asking
-        auto* one = new juce::DynamicObject();
-        one->setProperty("do", kind_name(int(j.kind)));
-        one->setProperty("id", str(j.shown()));
-        queued.add(juce::var(one));
+        out.queue.push_back({kind_name(int(j.kind)), j.shown(), "", 0, 0});
     }
-    root->setProperty("queue", queued);
-    if (have_last) {
-        auto* done = new juce::DynamicObject();
-        done->setProperty("do", kind_name(last.kind));
-        done->setProperty("id", str(last.id));
-        done->setProperty("ok", last.ok);
-        done->setProperty("why", str(last.why));
-        root->setProperty("last", juce::var(done));
-    } else {
-        root->setProperty("last", juce::var());
-    }
-    auto* upload = new juce::DynamicObject();
-    upload->setProperty("most", juce::int64(limits.most_module));
-    upload->setProperty("refused", str(upload_refused()));
-    root->setProperty("upload", juce::var(upload));
-    root->setProperty("host_version", host_version);
-    juce::var taxonomy;
-    if (held_catalog && !catalog.taxonomy_json.empty())
-        taxonomy = juce::JSON::parse(juce::String::fromUTF8(catalog.taxonomy_json.data(), int(catalog.taxonomy_json.size())));
-    root->setProperty("taxonomy", taxonomy);
+    out.have_last = have_last;
+    if (have_last) out.last = {kind_name(last.kind), last.id, last.why, last.ok};
+    out.lasts = lasts;
+    out.upload_most = limits.most_module;
+    out.upload_refused = upload_refused();
+    if (held_catalog) out.taxonomy = catalog.taxonomy_json;
 
-    juce::Array<juce::var> modules;
     const auto entry = [&](const CatalogModule& m, const Installed* here, bool listed) {
-        auto* one = new juce::DynamicObject();
-        one->setProperty("id", str(m.id));
-        one->setProperty("name", str(m.name));
-        one->setProperty("description", str(m.description));
-        one->setProperty("author", str(m.author));
-        one->setProperty("type", str(m.type));
-        one->setProperty("subcategory", str(m.subcategory));
-        one->setProperty("repo", str(m.repo));
-        one->setProperty("branch", str(m.branch));
-        one->setProperty("asset", str(m.asset));
-        one->setProperty("min_host", str(m.min_host));
-        one->setProperty("requires", str(m.requires_text));
-        one->setProperty("tags", strs(m.tags));
-        one->setProperty("needs", strs(m.needs));
-        one->setProperty("latest", str(m.latest));
-        one->setProperty("published", str(m.published));
-        one->setProperty("in_catalog", listed);
-        one->setProperty("installed", here != nullptr);
-        one->setProperty("installed_version", str(here ? here->version : std::string()));
-        one->setProperty("update", here && listed && update_available(here->version, here->installed_at, m));
-        std::string why_not;
-        one->setProperty("support", support_name(support_of(m, why_not)));
-        one->setProperty("why_not", str(why_not));
-        one->setProperty("needed_by", strs(needing(m.id, installed)));
-        if (needs_python(m.id)) {
-            auto* python = new juce::DynamicObject();
-            python->setProperty("fetch", juce::int64(sources.python.size));
-            python->setProperty("card", juce::int64(python_on_card));
-            one->setProperty("python", juce::var(python));
-        } else {
-            one->setProperty("python", juce::var());
-        }
-        one->setProperty("again", here && here->lacks_python ? "Its Python is not on the card (installed by an earlier "
-                          "Melodee, or copied there): install it again, and it comes with it, for searches and plays" : "");
-        juce::Array<juce::var> settings; // what it asks for, never what was typed
-        if (here)
-            for (const auto& setting : here->settings) {
-                auto* item = new juce::DynamicObject();
-                item->setProperty("key", str(setting.key));
-                item->setProperty("label", str(setting.label));
-                item->setProperty("help", str(setting.help));
-                item->setProperty("url", str(setting.url));
-                item->setProperty("set", setting.set);
-                settings.add(juce::var(item));
-            }
-        one->setProperty("settings", settings);
-        modules.add(juce::var(one));
+        ModuleState one;
+        one.id = m.id; one.name = m.name; one.description = m.description; one.author = m.author; one.type = m.type;
+        one.subcategory = m.subcategory; one.repo = m.repo; one.branch = m.branch; one.asset = m.asset;
+        one.min_host = m.min_host; one.requires = m.requires_text; one.tags = m.tags; one.needs = m.needs;
+        one.latest = m.latest; one.published = m.published;
+        one.in_catalog = listed;
+        one.installed = here != nullptr;
+        one.installed_version = here ? here->version : std::string();
+        one.folder = here ? here->folder : std::string();
+        one.update = here && listed && update_available(here->version, here->installed_at, m);
+        one.support = support_of(m, one.why_not);
+        one.needed_by = needing(m.id, installed);
+        one.python = needs_python(m.id);
+        if (one.python) { one.python_fetch = sources.python.size; one.python_card = python_on_card; }
+        if (here && here->lacks_python)
+            one.again = "Its Python is not on the card (installed by an earlier Melodee, or copied there): install it "
+                        "again, and it comes with it, for searches and plays";
+        if (here) one.settings = here->settings;
+        out.modules.push_back(std::move(one));
     };
     const auto installed_as = [&](const std::string& id) -> const Installed* {
         for (const auto& i : installed)
@@ -1374,6 +1314,112 @@ std::string Manager::state_json() {
             own.type = i.type;
             entry(own, &i, false);
         }
+    return out;
+}
+
+std::string Manager::state_json() {
+    const ManagerState now = state();
+    auto* root = new juce::DynamicObject();
+    const juce::var state(root);
+
+    auto* about = new juce::DynamicObject();
+    about->setProperty("live", now.live);
+    about->setProperty("at", juce::int64(now.catalog_at));
+    about->setProperty("age", now.catalog_age >= 0 ? juce::var(juce::int64(now.catalog_age)) : juce::var());
+    about->setProperty("error", str(now.catalog_error));
+    root->setProperty("catalog", juce::var(about));
+
+    auto* network = new juce::DynamicObject();
+    network->setProperty("state", str(now.network));
+    network->setProperty("why", str(now.network_why));
+    root->setProperty("network", juce::var(network));
+
+    root->setProperty("card", str(now.card));
+    if (now.working) {
+        auto* job = new juce::DynamicObject();
+        job->setProperty("do", str(now.job.kind));
+        job->setProperty("id", str(now.job.id));
+        job->setProperty("step", str(now.job.step));
+        job->setProperty("done", juce::int64(now.job.done));
+        job->setProperty("total", juce::int64(now.job.total));
+        root->setProperty("job", juce::var(job));
+    } else {
+        root->setProperty("job", juce::var());
+    }
+    juce::Array<juce::var> queued;
+    for (const auto& j : now.queue) {
+        auto* one = new juce::DynamicObject();
+        one->setProperty("do", str(j.kind));
+        one->setProperty("id", str(j.id));
+        queued.add(juce::var(one));
+    }
+    root->setProperty("queue", queued);
+    if (now.have_last) {
+        auto* done = new juce::DynamicObject();
+        done->setProperty("do", str(now.last.kind));
+        done->setProperty("id", str(now.last.id));
+        done->setProperty("ok", now.last.ok);
+        done->setProperty("why", str(now.last.why));
+        root->setProperty("last", juce::var(done));
+    } else {
+        root->setProperty("last", juce::var());
+    }
+    auto* upload = new juce::DynamicObject();
+    upload->setProperty("most", juce::int64(now.upload_most));
+    upload->setProperty("refused", str(now.upload_refused));
+    root->setProperty("upload", juce::var(upload));
+    root->setProperty("host_version", host_version);
+    juce::var taxonomy;
+    if (!now.taxonomy.empty()) taxonomy = juce::JSON::parse(juce::String::fromUTF8(now.taxonomy.data(), int(now.taxonomy.size())));
+    root->setProperty("taxonomy", taxonomy);
+
+    juce::Array<juce::var> modules;
+    for (const auto& m : now.modules) {
+        auto* one = new juce::DynamicObject();
+        one->setProperty("id", str(m.id));
+        one->setProperty("name", str(m.name));
+        one->setProperty("description", str(m.description));
+        one->setProperty("author", str(m.author));
+        one->setProperty("type", str(m.type));
+        one->setProperty("subcategory", str(m.subcategory));
+        one->setProperty("repo", str(m.repo));
+        one->setProperty("branch", str(m.branch));
+        one->setProperty("asset", str(m.asset));
+        one->setProperty("min_host", str(m.min_host));
+        one->setProperty("requires", str(m.requires));
+        one->setProperty("tags", strs(m.tags));
+        one->setProperty("needs", strs(m.needs));
+        one->setProperty("latest", str(m.latest));
+        one->setProperty("published", str(m.published));
+        one->setProperty("in_catalog", m.in_catalog);
+        one->setProperty("installed", m.installed);
+        one->setProperty("installed_version", str(m.installed_version));
+        one->setProperty("update", m.update);
+        one->setProperty("support", support_name(m.support));
+        one->setProperty("why_not", str(m.why_not));
+        one->setProperty("needed_by", strs(m.needed_by));
+        if (m.python) {
+            auto* python = new juce::DynamicObject();
+            python->setProperty("fetch", juce::int64(m.python_fetch));
+            python->setProperty("card", juce::int64(m.python_card));
+            one->setProperty("python", juce::var(python));
+        } else {
+            one->setProperty("python", juce::var());
+        }
+        one->setProperty("again", str(m.again));
+        juce::Array<juce::var> settings; // what it asks for, never what was typed
+        for (const auto& setting : m.settings) {
+            auto* item = new juce::DynamicObject();
+            item->setProperty("key", str(setting.key));
+            item->setProperty("label", str(setting.label));
+            item->setProperty("help", str(setting.help));
+            item->setProperty("url", str(setting.url));
+            item->setProperty("set", setting.set);
+            settings.add(juce::var(item));
+        }
+        one->setProperty("settings", settings);
+        modules.add(juce::var(one));
+    }
     root->setProperty("modules", modules);
     return juce::JSON::toString(state, true).toStdString();
 }
