@@ -404,8 +404,10 @@ It has five tabs:
   list), make folders and delete files or folders. The browser asks before
   it deletes. An upload never replaces a file of the same name. The
   `autorun` folder is not shown.
-- **Modules**: Schwung's catalog of synths and effects. Install, update and
-  remove modules on the card (see [Schwung modules](plug-ins.md#schwung-modules)).
+- **Get more**: Ellic Studio's list of plug-ins and Schwung's catalog of
+  modules. Install, update and remove them on the card (see
+  [Get more plug-ins](plug-ins.md#get-more-plug-ins) and
+  [Schwung modules](plug-ins.md#schwung-modules)).
 - **Quickstart** and **Manual**: the quickstart and this guide. They work
   without an internet connection.
 
@@ -414,8 +416,8 @@ Melodee stops, the MPC's own web page comes back.
 
 ### A USB Ethernet adapter
 
-A USB Ethernet adapter puts the MPC on your network and online: the
-**Modules** tab and **Get more** download without a computer, and any
+A USB Ethernet adapter puts the MPC on your network and online: **Get
+more**, on the MPC and on the web page, downloads without a computer, and any
 computer, phone or tablet on the network can open the web page.
 
 1. Put the adapter in a powered USB hub and the hub in the MPC's USB-C

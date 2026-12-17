@@ -3,10 +3,10 @@
 # Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 """Builds the web page's bundle (src/melodee/web/web_bundle.h).
 
-The device page, the Modules page, the quickstart and the user guide are
+The device page, the Get more page, the quickstart and the user guide are
 written as HTML pages in the shell of src/melodee/web/static/shell.html,
 beside the style sheet, the scripts and every image the docs show. Every
-page's menu has the Modules tab; the server takes it out where there is no
+page's menu has the Get more tab; the server takes it out where there is no
 module manager (melodee/web/schwung_routes.h: melodee-move). The docs are
 converted from their Markdown here: headings, paragraphs, lists, tables,
 images, links, bold and code, which is all the user docs use. Links between
@@ -219,7 +219,7 @@ def chapters():
     return out
 
 
-# The Modules page shows text from Schwung's catalog, which anyone can write to: it allows no script but the MPC's own
+# The Get more page shows text from Schwung's catalog, which anyone can write to: it allows no script but the MPC's own
 # files, and loads nothing from anywhere else (the server sends no policy of its own).
 MODULES_POLICY = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; "
                   "base-uri 'none'; form-action 'none'")
@@ -324,7 +324,7 @@ def main():
     files["/files"] = shell("Files · Melodee", "files", (STATIC / "files.html").read_text())
     files["/app.css"] = (STATIC / "app.css").read_text()
     files["/app.js"] = (STATIC / "app.js").read_text()
-    files["/modules"] = shell("Modules · Melodee", "modules", (STATIC / "modules.html").read_text(),
+    files["/modules"] = shell("Get more · Melodee", "modules", (STATIC / "modules.html").read_text(),
                               head='\n<meta http-equiv="Content-Security-Policy" content="%s">' % MODULES_POLICY)
     files["/modules.js"] = (STATIC / "modules.js").read_text()
 

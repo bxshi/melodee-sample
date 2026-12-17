@@ -22,6 +22,7 @@ struct ModuleState {
     Support support = Support::Yes;
     std::string why_not;       // why it does not run here (Move only, not working)
     bool takes_all = false;    // removing it takes the files added to its folder too (store/store.h; never Schwung's)
+    uint64_t size = 0;         // bytes fetched to install it (store/store.h's; 0 not known: Schwung's)
     std::string again;         // why an installed one is to be installed again ("" none)
     bool python = false;       // it comes with a Python of its own (python.h):
     uint64_t python_fetch = 0, python_card = 0; // bytes fetched for it, about what it takes on the card
@@ -73,5 +74,9 @@ struct ManagerState {
         return false;
     }
 };
+
+// It as the web page reads it (manager.cpp). Ellic Studio's list (plugin_list) says `takes_all` and `size` of each
+// plug-in too, and leaves out the Schwung version modules are run for.
+std::string state_json(const ManagerState& state);
 
 } // namespace schwung

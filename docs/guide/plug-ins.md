@@ -87,6 +87,49 @@ silent while the plug-in opens. Melodee looks only at the plug-in's own file
 (a bundle's library), not at the folders beside it: after changing those,
 pick the plug-in again with **SAMPLE SELECT**.
 
+### Get more plug-ins
+
+Melodee downloads plug-ins from Ellic Studio's list: the Melodee synths, MPC
+Plaits, Neural Amp Modeler and GreasyCratez's effects with their panels. The
+list is signed, and Melodee checks the signature and each download before it
+installs anything.
+
+It needs a card in the MPC and the internet, either through the computer (see
+[Share your computer's internet](#share-your-computers-internet)) or through
+[a USB Ethernet adapter](projects-and-files.md#a-usb-ethernet-adapter).
+
+**On the MPC**, open the plug-in picker for an instrument or an effect slot.
+The main list ends with **Get more**. Push the encoder on it: the MPC lists
+the plug-ins for that slot. GreasyCratez's effects are in the
+**GreasyCratez** folder.
+
+- Turn the encoder to move through the list. Push it to read about the
+  plug-in; push it again to go back.
+- **B3** (**INSTALL**) installs the plug-in while the song plays. Its row
+  shows how far it is.
+- Once the plug-in is installed, **B3** says **LOAD**: it loads the plug-in
+  into the slot you opened the picker for.
+- **B3** says **UPDATE** when there is another version. Files you added to
+  the plug-in's folder stay.
+- **B2** (**REMOVE**) removes the plug-in from the card, once you confirm.
+  The question says whether files you added stay or go too. They go with a
+  plug-in you copied to the card yourself.
+- **B1** (**BACK**) goes back.
+
+**In the browser**, open **http://melodee.local** and click **Get more**,
+then **Ellic Studio**. Search, or click **Instruments**, **Effects**,
+**GreasyCratez**, **Installed** or **Updates** to narrow the list.
+**Install**, **Update** and **Remove** do the same as on the MPC, and
+**Update all** installs every update. Load the plug-in on the MPC, from the
+plug-in picker.
+
+If a row says **Its panel is missing**, the effect works without its own
+screen. Click **Install again** to download the panel; on the MPC, push the
+encoder on the plug-in and press **B3** (**INSTALL AGAIN**).
+
+Without the internet the list is the one the MPC last read, and says how old
+it is.
+
 ## Plug-in instruments
 
 1. Select an empty track with **PAD BANK** + pad. Stage shows the
@@ -378,7 +421,7 @@ Screen makers: [Companion screens](../PLUGIN_COMPANIONS.md).
 [Schwung](https://github.com/charlesvestal/schwung) is a module system for
 Ableton Move. Its synths, audio effects and MIDI effects play in Melodee.
 Install them on the MPC itself, from **Get more** in the plug-in picker, or
-from the **Modules** tab of the web page, then pick them as you pick a
+from the **Get more** tab of the web page, then pick them as you pick a
 plug-in.
 
 ### Install a module
@@ -386,8 +429,8 @@ plug-in.
 1. Connect the MPC to your computer with USB-C, and share the computer's
    internet with the MPC (see
    [Share your computer's internet](#share-your-computers-internet)).
-2. Open **http://melodee.local** and click **Modules**. The tab lists
-   Schwung's catalog.
+2. Open **http://melodee.local** and click **Get more**, then **Schwung**.
+   The tab lists Schwung's catalog.
 3. Search, or click **Synths**, **Audio FX**, **MIDI FX**, **Installed** or
    **Updates** to narrow the list.
 4. Click **Install**. The modules it needs install first.
@@ -458,7 +501,7 @@ card.
 ### Share your computer's internet
 
 The MPC has no Wi-Fi: it goes online through the computer it is connected
-to by USB-C. Turn sharing on once. The **Modules** tab shows these steps
+to by USB-C. Turn sharing on once. The **Get more** tab shows these steps
 when the MPC has no internet.
 
 Share to the MPC's USB network alone: not to Wi-Fi as well, and not as a
@@ -570,8 +613,8 @@ GitHub, where its Python comes from. Installed from a file too, it fetches
 its Python, so share the internet first.
 
 Two of its sources need a key of your own, free, typed in the module's
-settings: on the **Modules** tab, click **Details** on Webstream's row and
-type it under **Settings**, then click **Save**. Melodee keeps it on the
+settings: on the **Get more** tab, under **Schwung**, click **Details** on
+Webstream's row and type it under **Settings**, then click **Save**. Melodee keeps it on the
 card, in Webstream's `secrets` folder, and does not show it again; **Clear**
 deletes it. Updating Webstream keeps it. Webstream reads it as it starts,
 so a key you save is used from the next time Webstream is loaded.

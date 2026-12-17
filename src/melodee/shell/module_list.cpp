@@ -245,7 +245,7 @@ std::vector<ModuleLine> module_lines(const ManagerState& state, const ModuleStat
     if (module.installed && !module.settings.empty()) {
         std::vector<std::string> labels;
         for (const auto& s : module.settings) labels.push_back(s.label.empty() ? s.key : s.label);
-        out.push_back({Kind::Note, "Its settings (" + joined(labels) + ") are typed on the web page's Modules tab."});
+        out.push_back({Kind::Note, "Its settings (" + joined(labels) + ") are typed on the web page's Get more tab."});
     }
     if (!module.min_host.empty() && module.support == Support::Yes) out.push_back({Kind::Fact, "Needs Schwung " + module.min_host + " or newer"});
     return out;

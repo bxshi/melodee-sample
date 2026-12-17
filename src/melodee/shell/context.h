@@ -608,7 +608,7 @@ public:
     std::array<std::string, 2> plugin_folders {};
     // GET MORE (shell/module_jobs.cpp, pages/modules_page.cpp): Schwung's modules from its catalog, installed, updated
     // and removed by the app's manager (schwung/manager.h, set by the app where Melodee installs them itself: the MPC),
-    // as the web page's Modules tab does, for the slot the picker was opened for. Its state looked at a few times a
+    // as the web page's Get more tab does, for the slot the picker was opened for. Its state looked at a few times a
     // second while the page is open or a job of it is under way, kept as `modules_view` for the screen; each result
     // that came since said once (`modules_said`).
     schwung::Manager* modules = nullptr;

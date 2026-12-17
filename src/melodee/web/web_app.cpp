@@ -209,6 +209,7 @@ Reply WebApp::handle(const Request& request, const Body& body) {
     // The PIN's page, open since before the cable was back: no PIN any more, so its Open gets on.
     if (request.method == "POST" && request.path == "/pin") return {200, "application/json; charset=utf-8", "{}"};
     if (Reply reply; modules_request(manager.load(), current().card_lent, request, body, reply)) return reply;
+    if (Reply reply; store_request(plugin_store.load(), current().card_lent, request, reply)) return reply;
     if (get && request.path == "/status") return status();
     if (get && request.path == "/plugins") return plugins();
     if (get && request.path == "/mirror") return mirror();

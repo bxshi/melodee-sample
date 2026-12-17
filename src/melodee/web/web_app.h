@@ -31,9 +31,10 @@
 // The page's thread writes the card only while the base has it home; the
 // service thread says so in publish().
 //
-// Where Schwung's modules live on the card (melodee-sample), a Modules tab
-// too: its requests go to the manager (schwung_routes.h); without one
-// (melodee-move: Schwung has a page of its own there) the tab is in no menu.
+// Where plug-ins and Schwung's modules are kept on the card (melodee-sample),
+// a Get more tab too: its requests go to the store and the manager
+// (schwung_routes.h); without a manager (melodee-move: Schwung has a page of
+// its own there) the tab is in no menu.
 namespace melodee::web {
 
 // Port 80, which the stock web server gives up while Melodee runs (melodee_app.cpp); 8080 when it is held.
@@ -72,8 +73,9 @@ public:
     bool take_rescan() { return rescan.exchange(false); } // an update zip came: check the card again now
     bool take_note(std::string& text);                    // "Installed Melodee Poly", for the header
     bool take_files_changed() { return files_changed.exchange(false); } // the page changed the card: look again
-    // The Modules tab's manager, which outlives the page (MelodeeApp stops the page first); null: no tab.
+    // The Get more tab's manager and store, which outlive the page (MelodeeApp stops the page first); no manager: no tab.
     void use_manager(schwung::Manager* modules) { manager = modules; }
+    void use_store(store::Store* plugins) { plugin_store = plugins; }
     // Any thread: who may ask (Request::peer, as the MPC's lease says: net/usb_lease.h may_ask()); anyone else is
     // refused (403) before any route, page or upload body. Unset (melodee-move, the tests): whoever reaches it.
     void only_from(std::function<Asker(uint32_t peer)> rule);
@@ -103,6 +105,7 @@ private:
     std::string note;
     std::atomic<bool> rescan {false}, files_changed {false};
     std::atomic<schwung::Manager*> manager {nullptr};
+    std::atomic<store::Store*> plugin_store {nullptr};
     std::atomic<net::PageAccess*> access {nullptr};
     std::function<Asker(uint32_t)> allowed; // under `lock`; empty: anyone
     bool closing = false; // under `lock`

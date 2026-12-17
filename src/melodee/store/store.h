@@ -95,6 +95,9 @@ public:
     bool install(const std::string& id);
     bool remove(const std::string& id); // refused in `last` while an installed plug-in needs it, but one it needs itself
     bool update_all();
+    // As schwung::Manager's: whether the page may name `id`, a plug-in of the list held; a card given, taken up or not yet.
+    bool knows(const std::string& id) const;
+    bool has_card() const;
     // Any thread, never waiting for the network or the card; asking queues a fetch of the list when it is due (5 minutes
     // old, never fetched, or a minute after one failed). As manager_state.h says, with these meanings:
     //   card: the card's top folder. job.step: catalog (the list), download, install, remove. A card being taken up is a
@@ -103,7 +106,7 @@ public:
     //   list's group; latest: its version; installed_version: that version where the copy on the card is it, else empty;
     //   update: the copy is another version's, or one copied there by hand whose library differs; takes_all: a removal
     //   takes the files added to its folder too, so the question before it has to say so. needs: the other entries' ids in
-    //   the list's `needs`. again: the copy on the card has no companion panel, and the list names one.
+    //   the list's `needs`. size: its zip's. again: the copy on the card has no companion panel, and the list names one.
     // last.ok with a `why`: done, with something to tell (the panel is missing, or is still the old one).
     schwung::ManagerState state();
     bool take_changed(); // plug-ins installed, updated or removed since: the rack looks again

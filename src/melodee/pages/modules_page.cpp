@@ -11,7 +11,7 @@
 // B2 REMOVE asks first, and is refused while an installed module needs it. Offline, the catalog last fetched is listed
 // and says so; INSTALL then says how the MPC goes online (through the computer, over the USB cable) with TRY AGAIN, as
 // it does with no catalog at all. B1 goes back: out of the sheet, the module, then to the picker on Get more. The
-// words are the web page's Modules tab's (shell/module_list.h).
+// words are the web page's Get more tab's (shell/module_list.h).
 // Ellic Studio's plug-in list (store/store.h) the same way, from the Get more row ending the main Plugins list
 // (UiState::modules_source): its instruments, or its effects and then a folder for each group (GreasyCratez's), which
 // Push or B3 OPEN opens and B1 leaves. A plug-in whose panel is missing is loaded by B3 in the list, and installed again

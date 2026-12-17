@@ -10,7 +10,7 @@
 
 // GET MORE's list (pages/modules_page.cpp, shell/module_jobs.cpp): which of Schwung's modules it shows for the picker's
 // slot, what B3 does on one, and the words for each, from the manager's state (schwung/manager_state.h) as the web
-// page's Modules tab words the same facts (src/melodee/web/static/modules.js). The same for Ellic Studio's plug-in list
+// page's Get more tab words the same facts (src/melodee/web/static/modules.js). The same for Ellic Studio's plug-in list
 // (store/store.h), whose state says which it is (ManagerState::plugin_list): its plug-ins are the "modules" here, with
 // words and groups of their own. No drawing: the page draws them, and the checks read them.
 namespace melodee {

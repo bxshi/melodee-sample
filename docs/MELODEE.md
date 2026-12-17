@@ -26,6 +26,7 @@ sample-base runtime in the `base/` submodule. Layering follows
 | `engine/` | Audio: DSP pieces, the sampler, PLUGIN tracks' engine and MIDI's silent one, effects and punches, the Looper (`looper.*`), the engine host (16 tracks and L1–L4, mixer, sequencer clock, MIDI out timing) and the command queue that feeds it. |
 | `plugin/` | Plug-ins (below, "Plug-ins"): the rack that loads them on its own thread, JUCE's headless VST3 and LV2 hosts, Melodee's own CLAP host (`clap_instance.*`) and VST2 host with its 32-bit bridge (`bridge32/`), the GUI-library stubs and bridge runtime carried in the binary. Only `plugin_runner.h` reaches the engine host. |
 | `schwung/` | Schwung's modules (below, "Schwung modules"): the module host, shared with melodee-move; on the MPC, its device (`mpc_device.*`), the view, the catalog's manager and installer. |
+| `store/` | Ellic Studio's plug-in list (below, "Ellic Studio's plug-in list"): the list and its signature, the store's thread, the installer on the card. |
 | `net/` | The internet a computer shares over the cable (`usb_lease.*`) and HTTPS through the MPC's libcurl (`https.*`), for the manager. |
 | `ui/` | The design system: tokens, the Rubik typeface, the components every page is built from. |
 | `pages/` | One file per page: what it draws from a snapshot and what its pads, pots, wheel and soft keys do. |
@@ -3253,8 +3254,9 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   (`Device::sounds_clocked`; Breakbeat plays from it). A project keeps each
   module's values, its preset, a synth's `state` and its pages' places.
   Pages: above, "A plug-in's own screen", and `schwung/host.js`.
-- **The tab** (`web/schwung_routes.*`, `web/static/modules.*`): GET
-  `/modules`, `/modules.js`, `/schwung/state`; POST `/schwung/refresh`,
+- **The tab**, Get more on the page, with Schwung's side and Ellic Studio's
+  (below, "Ellic Studio's plug-in list") (`web/schwung_routes.*`,
+  `web/static/modules.*`): GET `/modules`, `/modules.js`, `/schwung/state`; POST `/schwung/refresh`,
   `/schwung/install?id=`, `/schwung/remove?id=`, `/schwung/update-all`,
   `/schwung/upload?name=` (the body a `.tar.gz` or `.tgz`, streamed onto
   the card). A post answers 202 once queued, 400 an id or file name it
@@ -3491,6 +3493,58 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   Installing, reinstalling and removing modules while the song plays does
   not disturb it.
 
+## Ellic Studio's plug-in list
+
+Plug-ins for the MPC found, installed, updated and removed by Melodee itself
+(`store/`), beside Schwung's modules and on the same pages. Design:
+[the spec](superpowers/specs/2026-12-17-ellic-plugin-list-design.md). The
+user's side: [Get more plug-ins](guide/plug-ins.md#get-more-plug-ins).
+
+- **The list** (`store/list.*`):
+  `https://ellicstudio.com/releases/list/plugins.json`, its Ed25519 signature
+  beside it as `plugins.json.sig`, made with Melodee's release key. It is
+  used only where the signature verifies under the public key in the binary
+  (the MPC's `openssl`, as for a release) and its `serial` is not lower than
+  the held one's, so an old list cannot come back. An entry names a zip on
+  GitHub with its size and SHA-256, the plug-in's folder, its main library's
+  SHA-256 (how an installed copy is known to be that version), the folders an
+  update keeps, and its companion panel.
+- **The store** (`store/store.*`): its own thread, one job at a time,
+  started where plug-ins live on a card (`Device::on_card`: the MPC). Its
+  calls and its state's shape are `schwung::Manager`'s
+  (`schwung/manager_state.h`), so GET MORE and the page read both. The list
+  is kept 5 minutes, the last good copy on the card.
+- **On the card** (`store/plugin_installer.*`). The list and downloads are in
+  `Melodee/Cache/plugin-list/`. A plug-in is unpacked in
+  `Melodee/Plugins/.melodee-store/` and renamed into place; a change cut by a
+  pulled card is finished or undone when the card is back. `.melodee-files`
+  in the plug-in's folder names the files the install put there: an update
+  and a removal leave the others. A copy without that record (copied by hand)
+  is removed whole but for the list's `keep` folders, and the question before
+  it says so (`takes_all`). Panels go to `Melodee/Plugin Screens/`.
+- **On the MPC.** The Plugins list ends with a Get more row for an instrument
+  or an effect slot, none for MIDI FX; it opens GET MORE
+  (`pages/modules_page.cpp`) on this list (`UiState::modules_source`), the
+  GreasyCratez effects in a folder of their own.
+- **The page's routes** (`web/schwung_routes.*`, `store_request()`): GET
+  `/store/state`; POST `/store/refresh`, `/store/install?id=`,
+  `/store/remove?id=`, `/store/update-all`. They are answered by the code
+  that answers `/schwung/`, with the same codes, behind the same checks (who
+  may ask, the PIN, the host, X-Melodee on posts). There is no upload and no
+  setting. The state has two fields Schwung's has not, `takes_all` and
+  `size`, and no `host_version`; `subcategory` is the list's group. Without a
+  store every one is 404.
+- **Tests' settings.** `$MELODEE_STORE_LIST` names another list (its
+  signature at the same address with `.sig`), `$MELODEE_STORE_GITHUB` stands
+  in for `https://github.com`, `$MELODEE_OPENSSL` names the openssl, and
+  `$MELODEE_STORE_CUT=<step>` ends an install at a step, as a pulled card
+  would. `$MELODEE_NET_PLAIN`, `$MELODEE_NET_CA` and `$MELODEE_CURL` are as
+  for Schwung's manager.
+- **Check.** `melodee --melodee-store WORK LISTS SERVED KEY`
+  (`store_check.cpp`, run by `tests/test_store.py`) goes through GET MORE on
+  a real shell against stand-in servers: install, LOAD, update, a missing
+  panel, remove, the card pulled, offline.
+
 ## Files on the card
 
 - `Melodee/Projects/**.mldp`: tagged sections, so older files stay
@@ -3511,7 +3565,14 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   and the rest of the project plays. Saving the project from that build
   writes it without those pads; to keep them, do not save it there.
 - `Melodee/Sounds/<name>.mlds`: a sound's values and mod routes.
-- `Melodee/Plugins/`: plug-ins, read only (above, "Plug-ins").
+- `Melodee/Plugins/`: plug-ins (above, "Plug-ins"). Written by the zips'
+  installer and the store alone: `.melodee-store/` there is the store's work
+  folder, `.melodee-files` in a plug-in's folder its record of the files it
+  put there (above, "Ellic Studio's plug-in list").
+- `Melodee/Cache/plugin-list/`: the last good plug-in list with its
+  signature (`plugins.json`, `plugins.json.sig`), a zip while it comes
+  (`download.zip`) and the companion panels' zip (`panels.zip`). May be
+  deleted.
 - `Melodee/Plugin Data/`: the plug-ins' home: their presets and settings
   (above, "Plug-ins").
 - `Melodee/Schwung/`: Schwung's folder as modules see it through the view
@@ -3779,8 +3840,8 @@ Melodee stops the stock web server
 (`az0x-webserver`, Akai's updater) as the page starts and takes port 80; the
 base's `restore-stock.sh` starts it again whenever Melodee stops, a crash
 too. If port 80 is still held, the page is on port 8080.
-It has five tabs: **Device**, **Files**, **Modules** (above, "Schwung
-modules"), **Quickstart** and **Manual**.
+It has five tabs: **Device**, **Files**, **Get more** (above, "Schwung
+modules" and "Ellic Studio's plug-in list"), **Quickstart** and **Manual**.
 **Files** (`web/card_files.*`) lists the card's folders (hidden files and
 System Volume Information left out), plays audio files in the browser,
 downloads any file, uploads files by button or drop into the folder open

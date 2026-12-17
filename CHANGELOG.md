@@ -20,6 +20,10 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 - **Two more loops for kit pads.** **LOOP** now goes through On, Ping-pong, Quantum and Off.
   - **Ping-pong** plays to the end, back to the loop point and up again (issue 167).
   - **Quantum** holds the tail of the sound at its level, so a bass note, a chord or a cymbal sustains for as long as the pad plays. **END** sets where it is held.
+- **Get more plug-ins.** Melodee installs plug-ins from Ellic Studio's signed list: the Melodee synths, MPC Plaits, Neural Amp Modeler and GreasyCratez's effects with their panels.
+  - On the MPC: **Get more**, at the end of the plug-in picker's main list. **B3** installs, updates and loads, **B2** removes.
+  - In the browser: the **Get more** tab of **http://melodee.local**. It holds Schwung's modules too.
+  - It needs a card and the internet, through your computer or a USB Ethernet adapter. Files you added to a plug-in's folder stay when it is updated.
 - **Schwung modules.** Synths, audio effects and MIDI effects made for [Schwung](https://github.com/charlesvestal/schwung) on Ableton Move play in Melodee.
   - Install, update and remove them on the web page's new **Modules** tab. Share your computer's internet with the MPC first: the tab shows how on macOS, Windows and Linux. **Install from a file** takes a module's archive without the internet.
   - Or on the MPC itself: **Get more**, at the end of the plug-in picker's **Schwung** folder, lists the modules for the slot you opened the picker for. **B3** installs one while the song plays, its row showing how far it is, then loads it into that slot. **B2** removes one, once you confirm. Without the internet it lists the catalog it last read and says how to share your computer's internet.

@@ -189,6 +189,16 @@ bool Store::install(const std::string& id) { return queue({Job::Kind::Install, i
 bool Store::remove(const std::string& id) { return queue({Job::Kind::Remove, id, true}); }
 bool Store::update_all() { return queue({Job::Kind::UpdateAll, "", true}); }
 
+bool Store::knows(const std::string& id) const {
+    std::lock_guard<std::mutex> held(lock);
+    return find(id) != nullptr;
+}
+
+bool Store::has_card() const {
+    std::lock_guard<std::mutex> held(lock);
+    return !wanted.empty();
+}
+
 bool Store::take_changed() { return changed.exchange(false); }
 
 // ---------------------------------------------------------------- the thread
@@ -799,6 +809,7 @@ schwung::ManagerState Store::state() {
         one.subcategory = entry.group;
         one.latest = entry.version;
         one.in_catalog = true;
+        one.size = entry.size;
         one.needs = needs_of(entry);
         if (const auto there = places.find(entry.id); there != places.end()) {
             const bool same = there->second.copy.state == OnCard::Same;

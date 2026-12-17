@@ -1213,8 +1213,9 @@ ManagerState Manager::state() {
     return out;
 }
 
-std::string Manager::state_json() {
-    const ManagerState now = state();
+std::string Manager::state_json() { return schwung::state_json(state()); }
+
+std::string state_json(const ManagerState& now) {
     auto* root = new juce::DynamicObject();
     const juce::var state(root);
 
@@ -1264,7 +1265,7 @@ std::string Manager::state_json() {
     upload->setProperty("most", juce::int64(now.upload_most));
     upload->setProperty("refused", str(now.upload_refused));
     root->setProperty("upload", juce::var(upload));
-    root->setProperty("host_version", host_version);
+    if (!now.plugin_list) root->setProperty("host_version", host_version);
     juce::var taxonomy;
     if (!now.taxonomy.empty()) taxonomy = juce::JSON::parse(juce::String::fromUTF8(now.taxonomy.data(), int(now.taxonomy.size())));
     root->setProperty("taxonomy", taxonomy);
@@ -1314,6 +1315,10 @@ std::string Manager::state_json() {
             settings.add(juce::var(item));
         }
         one->setProperty("settings", settings);
+        if (now.plugin_list) {
+            one->setProperty("takes_all", m.takes_all);
+            one->setProperty("size", juce::int64(m.size));
+        }
         modules.add(juce::var(one));
     }
     root->setProperty("modules", modules);

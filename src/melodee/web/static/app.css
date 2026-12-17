@@ -249,7 +249,7 @@ button.quiet:hover { color: var(--text); filter: none; border-color: var(--dim);
 /* Five tabs in a 360 px phone's width, with room for a scrollbar. */
 @media (max-width: 380px) { .tabs { gap: 0; } .tabs a { padding: 0 5px; letter-spacing: .02em; } }
 
-/* Modules: Schwung's catalog. The kinds as a row of pads, lit as the MPC's are when pressed; each module a lane in
+/* Get more: Ellic Studio's plug-ins, Schwung's modules. The kinds as a row of pads, lit as the MPC's are when pressed; each a lane in
    its kind's colour, with what it needs said on it before it is installed. */
 .mod-head { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }
 .mod-head h1 { font-size: 38px; line-height: 1.15; font-weight: 600; margin: 0; letter-spacing: -.01em; }
@@ -259,6 +259,7 @@ button.quiet:hover { color: var(--text); filter: none; border-color: var(--dim);
 .catalog-line[data-state=stale] { color: var(--amber); }
 .catalog-line[data-state=off] .led { border-color: var(--rec); }
 .catalog-line[data-state=busy] .led { background: var(--amber); border-color: var(--amber); animation: pulse 1s ease-in-out infinite; }
+#sides { margin-top: 12px; }
 .mod-lead { max-width: 640px; margin: 10px 0 22px; color: var(--sec); font-size: 17px; }
 button.small { padding: 8px 14px; font-size: 12px; border-radius: 8px; }
 button[aria-disabled=true] { background: var(--line); color: var(--dim); border-color: transparent; cursor: default; filter: none; }
@@ -277,7 +278,7 @@ button[aria-disabled=true] { background: var(--line); color: var(--dim); border-
 .offline p { margin: 0 0 14px; color: var(--sec); }
 .offline .aside a { color: var(--ice); }
 .os-pick { display: flex; gap: 6px; margin: 4px 0 14px; }
-.os-pick [aria-pressed=true] { color: var(--bg); background: var(--amber); border-color: var(--amber); }
+.os-pick button[aria-pressed=true] { color: var(--bg); background: var(--amber); border-color: var(--amber); }
 .os-steps { margin: 0 0 16px; padding: 0; list-style: none; counter-reset: step; display: flex; flex-direction: column; gap: 8px; }
 .os-steps li { counter-increment: step; position: relative; padding: 2px 0 2px 34px; color: var(--sec); }
 .os-steps li::before { content: counter(step); position: absolute; left: 0; top: 1px; width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center;
@@ -360,7 +361,7 @@ details.group[open] > summary::after { transform: translateY(0) rotate(-135deg);
 .mod-note a { color: var(--ice); }
 .mod-acts, .mod .ask { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
 .mod .go { --tone: var(--stripe); }
-.mod .ask { flex-wrap: wrap; justify-content: flex-end; }
+.mod .ask { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; }
 .ask-words { font-size: 14px; color: var(--text); margin-right: 4px; overflow-wrap: anywhere; }
 .row-bar { position: absolute; left: 4px; right: 0; bottom: 0; height: 3px; border-radius: 0; --tone: var(--stripe); }
 .mod-more { flex-basis: 100%; }
@@ -400,7 +401,9 @@ details.group[open] > summary::after { transform: translateY(0) rotate(-135deg);
   .pad-count { font-size: 22px; }
   .mod-tools { flex-wrap: wrap; }
   #update-all { width: 100%; }
+  .mod-acts { flex: 0 1 auto; flex-wrap: wrap; }
 }
+@media (max-width: 380px) { .pad { padding: 10px 4px 8px 8px; } .pad-name { letter-spacing: .03em; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // GET MORE (pages/modules_page.cpp): Schwung's modules got from its catalog on the device, for the slot the picker
-// was opened for, through the manager the web page's Modules tab uses (schwung/manager.h), only ever as that page uses
+// was opened for, through the manager the web page's Get more tab uses (schwung/manager.h), only ever as that page uses
 // it: install(), remove(), refresh(), and its state. Ellic Studio's plug-ins the same way through the plug-in store
 // (store/store.h), whose calls and state are the manager's. Nothing here waits for the network or the card: each has a
 // thread of its own for the work, and its state is looked at a few times a second while its page is open or a job of it

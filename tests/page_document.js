@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // A stand-in for the few parts of a browser a page's script uses, for tests/page_script.cpp: a document made from the
 // page's own HTML, elements (text, attributes, classes, hidden, children, simple selectors, focus as a browser keeps
-// it), session storage, timers on a clock the test moves, and fetch and XMLHttpRequest answered by the test. Run before
+// it), session and local storage, timers on a clock the test moves, and fetch and XMLHttpRequest answered by the test. Run before
 // the script, then the test (tests/modules_page.js).
 "use strict";
 
@@ -155,15 +155,19 @@ globalThis.document = document;
 globalThis.Element = Element;
 globalThis.page = html => { document.body.replaceChildren(); parse(html, document.body); };
 
-const stored = new Map();
 const windowListeners = {};
 globalThis.window = globalThis;
-globalThis.sessionStorage = {
-  getItem: k => stored.has(k) ? stored.get(k) : null,
-  setItem: (k, v) => stored.set(k, String(v)),
-  removeItem: k => stored.delete(k),
-  clear: () => stored.clear(),
+const storage = () => {
+  const stored = new Map();
+  return {
+    getItem: k => stored.has(k) ? stored.get(k) : null,
+    setItem: (k, v) => stored.set(k, String(v)),
+    removeItem: k => stored.delete(k),
+    clear: () => stored.clear(),
+  };
 };
+globalThis.sessionStorage = storage();
+globalThis.localStorage = storage();
 globalThis.navigator = {userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"};
 globalThis.addEventListener = (type, fn) => { (windowListeners[type] = windowListeners[type] || []).push(fn); };
 globalThis.dispatchWindow = event => { for (const fn of windowListeners[event.type] || []) fn(event); };

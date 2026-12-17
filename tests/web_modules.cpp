@@ -1,20 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
-// The Modules tab's requests (melodee/web/schwung_routes.h) on the web page's own server (web_server.h), asked as the
-// page asks them, with a manager (schwung/manager.h) fed by the stand-in catalog in its page form
-// (tests/schwung/catalog_server.py) and a card that is a folder. Run by tests/test_web_server.py:
+// Get more's requests (melodee/web/schwung_routes.h) on the web page's own server (web_server.h), asked as the page asks
+// them, with a manager (schwung/manager.h) fed by the stand-in catalog in its page form (tests/schwung/catalog_server.py),
+// then with a store (store/store.h) fed by the signed lists of tests/test_store.py, and a card that is a folder. Run by
+// tests/test_web_server.py:
 //
-//   web_modules ARCHIVES WORK          the checks; ARCHIVES the module archives tests/test_schwung_manager.py makes,
-//                                      WORK an empty folder (the card is made in it)
+//   web_modules ARCHIVES WORK          the checks with a manager; ARCHIVES the module archives
+//                                      tests/test_schwung_manager.py makes, WORK an empty folder (the card is made in it)
+//   web_modules --store ARCHIVES WORK LISTS KEY   those with a store; ARCHIVES what is served, the list there too
+//                                      (plugins.json), LISTS the lists to serve, KEY the public key they are signed for
 //   web_modules --serve PORT WORK      the whole page served on PORT (the bundle, the tab, a stand-in /status), and
 //                                      /test/card?to=home|none|lent to take the card away, /test/network?wait=S for a
 //                                      check that fails for the network's sake after S seconds: for a browser to look at
 //
-// The stand-in's addresses come from the environment (MELODEE_SCHWUNG_*, MELODEE_NET_*, MELODEE_TEST_PLAIN). Each
-// request goes through the handler WebApp::handle() is (web_app.cpp): modules_request() first, then the bundle by
-// bundled_reply().
+// The stand-in's addresses come from the environment (MELODEE_SCHWUNG_*, MELODEE_STORE_*, MELODEE_NET_*,
+// MELODEE_TEST_PLAIN). Each
+// request goes through the handler WebApp::handle() is (web_app.cpp): modules_request() and store_request() first, then the
+// bundle by bundled_reply().
 #include "melodee/net/https.h"
 #include "melodee/schwung/manager.h"
+#include "melodee/store/store.h"
 #include "melodee/web/schwung_routes.h"
 #include "melodee/web/web_bundle.h"
 #include "melodee/web/web_server.h"
@@ -74,10 +79,12 @@ bool wait_until(Done done, double seconds = 30) {
 // device page's /status, for the header's link.
 struct Page {
     schwung::Manager* manager = nullptr;
+    store::Store* plugins = nullptr;
     std::atomic<bool> lent {false};
     Reply operator()(const Request& request, const Body& body) {
         Reply reply;
         if (modules_request(manager, lent, request, body, reply)) return reply;
+        if (store_request(plugins, lent, request, reply)) return reply;
         if (request.path == "/status")
             return {200, "application/json; charset=utf-8", "{\"version\":\"test\",\"card\":true,\"offer\":null,\"phase\":\"none\","
                     "\"error\":\"\",\"card_free\":20000000000,\"card_total\":32000000000}"};
@@ -142,7 +149,8 @@ Answer ask(uint16_t port, const std::string& method, const std::string& target, 
     c.send(head(method, target, body.size(), melodee) + body);
     return parsed(c.answer());
 }
-juce::var state(uint16_t port) { return ask(port, "GET", "/schwung/state").json(); }
+std::string side = "/schwung"; // which of the two the checks below ask: /schwung or /store
+juce::var state(uint16_t port) { return ask(port, "GET", side + "/state").json(); }
 // A query's value as the page's encodeURIComponent() sends it: every byte but letters and digits as %XX.
 std::string encoded(const std::string& text) {
     std::string out;
@@ -215,23 +223,24 @@ void test_without_manager() {
     std::string error;
     CHECK(server.start(0, [&](const Request& r, const Body& b) { return page(r, b); }, error));
     const uint16_t port = server.port();
-    for (const char* path : {"/modules", "/modules/", "/modules.js", "/schwung/state", "/schwung/nothing"})
+    for (const char* path : {"/modules", "/modules/", "/modules.js", "/schwung/state", "/schwung/nothing", "/store/state", "/store/nothing"})
         CHECK(ask(port, "GET", path).status == 404);
     for (const char* path : {"/schwung/refresh", "/schwung/install?id=fake", "/schwung/remove?id=fake", "/schwung/update-all",
-                             "/schwung/upload?name=fake.tar.gz"})
+                             "/schwung/upload?name=fake.tar.gz", "/store/refresh", "/store/install?id=good", "/store/remove?id=good",
+                             "/store/update-all"})
         CHECK(ask(port, "POST", path, "x").status == 404);
     // No page's menu has the tab: it is not there at all, not only dead.
     for (const char* path : {"/", "/files", "/docs/quickstart", "/docs/manual"}) {
         const auto got = ask(port, "GET", path);
         CHECK(got.status == 200 && got.body.find("<nav class=\"tabs\"") != std::string::npos);
-        CHECK(got.body.find("/modules") == std::string::npos && got.body.find(">Modules<") == std::string::npos);
+        CHECK(got.body.find("/modules") == std::string::npos && got.body.find(">Get more<") == std::string::npos);
     }
     server.stop();
     // The bundle's pages hold the tab; taken out, only its line goes.
     const auto file = bundled("/");
     CHECK(bool(file));
     if (file) {
-        const std::string whole(file.data, file.size), tab = "<a href=\"/modules\">Modules</a>";
+        const std::string whole(file.data, file.size), tab = "<a href=\"/modules\">Get more</a>";
         CHECK(bundled_reply(file, true).body == whole && whole.find(tab) != std::string::npos);
         const auto at = whole.find(tab);
         if (at != std::string::npos) {
@@ -270,10 +279,10 @@ void test_with_manager(const fs::path& archives, const fs::path& work) {
     // The page and its script; the tab in every page's menu.
     auto got = ask(port, "GET", "/modules");
     CHECK(got.status == 200 && got.type == "text/html; charset=utf-8" && got.body.find("<script src=\"/modules.js\"") != std::string::npos);
-    CHECK(got.body.find("<a href=\"/modules\" aria-current=\"page\">Modules</a>") != std::string::npos);
+    CHECK(got.body.find("<a href=\"/modules\" aria-current=\"page\">Get more</a>") != std::string::npos);
     got = ask(port, "GET", "/modules.js");
     CHECK(got.status == 200 && got.type == "text/javascript; charset=utf-8" && !got.body.empty());
-    CHECK(ask(port, "GET", "/").body.find("<a href=\"/modules\">Modules</a>") != std::string::npos);
+    CHECK(ask(port, "GET", "/").body.find("<a href=\"/modules\">Get more</a>") != std::string::npos);
 
     // The state, the catalog's text in it as text: JSON, never HTML.
     CHECK(wait_until([&] { return bool(state(port)["catalog"]["live"]); }));
@@ -288,6 +297,7 @@ void test_with_manager(const fs::path& archives, const fs::path& work) {
     CHECK(text(hostile["name"]) == hostile_name && text(hostile["description"]) == hostile_text && text(hostile["author"]) == hostile_text
           && text(hostile["requires"]) == hostile_text);
     CHECK(got.body.find(hostile_name) != std::string::npos); // as it came, in a JSON string: no entity, nothing cut out
+    CHECK(!hostile.hasProperty("takes_all") && !hostile.hasProperty("size")); // the store's alone
     CHECK(text(module_in(now, "dexed")["requires"]).find(".syx") != std::string::npos && text(module_in(now, "control")["support"]) == "move_only");
 
     // A post needs X-Melodee (the server's own refusal, before the tab sees it), and only the tab's ids.
@@ -528,6 +538,126 @@ void test_with_manager(const fs::path& archives, const fs::path& work) {
     manager.stop();
 }
 
+// ---------------------------------------------------------------- with a store: /store/...
+
+void test_with_store(const fs::path& archives, const fs::path& work, const fs::path& lists, const fs::path& key) {
+    side = "/store";
+    const fs::path card = work / "card", plugins = card / "Melodee/Plugins", ram = work / "ram";
+    fs::create_directories(plugins);
+    fs::create_directories(ram);
+    const auto serve_list = [&](const std::string& name) {
+        for (const char* end : {"", ".sig"})
+            fs::copy_file(lists / (name + ".json" + end), archives / (std::string("plugins.json") + end), fs::copy_options::overwrite_existing);
+    };
+    serve_list("one");
+    store::StoreLimits limits;
+    limits.mounted = [](int) { return true; }; // the card is a folder here
+    limits.room = [](int) { return uint64_t(1) << 40; };
+    limits.run = ram.string();
+    const std::string key_pem = read(key);
+    store::Store store(key_pem.c_str(), store::store_sources(), limits);
+    store.start();
+    store.set_card(card.string());
+    Page page;
+    page.plugins = &store;
+    Server server;
+    std::string error;
+    CHECK(server.start(0, [&](const Request& r, const Body& b) { return page(r, b); }, error));
+    const uint16_t port = server.port();
+
+    // The state: as the manager's, with what the page needs of a plug-in and Schwung's has not.
+    CHECK(wait_until([&] { const auto now = state(port); return bool(now["catalog"]["live"]) && now["job"].isVoid(); }));
+    auto got = ask(port, "GET", "/store/state");
+    CHECK(got.status == 200 && got.type == "application/json; charset=utf-8");
+    auto now = got.json();
+    CHECK(now["lent"].isBool() && !bool(now["lent"]) && text(now["card"]) == card.string() && now["last"].isVoid() && now["queue"].isArray());
+    const auto echo = module_in(now, "echo"), good = module_in(now, "good");
+    CHECK(text(echo["name"]) == "Echo" && text(echo["type"]) == "audio_fx" && text(echo["subcategory"]) == "Group" && text(echo["author"]) == "Tests"
+          && text(echo["latest"]) == "1.0.0" && text(echo["again"]).empty() && !bool(echo["installed"]));
+    CHECK(juce::int64(echo["size"]) == juce::int64(fs::file_size(archives / "echo.zip")));
+    CHECK(text(good["type"]) == "sound_generator" && text(good["subcategory"]).empty() && good["takes_all"].isBool() && !bool(good["takes_all"]));
+    CHECK(module_in(now, "chain")["needs"].size() == 1 && text(module_in(now, "chain")["support"]) == "yes");
+
+    // A post needs X-Melodee (the server's refusal, as for every post), only the list's ids, and only these paths.
+    for (const char* target : {"/store/install?id=good", "/store/remove?id=good", "/store/update-all", "/store/refresh"})
+        CHECK(ask(port, "POST", target, "", false).status == 403);
+    for (const char* target : {"/store/install", "/store/install?id=", "/store/install?id=nope", "/store/install?id=../../x", "/store/remove?id=nope"}) {
+        got = ask(port, "POST", target);
+        CHECK(got.status == 400);
+        CHECK_SAYS(got.error(), "No plug-in");
+    }
+    for (const char* target : {"/store/state", "/store/nothing", "/store/upload?name=good.zip", "/store/setting?id=good&key=k"})
+        CHECK(ask(port, "POST", target, "x").status == 404);
+    CHECK(ask(port, "GET", "/store/install?id=good").status == 404 && ask(port, "GET", "/store/nothing").status == 404);
+    CHECK(text(state(port)["last"]).empty()); // nothing of all that was queued
+
+    // Installed, with what it needs first; removed.
+    got = ask(port, "POST", "/store/install?id=chain");
+    CHECK(got.status == 202 && text(got.json()["queued"]) == "chain" && bool(last_of(port, "install", "chain")["ok"]));
+    now = state(port);
+    CHECK(bool(module_in(now, "good")["installed"]) && text(module_in(now, "good")["installed_version"]) == "1.0.0"
+          && text(module_in(now, "good")["needed_by"][0]) == "chain");
+    CHECK(ask(port, "POST", "/store/remove?id=good").status == 202);
+    auto last = last_of(port, "remove", "good");
+    CHECK(!bool(last["ok"]));
+    CHECK_SAYS(text(last["why"]), "Chain");
+    CHECK(ask(port, "POST", "/store/remove?id=chain").status == 202 && bool(last_of(port, "remove", "chain")["ok"]) && !fs::exists(plugins / "Chain"));
+
+    // One copied there by hand, and one whose panel is gone: what the page asks and offers goes by these.
+    CHECK(ask(port, "POST", "/store/install?id=echo").status == 202 && bool(last_of(port, "install", "echo")["ok"]));
+    store.set_card("");
+    fs::remove_all(card / "Melodee/Plugin Screens/Echo Panel");
+    fs::create_directories(plugins / "Link");
+    std::ofstream(plugins / "Link/link.so", std::ios::binary) << "link";
+    store.set_card(card.string());
+    CHECK(wait_until([&] { const auto s = state(port); return s["job"].isVoid() && bool(module_in(s, "link")["installed"]); }));
+    now = state(port);
+    CHECK(bool(module_in(now, "link")["takes_all"]) && !bool(module_in(now, "echo")["takes_all"]));
+    CHECK_SAYS(text(module_in(now, "echo")["again"]), "panel is missing");
+
+    // A newer list: the version there is not known any more, and Update all.
+    serve_list("two");
+    CHECK(ask(port, "POST", "/store/refresh").status == 202);
+    CHECK(wait_until([&] { return bool(module_in(state(port), "good")["update"]); }));
+    now = state(port);
+    CHECK(text(module_in(now, "good")["latest"]) == "2.0.0" && text(module_in(now, "good")["installed_version"]).empty());
+    CHECK(ask(port, "POST", "/store/update-all").status == 202 && bool(last_of(port, "update_all", "")["ok"]));
+    CHECK(read(plugins / "Good/good.so") == "library two");
+
+    // The queue full: 409, saying so.
+    control("zips=slow");
+    CHECK(ask(port, "POST", "/store/install?id=big").status == 202);
+    CHECK(wait_until([&] { return text(state(port)["job"]["step"]) == "download"; }));
+    CHECK(juce::int64(state(port)["job"]["total"]) == juce::int64(fs::file_size(archives / "big.zip")));
+    int queued = 0;
+    Answer full;
+    for (const char* what : {"install", "remove"})
+        for (const char* id : {"good", "echo", "chain", "link", "self", "ring-a", "ring-b", "roomy", "missing"}) {
+            got = ask(port, "POST", std::string("/store/") + what + "?id=" + id);
+            if (got.status == 202) ++queued;
+            else full = got;
+        }
+    CHECK(queued == int(store::Store::most_jobs) && full.status == 409);
+    CHECK_SAYS(full.error(), "busy with other plug-ins");
+    control("zips=good");
+
+    // The card away, or with the computer: 409, saying which; the list needs none.
+    store.set_card("");
+    for (const char* target : {"/store/install?id=good", "/store/remove?id=good", "/store/update-all"}) {
+        got = ask(port, "POST", target);
+        CHECK(got.status == 409);
+        CHECK_SAYS(got.error(), "No SD card in the MPC: plug-ins are kept on the card");
+    }
+    page.lent = true;
+    got = ask(port, "POST", "/store/install?id=good");
+    CHECK(got.status == 409 && bool(state(port)["lent"]));
+    CHECK_SAYS(got.error(), "with the computer");
+    CHECK(ask(port, "POST", "/store/refresh").status == 202);
+
+    server.stop();
+    store.stop();
+}
+
 // ---------------------------------------------------------------- --serve
 
 std::atomic<bool> leaving {false};
@@ -540,23 +670,33 @@ int serve(uint16_t port, const fs::path& work) {
     schwung::Manager manager(schwung::schwung_sources(), limits);
     manager.start();
     manager.set_card(card.string());
+    store::StoreLimits store_limits;
+    store_limits.mounted = limits.mounted;
+    store_limits.run = work.string();
+    store::Store plugins(melodee::release_key_pem, store::store_sources(), store_limits);
+    plugins.start();
+    plugins.set_card(card.string());
     Page page;
     page.manager = &manager;
+    page.plugins = &plugins;
     Server server;
     std::string error;
     const bool started = server.start(port, [&](const Request& r, const Body& b) {
-        if (r.path == "/test/card") { // what the service thread tells the page and the manager
+        if (r.path == "/test/card") { // what the service thread tells the page, the manager and the store
             const auto to = r.query.count("to") ? r.query.at("to") : std::string();
             page.lent = to == "lent";
             manager.set_card(to == "home" ? card.string() : std::string());
+            plugins.set_card(to == "home" ? card.string() : std::string());
             return Reply {200, "text/plain", to};
         }
         if (r.path == "/test/network") { // the computer's internet asked for (as net/usb_lease.h is): none, `wait` s on
             const int wait = r.query.count("wait") ? std::atoi(r.query.at("wait").c_str()) : 0;
-            manager.set_network([wait](const std::atomic<bool>& stop) {
+            const auto none = [wait](const std::atomic<bool>& stop) {
                 for (int i = 0; i < wait * 10 && !stop; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 return false;
-            });
+            };
+            manager.set_network(none);
+            plugins.set_network(none);
             return Reply {200, "text/plain", "network"};
         }
         return page(r, b);
@@ -571,6 +711,7 @@ int serve(uint16_t port, const fs::path& work) {
     std::fflush(stdout);
     while (!leaving) std::this_thread::sleep_for(std::chrono::milliseconds(100));
     server.stop();
+    plugins.stop();
     manager.stop();
     return 0;
 }
@@ -579,13 +720,15 @@ int serve(uint16_t port, const fs::path& work) {
 
 int main(int argc, char** argv) {
     if (argc == 4 && std::string(argv[1]) == "--serve") return serve(uint16_t(std::atoi(argv[2])), argv[3]);
-    if (argc != 3) {
-        std::fprintf(stderr, "usage: web_modules ARCHIVES WORK | --serve PORT WORK\n");
+    const bool store = argc == 6 && std::string(argv[1]) == "--store";
+    if (argc != 3 && !store) {
+        std::fprintf(stderr, "usage: web_modules ARCHIVES WORK | --store ARCHIVES WORK LISTS KEY | --serve PORT WORK\n");
         return 2;
     }
     if (const char* plain = std::getenv("MELODEE_TEST_PLAIN")) plain_site = plain;
-    test_without_manager();
-    if (!plain_site.empty()) test_with_manager(argv[1], argv[2]);
+    if (!store) test_without_manager();
+    if (store) test_with_store(argv[2], argv[3], argv[4], argv[5]);
+    else if (!plain_site.empty()) test_with_manager(argv[1], argv[2]);
     else std::printf("web modules: with a manager not checked (no stand-in catalog)\n");
     std::printf("web-modules: %d of %d checks passed\n", checks - failures, checks);
     return failures ? 1 : 0;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
-// The Modules page's decisions (src/melodee/web/static/modules.js), its script run on its own HTML in the stand-in of
+// Get more's decisions on Schwung's side (src/melodee/web/static/modules.js), its script run on its own HTML in the stand-in of
 // tests/page_document.js, the MPC's answers made up here as the manager gives them (manager.cpp state_json(), the
 // route's "lent" added): the offline panel over a try that fails slowly, what a poll redraws, the links it makes, a post
 // made while a poll is out, the card away, the words, and the checks before a file is sent.
@@ -29,6 +29,7 @@ const asked = () => requests.filter(isState).length;
 const poll = () => advance(10000); // the page's slowest poll: whatever it asked by then, answered and shown
 
 (async () => {
+  localStorage.setItem("melodee.more", "schwung"); // the side of the page chosen before (tests/plugin_list_page.js: the other)
   document.dispatchEvent({type: "DOMContentLoaded"});
   await settle();
   check(asked() === 1, "the state asked at once");

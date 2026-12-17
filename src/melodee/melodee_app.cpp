@@ -947,7 +947,8 @@ void MelodeeApp::modules_service(Hardware& hardware) {
             modules.set_network(internet);
             plugin_store.set_network(internet);
         }
-        web.use_manager(&modules); // the page's Modules tab: only here, where the modules are Melodee's to manage
+        web.use_manager(&modules); // the page's Get more tab: only here, where the modules are Melodee's to manage
+        web.use_store(&plugin_store);
         modules.start(); // here, after keep_rest_off(): its thread starts where this one is kept
         plugin_store.start();
     }

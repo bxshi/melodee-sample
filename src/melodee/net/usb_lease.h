@@ -35,7 +35,7 @@
 // (192.168.155.2 to .14) with ARP requests of its own, as arping does, all at once, and waits a second for any answer.
 // Someone answers: nothing more. That is a computer that does not share (it took its address from the MPC's server,
 // whether or not it ever sent the MPC a packet); but also one that shares and keeps an address in the MPC's range too,
-// or a device it bridges to that took one there: then the MPC asks for a lease only when need() asks (the Modules tab's
+// or a device it bridges to that took one there: then the MPC asks for a lease only when need() asks (the Get more tab's
 // Try again). No one answers: it asks by DHCP, one DISCOVER waited for three seconds (where it cannot tell, no packet
 // socket of its own, it asks too). need() asks at once, three DISCOVERs.
 //

@@ -10,6 +10,7 @@
 // may not, and 127.0.0.3 not yet (Asker::Checking: the MPC checks whether it is the computer after all). Exits 77 where
 // it gets neither port.
 #include "melodee/net/page_access.h"
+#include "melodee/store/store.h"
 #include "melodee/web/web_app.h"
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -83,6 +84,8 @@ int main(int argc, char** argv) {
     }
     const fs::path card = argv[1];
     WebApp app;
+    store::Store plugins; // not started: it answers its state, and queues nothing
+    app.use_store(&plugins);
     app.only_from([](uint32_t peer) {
         return peer == address("127.0.0.1") ? Asker::Yes : peer == address("127.0.0.3") ? Asker::Checking : Asker::No;
     });
@@ -116,6 +119,12 @@ int main(int argc, char** argv) {
     CHECK(reply.find(again) == std::string::npos);
     reply = ask("127.0.0.2", port, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", "", took);
     CHECK(status_is(reply, 403));
+    const std::string update = "POST /store/update-all HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n";
+    CHECK(status_is(ask("127.0.0.1", port, "GET /store/state HTTP/1.1\r\nHost: localhost\r\n\r\n", "", took), 200));
+    CHECK(status_is(ask("127.0.0.1", port, update + "X-Melodee: 1\r\n\r\n", "", took), 409)); // no card
+    CHECK(status_is(ask("127.0.0.1", port, "GET /store/state HTTP/1.1\r\nHost: example.com\r\n\r\n", "", took), 421));
+    reply = ask("127.0.0.2", port, update + "X-Melodee: 1\r\n\r\n", "", took);
+    CHECK(status_is(reply, 403) && reply.find(refusal) != std::string::npos);
     // Not yet: refused too, and told to try again in a moment (it may be the computer, back in the MPC's range).
     reply = ask("127.0.0.3", port, status, "", took);
     CHECK(status_is(reply, 403));
@@ -155,7 +164,8 @@ int main(int argc, char** argv) {
     CHECK(status_is(get("/"), 403) && status_is(enter("123456"), 403)); // no PIN to ask for: refused
     app.use_access(&access);
     for (auto path : {"/", "/files", "/docs/quickstart"}) CHECK(pin_page(get(path)));
-    for (auto path : {"/status", "/list?path=", "/file?path=asked.txt", "/plugins", "/mirror", "/app.js", "/modules.js", "/schwung/state", "/nothing"}) {
+    for (auto path : {"/status", "/list?path=", "/file?path=asked.txt", "/plugins", "/mirror", "/app.js", "/modules.js", "/schwung/state",
+                      "/store/state", "/nothing"}) {
         reply = get(path);
         CHECK(status_is(reply, 401) && reply.find(pin_words) != std::string::npos);
     }
@@ -164,6 +174,8 @@ int main(int argc, char** argv) {
     CHECK(status_is(reply, 401) && took < 3 && !fs::exists(card / "refused.txt") && !fs::exists(card / ".melodee-upload.part"));
     CHECK(status_is(ask("127.0.0.2", port, "POST /delete?path=asked.txt HTTP/1.1\r\nHost: localhost\r\nX-Melodee: 1\r\nContent-Length: 0\r\n\r\n", "", took), 401));
     CHECK(fs::exists(card / "asked.txt"));
+    reply = ask("127.0.0.2", port, update + "X-Melodee: 1\r\n\r\n", "", took); // Ellic Studio's plug-ins: no session, no job
+    CHECK(status_is(reply, 401) && reply.find(pin_words) != std::string::npos);
     const std::string wrong = access.pin() == "000000" ? "000001" : "000000";
     CHECK(status_is(enter(std::string(17, '1')), 400));
     for (int i = 0; i < 5; ++i) {
@@ -182,6 +194,10 @@ int main(int argc, char** argv) {
     CHECK(status_is(get("/status", "melodee=" + token), 200) && get("/status", "melodee=" + token).find("\"version\":\"test\"") != std::string::npos);
     CHECK(status_is(ask("127.0.0.2", port, "POST /upload?path=&name=in.txt HTTP/1.1\r\nHost: localhost\r\nX-Melodee: 1\r\nCookie: melodee=" + token
                         + "\r\nContent-Length: 5\r\n\r\n", "hello", took), 200) && fs::exists(card / "in.txt"));
+    CHECK(status_is(get("/store/state", "melodee=" + token), 200));
+    CHECK(status_is(ask("127.0.0.2", port, update + "X-Melodee: 1\r\nCookie: melodee=" + token + "\r\n\r\n", "", took), 409)); // in: no card
+    reply = ask("127.0.0.2", port, update + "Cookie: melodee=" + token + "\r\n\r\n", "", took); // a session, and not Melodee's page
+    CHECK(status_is(reply, 403) && reply.find("Not from Melodee's page") != std::string::npos);
     // A cookie from before a restart: the PIN's page again, no error.
     std::string old;
     CHECK(before.enter(before.pin(), old) == melodee::net::PageAccess::Entry::In);

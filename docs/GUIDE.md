@@ -45,6 +45,7 @@ For the complete control reference, see [MELODEE.md](MELODEE.md).
    - [Loop, reverse and Note On](guide/kits-and-sampling.md#loop-reverse-and-note-on)
 6. [Plug-ins](guide/plug-ins.md)
    - [What runs](guide/plug-ins.md#what-runs)
+   - [Get more plug-ins](guide/plug-ins.md#get-more-plug-ins)
    - [Plug-in instruments](guide/plug-ins.md#plug-in-instruments)
    - [Drum machine plug-ins](guide/plug-ins.md#drum-machine-plug-ins)
    - [Plug-in effects](guide/plug-ins.md#plug-in-effects)

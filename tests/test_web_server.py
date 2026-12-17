@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Kerem Kilic (Ellic Studio)
-"""The web page's HTTP server (src/melodee/web/web_server.cpp), built for the host (Linux); the Modules tab
-(src/melodee/web/schwung_routes.h) on it with a manager fed by the stand-in catalog (tests/web_modules.cpp, linked with
-the objects make built, as tests/test_schwung_manager.py links its own); and the page's bundle as tools/web_bundle.py
-makes it: the tab in every menu, the Modules page's script its own file, nothing fetched from the internet; and that
-script's decisions, run on its own HTML in QuickJS (the engine make builds for Schwung's pages) by tests/page_script.cpp
-with a stand-in for the browser (tests/page_document.js, tests/modules_page.js); and the page itself (WebApp, by
+"""The web page's HTTP server (src/melodee/web/web_server.cpp), built for the host (Linux); the Get more
+tab (src/melodee/web/schwung_routes.h) on it with a manager fed by the stand-in catalog and with a store fed by lists
+signed here (tests/web_modules.cpp, linked with the objects make built, as tests/test_schwung_manager.py links its own);
+and the page's bundle as tools/web_bundle.py makes it: the tab in every menu, its page's script its own file, nothing
+fetched from the internet; and that script's decisions, run on its own HTML in QuickJS (the engine make builds for
+Schwung's pages) by tests/page_script.cpp with a stand-in for the browser (tests/page_document.js, tests/modules_page.js
+for Schwung's side, tests/plugin_list_page.js for Ellic Studio's); and the page itself (WebApp, by
 tests/web_peer.cpp) answering only whom its rule lets ask."""
 import os
 from pathlib import Path
@@ -23,8 +24,10 @@ sys.path.insert(0, str(ROOT / "tests/schwung"))
 from sources import source  # noqa: E402
 from catalog_server import CatalogServer  # noqa: E402
 from test_schwung_manager import FLAGS, OBJ, OBJECTS, make_archives  # noqa: E402
+from test_store import ListHandler, find_openssl, make_key, store_lists  # noqa: E402
 
-WEB_OBJECTS = OBJECTS + ["melodee/web/schwung_routes.o", "melodee/web/web_server.o", "melodee/web/web_bundle.o",
+WEB_OBJECTS = OBJECTS + ["melodee/store/store.o", "melodee/store/list.o", "melodee/store/plugin_installer.o",
+                         "melodee/web/schwung_routes.o", "melodee/web/web_server.o", "melodee/web/web_bundle.o",
                          "melodee/ui/font_data.o"]
 QUICKJS = [f"quickjs/{n}.o" for n in ("quickjs", "dtoa", "libregexp", "libunicode", "cutils")]
 PEER_OBJECTS = WEB_OBJECTS + ["melodee/web/web_app.o", "melodee/web/card_files.o", "melodee/web/mdns.o",
@@ -51,12 +54,47 @@ def runnable():
 
 @unittest.skipUnless(runnable(), "needs make's aarch64 objects")
 class ModulesTabTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.binary = Path(temp.name) / "web_modules"
+        subprocess.run([os.environ.get("CXX", "g++"), *FLAGS, "-I" + str(ROOT / "core/src"), str(ROOT / "tests/web_modules.cpp"),
+                        *[str(OBJ / o) for o in WEB_OBJECTS], "-ldl", "-pthread", "-o", str(cls.binary)], check=True)
+
+    def passed(self, result):
+        print(result.stdout.splitlines()[-1] if result.stdout else "", flush=True)
+        self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-6000:])
+        self.assertRegex(result.stdout, r"web-modules: (\d+) of \1 checks passed")
+        self.assertNotIn("not checked", result.stdout)
+
+    def test_the_stores_routes(self):
+        openssl = find_openssl()
+        if not openssl:
+            self.skipTest("no openssl with -rawin (OpenSSL 3): set MELODEE_OPENSSL")
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            archives, certificates, work, lists = temp / "archives", temp / "certificates", temp / "work", temp / "lists"
+            for folder in (archives, certificates, work, lists):
+                folder.mkdir()
+            store_lists(openssl, make_key(openssl, certificates, "key"), lists, archives)
+            server = CatalogServer(archives, certificates)
+            for each in server.servers:
+                each.RequestHandlerClass = ListHandler
+            server.start()
+            try:
+                result = subprocess.run([str(self.binary), "--store", str(archives), str(work), str(lists), str(certificates / "key.pem")],
+                                        capture_output=True, text=True, timeout=600,
+                                        env={**os.environ, **server.environment(), "MELODEE_OPENSSL": openssl,
+                                             "MELODEE_STORE_LIST": f"{server.secure}/files/plugins.json",
+                                             "MELODEE_STORE_GITHUB": f"{server.secure}/zips"})
+            finally:
+                server.stop()
+            self.passed(result)
+
     def test_routes(self):
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
-            binary = temp / "web_modules"
-            subprocess.run([os.environ.get("CXX", "g++"), *FLAGS, "-I" + str(ROOT / "core/src"), str(ROOT / "tests/web_modules.cpp"),
-                            *[str(OBJ / o) for o in WEB_OBJECTS], "-ldl", "-pthread", "-o", str(binary)], check=True)
             archives, certificates, work = temp / "archives", temp / "certificates", temp / "work"
             for folder in (archives, certificates, work):
                 folder.mkdir()
@@ -64,14 +102,11 @@ class ModulesTabTests(unittest.TestCase):
             server = CatalogServer(archives, certificates, page=True)
             server.start()
             try:
-                result = subprocess.run([str(binary), str(archives), str(work)], capture_output=True, text=True, timeout=600,
+                result = subprocess.run([str(self.binary), str(archives), str(work)], capture_output=True, text=True, timeout=600,
                                         env={**os.environ, **server.environment()})
             finally:
                 server.stop()
-            print(result.stdout.splitlines()[-1] if result.stdout else "", flush=True)
-            self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-6000:])
-            self.assertRegex(result.stdout, r"web-modules: (\d+) of \1 checks passed")
-            self.assertNotIn("not checked", result.stdout)
+            self.passed(result)
 
 
 @unittest.skipUnless(platform.system() == "Linux" and all((OBJ / o).is_file() for o in QUICKJS),
@@ -80,20 +115,31 @@ class ModulesScriptTests(unittest.TestCase):
     """The page's decisions, its script run as a browser would run it on its own HTML, the MPC's answers made up:
     the offline panel kept over a try that fails slowly, a poll redrawing only what changed (a focused link kept), the
     one link made from the catalog, a post made while a poll is out, the card away, the words, a file checked before it
-    is sent."""
+    is sent. And on Ellic Studio's side: which side opens and is remembered, its groups and words, what its buttons post,
+    the removal's question, an answer that comes for the side just left."""
 
-    def test_the_page_decides_as_it_should(self):
-        with tempfile.TemporaryDirectory() as temp:
-            binary = Path(temp) / "page_script"
-            subprocess.run([os.environ.get("CXX", "g++"), "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
-                            "-isystem", str(ROOT / "build/deps/quickjs"), str(ROOT / "tests/page_script.cpp"),
-                            *[str(OBJ / o) for o in QUICKJS], "-lm", "-o", str(binary)], check=True)
-            result = subprocess.run([str(binary), "tests/page_document.js", "src/melodee/web/static/modules.js", "tests/modules_page.js"],
-                                    cwd=ROOT, capture_output=True, text=True, timeout=120)
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.binary = Path(temp.name) / "page_script"
+        subprocess.run([os.environ.get("CXX", "g++"), "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
+                        "-isystem", str(ROOT / "build/deps/quickjs"), str(ROOT / "tests/page_script.cpp"),
+                        *[str(OBJ / o) for o in QUICKJS], "-lm", "-o", str(cls.binary)], check=True)
+
+    def decides(self, test, name):
+        result = subprocess.run([str(self.binary), "tests/page_document.js", "src/melodee/web/static/modules.js", test],
+                                cwd=ROOT, capture_output=True, text=True, timeout=120)
         print(result.stdout.splitlines()[-1] if result.stdout else "", flush=True)
         self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
-        self.assertRegex(result.stdout, r"modules page: \d+ checks, 0 failed", result.stdout[-4000:])
+        self.assertRegex(result.stdout, name + r": \d+ checks, 0 failed", result.stdout[-4000:])
         self.assertNotIn("FAIL", result.stdout)
+
+    def test_the_page_decides_as_it_should(self):
+        self.decides("tests/modules_page.js", "modules page")
+
+    def test_the_page_decides_as_it_should_for_the_plugin_list(self):
+        self.decides("tests/plugin_list_page.js", "plug-in list page")
 
 
 def bundle():
@@ -130,10 +176,15 @@ class ModulesPageTests(unittest.TestCase):
         for path in pages:
             nav = re.search(r'<nav class="tabs".*?</nav>', self.text(path), re.S).group(0)
             names = re.findall(r'<a href="([^"]+)"[^>]*>([^<]+)</a>', nav)
-            self.assertEqual([n for _, n in names], ["Device", "Files", "Modules", "Quickstart", "Manual"], path)
+            self.assertEqual([n for _, n in names], ["Device", "Files", "Get more", "Quickstart", "Manual"], path)
             current = re.findall(r'<a href="([^"]+)" aria-current="page">', nav)
             self.assertEqual(current == ["/modules"], path == "/modules", path)
-            self.assertEqual(nav.count('<a href="/modules">Modules</a>'), 0 if path == "/modules" else 1, path)
+            self.assertEqual(nav.count('<a href="/modules">Get more</a>'), 0 if path == "/modules" else 1, path)
+
+    def test_ellic_studio_comes_first(self):
+        page = self.text("/modules")
+        self.assertEqual(re.findall(r'data-source="([^"]+)" aria-pressed="([^"]+)">([^<]+)<', page),
+                         [("ellic", "true", "Ellic Studio"), ("schwung", "false", "Schwung")])
 
     def test_the_page_runs_no_inline_script_and_fetches_nothing_outside(self):
         page = self.text("/modules")
@@ -205,12 +256,18 @@ class ModulesPageTests(unittest.TestCase):
         handle = app[app.index("Reply WebApp::handle("):]
         handle = handle[:handle.index("\n}\n")]
         self.assertLess(handle.index("modules_request("), handle.index('request.path == "/status"'))
+        # The plug-in list's requests beside Schwung's, behind the same refusals: who asks, then the PIN, then these.
+        for guard in ("const Asker asker = rule", "ask_pin(request, body, reply)"):
+            self.assertLess(handle.index(guard), handle.index("modules_request("))
+        self.assertLess(handle.index("modules_request("), handle.index("store_request("))
+        self.assertLess(handle.index("store_request("), handle.index('request.path == "/status"'))
         self.assertIn("bundled_reply(file, manager.load() != nullptr)", handle)
         melodee = (ROOT / "src/melodee/melodee_app.cpp").read_text()
         service = melodee[melodee.index("void MelodeeApp::modules_service("):]
         service = service[:service.index("\n}\n")]
         started = service[service.index("schwung::device().on_card"):service.index("modules.start()")]
         self.assertIn("web.use_manager(&modules)", started)
+        self.assertIn("web.use_store(&plugin_store)", started)
         self.assertEqual(melodee.count("use_manager("), 1)
 
 

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
-// The Modules tab (modules.html): Schwung's catalog as the MPC's manager holds it (/schwung/state), and its jobs:
-// install, update, remove, a module's archive sent from the computer. Anyone can write to the catalog, so every word
-// of it goes in as text (textContent), never as markup, and the one link made from it is to a module's repository on
-// GitHub. The state is asked every second while a job runs, every ten seconds otherwise; each poll changes only what
-// changed in it (a link or button keeps the keyboard's focus). tests/modules_page.js checks what it decides.
+// The Get more tab (modules.html), one side of it at a time: Ellic Studio's plug-in list as the MPC's store holds it
+// (/store/state), or Schwung's catalog as its manager does (/schwung/state); the two states have one shape. And their
+// jobs: install, update, remove, and on Schwung's side a module's archive sent from the computer and a module's
+// settings. Anyone can write to the catalog, so every word of either goes in as text (textContent), never as markup, and
+// the one link made from it is to a module's repository on GitHub. The state is asked every second while a job runs,
+// every ten seconds otherwise; each poll changes only what changed in it (a link or button keeps the keyboard's focus).
+// tests/modules_page.js and tests/plugin_list_page.js check what it decides.
 "use strict";
 (() => {
   const el = id => document.getElementById(id);
@@ -14,12 +16,43 @@
     if (text !== undefined) e.textContent = text;
     return e;
   };
-  const KINDS = [
-    {key: "sound_generator", name: "Synths", tone: "var(--coral)", folder: "sound_generators"},
-    {key: "audio_fx", name: "Audio FX", tone: "var(--mint)", folder: "audio_fx"},
-    {key: "midi_fx", name: "MIDI FX", tone: "var(--lilac)", folder: "midi_fx"},
-  ];
-  const kindOf = type => KINDS.find(k => k.key === type);
+  // The two sides: where each is asked, what its things and its list are called, its kinds. `keep`: its names in the
+  // session's storage.
+  const SIDES = {
+    ellic: {path: "/store", keep: "plugins.", list: "list", thing: "plug-in", things: "plug-ins",
+      lead: "Instruments and effects for Melodee. They install onto the SD card, ready in the plug-in picker.",
+      kinds: [
+        {key: "sound_generator", name: "Instruments", one: "Instrument", tone: "var(--coral)"},
+        {key: "audio_fx", name: "Effects", one: "Effect", tone: "var(--mint)"},
+      ]},
+    schwung: {path: "/schwung", keep: "modules.", list: "catalog", thing: "module", things: "modules",
+      lead: "Synths and effects for Melodee, from Schwung's catalog. They install onto the SD card, ready in the rack's slots.",
+      kinds: [
+        {key: "sound_generator", name: "Synths", tone: "var(--coral)", folder: "sound_generators"},
+        {key: "audio_fx", name: "Audio FX", tone: "var(--mint)", folder: "audio_fx"},
+        {key: "midi_fx", name: "MIDI FX", tone: "var(--lilac)", folder: "midi_fx"},
+      ]},
+  };
+  // The side chosen, kept by the browser where it keeps anything.
+  const CHOICE = "melodee.more";
+  const chosen = () => { try { return window.localStorage.getItem(CHOICE); } catch (e) { return null; } };
+  const choose = name => { try { window.localStorage.setItem(CHOICE, name); } catch (e) { /* asked again next time */ } };
+  let side = SIDES.ellic;
+  const plugins = () => side === SIDES.ellic;
+
+  // The side's kinds; on Ellic Studio's, then one for each group its list has (GreasyCratez), whose plug-ins are in that
+  // one alone. The same objects for as long as the state is the same.
+  let kindList = [], kindsOf = null;
+  function kinds() {
+    if (!plugins() || !state) return side.kinds;
+    if (kindsOf !== state) {
+      const groups = [...new Set(state.modules.map(m => m.subcategory).filter(Boolean))];
+      kindList = [...side.kinds, ...groups.map(name => ({key: "group:" + name, name, tone: "var(--lilac)"}))];
+      kindsOf = state;
+    }
+    return kindList;
+  }
+  const kindOf = m => kinds().find(k => k.key === (plugins() && m.subcategory ? "group:" + m.subcategory : m.type));
   const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/; // GitHub's owner/name: no path out of it
   const store = window.sessionStorage;
 
@@ -27,7 +60,8 @@
   let again = false, asks = 0, answered = 0; // a poll asked for while one is out; polls begun, and the one shown last's
   // Try again: under way from the post until a state asked after it shows no check; `tryFrom` the polls begun by then.
   let trying = false, tryFrom = Infinity, tried = false, wasOffline = false;
-  const view = {kind: store.getItem("modules.kind") || "all", sub: store.getItem("modules.sub") || "", search: ""};
+  const shownAs = () => ({kind: store.getItem(side.keep + "kind") || "all", sub: store.getItem(side.keep + "sub") || "", search: ""});
+  let view = null; // from start() on
   const rows = new Map(); // id: the module's lane, kept from one state to the next (focus stays where it was)
   const opened = new Set(); // ids whose details are open
   let confirming = ""; // the id whose removal is being asked about
@@ -36,6 +70,7 @@
   // ---- Words
 
   const sentence = t => (t = String(t || "").trim().replace(/[\s,;:]+$/, "")) ? t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".") : "";
+  const upper = t => t[0].toUpperCase() + t.slice(1);
   const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
   // A part built again only when what it shows changes, so a poll leaves a link in it as it was (focus and all).
   const built = new WeakMap();
@@ -65,27 +100,28 @@
   function jobWords(job) {
     const name = job.do === "install_file" ? job.id : nameOf(job.id);
     switch (job.step) {
-      case "catalog": return "Checking the catalog";
+      case "catalog": return "Checking the " + side.list;
       case "release": return "Finding the latest " + name;
       case "download": return "Downloading " + name;
       case "install": return (job.do === "update_all" ? "Updating " : "Installing ") + name;
       case "remove": return "Removing " + name;
       case "setting": return "Saving a setting of " + name;
-      default: return job.do === "refresh" ? "Checking the catalog" : job.do === "update_all" ? "Updating modules" : "Getting ready";
+      default: return job.do === "refresh" ? "Checking the " + side.list : job.do === "update_all" ? "Updating " + side.things : "Getting ready";
     }
   }
   const chipWords = {release: "Starting", download: "Downloading", install: "Installing", remove: "Removing"};
   function queued(job) {
     const name = job.do === "install_file" ? job.id : nameOf(job.id);
     return {install: "install " + name, remove: "remove " + name, install_file: "install " + name,
-            update_all: "update all", refresh: "check the catalog", setting: "save a setting of " + name}[job.do] || job.do;
+            update_all: "update all", refresh: "check the " + side.list, setting: "save a setting of " + name}[job.do] || job.do;
   }
   function lastWords(last) {
     const name = nameOf(last.id); // an installed file's: the module it was
     const why = sentence(last.why);
     if (last.ok) {
+      if (plugins() && last.do === "install" && why) return [why, "notice"]; // "Echo is installed, but its panel is missing"
       const done = {install: "Installed " + name + ".", install_file: "Installed " + name + " from the file.",
-                    remove: "Removed " + name + ".", update_all: "Modules updated."}[last.do];
+                    remove: "Removed " + name + ".", update_all: upper(side.things) + " updated."}[last.do];
       if (last.do === "setting") // "Discogs Token saved": a module reads its keys as it starts
         return [name + ": " + why + ". " + name + " uses it from the next time it is loaded.", "ok"];
       return done ? [done + (why ? " " + why : ""), why ? "notice" : "ok"] : null;
@@ -103,11 +139,11 @@
     if (uploading) return;
     if (asking) { again = true; return; } // a post's change: asked for once the poll out is in, not ten seconds on
     asking = true;
-    const n = ++asks;
+    const n = ++asks, from = side;
     try {
-      const r = await fetch("/schwung/state", {cache: "no-store"});
-      if (r.ok) {
-        const text = await r.text();
+      const r = await fetch(from.path + "/state", {cache: "no-store"});
+      const text = r.ok ? await r.text() : "";
+      if (text && from === side) { // the other side's answer, come after the switch, is dropped
         answered = n;
         if (text !== raw || trying) {
           raw = text;
@@ -128,21 +164,22 @@
 
   // `then(ok)` once the MPC has answered, before the state is asked again.
   async function post(path, then, body = "") {
-    let ok = false;
+    const from = side;
+    let ok = false, said = null;
     try {
       const r = await fetch(path, {method: "POST", headers: {"X-Melodee": "1"}, body});
       ok = r.ok;
       if (!r.ok) {
         let why = "The MPC refused it";
         try { why = (await r.json()).error || why; } catch (e) { /* no words came */ }
-        flash = [sentence(why), "bad"];
-      } else {
-        flash = null;
-        store.removeItem("modules.dismissed");
+        said = [sentence(why), "bad"];
       }
     } catch (e) {
-      flash = ["The MPC stopped answering.", "bad"];
+      said = ["The MPC stopped answering.", "bad"];
     }
+    if (from !== side) return; // its side is not shown any more
+    flash = said;
+    if (ok) store.removeItem(side.keep + "dismissed");
     if (then) then(ok);
     if (state) showLast();
     raw = ""; // shown again, whatever came
@@ -155,11 +192,11 @@
     const c = state.catalog, line = el("catalog-line"), words = el("catalog-words");
     const checking = !!(state.job && (state.job.do === "refresh" || state.job.step === "catalog")) || state.queue.some(j => j.do === "refresh");
     let s, w;
-    if (checking) { s = "busy"; w = "Checking the catalog"; }
-    else if (c.live) { s = "on"; w = "Catalog up to date, checked " + ago(c.age || 0); }
-    else if (c.at) { s = "stale"; w = "Saved copy of the catalog, from " + ago(c.age || 0); }
-    else if (c.error) { s = "off"; w = "No catalog yet"; }
-    else { s = "busy"; w = "Reading the catalog"; }
+    if (checking) { s = "busy"; w = "Checking the " + side.list; }
+    else if (c.live) { s = "on"; w = upper(side.list) + " up to date, checked " + ago(c.age || 0); }
+    else if (c.at) { s = "stale"; w = "Saved copy of the " + side.list + ", from " + ago(c.age || 0); }
+    else if (c.error) { s = "off"; w = "No " + side.list + " yet"; }
+    else { s = "busy"; w = "Reading the " + side.list; }
     line.dataset.state = s;
     put(words, w);
     line.title = c.error || "";
@@ -177,7 +214,7 @@
     showTry();
     put(el("catalog-error"), !c.live && !checking && !wasOffline ? sentence(c.error) : "");
     el("catalog-error").hidden = !el("catalog-error").textContent;
-    put(el("offline-why"), wasOffline && c.at ? "Until then, this is the catalog as it was " + ago(c.age || 0) + "." : "");
+    put(el("offline-why"), wasOffline && c.at ? "Until then, this is the " + side.list + " as it was " + ago(c.age || 0) + "." : "");
     el("browse").hidden = !c.at && !state.modules.length;
   }
 
@@ -190,11 +227,11 @@
 
   function showCard() {
     const n = el("card-note");
-    if (state.lent) n.textContent = "The SD card is with your computer. Take it back on the MPC to install or remove modules.";
-    else if (!state.card) n.textContent = "No SD card in the MPC. Modules are kept on the card: put one in to install them.";
+    if (state.lent) n.textContent = "The SD card is with your computer. Take it back on the MPC to install or remove " + side.things + ".";
+    else if (!state.card) n.textContent = "No SD card in the MPC. " + upper(side.things) + " are kept on the card: put one in to install them.";
     n.hidden = hasCard();
     n.className = "note notice";
-    el("from-file").hidden = false; // a module downloaded on the computer installs without the MPC online
+    el("from-file").hidden = plugins(); // Schwung's: a module downloaded on the computer installs without the MPC online
     el("file-drop").classList.toggle("off", !hasCard());
     el("file-drop").setAttribute("aria-disabled", String(!hasCard()));
   }
@@ -213,7 +250,7 @@
       const next = state.queue.filter(j => j.do !== "refresh");
       el("job-next").hidden = !next.length;
       put(el("job-next"), next.length ? "Then: " + next.slice(0, 4).map(queued).join(", ") + (next.length > 4 ? " and " + (next.length - 4) + " more" : "") : "");
-      store.removeItem("modules.dismissed"); // a new result is coming
+      store.removeItem(side.keep + "dismissed"); // a new result is coming
     }
   }
 
@@ -222,7 +259,7 @@
     let words = flash, key = "flash";
     // A result from before is the card's: not shown while the card is away (lent or out), when it may not hold.
     if (!words && state.last && !state.job && hasCard()) { words = lastWords(state.last); key = JSON.stringify(state.last); }
-    if (!words || store.getItem("modules.dismissed") === key) { box.hidden = true; return; }
+    if (!words || store.getItem(side.keep + "dismissed") === key) { box.hidden = true; return; }
     put(el("last-words"), words[0]);
     box.className = "note " + words[1];
     box.dataset.key = key;
@@ -241,15 +278,16 @@
       all: list.filter(m => m.support !== "move_only").length,
       installed: list.filter(m => m.installed).length,
       updates: list.filter(m => m.update).length,
-      ...Object.fromEntries(KINDS.map(k => [k.key, list.filter(m => m.type === k.key && m.support !== "move_only").length])),
+      ...Object.fromEntries(kinds().map(k => [k.key, list.filter(m => kindOf(m) === k && m.support !== "move_only").length])),
     };
   }
 
   function showKinds() {
     const box = el("kinds"), n = counted(state.modules);
-    const pads = [{key: "all", name: "All", tone: "var(--sec)"}, ...KINDS,
+    const pads = [{key: "all", name: "All", tone: "var(--sec)"}, ...kinds(),
                   {key: "installed", name: "Installed", tone: "var(--amber)"}, {key: "updates", name: "Updates", tone: "var(--amber)"}];
-    if (!box.children.length)
+    if (!pads.some(p => p.key === view.kind)) view.kind = "all"; // a group the list has no more
+    rebuild(box, JSON.stringify(pads), () => {
       for (const p of pads) {
         const b = make("button", "pad");
         b.type = "button";
@@ -259,12 +297,13 @@
         b.addEventListener("click", () => {
           view.kind = p.key;
           view.sub = "";
-          store.setItem("modules.kind", view.kind);
-          store.setItem("modules.sub", "");
+          store.setItem(side.keep + "kind", view.kind);
+          store.setItem(side.keep + "sub", "");
           showList();
         });
         box.append(b);
       }
+    });
     for (const b of box.children) {
       const count = n[b.dataset.kind] || 0;
       const card = b.dataset.kind === "installed" || b.dataset.kind === "updates"; // the card's: no count while it is away
@@ -280,8 +319,8 @@
 
   let subsKey = "";
   function showSubs(list) {
-    const box = el("subs"), kind = kindOf(view.kind);
-    const here = kind ? list.filter(m => m.type === kind.key && m.support !== "move_only") : [];
+    const box = el("subs"), kind = kinds().find(k => k.key === view.kind);
+    const here = kind ? list.filter(m => kindOf(m) === kind && m.support !== "move_only") : [];
     const subs = [...new Set(here.map(m => m.subcategory).filter(Boolean))];
     const order = ((kind && state.taxonomy && state.taxonomy.subcategories && state.taxonomy.subcategories[kind.key]) || []).map(s => s && s.id);
     subs.sort((a, b) => ((order.indexOf(a) + 1) || 999) - ((order.indexOf(b) + 1) || 999) || a.localeCompare(b));
@@ -296,7 +335,7 @@
       const b = make("button", "sub", id ? subLabel({type: kind.key, subcategory: id}) : "Every kind");
       b.type = "button";
       b.setAttribute("aria-pressed", String(view.sub === id));
-      b.addEventListener("click", () => { view.sub = id; store.setItem("modules.sub", id); showList(); el("subs").querySelector('[aria-pressed="true"]').focus(); });
+      b.addEventListener("click", () => { view.sub = id; store.setItem(side.keep + "sub", id); showList(); el("subs").querySelector('[aria-pressed="true"]').focus(); });
       if (id) b.append(make("span", "sub-count", String(here.filter(m => m.subcategory === id).length)));
       box.append(b);
     }
@@ -322,7 +361,7 @@
     details.addEventListener("click", () => { opened.has(m.id) ? opened.delete(m.id) : opened.add(m.id); fill(li, byId(m.id) || m); });
     const go = make("button", "small go");
     go.type = "button";
-    go.addEventListener("click", () => { if (go.getAttribute("aria-disabled") !== "true") post("/schwung/install?id=" + encodeURIComponent(m.id)); });
+    go.addEventListener("click", () => { if (go.getAttribute("aria-disabled") !== "true") post(side.path + "/install?id=" + encodeURIComponent(m.id)); });
     const rm = make("button", "quiet small rm", "Remove");
     rm.type = "button";
     rm.addEventListener("click", () => {
@@ -341,7 +380,7 @@
       confirming = "";
       fill(li, byId(m.id) || m);
       li.querySelector(".rm").focus();
-      post("/schwung/remove?id=" + encodeURIComponent(m.id));
+      post(side.path + "/remove?id=" + encodeURIComponent(m.id));
     });
     const keep = make("button", "quiet small keep", "Keep");
     keep.type = "button";
@@ -362,14 +401,14 @@
   }
 
   function fill(li, m) {
-    const kind = kindOf(m.type);
+    const kind = kindOf(m);
     li.style.setProperty("--stripe", kind ? kind.tone : "var(--mid)"); // its words in it too: readable
     const job = state.job && (state.job.id === m.id) && state.job.do !== "refresh" && state.job.do !== "install_file" ? state.job : null;
     const waiting = state.queue.find(j => j.id === m.id && (j.do === "install" || j.do === "remove"));
     li.classList.toggle("off", m.support !== "yes" && !m.installed);
     li.classList.toggle("working", !!job);
     put(li.querySelector(".name"), m.name || m.id);
-    put(li.querySelector(".ver"), m.installed && m.update && m.latest ? m.installed_version + " → " + m.latest
+    put(li.querySelector(".ver"), m.installed && m.update && m.latest ? (m.installed_version ? m.installed_version + " → " + m.latest : m.latest + " out")
       : m.installed ? m.installed_version : m.latest);
 
     let chip = "";
@@ -385,7 +424,7 @@
     c.dataset.tone = m.update ? "update" : m.installed ? "on" : job || waiting ? "busy" : "off";
 
     const by = li.querySelector(".mod-by");
-    const sub = m.subcategory ? subLabel(m) : "";
+    const sub = m.subcategory && !plugins() ? subLabel(m) : ""; // a plug-in's group is the kind it is listed in
     rebuild(by, JSON.stringify([sub, m.author]), () => {
       if (sub) by.append(make("span", "sub-name", sub));
       if (m.author) by.append(make("span", "author", m.author)); // as the catalog says it ("X by Y (port: Z)" often)
@@ -434,7 +473,8 @@
     const ask = li.querySelector(".ask");
     ask.hidden = confirming !== m.id;
     li.querySelector(".mod-acts").hidden = confirming === m.id;
-    put(ask.querySelector(".ask-words"), "Remove " + (m.name || m.id) + " from the card?");
+    put(ask.querySelector(".ask-words"), "Remove " + (m.name || m.id) + " from the card?"
+      + (plugins() ? " You can install it again. Files you added " + (m.takes_all ? "go too." : "stay.") : ""));
 
     const bar = li.querySelector(".row-bar");
     bar.hidden = !job;
@@ -445,8 +485,11 @@
     more.hidden = !open;
     li.classList.toggle("open", open);
     if (open) {
-      const facts = [["Kind", kind ? kind.name + (sub ? ", " + sub : "") : m.type],
-        ["Version", m.installed ? m.installed_version + (m.update ? " installed, " + m.latest + " out" : " installed") : m.latest],
+      const typed = side.kinds.find(k => k.key === m.type);
+      const facts = [["Kind", typed ? (typed.one || typed.name) + (sub ? ", " + sub : "") : m.type],
+        ["Version", !m.installed ? m.latest // one installed whose version is not known: left unsaid
+          : [m.installed_version && m.installed_version + " installed", m.update && m.latest + " out"].filter(Boolean).join(", ")],
+        ["Download", m.size ? mb(m.size) + " MB" : ""],
         ["Released", m.published ? m.published.slice(0, 10) : ""], ["Needs Schwung", m.min_host ? m.min_host + " or newer" : ""],
         ["Installs first", (m.needs || []).map(nameOf).join(", ")],
         ["Comes with", m.python ? "Python 3.13 of its own: " + mb(m.python.fetch) + " MB more to download, about " + mb(m.python.card) + " MB on the card" : ""],
@@ -549,15 +592,15 @@
     const list = state.modules.filter(m => matches(m, q));
     named = m => q && q.split(/\s+/).every(w => (m.name || m.id).toLowerCase().includes(w)) ? 0 : 1;
     showSubs(list);
-    const kind = kindOf(view.kind);
-    const keep = m => (view.kind === "installed" ? m.installed : view.kind === "updates" ? m.update : !kind || m.type === kind.key)
+    const kind = kinds().find(k => k.key === view.kind);
+    const keep = m => (view.kind === "installed" ? m.installed : view.kind === "updates" ? m.update : !kind || kindOf(m) === kind)
       && (!kind || !view.sub || m.subcategory === view.sub);
     const parts = [];
-    for (const k of KINDS) {
-      const here = list.filter(m => m.type === k.key && m.support !== "move_only" && keep(m)).sort(byName);
+    for (const k of kinds()) {
+      const here = list.filter(m => kindOf(m) === k && m.support !== "move_only" && keep(m)).sort(byName);
       if (here.length) parts.push([k.name, k.tone, here, ""]);
     }
-    const other = list.filter(m => !kindOf(m.type) && m.support !== "move_only" && keep(m)).sort(byName);
+    const other = list.filter(m => !kindOf(m) && m.support !== "move_only" && keep(m)).sort(byName);
     if (other.length) parts.push(["Other", "var(--sec)", other, ""]);
     const move = list.filter(m => m.support === "move_only" && (view.kind === "all" || (view.kind === "installed" && m.installed))).sort(byName);
     if (move.length) parts.push(["Move only", "var(--mid)", move, "move"]);
@@ -578,7 +621,7 @@
     none.hidden = parts.length > 0;
     const card = view.kind === "installed" || view.kind === "updates";
     put(none, q ? "Nothing matches “" + view.search.trim() + "”." : card && !hasCard() ? "What is installed is on the SD card: it shows once the card is back."
-      : view.kind === "updates" ? "Every installed module is up to date." : view.kind === "installed" ? "No modules installed yet." : "Nothing here yet.");
+      : view.kind === "updates" ? "Every installed " + side.thing + " is up to date." : view.kind === "installed" ? "No " + side.things + " installed yet." : "Nothing here yet.");
   }
 
   function show() {
@@ -589,9 +632,46 @@
     if (!el("browse").hidden) showList();
   }
 
+  // ---- Which side
+
+  function showSide() {
+    for (const b of document.querySelectorAll("[data-source]")) b.setAttribute("aria-pressed", String(SIDES[b.dataset.source] === side));
+    put(el("lead"), side.lead);
+    el("catalog-line").dataset.state = "wait";
+    put(el("catalog-words"), "Reading the " + side.list);
+    el("search").setAttribute("aria-label", "Search " + side.things);
+  }
+
+  // The other side: nothing of this one kept on the page, and its own state asked for.
+  function turnTo(name) {
+    if (uploading || SIDES[name] === side) return;
+    side = SIDES[name];
+    choose(name);
+    state = null;
+    raw = "";
+    flash = null;
+    confirming = "";
+    trying = tried = wasOffline = false;
+    view = shownAs();
+    el("search").value = "";
+    rows.clear();
+    opened.clear();
+    shownKey = subsKey = "";
+    el("groups").replaceChildren();
+    for (const id of ["catalog-error", "card-note", "offline", "job", "last", "browse", "from-file"]) el(id).hidden = true;
+    showSide();
+    ask();
+  }
+
   // ---- A module's archive from the computer
 
+  function busySending(on) { // the side stays Schwung's until the file is there
+    uploading = on;
+    for (const b of document.querySelectorAll("[data-source]")) b.setAttribute("aria-disabled", String(on));
+  }
+
   async function sendFile(file) {
+    if (plugins()) return;
     const say = el("file-say");
     const tell = (text, kind) => { say.textContent = text; say.className = "say " + kind; };
     if (!file || uploading) return;
@@ -599,7 +679,7 @@
     if (!file.size) return tell("That file is empty.", "bad");
     // What the MPC would refuse it for (too big, the card away or not read yet, the queue full), asked now and said
     // before anything is sent: refused as it comes in, a large file is cut off, which a browser can only call a reset.
-    uploading = true;
+    busySending(true);
     clearTimeout(timer);
     tell("Checking with the MPC…", "");
     let now = null;
@@ -618,7 +698,7 @@
       : most && file.size > most ? "Too big for a module: it is " + mb(file.size) + " MB, and a module is " + mb(most) + " MB at the most."
       : now.upload && now.upload.refused ? sentence(now.upload.refused) : "";
     if (refused) {
-      uploading = false;
+      busySending(false);
       el("file-input").value = "";
       tell(refused, "bad");
       ask();
@@ -634,7 +714,7 @@
     xhr.setRequestHeader("X-Melodee", "1");
     xhr.upload.onprogress = e => { if (e.lengthComputable) el("file-bar").style.width = (100 * e.loaded / e.total) + "%"; };
     const done = (text, kind) => {
-      uploading = false;
+      busySending(false);
       try { sending = false; } catch (e) { /* as above */ }
       el("from-file").classList.remove("busy");
       el("file-action").hidden = true;
@@ -644,7 +724,7 @@
       ask();
     };
     xhr.onload = () => {
-      if (xhr.status === 202) { store.removeItem("modules.dismissed"); done("Sent. Installing " + file.name + " on the MPC.", "ok"); return; }
+      if (xhr.status === 202) { store.removeItem(side.keep + "dismissed"); done("Sent. Installing " + file.name + " on the MPC.", "ok"); return; }
       let why = "The MPC refused it";
       try { why = JSON.parse(xhr.responseText).error || why; } catch (e) { /* no words came */ }
       done(sentence(why), "bad");
@@ -657,7 +737,11 @@
 
   function start() {
     if (!el("modules")) return;
-    el("refresh").addEventListener("click", () => { if (el("refresh").getAttribute("aria-disabled") !== "true") post("/schwung/refresh"); });
+    if (chosen() === "schwung") side = SIDES.schwung;
+    view = shownAs();
+    showSide();
+    for (const b of document.querySelectorAll("[data-source]")) b.addEventListener("click", () => turnTo(b.dataset.source));
+    el("refresh").addEventListener("click", () => { if (el("refresh").getAttribute("aria-disabled") !== "true") post(side.path + "/refresh"); });
     // Try again: the catalog asked for at once; Trying… until a state asked after the post shows the check done (at
     // once, or 20 s on), then Still no answer if it is still offline (showCatalog()).
     el("try-again").addEventListener("click", () => {
@@ -666,16 +750,16 @@
       tried = false;
       tryFrom = Infinity;
       showTry();
-      post("/schwung/refresh", ok => {
+      post(side.path + "/refresh", ok => {
         if (ok) tryFrom = asks; // polls begun after this one show it
         else trying = false;
         showTry();
       });
     });
-    el("update-all").addEventListener("click", () => { if (el("update-all").getAttribute("aria-disabled") !== "true") post("/schwung/update-all"); });
+    el("update-all").addEventListener("click", () => { if (el("update-all").getAttribute("aria-disabled") !== "true") post(side.path + "/update-all"); });
     el("last-close").addEventListener("click", () => {
       if (el("last").dataset.key === "flash") flash = null;
-      else store.setItem("modules.dismissed", el("last").dataset.key || "");
+      else store.setItem(side.keep + "dismissed", el("last").dataset.key || "");
       el("last").hidden = true;
       el("search").focus();
     });
@@ -697,7 +781,7 @@
     drop.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
     let depth = 0;
     const files = e => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
-    addEventListener("dragenter", e => { if (!files(e) || uploading || !hasCard()) return; depth++; veil.hidden = false; });
+    addEventListener("dragenter", e => { if (!files(e) || uploading || plugins() || !hasCard()) return; depth++; veil.hidden = false; });
     addEventListener("dragleave", e => { if (!files(e)) return; if (--depth <= 0) { depth = 0; veil.hidden = true; } });
     addEventListener("dragover", e => { if (files(e)) e.preventDefault(); });
     addEventListener("drop", e => {

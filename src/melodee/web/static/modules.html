@@ -1,16 +1,20 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright (C) 2026 Kerem Kilic (Ellic Studio) -->
-<!-- The Modules tab: Schwung's catalog of synths and effects, installed onto the card. modules.js fills it in, every
-     word of the catalog as text. -->
+<!-- The Get more tab: Ellic Studio's plug-ins, or Schwung's modules, installed onto the card. modules.js fills it in
+     for the side chosen, every word of the list or the catalog as text. -->
 <div class="modules" id="modules">
   <div class="mod-head">
-    <h1>Modules</h1>
+    <h1>Get more</h1>
     <div class="catalog-line" id="catalog-line" data-state="wait">
-      <span class="led"></span><span id="catalog-words">Reading the catalog</span>
+      <span class="led"></span><span id="catalog-words">Reading the list</span>
       <button type="button" class="quiet small" id="refresh">Check again</button>
     </div>
   </div>
-  <p class="mod-lead">Synths and effects for Melodee, from Schwung's catalog. They install onto the SD card, ready in the rack's slots.</p>
+  <div class="os-pick" id="sides" role="group" aria-label="From">
+    <button type="button" class="quiet small" data-source="ellic" aria-pressed="true">Ellic Studio</button>
+    <button type="button" class="quiet small" data-source="schwung" aria-pressed="false">Schwung</button>
+  </div>
+  <p class="mod-lead" id="lead"></p>
   <p class="note bad" id="catalog-error" hidden></p>
 
   <div id="card-note" class="note" role="status" hidden></div>
@@ -62,7 +66,7 @@
     <div class="mod-tools">
       <label class="search">
         <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 13l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-        <input type="search" id="search" placeholder="Search by name, author or sound" aria-label="Search modules" autocomplete="off" spellcheck="false">
+        <input type="search" id="search" placeholder="Search by name, author or sound" autocomplete="off" spellcheck="false">
       </label>
       <button type="button" id="update-all" hidden>Update all</button>
     </div>
