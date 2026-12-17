@@ -1328,10 +1328,14 @@ public:
     void set_usb_card(unsigned at);
     const std::vector<std::string>& usb_card_list() const { return usb_card_names; }
     unsigned usb_card_in_use() const { return usb_card_wanted.load(std::memory_order_relaxed); }
+    // The NETWORK page's NEW PIN: another PIN for the web page, made on the service thread (net/page_access.h takes a lock).
+    void new_network_pin() { network_pin_asked.store(true, std::memory_order_relaxed); }
+    bool take_new_network_pin() { return network_pin_asked.exchange(false, std::memory_order_relaxed); } // service thread
     // Returns the product names for connected non-host, non-hub devices
     std::vector<std::string> usb_connected_devices() { return usb_host.connected_devices(); }
 private:
     UsbHost usb_host;
+    std::atomic<bool> network_pin_asked {false};
     std::vector<std::string> usb_card_names;
     std::atomic<uint8_t> usb_card_wanted {0};
     void double_notes();

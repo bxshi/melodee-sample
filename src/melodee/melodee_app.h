@@ -12,6 +12,7 @@
 #include "melodee/shell/card_warm.h"
 #include "melodee/shell/sample_library.h"
 #include "melodee/plugin/plugin_rack.h"
+#include "melodee/net/page_access.h"
 #include "melodee/net/usb_lease.h"
 #include "melodee/schwung/manager.h"
 #include "melodee/shell/print_engine.h"
@@ -38,6 +39,7 @@
 class MelodeeApp : public App {
 public:
     MelodeeApp();
+    ~MelodeeApp();
     void render(const AudioBlock& input, AudioBlock& output) override; // audio thread
     AudioFormat audio_format() const override { return {shell.audio_rate(), shell.audio_periods()}; } // any thread: Settings'
     void audio_opened(const AudioFormat& format) override;              // audio thread
@@ -104,6 +106,8 @@ private:
         std::atomic<bool> card {false};
         std::atomic<uint64_t> card_free {0}, card_total {0};
         std::atomic<unsigned> usb_devices {0};
+        std::atomic<bool> network_online {false};    // a USB Ethernet adapter is online (net/adapter.h): the page asks for the PIN
+        std::string network, network_pin;            // its words and the PIN (under usb_lock)
         std::mutex usb_lock; std::string usb_device; // the first device's name; the lock is never the audio thread's
         std::vector<std::string> usb_cards;          // the USB audio devices' names (under usb_lock)
         std::atomic<unsigned> usb_cards_serial {0};  // counts changes to usb_cards
@@ -111,7 +115,7 @@ private:
         std::atomic<bool> usb_card_in {false}, usb_card_out {false};
     } machine;
     std::vector<CpuTimes> cpu_before; // service thread: the last reading of each core
-    uint32_t machine_at = 0, card_at = 0, usb_at = 0; // service thread: when they were read
+    uint32_t machine_at = 0, card_at = 0, usb_at = 0, network_at = 0; // service thread: when they were read
     void read_machine(Hardware& hardware); // service thread
     // Roadmap P2: whether the render threads keep to cores 1-3 and the rest to core 0 unless $MELODEE_RENDER_THREADS
     // says otherwise (measured on the MPC, docs/ROADMAP.md); and the service thread's sweep that keeps the rest there.
@@ -195,6 +199,8 @@ private:
     void modules_service(Hardware& hardware);
     bool modules_let_go(); // before the card is lent: true once nothing of the manager's is on it
     bool modules_tried = false;
+    // The web page's PIN and sessions, for a device on a USB Ethernet adapter's network: before the page and the lease.
+    melodee::net::PageAccess page_access;
     // The computer's internet (Device::shared_internet), asked by the manager and the page: before both, so it outlives
     // their threads. usb_lease(): made and started once, the page told who may ask first; null where there is none.
     melodee::net::UsbLease* usb_lease();

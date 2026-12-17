@@ -169,6 +169,9 @@ struct Snapshot {
         std::vector<std::string> usb_cards;  // the USB DEVICE page: the USB audio devices' names
         unsigned usb_card_rate = 0;          // the one in use: its stream's rate (0 not streaming)
         bool usb_card_in = false, usb_card_out = false; // it records, it plays
+        std::string network;                 // SYSTEM, NETWORK: how the USB Ethernet adapter is doing (net/adapter.h adapter_words())
+        bool network_online = false;         // it is online: `network` is its address
+        std::string network_pin;             // what the web page asks a device on that network for (net/page_access.h)
         float usb_in_peak = 0, usb_out_peak = 0; // since the last frame: what it sent (after IN GAIN), what it was sent
     } machine;
     std::array<float, modulator_count> mod_values {}; // roadmap P4: each modulator's value now (EngineHost::modulator_value)

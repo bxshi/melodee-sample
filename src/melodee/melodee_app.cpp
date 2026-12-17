@@ -7,6 +7,7 @@
 #include "melodee/crash_log.h"
 #include "drivers/card_share.h"
 #include "drivers/direct_monitor.h"
+#include "drivers/mirror_stream.h"
 #include "drivers/mixer.h"
 #include "drivers/platform.h"
 #include "surface/pads.h"
@@ -24,6 +25,7 @@
 #include "melodee/move_screens/common.h"
 #include "melodee/move_screens/move_screens.h"
 #include "melodee/note_fx_screens/screens.h"
+#include "melodee/net/adapter.h"
 #include "melodee/schwung/module_host.h"
 #include "melodee/schwung/mpc_device.h"
 #include "melodee/ui/paint.h"
@@ -74,6 +76,9 @@ void stop_stock_web_server() {
 }
 } // namespace
 
+
+// Screen Mirror's thread is the runtime's: its rule (usb_lease()) reads what goes next.
+MelodeeApp::~MelodeeApp() { set_mirror_access({}); }
 
 MelodeeApp::MelodeeApp()
     : shell(host), library(host), plugins(host), printer(&library), frame(std::make_unique<melodee::Snapshot>()) {
@@ -706,6 +711,8 @@ MelodeeApp::Shows MelodeeApp::prepare_screen(uint32_t now) {
         m.plugins_load = machine.plugins_load.load(std::memory_order_relaxed);
         m.usb_devices = machine.usb_devices.load(std::memory_order_relaxed);
         { std::lock_guard<std::mutex> lock(machine.usb_lock); m.usb_device = machine.usb_device; m.usb_cards = machine.usb_cards; }
+        { std::lock_guard<std::mutex> lock(machine.usb_lock); m.network = machine.network; m.network_pin = machine.network_pin; }
+        m.network_online = machine.network_online.load(std::memory_order_relaxed);
         m.usb_card_rate = machine.usb_card_rate.load(std::memory_order_relaxed);
         m.usb_card_in = machine.usb_card_in.load(std::memory_order_relaxed);
         m.usb_card_out = machine.usb_card_out.load(std::memory_order_relaxed);
@@ -764,6 +771,20 @@ void MelodeeApp::read_machine(Hardware& hardware) {
         machine.usb_devices.store(unsigned(devices.size()), std::memory_order_relaxed);
         std::lock_guard<std::mutex> lock(machine.usb_lock);
         machine.usb_device = devices.empty() ? std::string() : devices.front();
+    }
+    // The USB Ethernet adapter, every two seconds while the port is a USB host; NEW PIN at once. Its address shows with
+    // the PIN in force.
+    const bool host = shell.context().usb_port().host(), new_pin = shell.context().take_new_network_pin();
+    if (new_pin) page_access.renew();
+    if (!network_at || new_pin || now - network_at >= 2000 || (!host && machine.network_online.load(std::memory_order_relaxed))) {
+        network_at = now ? now : 1;
+        const melodee::net::Adapter adapter = host ? melodee::net::find_adapter() : melodee::net::Adapter {};
+        {
+            std::lock_guard<std::mutex> lock(machine.usb_lock);
+            machine.network = melodee::net::adapter_words(adapter);
+            machine.network_pin = page_access.pin();
+        }
+        machine.network_online.store(adapter.state == melodee::net::AdapterState::Online, std::memory_order_relaxed);
     }
     if (hardware.card.status().state != CardShareState::Home) { machine.card.store(false, std::memory_order_relaxed); card_at = 0; return; }
     if (card_at && now - card_at < 5000) return;
@@ -916,7 +937,9 @@ void MelodeeApp::modules_service(Hardware& hardware) {
         // Twenty seconds at the most: the router asked (three seconds), or a patient ask (three DISCOVERs two seconds
         // apart), ends well before.
         if (melodee::net::UsbLease* asked = usb_lease())
-            modules.set_network([asked](const std::atomic<bool>& stop) { return asked->need(20000, stop); });
+            modules.set_network([this, asked](const std::atomic<bool>& stop) {
+                return machine.network_online.load(std::memory_order_relaxed) || asked->need(20000, stop); // an adapter's network needs no computer's
+            });
         web.use_manager(&modules); // the page's Modules tab: only here, where the modules are Melodee's to manage
         modules.start(); // here, after keep_rest_off(): its thread starts where this one is kept
     }
@@ -1119,17 +1142,27 @@ bool MelodeeApp::update_ready() {
 // pass that asks, on the service thread after keep_rest_off() (its thread starts where this one is kept). The page is
 // told who may ask first, and before it opens (web_service()): the computer joined by the cable alone, whatever address
 // others on the computer's shared network may reach it at (the lease's, or one an earlier run left, until the lease's
-// first look takes it away). The lease outlives the page.
+// first look takes it away). While the port is a USB host everyone is asked for the PIN instead, on the page and on
+// Screen Mirror (web_app.h asker_for()). The lease outlives the page.
 melodee::net::UsbLease* MelodeeApp::usb_lease() {
     if (!lease)
         if (const char* shared = schwung::device().shared_internet) {
             lease = std::make_unique<melodee::net::UsbLease>(shared);
             melodee::net::UsbLease* asked = lease.get();
-            web.only_from([asked](uint32_t peer) {
-                const melodee::net::Peer answer = asked->may_ask(peer);
-                return answer == melodee::net::Peer::Yes        ? melodee::web::Asker::Yes
-                       : answer == melodee::net::Peer::Checking ? melodee::web::Asker::Checking
-                                                                : melodee::web::Asker::No;
+            const auto who = [this, asked](uint32_t from) {
+                const bool network = shell.context().usb_port().host() || machine.network_online.load(std::memory_order_relaxed);
+                return melodee::web::asker_for(from, network, [asked](uint32_t peer) {
+                    const melodee::net::Peer answer = asked->may_ask(peer);
+                    return answer == melodee::net::Peer::Yes        ? melodee::web::Asker::Yes
+                           : answer == melodee::net::Peer::Checking ? melodee::web::Asker::Checking
+                                                                    : melodee::web::Asker::No;
+                });
+            };
+            web.only_from(who);
+            web.use_access(&page_access);
+            set_mirror_access([this, who](uint32_t peer, const std::string& cookies) {
+                const melodee::web::Asker asker = who(peer);
+                return asker == melodee::web::Asker::Yes || (asker == melodee::web::Asker::Pin && page_access.known(cookies));
             });
             lease->start();
         }
@@ -1170,7 +1203,8 @@ void MelodeeApp::web_service(Hardware& hardware) {
     facts.scans = update_scans;
     facts.card_free = machine.card_free.load(std::memory_order_relaxed);
     facts.card_total = machine.card_total.load(std::memory_order_relaxed);
-    facts.file_sharing = FileShareState(session().file_share.load()) == FileShareState::Serving;
+    facts.file_sharing = FileShareState(session().file_share.load()) == FileShareState::Serving
+                         && !shell.context().usb_port().host(); // on the computer's cable alone, never on an adapter's network
     facts.card_lent = hardware.card.status().state != CardShareState::Home;
     auto mirror_state = MirrorState(session().mirror.state.load());
     if (session().mirror.network.load() && (mirror_state == MirrorState::Waiting || mirror_state == MirrorState::Streaming))

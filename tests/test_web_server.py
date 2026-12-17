@@ -243,7 +243,14 @@ class PeerTests(unittest.TestCase):
             return text[:text.index("\n}\n")]
         lease = body("melodee::net::UsbLease* MelodeeApp::usb_lease()")
         self.assertLess(lease.index("web.only_from("), lease.index("lease->start()"))
-        self.assertIn("may_ask(", lease[lease.index("web.only_from("):lease.index("lease->start()")])
+        self.assertLess(lease.index("may_ask("), lease.index("web.only_from(who)"))
+        # A network's devices give the PIN, on the page and on Screen Mirror: both told before the page opens, by the
+        # one rule.
+        for given in ("web.use_access(&page_access)", "set_mirror_access("):
+            self.assertLess(lease.index(given), lease.index("lease->start()"))
+        self.assertLess(lease.index("asker_for("), lease.index("web.only_from(who)"))
+        self.assertIn("page_access.known(", lease[lease.index("set_mirror_access("):lease.index("lease->start()")])
+        self.assertIn("set_mirror_access({})", body("MelodeeApp::~MelodeeApp()"))
         web = body("void MelodeeApp::web_service(")
         self.assertLess(web.index("usb_lease()"), web.index("web.start("))
         self.assertIn("usb_lease()", body("void MelodeeApp::modules_service("))
