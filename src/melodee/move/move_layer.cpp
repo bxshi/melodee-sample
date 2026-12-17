@@ -212,7 +212,8 @@ void MoveLayer::input(const MoveInput& e, uint32_t now) {
 // A module's own page (Canvas: a Schwung module's, entered from the Device View), as Schwung's shim hands the Move to
 // its shadow UI: the knobs' touches to it (its knob overlay), the pads too, and while its keyboard has them
 // (screen_key_pads) to it alone, playing nothing; their pressure then too. True: the page took it alone. A press it
-// took alone has its let-go and pressure go to it alone, wherever the app is by then.
+// took alone has its let-go and pressure go to it alone, wherever the app is by then; a let-go whose press it did not
+// take (it played the track, or came before the page opened) is never its alone, so the track's note ends.
 bool MoveLayer::page_input(const MoveInput& e, uint32_t now) {
     using Kind = MoveInput::Kind;
     const bool knob_touch = e.kind == Kind::Touch && e.index < move_surface::knobs;
@@ -231,6 +232,7 @@ bool MoveLayer::page_input(const MoveInput& e, uint32_t now) {
         if (e.kind == Kind::Pad && !e.down) page_pads &= ~bit;
         return true;
     }
+    if (e.kind == Kind::Pad && !e.down) return false;
     return taken;
 }
 

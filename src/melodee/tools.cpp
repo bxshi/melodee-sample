@@ -6534,6 +6534,7 @@ unsigned move_seq_jobs() {
 // knobs its page was turned, a bit each.
 struct KnobPage : juce::AudioPluginInstance, ScreenSource {
     static inline std::atomic<unsigned> turned {0};
+    static inline std::atomic<bool> pads {false}; // its keyboard open: the pads its keys
     KnobPage() : juce::AudioPluginInstance(BusesProperties().withOutput("Out", juce::AudioChannelSet::stereo())) {}
     static bool describe(const std::string& path, PluginFile& out) {
         if (path != "/tmp") return false; // the rack opens only what is there
@@ -6565,9 +6566,9 @@ struct KnobPage : juce::AudioPluginInstance, ScreenSource {
     bool screenInput(const sample_screen_input&, bool& used) override { used = false; return true; }
     bool screenControls(std::array<int, 3>& indices) override { indices = {-1, -1, -1}; return true; }
     bool takeRedraw() override { return false; }
-    uint32_t screenKeys() const override { return screen_key_back | screen_key_knobs; }
+    uint32_t screenKeys() const override { return screen_key_back | screen_key_knobs | (pads ? screen_key_pads : 0u); }
     bool screenEvent(const ScreenInput& in, bool& used) override {
-        used = in.key == ScreenKey::Knob;
+        used = in.key == ScreenKey::Knob || in.key == ScreenKey::Pad;
         if (used) turned |= 1u << in.index;
         return true;
     }
@@ -8480,6 +8481,34 @@ int move_jobs() {
             }
             for (int n = 0; n < 300 && KnobPage::turned != 0xff; ++n) std::this_thread::sleep_for(std::chrono::milliseconds(10));
             check(KnobPage::turned == 0xff, "a module's page gets all eight knobs");
+            // A pad's release whose press the page did not take is the track's, so its note ends: pressed while the
+            // page left the pads to the track and let go once its keyboard took them; pressed before the page opened
+            // and let go on it.
+            auto recorded = layer.record;
+            std::vector<SurfaceEvent> made;
+            layer.record = [&](const SurfaceEvent& e) { made.push_back(e); };
+            auto ended = [&](const char* what) {
+                int key = -1;
+                bool off = false;
+                for (const auto& e : made) {
+                    if ((e.midi.status & 0xf0) == 0x90 && e.midi.value > 0) key = e.midi.key;
+                    else if (key >= 0 && e.midi.key == key && ((e.midi.status & 0xf0) == 0x80 || (e.midi.status & 0xf0) == 0x90)) off = true;
+                }
+                check(key >= 0 && off, what);
+                made.clear();
+            };
+            shell.console(now, [&](Context& c) { on_page(c); c.plugins = rack.get(); rack->screen_view(view); });
+            pad(3, true);
+            KnobPage::pads = true;
+            pad(3, false);
+            ended("a pad pressed on a module's page that left it to the track, let go once the page takes the pads: its note ends");
+            shell.console(now, [&](Context& c) { c.open(PageId::Stage); stage_go(c.ui, EngineKind::Plugin, StageKind::PluginEdit); });
+            pad(2, true);
+            shell.console(now, [&](Context& c) { on_page(c); c.plugins = rack.get(); rack->screen_view(view); });
+            pad(2, false);
+            ended("a pad held as a module's page that takes the pads opens, let go on it: its note ends");
+            KnobPage::pads = false;
+            layer.record = recorded;
             shell.set_plugins(nullptr);
             plugin_kinds().pop_back();
         }
