@@ -809,6 +809,7 @@ struct UiState {
     // Flatten (shell/flatten_jobs.cpp): the kit pad whose render is under way (track -1: none), for the pad EFFECTS
     // page's header and its Shift + B1, which calls it off then.
     int8_t flatten_track = -1;
+    bool flatten_saves = false; // Save Sample's render: the pad is left as it is
     int32_t flatten_tail = 0;   // the stock app's Resample Pad: the tail asked last, offered again (seconds)
     uint8_t flatten_pad = 0;
     // Seq held + Sample Record: each pattern pad freezes or thaws its pattern of the selected track until Seq is let

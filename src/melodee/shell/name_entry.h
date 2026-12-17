@@ -21,7 +21,8 @@ namespace melodee {
 enum class NameTarget : uint8_t { None, ProjectSave, ProjectSaveAs, ProjectRename, Marker, Sound, Sample, Mixdown, Bank, Scene, Track, Kit,
                                   ProjectFolder,  // issue 168: the new folder SAVE AS makes, named after the project
                                   ProjectFind,    // issue 94: FIND in the project list (shell/project_find.h)
-                                  Plugin };       // a name a plug-in's own page asks for (a search, a preset's name): answered to it
+                                  Plugin,         // a name a plug-in's own page asks for (a search, a preset's name): answered to it
+                                  SampleAs };     // issue 203: Save Sample, a kit pad with its settings as a new file
 
 // A typed name as a folder's: no spaces at its ends, no dot at either (hidden, or the folder above). "" when nothing is left.
 inline std::string folder_name(std::string text) {

@@ -36,6 +36,7 @@
 #include "melodee/shell/input_rows.h"
 #include "melodee/shell/settings.h"
 #include "melodee/console/words.h"
+#include "melodee/engine/pad_flatten.h"
 #include "melodee/shell/menu.h"
 #include "melodee/shell/roll.h"
 #include "melodee/shell/step_edit.h"
@@ -2718,6 +2719,11 @@ const Preview previews[] {
      }},
     // The STEMS sheet (Shift + B3 on a kit pad's TRIM): before SEPARATE, and the job two thirds done.
     {"stems", [](Shell&, Snapshot& s) { stems_scene(s); }},
+    {"namesampleas", [](Shell&, Snapshot& s) {
+         stems_scene(s);
+         s.ui.page = PageId::Stage;
+         s.ui.name.start(NameTarget::SampleAs, "DUSTY BREAK", 27, false);
+     }},
     {"stemstwo", [](Shell&, Snapshot& s) { stems_scene(s); s.ui.settings.stems_make = uint8_t(StemsMake::VocalsRest); }}, // K1 MAKE (issue 144)
     {"stemsone", [](Shell&, Snapshot& s) { stems_scene(s); s.ui.settings.stems_make = uint8_t(StemsMake::Instrumental); }},
     {"stemsrun", [](Shell&, Snapshot& s) {
@@ -6827,6 +6833,89 @@ unsigned move_note_fx() {
     return failed;
 }
 
+// Issue 203: Save Sample (Shift + Sample Select on a kit, shell/flatten_jobs.cpp): the pad with its settings as a new
+// file under the name typed, the pad and the project as they were. A real file, library and render; the failures, counted.
+unsigned save_as_jobs() {
+    namespace fs = std::filesystem;
+    unsigned failed = 0;
+    auto check = [&](bool ok, const std::string& what) {
+        if (!ok) { std::printf("MOVE_JOBS failed: Save Sample, %s\n", what.c_str()); ++failed; }
+    };
+    const fs::path top = fs::temp_directory_path() / ("melodee-save-as-" + std::to_string(::getpid()));
+    const fs::path samples = top / "Samples", tone = samples / "Tone.wav";
+    std::error_code error;
+    fs::remove_all(top, error);
+    fs::create_directories(samples, error);
+    const char* env = std::getenv("MELODEE_SAMPLES");
+    const std::string env_before = env ? env : "";
+    ::setenv("MELODEE_SAMPLES", samples.c_str(), 1);
+    const unsigned rate = unsigned(std::lround(dsp::sample_rate()));
+    auto length = [&](const fs::path& file) { WavReader in; return in.open(file.string(), 60).empty() ? double(in.frames()) / in.rate() : 0.0; };
+    {
+        WavStream wav; // one second of a tone
+        std::vector<float> both(2 * rate);
+        for (unsigned f = 0; f < rate; ++f) both[2 * f] = both[2 * f + 1] = 0.5f * std::sin(6.2831853f * 220.0f * float(f) / float(rate));
+        check(wav.open(tone.string(), rate, 24, 0, 2) && wav.add(both.data(), rate) && wav.close(), "the tone written");
+        const Platform platform(top / "sys", top / "proc"); // no card of its own
+        auto host = std::make_unique<EngineHost>();
+        auto library = std::make_unique<SampleLibrary>(*host);
+        auto printer = std::make_unique<PrintEngine>(library.get());
+        auto shell = std::make_unique<Shell>(*host);
+        uint32_t now = 1000;
+        std::array<int32_t, 2 * EngineHost::block> out {};
+        shell->set_library(library.get());
+        shell->set_printer(printer.get());
+        auto with = [&](auto&& what) { return shell->console(now += 5, what); };
+        auto settle = [&](auto&& done) { // the service, audio and MIDI threads' turns, 20 s at most
+            for (int n = 0; n < 4000; ++n) {
+                library->service(platform);
+                host->render(out.data(), EngineHost::block, 1.0f);
+                SurfaceLights lights;
+                shell->lights(lights, now += 5);
+                if (done()) return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return false;
+        };
+        with([](Context& c) { c.ui.track = 0; c.project.tracks[0] = Track {}; c.project.tracks[0].engine = EngineKind::Sampler; });
+        shell->load_engine();
+        settle([&] { return !library->root().empty(); });
+        with([&](Context& c) { c.load_file(tone.string(), "Tone", false, 0, 0); });
+        check(settle([&] { return with([](Context& c) { return c.project.samples[c.pad().sample % sample_slots].frames > 0; }); }), "the tone on a pad");
+        with([](Context& c) { c.pad().pitch = 12; c.send_pad(c.ui.track, c.track().last_pad); c.dirty = false; });
+        const PadSound before = with([](Context& c) { return c.pad(); });
+        auto save = [&](const char* name) {
+            for (auto [button, down] : {std::pair {SurfaceButton::Shift, true}, {SurfaceButton::SampleSelect, true}, {SurfaceButton::SampleSelect, false}, {SurfaceButton::Shift, false}}) {
+                SurfaceEvent e;
+                e.input.kind = SurfaceInput::Kind::Button; e.input.index = uint8_t(button); e.input.pressed = down;
+                shell->surface(e, now += 20);
+            }
+            check(with([](Context& c) { return c.ui.name.open() && c.ui.name.target == NameTarget::SampleAs; }), "asks for a name");
+            with([&](Context& c) { c.ui.name.set(name); c.finish_name(); });
+            settle([&] { return with([](Context& c) { return c.ui.flatten_track < 0; }); });
+        };
+        save("High Tone");
+        const double made = length(samples / "High Tone.wav");
+        check(made > 0.45 && made < 0.6, "an octave up, half as long: " + std::to_string(made) + " s");
+        save("High Tone");
+        check(fs::exists(samples / "High Tone 2.wav", error), "a name that is taken: the number after it");
+        check(!fs::exists(samples / "Flattened", error), "nothing in Flattened");
+        // Past what a render takes (2 minutes): its region copied as it is, under the name typed.
+        const uint32_t frames = with([](Context& c) { auto& ref = c.project.samples.edit(c.pad().sample % sample_slots); return std::exchange(ref.frames, flatten_most_frames + 1); });
+        save("Long");
+        check(settle([&] { return length(samples / "Long.wav") > 0.99; }), "over 2 minutes: the region as it is");
+        with([&](Context& c) { c.project.samples.edit(c.pad().sample % sample_slots).frames = frames; });
+        const PadSound after = with([](Context& c) { return c.pad(); });
+        check(std::memcmp(&before, &after, sizeof(before)) == 0 && !with([](Context& c) { return c.dirty; }), "the pad and the project as they were");
+        with([&](Context& c) { c.pad() = PadSound {}; c.save_sample(); });
+        check(with([](Context& c) { return !c.ui.name.open(); }), "an empty pad: no name asked");
+        shell.reset(); printer.reset(); library.reset();
+    }
+    if (env) ::setenv("MELODEE_SAMPLES", env_before.c_str(), 1); else ::unsetenv("MELODEE_SAMPLES");
+    fs::remove_all(top, error);
+    return failed;
+}
+
 // The Move's pattern, sequencing and sound jobs (the 2026-12-11 audit, builder A), pressed as the Move sends them:
 // Loop held the whole pattern, Loop Mode's long keys, Delete + a step, a held step one undo step, a note track's step
 // held + pad, Repeat and the arp one rate and never both on, Copy across a kit's banks, Delete and Shift + Delete on
@@ -10783,6 +10872,7 @@ int move_jobs() {
     failed += move_navigation();
     failed += move_layout();
     failed += project_file_jobs();
+    failed += save_as_jobs();
     failed += overview_unsaved();
     failed += failed_saves();
     failed += new_track_wheel();

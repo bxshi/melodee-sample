@@ -27,7 +27,7 @@ using namespace ui;
 void draw_name_sheet(Paint& p, const Snapshot& s) {
     if (app_look().name_sheet && app_look().name_sheet(p, s)) return; // an app's own (ui/app_look.h)
     const auto& e = s.ui.name;
-    bool sound = e.target == NameTarget::Sound || e.target == NameTarget::Sample || e.target == NameTarget::Bank || e.target == NameTarget::Kit;
+    bool sound = e.target == NameTarget::Sound || e.target == NameTarget::Sample || e.target == NameTarget::SampleAs || e.target == NameTarget::Bank || e.target == NameTarget::Kit;
     const bool find = e.target == NameTarget::ProjectFind; // what is found beside the pads
     auto accent = sound ? colour_of(s) : colour::text;
     p.fill(0, 0, zone::width, zone::knobs_y, colour::bg);
@@ -44,6 +44,7 @@ void draw_name_sheet(Paint& p, const Snapshot& s) {
     case NameTarget::Marker: what = "MARKER " + juce::String::fromUTF8("\xc2\xb7 BAR ") + juce::String(s.ui.song_cursor + 1); break;
     case NameTarget::Sound: what = "SAVE SOUND " + juce::String::fromUTF8("\xc2\xb7 ") + engine_info(s.track().engine).name; break;
     case NameTarget::Sample: what = "SAVE SAMPLE"; break;
+    case NameTarget::SampleAs: what = "SAVE SAMPLE AS"; break;
     case NameTarget::Bank: { // the banks picked on the SAVE BANK sheet
         const uint8_t picked = s.ui.kit_sheet.save ? s.ui.kit_sheet.picked() : uint8_t(1u << s.track().bank % sampler_banks);
         juce::String letters;

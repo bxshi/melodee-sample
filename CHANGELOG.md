@@ -34,6 +34,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 
 ### Changed
 
+- **Save Sample keeps the pad's settings.** **SHIFT** + **SAMPLE SELECT** on a kit asks for a name and saves the pad as a new sample, with its tune, warp, envelopes, filter and effects in the file, for use in any project (issue 203). The pad does not change. Before, it saved the sample without its settings under its own name.
 - **A project opens in SEQ or SAMPLE**, whichever it was saved in (issue 201). A project saved before this opens in SAMPLE.
 - **Roll shows where the cursor is** on its ruler at every zoom, as bar, beat and step (issue 198).
 - **Type names without T9.** Pad 8 (**T9**) on the Name sheet switches T9 off. Tap a key again to go through its letters, as on a phone; letters typed this way are never changed to a word.

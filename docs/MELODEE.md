@@ -142,7 +142,7 @@ cards.
 | Mute | Mute mode: a tap latches, a hold lasts | Unmute everything |
 | Loop | On release, the last kit pad's loop on or off, lit while it loops (on Song, the clip's bars as the song loop). Held: the pads are the loop grid on any page while it is down (lit at once; half a second or a grid pad makes it a hold, and its release does nothing). With 16 Levels, pressed together in either order: the Looper from any page, and neither does its own job. No double tap | Reverse the last pad (on Chop, the slice in hand); held half a second: the Looper on or off (off asks first while a loop holds audio) |
 | 16 Levels | A tap: the last pad (or a synth's last note) on all sixteen pads, again off; the page stays. Held: K1–K3 are its settings on any page (the type, then the two ends or the key's root and scale) and − / + its octave or Zones' page; let go after a hold, nothing. Of type Loop, the Looper. With Loop, pressed together in either order: the Looper, and no toggle | The type: Velocity, Filter (kits), Tune, Scale, Zones (an instrument's pad), Loop |
-| Sample Select | Samples (the browser) on a kit, the plug-in picker on a PLUGIN track, Sounds elsewhere | Kit: Save Sample; on Samples, Save Bank. MIDI: Save sound. On Sounds: star |
+| Sample Select | Samples (the browser) on a kit, the plug-in picker on a PLUGIN track, Sounds elsewhere | Kit: Save Sample (asks for a name); on Samples, Save Bank. MIDI: Save sound. On Sounds: star |
 | Tap Tempo | Tap the tempo; held half a second, the Tempo page | Metronome Off → On → Rec |
 | Wheel | Moves the cursor or the value; turned while a pot was touched last with Shift, fine edit (on Roll: marks notes; the wheel alone walks each chord's notes, then a quarter step on or the next note between) | |
 | Push | Opens or confirms | Back along the page stack (16 deep; on Song a marker, on Project up a folder) |
@@ -2172,9 +2172,11 @@ the file holds, to the bit.
   from C.
 - **Trim Sample** (Shift + Pad 13): the region as
   `Melodee/Samples/Edits/<NAME>-Trimmed.wav` in a new slot, the pad onto all of it;
-  one undo; then Stage's TRIM. **Save Sample** (Shift + Sample Select on a kit): at once,
-  `Melodee/Samples/<NAME>.wav` named after the pad's sample (a number added when taken),
-  as Trim Sample (D10-A; the stock profile keeps its Name sheet); the pad unchanged.
+  one undo; then Stage's TRIM. **Save Sample** (Shift + Sample Select on a kit; issue 203): the Name sheet, then
+  Flatten's render (velocity 127, the pad's settings and chain in it) into
+  `Melodee/Samples/<name>.wav` (a number added when taken); the pad and the project
+  unchanged, a frozen kit too. Over 2 minutes: the region copied as it is. The stock
+  profile's saves the region, on its own Name sheet.
 - **Input Config** (Shift + Sample; R8-A: on
   Record, below; the stock profile keeps the page, B2 on its Record): K1 source (Mic, Rear,
   Rear L, Rear R, Resample, USB, USB L, USB R, then **Track n** for each

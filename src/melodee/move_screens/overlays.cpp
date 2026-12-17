@@ -324,6 +324,7 @@ void name_sheet(Screen& s, const Snapshot& snap) {
     case NameTarget::Marker: what = "Marker, bar " + number(int(snap.ui.song_cursor) + 1); break;
     case NameTarget::Sound: what = "Save sound"; break;
     case NameTarget::Sample: what = "Save sample"; break;
+    case NameTarget::SampleAs: what = "Save sample as"; break;
     case NameTarget::Bank: what = std::string("Save bank ") + char('A' + snap.track().bank % sampler_banks); break;
     case NameTarget::Mixdown: what = "Export as"; break;
     case NameTarget::Scene: what = "Scene " + number(int(snap.project.scene % pattern_count) + 1); break;

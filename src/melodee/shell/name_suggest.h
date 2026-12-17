@@ -26,7 +26,7 @@ inline unsigned name_suggestions(const NameEntry& e, std::array<const char*, max
     case NameTarget::Bank: case NameTarget::Kit: add(banks, 6); break;
     case NameTarget::Track: add(tracks, 8); break;
     case NameTarget::ProjectFolder: case NameTarget::ProjectFind: // a folder keeps its ready name
-    case NameTarget::None: case NameTarget::Sample: break; // a sample keeps its own name first
+    case NameTarget::None: case NameTarget::Sample: case NameTarget::SampleAs: break; // a sample keeps its own name first
     case NameTarget::Plugin: break; // a plug-in's page: its own text alone
     default: add(projects, 6); break;
     }

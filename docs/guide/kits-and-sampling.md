@@ -834,9 +834,14 @@ notes](instrument-and-midi-tracks.md#record-an-instrument-or-a-voice-as-notes).
   [Auto sample a plug-in](instrument-and-midi-tracks.md#auto-sample-a-plug-in)).
 - **Trim Sample** (**SHIFT** + **Pad 13**): save the pad's region as a new
   file in `Melodee/Samples/Edits` and set the pad to all of it.
-- **Save Sample** (**SHIFT** + **SAMPLE SELECT**): save the pad's region as
-  a WAV file in `Melodee/Samples` at once, named after its sample (with a
-  number when that name is taken), as Trim Sample does.
+- **Save Sample** (**SHIFT** + **SAMPLE SELECT**): save the pad as a new
+  sample for any project. Type a name and press **B3** (**SAVE**). The WAV
+  file goes in `Melodee/Samples`, with a number when that name is taken. Its
+  layers, tune, warp, envelopes, filter, Cloud and own effects are in the
+  file, as if hit once at full velocity. Volume, pan and sends are not. The
+  pad itself does not change. A looping pad's file plays the loop twice:
+  turn **LOOP** on again where you use it. A pad longer than 2 minutes
+  is saved without its settings.
 
 ## Stems
 

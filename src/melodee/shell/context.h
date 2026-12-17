@@ -201,7 +201,7 @@ public:
     void file_moved(const std::string& path); // its file is there now (ProjectStore::take_moves)
     void name_marker(unsigned bar);                         // Shift + Push on a marker
     void save_sound();                                      // Shift + Sample Select away from Sounds, synth tracks
-    void save_sample();                                     // Shift + Sample Select on a kit: Save Sample, named after the pad's sample
+    void save_sample();                                     // Shift + Sample Select on a kit: Save Sample, a name asked for, then flatten_pad(name)
     // Shift + Sample Select on Samples: the SAVE BANK sheet (which of the kit's filled banks go in one bank file), or
     // with one bank filled its Name sheet at once. save_bank_pick(): a bank's card, picked or not; save_bank_name():
     // SAVE (the banks picked) or WHOLE KIT (every filled bank), then the Name sheet.
@@ -722,12 +722,12 @@ public:
     // The stock app's Resample Pad and Normalize (app_profile stock_sample_mode): the file made in the temp project's
     // folder as "<name>-Flattened" (the pad's volume, pan and Knob FX in it, the tail asked) or "<name>-Normalized" (the
     // region up to 0 dB), and the pad on it, every pad of the kit on the sample for Normalize; one undo.
-    void flatten_pad();
+    void flatten_pad(const std::string& save_as = {}); // `save_as`: Save Sample, into Samples/<save_as>.wav, the pad as it is
     void stock_normalize();
     void flatten_tick();
     void flatten_landed();
     struct FlattenFrom { uint8_t track = 0, pad = 0; PadSound sound {}; Chain chain {}; unsigned tempo = 0; bool loop = false; uint32_t loop_start = 0;
-                         bool stock = false, normalize = false, extract = false; };
+                         bool stock = false, normalize = false, extract = false, saves = false; };
     FlattenFrom flatten_from;
     // A MIDI track's instrument outside (engine/external_notes.h): the job under way is one; the input whose sound
     // the input's ring and meter are given while the sheet is on a MIDI track or its job runs (-1: Input Config's own).

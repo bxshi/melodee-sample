@@ -59,7 +59,7 @@ void Context::job_tick() {
     } else if (export_waiting || export_pending || (store && store->exporting())) {
         words = export_printing >= 0 ? "Exporting " + track_word(unsigned(export_printing)) : "Exporting";
     } else if (ui.flatten_track >= 0 || pending([](const PendingFile& f) { return f.land == 7; })) {
-        words = (flatten_from.normalize ? "Normalizing " : flatten_from.extract ? "Extracting " : "Flattening ") + pad_word(flatten_from.pad);
+        words = (flatten_from.normalize ? "Normalizing " : flatten_from.extract ? "Extracting " : flatten_from.saves ? "Saving " : "Flattening ") + pad_word(flatten_from.pad);
     } else if (ui.chop_cleaning) {
         words = "Cleaning";
         own = PageId::Chop;

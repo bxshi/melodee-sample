@@ -39,6 +39,7 @@
 #include "melodee/model/project_file.h"
 #include "melodee/model/scene_links.h"
 #include "melodee/plugin/plugin_rack.h"
+#include "melodee/shell/print_engine.h"
 #include "melodee/shell/project_store.h"
 #include "melodee/shell/record_place.h"
 #include "melodee/shell/roll.h"
@@ -1737,10 +1738,6 @@ void Context::save_sound() {
     open_name(NameTarget::Sound, t.name, name_length - 1, true);
 }
 
-// Shift + Sample Select on a sampler track: the last pad's region as a WAV
-// file under the card's Samples, named after the pad's sample as Trim Sample
-// names its file (D10-A; " 2" when taken), no Name sheet; RENAME in the
-// browser after. The stock app's asks for a name on its Name sheet.
 // Jobs that cut or read one region of one file have nothing to do on an instrument. The notice leaves the job's
 // name out: the key just pressed names it.
 bool Context::refuse_instrument() {
@@ -1751,6 +1748,10 @@ bool Context::refuse_instrument() {
 }
 
 
+// Shift + Sample Select on a sampler track (issue 203): the last pad as a new
+// WAV file under the card's Samples, its settings and effects in it, named on
+// the Name sheet (its sample's name ready; " 2" when taken); finish_name()
+// renders it (flatten_pad()). The stock app's saves the region as it is.
 void Context::save_sample() {
     auto& t = track();
     const auto& sound = pad();
@@ -1765,7 +1766,9 @@ void Context::save_sample() {
         ui.name.cursor = 0;
         return;
     }
-    save_sample_as(ref.name[0] ? std::string(ref.name) : std::string("SAMPLE"));
+    if (!library || library->root().empty()) { notice(ui::Icon::Card, "No card"); return; }
+    if (printer && printer->busy()) { notice(ui::Icon::Ban, "Print busy"); return; } // before a name is typed for nothing
+    open_name(NameTarget::SampleAs, ref.name[0] ? std::string(ref.name) : std::string("SAMPLE"), sizeof(ref.name) - 1, false);
 }
 
 // Shift + Sample Select on the Samples browser: the SAVE BANK sheet, the
@@ -1905,6 +1908,7 @@ void Context::finish_name() {
         if (stock_record()) save_sample_internal = e.internal; // the stock app's Save Sample: the place kept for the next
         save_sample_as(text);
         break;
+    case NameTarget::SampleAs: flatten_pad(text); break;
     case NameTarget::Bank: { // one bank as a build from before writes it; several in one file (model/project_file.h)
         auto& t = track();
         if (!library || t.engine != EngineKind::Sampler) break;

@@ -139,7 +139,7 @@ void draw(Paint& p, const Snapshot& s) {
         const unsigned last = s.track().last_pad % sampler_pads;
         const auto& sound = s.track().pads[last];
         const bool flattening = s.ui.flatten_track == int8_t(s.ui.track % track_count) && s.ui.flatten_pad == last;
-        if (s.ui.flatten_track >= 0) h.left.push_back(pill(Icon::Wav, flattening ? "FLATTEN" : "FLATTEN T" + juce::String(s.ui.flatten_track + 1), colour::amber));
+        if (s.ui.flatten_track >= 0) h.left.push_back(pill(Icon::Wav, s.ui.flatten_saves ? juce::String("SAVE") : flattening ? juce::String("FLATTEN") : "FLATTEN T" + juce::String(s.ui.flatten_track + 1), colour::amber));
         auto shift_b1 = [&](const char* job) { // B3 steps FX with Shift held too: it stays
             shift = own_marks() ? keys : SoftKeys {{"", "", ""}, -1, c};
             shift->labels[0] = job;
