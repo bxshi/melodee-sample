@@ -772,6 +772,7 @@ schwung::ManagerState Store::state() {
         wake.notify_all();
     }
     schwung::ManagerState out;
+    out.plugin_list = true;
     out.live = live;
     out.catalog_at = held_list ? list_at : 0;
     out.catalog_age = held_list ? int64_t(std::max<std::time_t>(0, std::time(nullptr) - list_at)) : -1;

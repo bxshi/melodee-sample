@@ -41,6 +41,14 @@ void Context::job_tick() {
     const auto pending_name = [&](const PendingFile& f) {
         return std::string(project.samples[unsigned(f.slot) % sample_slots].name);
     };
+    // A Schwung module or a plug-in of Ellic Studio's list installed or removed (GET MORE, the web page): on its way
+    // wherever the musician goes. Both at once: Schwung's first, but over GET MORE the one it does not show.
+    const auto changing = [](const std::shared_ptr<const schwung::ManagerState>& s) {
+        return s && s->working && s->job.kind != "refresh" && s->job.kind != "setting" ? &s->job : nullptr;
+    };
+    const auto *of_modules = changing(modules_view), *of_store = changing(plugin_store_view);
+    const bool store_page = ui.modules_source == UiState::modules_store;
+    const auto* got = of_store && (!of_modules || (ui.page == PageId::Modules && !store_page)) ? of_store : of_modules;
     if (ui.rendering) { // Resample and the song's mixdown as they play; header_of adds the time
         words = ui.rendering == 2 ? (stem_passes > 1 ? "Stems " + std::to_string(stem_pass) + "/" + std::to_string(stem_passes) : "Mixdown")
                                   : "Resample";
@@ -82,12 +90,10 @@ void Context::job_tick() {
         words = "Loading kit";
     } else if (!bank_from.empty()) {
         words = "Loading bank";
-    } else if (const auto* m = modules_view.get(); m && m->working && m->job.kind != "refresh" && m->job.kind != "setting") {
-        // A Schwung module installed or removed (GET MORE, the web page): on its way wherever the musician goes.
-        const auto& job = m->job;
-        words = job.kind == "remove" ? "Removing" : job.kind == "update_all" ? "Updating" : "Installing";
-        if (job.step == "download" && job.total) words += " " + std::to_string(unsigned(100.0 * double(job.done) / double(job.total) + 0.5)) + "%";
-        own = PageId::Modules; // its row says it
+    } else if (got) {
+        words = got->kind == "remove" ? "Removing" : got->kind == "update_all" ? "Updating" : "Installing";
+        if (got->step == "download" && got->total) words += " " + std::to_string(unsigned(100.0 * double(got->done) / double(got->total) + 0.5)) + "%";
+        if ((got == of_store) == store_page) own = PageId::Modules; // its row says it
     } else {
         unsigned sysex = 0;
         for (auto percent : ui.sysex_percent) sysex = std::max<unsigned>(sysex, percent);

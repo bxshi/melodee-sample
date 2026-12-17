@@ -205,6 +205,9 @@ public:
     // The app's own rack, once, before set_card(): what its looks find is kept on the card (plugin/plugin_index.h).
     // Any other (a print's beside it) neither reads nor writes those files.
     void keep_index() { keeps_index.store(true, std::memory_order_release); }
+    // Before browse(): whether the Plugins folder ends with Get more for Ellic Studio's list (PluginFile::store), the
+    // slot the picker opens for taking what it has. Off until told.
+    void offer_store(bool on) { offers_store.store(on, std::memory_order_release); }
     struct View {
         std::string root;   // the card's Melodee/Plugins folder; empty: no card
         std::string folder; // the folder listed
@@ -326,7 +329,7 @@ private:
     struct Known : PluginKnown { std::filesystem::file_time_type time {}; bool checked = true, opened = true; };
     std::vector<Known> known;
     bool index_due = false;                         // another card: its index is to be read (under `lock`)
-    std::atomic<bool> picker_open {false}, mark_failed {false}, keeps_index {false};
+    std::atomic<bool> picker_open {false}, mark_failed {false}, keeps_index {false}, offers_store {false};
     // The rack's thread: the plug-in that stopped the app while the index could not be written: its name stays in
     // plug-in-opening.txt until it is. And whether that file went since its folder was last flushed.
     std::string opening_held;

@@ -101,6 +101,7 @@ void Context::open_plugin_picker(UiState::PluginTarget target, unsigned chain, u
     if (!left.note_fx && ui.plugin_target != Target::NoteFx) plugin_folders[ui.plugin_target == Target::Effect] = left.folder;
     aim_plugin(target, chain, slot);
     ui.plugin_back = target == Target::Instrument ? PageId::Stage : ui.page; // an instrument: Stage's B1 EDIT once loaded
+    plugins->offer_store(plugin_store && target != Target::NoteFx); // its list has no MIDI FX
     bool other = target == Target::NoteFx || left.note_fx;
     if (target == Target::NoteFx) plugins->browse_note_fx();
     else { // where this kind's list was left, listed afresh, on the row it was on
@@ -122,7 +123,7 @@ void Context::choose_plugin(const PluginFile& file) {
     }
     if (file.more) { // Get more: the device's catalog for this slot's kind (shell/module_jobs.cpp), with a card
         if (!file.why.empty()) notice(ui::Icon::Card, file.why);
-        else open_modules();
+        else open_modules(file.store ? UiState::modules_store : UiState::modules_schwung);
         return;
     }
     const bool note_fx = ui.plugin_target == UiState::PluginTarget::NoteFx;

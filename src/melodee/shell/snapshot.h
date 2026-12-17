@@ -122,7 +122,7 @@ struct Snapshot {
     std::string files_folder;          // the folder listed (empty: the internal drive's categories)
     bool files_top = true;             // nothing above it (B1 has no job)
     PluginRack::View plugins;          // the PLUG-INS picker: the folder listed
-    std::shared_ptr<const schwung::ManagerState> modules; // GET MORE: Schwung's catalog and modules (Context::modules_view), null none
+    std::shared_ptr<const schwung::ManagerState> modules; // GET MORE: the catalog it shows (Context::catalog_view()), null none
     PluginPrograms presets;            // PRESETS: the plug-in's programs
     std::vector<std::string> own_sounds; // SOUNDS: the names of the track's engine's sounds of one's own (sound_name())
     std::shared_ptr<const PluginSkin> plugin_skin; // the plug-in in the panel's skin (plugin/plugin_skin.h), null none

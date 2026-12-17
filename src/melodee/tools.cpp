@@ -1077,6 +1077,62 @@ void get_more_scene(Snapshot& s, UiState::PluginTarget target, const char* row, 
         if (st->modules[rows[n]].name == row) s.ui.modules_cursor = uint16_t(n);
     s.modules = std::move(st);
 }
+// Ellic Studio's plug-in list in GET MORE as the store would have it, some of the real list's: some installed, one of
+// them with its panel missing, an update, one downloading, one queued; GreasyCratez's effects in their group.
+std::shared_ptr<schwung::ManagerState> plugins_demo() {
+    auto st = std::make_shared<schwung::ManagerState>();
+    st->plugin_list = true;
+    st->live = true; st->catalog_at = 1765900000; st->catalog_age = 120; st->network = "online";
+    st->card = "/media/card";
+    auto add = [&](const char* id, const char* name, const char* type, const char* latest, const char* author, const char* text, const char* group = "") -> schwung::ModuleState& {
+        schwung::ModuleState m;
+        m.id = id; m.name = name; m.type = type; m.latest = latest; m.author = author; m.description = text; m.subcategory = group; m.in_catalog = true;
+        st->modules.push_back(m);
+        return st->modules.back();
+    };
+    auto installed = [&](schwung::ModuleState& m) {
+        m.installed = true; m.installed_version = m.latest;
+        m.folder = st->card + "/Melodee/Plugins/" + (m.subcategory.empty() ? "" : m.subcategory + "/") + m.name;
+    };
+    installed(add("melodee-poly", "Melodee Poly", "sound_generator", "1.0.0", "Ellic Studio", "Polysynth"));
+    add("melodee-pd", "Melodee PD", "sound_generator", "1.0.0", "Ellic Studio", "Phase distortion synth");
+    add("melodee-chip", "Melodee Chip", "sound_generator", "1.0.0", "Ellic Studio", "Chip synth");
+    auto& modules = add("melodee-modules", "Melodee Modules", "sound_generator", "0.2.0", "Ellic Studio", "Plays Melodee synth modules (.mmod)");
+    installed(modules);
+    modules.installed_version.clear(); modules.update = true;
+    add("mpc-plaits", "MPC Plaits", "sound_generator", "1.1.0", "poloq", "All 24 Plaits models, up to 8 voices");
+    add("neural-amp-modeler", "Neural Amp Modeler", "audio_fx", "0.8.0", "Steven Atkinson", "Amp and pedal captures");
+    for (const char* name : {"Backspinz", "Bathhouse", "Bipolar Feedback", "Bitbratz", "Bugz", "Choruz", "Colorful"})
+        add(name, name, "audio_fx", "0.1.3", "GreasyCratez", "A bucket-brigade delay that steps the pitch of its repeats", "GreasyCratez");
+    for (auto& m : st->modules)
+        if (m.name == "Backspinz" || m.name == "Bathhouse") installed(m);
+    for (auto& m : st->modules)
+        if (m.name == "Bathhouse") m.again = "Its panel is missing";
+    st->working = true; st->job = {"install", "melodee-pd", "download", 402653, 780086};
+    st->queue = {{"install", "mpc-plaits", "", 0, 0}};
+    return st;
+}
+// GET MORE on it, the row named in hand; `group` 1: in the GreasyCratez folder.
+void plugin_list_scene(Snapshot& s, UiState::PluginTarget target, const char* row, unsigned group = 0, std::shared_ptr<schwung::ManagerState> st = plugins_demo()) {
+    get_more_scene(s, target, "", std::move(st));
+    s.ui.modules_source = UiState::modules_store; s.ui.modules_group = uint8_t(group);
+    const auto& state = *s.modules;
+    const auto rows = module_rows(state, s.ui.modules_kind, group);
+    const auto folders = module_folders(state, s.ui.modules_kind, group);
+    s.ui.modules_count = uint16_t(rows.size() + folders.size());
+    for (unsigned n = 0; n < rows.size(); ++n)
+        if (state.modules[rows[n]].name == row) s.ui.modules_cursor = uint16_t(n);
+    for (unsigned n = 0; n < folders.size(); ++n)
+        if (folders[n].name == row) s.ui.modules_cursor = uint16_t(rows.size() + n);
+}
+std::shared_ptr<schwung::ManagerState> plugins_offline() {
+    auto st = plugins_demo();
+    st->working = false; st->queue.clear(); st->live = false; st->catalog_age = 3 * 86400; st->network = "offline";
+    return st;
+}
+void remove_asked(Snapshot& s, const char* name, RemoveAsks asks) {
+    s.ui.ask = UiState::Ask::RemoveModule; s.ui.ask_target = int(asks); std::snprintf(s.ui.ask_name.data(), s.ui.ask_name.size(), "%s", name);
+}
 // The picker in the Schwung folder: its kinds' folders and Get more; `kinds` false: none installed yet, `card` false: none.
 void schwung_listing(Snapshot& s, bool kinds, bool card = true) {
     s.ui.page = PageId::Plugins; s.ui.track = 2; s.ui.plugin_target = UiState::PluginTarget::Instrument;
@@ -1923,6 +1979,36 @@ const Preview previews[] {
          auto st = std::make_shared<schwung::ManagerState>();
          st->card = "/media/card/Melodee/Schwung"; st->working = true; st->job = {"refresh", "", "catalog", 0, 0};
          get_more_scene(s, UiState::PluginTarget::Instrument, "", st);
+     }},
+    {"pluginsmore", [](Shell&, Snapshot& s) { // the main Plugins list's end: Get more, for Ellic Studio's list
+         s.ui.page = PageId::Plugins; s.ui.track = 2; s.ui.plugin_target = UiState::PluginTarget::Instrument;
+         plugin_listing(s);
+         PluginFile f; f.path = s.plugins.root; f.name = "Get more"; f.folder = f.more = f.store = true;
+         s.plugins.files.push_back(f);
+         s.ui.plugins_count = uint16_t(s.plugins.files.size()); s.ui.plugins_cursor = uint16_t(s.plugins.files.size() - 1);
+     }},
+    {"getplugins", [](Shell&, Snapshot& s) { plugin_list_scene(s, UiState::PluginTarget::Instrument, "Melodee Poly"); }}, // the instruments: B2 REMOVE, B3 LOAD
+    {"getpluginsdownloading", [](Shell&, Snapshot& s) { plugin_list_scene(s, UiState::PluginTarget::Instrument, "Melodee PD"); }},
+    {"getpluginsfx", [](Shell&, Snapshot& s) { plugin_list_scene(s, UiState::PluginTarget::Effect, "GreasyCratez"); }}, // the effects, GreasyCratez's folder in hand: B3 OPEN
+    {"getpluginsgroup", [](Shell&, Snapshot& s) { plugin_list_scene(s, UiState::PluginTarget::Effect, "Bathhouse", 1); }}, // in it; a panel missing: B3 LOAD
+    {"getpluginsopened", [](Shell&, Snapshot& s) { plugin_list_scene(s, UiState::PluginTarget::Effect, "Neural Amp Modeler"); s.ui.modules_open = true; }},
+    {"getpluginsopenedpanel", [](Shell&, Snapshot& s) { plugin_list_scene(s, UiState::PluginTarget::Effect, "Bathhouse", 1); s.ui.modules_open = true; }}, // B3 INSTALL AGAIN
+    {"getpluginsopenedupdate", [](Shell&, Snapshot& s) { plugin_list_scene(s, UiState::PluginTarget::Instrument, "Melodee Modules"); s.ui.modules_open = true; }}, // the version there not known
+    {"getpluginsopeneddownloading", [](Shell&, Snapshot& s) { plugin_list_scene(s, UiState::PluginTarget::Instrument, "Melodee PD"); s.ui.modules_open = true; }},
+    {"getpluginsremove", [](Shell&, Snapshot& s) { plugin_list_scene(s, UiState::PluginTarget::Instrument, "Melodee Poly"); remove_asked(s, "Melodee Poly", RemoveAsks::Plugin); }},
+    {"getpluginsremovefiles", [](Shell&, Snapshot& s) { plugin_list_scene(s, UiState::PluginTarget::Instrument, "Melodee Poly"); remove_asked(s, "Melodee Poly", RemoveAsks::PluginAndFiles); }},
+    {"getpluginssaved", [](Shell&, Snapshot& s) { plugin_list_scene(s, UiState::PluginTarget::Instrument, "Melodee Chip", 0, plugins_offline()); }},
+    {"getpluginsoffline", [](Shell&, Snapshot& s) { plugin_list_scene(s, UiState::PluginTarget::Instrument, "Melodee Chip", 0, plugins_offline()); s.ui.modules_offline = true; }},
+    {"getpluginsnolist", [](Shell&, Snapshot& s) { // none ever fetched, and no network's fault
+         auto st = std::make_shared<schwung::ManagerState>();
+         st->plugin_list = true; st->card = "/media/card"; st->network = "online"; st->catalog_error = "The list could not be checked";
+         plugin_list_scene(s, UiState::PluginTarget::Instrument, "", 0, st);
+     }},
+    {"getpluginsnocard", [](Shell&, Snapshot& s) { // the card pulled while the page is open
+         auto st = plugins_demo();
+         st->working = false; st->queue.clear(); st->card.clear();
+         for (auto& m : st->modules) { m.installed = m.update = false; m.installed_version.clear(); m.folder.clear(); m.again.clear(); }
+         plugin_list_scene(s, UiState::PluginTarget::Instrument, "Melodee Chip", 0, st);
      }},
     {"pluginedit", [](Shell&, Snapshot& s) { // Stage's EDIT on a PLUGIN track: row 2 of 8 on K1-K3, K2 turning
          plugin_track(s, PluginStatus::Ready); s.ui.turning = 1; s.ui.turned_at = s.now;
@@ -11550,6 +11636,7 @@ std::optional<int> run_tool(int argc, char** argv) {
     if (argc == 2 && !std::strcmp(argv[1], "--melodee-move-jobs")) return move_jobs();
     if (argc == 2 && !std::strcmp(argv[1], "--melodee-record-notes")) return record_notes_check();
     if (argc == 4 && !std::strcmp(argv[1], "--melodee-get-more")) return get_more_check(argv[2], argv[3]);
+    if (argc == 6 && !std::strcmp(argv[1], "--melodee-store")) return store_check(argv[2], argv[3], argv[4], argv[5]);
     if (argc >= 4 && argc <= 6 && !std::strcmp(argv[1], "--melodee-schwung-nav"))
         return schwung_nav_check(argv[2], argv[3], argc >= 5 ? argv[4] : "", argc == 6 ? argv[5] : "");
     if (argc == 3 && !std::strcmp(argv[1], "--melodee-plugin-open")) return plugin_open(argv[2]);

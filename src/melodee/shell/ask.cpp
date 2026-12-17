@@ -8,6 +8,7 @@
 #include "melodee/shell/delete_jobs.h"
 #include "melodee/shell/lesson_jobs.h"
 #include "melodee/shell/looper_jobs.h"
+#include "melodee/shell/module_list.h"
 #include "melodee/plugin/plugin_rack.h"
 #include "melodee/shell/project_store.h"
 #include "melodee/shell/set_overview.h"
@@ -324,7 +325,7 @@ std::string ask_detail(const Project& project, const UiState& ui, const Pattern&
         return ui.ask_target == 1 ? "This project stays as last saved. Its changes are lost." : "The project is saved first, then Melodee restarts.";
     if (ui.ask == UiState::Ask::Unfreeze) return "Its sound plays live again; prints stay until what made them changes.";
     if (ui.ask == UiState::Ask::DeleteFile) return "It goes from the card. Undo can't bring it back.";
-    if (ui.ask == UiState::Ask::RemoveModule) return "The module goes. Get more brings it back. Undo can't.";
+    if (ui.ask == UiState::Ask::RemoveModule) { const auto lines = module_remove_lines(RemoveAsks(ui.ask_target)); return lines[0] + " " + lines[1]; }
     if (ui.ask == UiState::Ask::DeleteProject) return "Its file goes from the card. Undo can't bring it back.";
     if (ui.ask == UiState::Ask::RevertProject) return "Changes since the last save go. Undo can't bring them back.";
     if (ui.ask == UiState::Ask::LoadLoses) return ui.ask_target == 2 ? "This project was never saved. Its changes are lost." : "This project stays as last saved. Its changes are lost.";

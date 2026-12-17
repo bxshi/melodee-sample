@@ -491,6 +491,12 @@ PluginFile more_row(const std::string& top, const char* why = "") {
     f.path = top; f.name = "Get more"; f.folder = true; f.more = true; f.why = why;
     return f;
 }
+// Ellic Studio's list's (PluginFile::store), ending the Plugins folder `plugins`.
+PluginFile store_row(const std::string& plugins, const char* why = "") {
+    PluginFile f = more_row(plugins, why);
+    f.store = true;
+    return f;
+}
 
 } // namespace
 
@@ -1525,6 +1531,7 @@ void PluginRack::ask_list(Job job, std::string at) {
             v.looking = !root.empty();
             shown = std::move(v);
         }
+        shown.came_from = -1; // the row asked for is the new listing's to say, not the last one's
         jobs.push_back(std::move(job));
     }
     wake.notify_one();
@@ -1657,6 +1664,7 @@ void PluginRack::list(const std::string& at, const std::string& row, int32_t row
         card = card_top;
     }
     load_index();
+    const bool with_store = offers_store.load(std::memory_order_acquire);
     View v;
     v.root = top;
     std::string found_root, found_top;
@@ -1728,10 +1736,12 @@ void PluginRack::list(const std::string& at, const std::string& row, int32_t row
                     auto name = fs::path(f.path).filename().string();
                     return name == "autorun" || name == "sample-base";
                 }), v.files.end());
+            if (v.home && with_store) v.files.push_back(store_row(top));
         }
-    } else { // no card: a catalog's Get more row alone, saying it needs one
+    } else { // no card: one Get more row alone, for every catalog there is, saying it needs one
         for (const auto& kind : plugin_kinds())
             if (kind_has_more(kind) && v.files.empty()) v.files.push_back(more_row("", "Needs a card"));
+        if (with_store && v.files.empty()) v.files.push_back(store_row("", "Needs a card"));
     }
     if (!row.empty())
         for (size_t n = 0; n < v.files.size(); ++n)

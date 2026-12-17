@@ -50,6 +50,7 @@ class Manager;
 struct ManagerState;
 struct ModuleState;
 } // namespace schwung
+namespace store { class Store; }
 
 namespace melodee {
 
@@ -614,18 +615,33 @@ public:
     std::shared_ptr<const schwung::ManagerState> modules_view;
     uint32_t modules_looked = 0;
     uint64_t modules_said = ~0ull;
-    void open_modules();          // the picker's Get more row: the catalog for its slot's kind
+    // Ellic Studio's plug-in list (store/store.h, set by the app beside the manager), on the same page from the Get
+    // more row ending the main Plugins list; the page shows the one UiState::modules_source says. Each is looked at,
+    // and its results said, while the other works too: a result waits while the other's is still over the header.
+    store::Store* plugin_store = nullptr;
+    std::shared_ptr<const schwung::ManagerState> plugin_store_view;
+    uint32_t plugin_store_looked = 0;
+    uint64_t plugin_store_said = ~0ull;
+    uint8_t result_said_of = 0;   // whose result was said last, and when
+    uint32_t result_said_at = 0;
+    const std::shared_ptr<const schwung::ManagerState>& catalog_view() const { return ui.modules_source == UiState::modules_store ? plugin_store_view : modules_view; }
+    void open_modules(uint8_t source = UiState::modules_schwung); // the picker's Get more row: the catalog for its slot's kind
+    void open_module_group(unsigned group); // a group of the plug-in list (module_list.h); 0: the top again, on its folder's row
+    void open_folder_in_hand();             // Push or B3 OPEN on a group's folder row, if that is the one under the cursor
     void close_modules();         // B1 BACK: the picker again, on that row
     void modules_tick(uint32_t now);
-    void look_at_modules();       // the state now, the cursor kept on its module as the rows change
-    const schwung::ModuleState* module_in_hand() const; // the row under the cursor, null none
-    void module_b3();             // INSTALL, UPDATE, INSTALL AGAIN or LOAD on the module in hand; TRY AGAIN offline
+    void look_at_modules(uint8_t source); // its state now, the cursor kept on its module as the rows change
+    const schwung::ModuleState* module_in_hand() const; // the row under the cursor, null none (a group's folder)
+    void module_b3();             // INSTALL, UPDATE, INSTALL AGAIN or LOAD on the module in hand; OPEN a group; TRY AGAIN offline
     void module_remove();         // REMOVE: asked first (Ask::RemoveModule), refused while another needs it
     void module_remove_asked();   // its yes
     void module_try_again();      // the catalog fetched again
-    std::string module_asked;     // the module REMOVE asks about
+    std::string module_asked;     // the module REMOVE asks about, and whose it is
+    uint8_t module_asked_of = 0;
     // LOAD: the module's folder listed by the rack (its thread reads the card), then picked as the picker picks it.
-    std::string module_loading, module_loading_in; // its folder's name, and its kind's folder
+    // A plain folder there (a plug-in's folder holding its .clap or .vst3) is listed in turn, for the plug-in in it.
+    std::string module_loading, module_loading_in; // its folder's name, and the folder listed for it
+    bool module_loading_inside = false;            // that plain folder is the one listed
     unsigned module_loading_track = 0;             // the track in hand at the press: another by the time it is listed, none loads
     uint32_t module_loading_at = 0;
     unsigned module_loading_seen = 0;

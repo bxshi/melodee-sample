@@ -99,9 +99,10 @@ void draw(Paint& p, const Snapshot& s) {
         r.accent = c;
         r.current = first + row == cursor;
         const std::string why = note_fx ? note_fx_why(file) : insert_why(file);
-        if (file.more) { // Get more: Schwung's catalog for this slot's kind (pages/modules_page.cpp); without a card, it says so
+        if (file.more) { // Get more: Schwung's catalog or Ellic Studio's list for this slot's kind (pages/modules_page.cpp); without a card, it says so
             r.icon = Icon::ArrowDown;
-            r.fact = file.why.empty() ? juce::String(module_kind_name(module_kind_of(s.ui.plugin_target))) : juce::String(file.why);
+            const unsigned kind = module_kind_of(s.ui.plugin_target);
+            r.fact = file.why.empty() ? juce::String(file.store ? plugin_kind_name(kind) : module_kind_name(kind)) : juce::String(file.why);
             r.dim = !file.why.empty();
             r.chevron = file.why.empty();
         }

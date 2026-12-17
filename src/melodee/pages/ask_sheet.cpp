@@ -12,6 +12,7 @@
 #include "melodee/shell/ask.h"
 #include "melodee/shell/bindings.h"
 #include "melodee/shell/delete_jobs.h"
+#include "melodee/shell/module_list.h"
 #include "melodee/shell/step_edit.h"
 #include "melodee/shell/update.h"
 #include "melodee/ui/widgets.h"
@@ -174,14 +175,16 @@ bool ask_words(const Snapshot& s, AskWords& words) {
         verb = "DELETE";
         break;
     }
-    case Ask::RemoveModule: // GET MORE's REMOVE (shell/module_jobs.cpp): a Schwung module off the card, as the web page asks
+    case Ask::RemoveModule: { // GET MORE's REMOVE (shell/module_jobs.cpp): a Schwung module, as the web page asks, or a plug-in
         sheet.icon = Icon::Trash;
         sheet.title = "Remove from the card?";
-        sheet.lines = {"The module goes. Get more brings it back.", "Undo can't."};
+        const auto lines = module_remove_lines(RemoveAsks(s.ui.ask_target));
+        sheet.lines = {juce::String(lines[0]), juce::String(lines[1])};
         sheet.chip = juce::String::fromUTF8(s.ui.ask_name.data()).toUpperCase();
         sheet.chip_colour = colour::sec;
         verb = "REMOVE";
         break;
+    }
     case Ask::ReplacePlugin: { // a picked plug-in over one in use (shell/plugin_jobs.cpp)
         sheet.icon = Icon::Plug;
         sheet.title = "Replace " + juce::String::fromUTF8(s.ui.ask_name.data()) + "?";

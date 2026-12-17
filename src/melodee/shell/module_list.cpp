@@ -14,6 +14,7 @@ namespace {
 constexpr const char* types[] {"sound_generator", "audio_fx", "midi_fx"};
 constexpr const char* folders[] {"sound_generators", "audio_fx", "midi_fx"};
 constexpr const char* names[] {"Synths", "Audio FX", "MIDI FX"};
+constexpr const char* plugin_names[] {"Instruments", "Effects", "MIDI FX"};
 
 // The job of a module's own, as its row shows it (the page's: not a catalog check, not a file sent).
 const ManagerState::Job* running_job(const ManagerState& state, const std::string& id) {
@@ -51,15 +52,41 @@ unsigned module_kind_of(UiState::PluginTarget target) {
 const char* module_kind_type(unsigned kind) { return types[kind % 3]; }
 const char* module_kind_folder(unsigned kind) { return folders[kind % 3]; }
 const char* module_kind_name(unsigned kind) { return names[kind % 3]; }
+const char* plugin_kind_name(unsigned kind) { return plugin_names[kind % 3]; }
 
-std::vector<unsigned> module_rows(const ManagerState& state, unsigned kind) {
+const CatalogWords& catalog_words(bool plugin_list) {
+    static constexpr CatalogWords catalog {"catalog", "modules"}, list {"list", "plug-ins"};
+    return plugin_list ? list : catalog;
+}
+
+std::vector<std::string> module_groups(const ManagerState& state) {
+    std::vector<std::string> groups;
+    if (!state.plugin_list) return groups;
+    for (const auto& m : state.modules)
+        if (!m.subcategory.empty() && std::find(groups.begin(), groups.end(), m.subcategory) == groups.end()) groups.push_back(m.subcategory);
+    return groups;
+}
+
+std::vector<unsigned> module_rows(const ManagerState& state, unsigned kind, unsigned group) {
     std::vector<unsigned> rows;
     const std::string type = module_kind_type(kind);
+    const auto groups = module_groups(state);
+    if (group > groups.size()) return rows;
+    const std::string in = group ? groups[group - 1] : std::string();
     for (unsigned n = 0; n < state.modules.size(); ++n)
-        if (state.modules[n].type == type) rows.push_back(n);
+        if (state.modules[n].type == type && (!state.plugin_list || state.modules[n].subcategory == in)) rows.push_back(n);
     for (unsigned n = 0; n < state.modules.size(); ++n) // no kind of Melodee's: in no slot (schwung::folder_of())
         if (!schwung::folder_of(state.modules[n].type)) rows.push_back(n);
     return rows;
+}
+
+std::vector<ModuleFolder> module_folders(const ManagerState& state, unsigned kind, unsigned group) {
+    std::vector<ModuleFolder> folders;
+    if (group) return folders;
+    const auto groups = module_groups(state);
+    for (unsigned g = 1; g <= groups.size(); ++g)
+        if (const auto rows = module_rows(state, kind, g); !rows.empty()) folders.push_back({g, groups[g - 1], unsigned(rows.size())});
+    return folders;
 }
 
 bool module_busy(const ManagerState& state, const std::string& id, bool* running) {
@@ -68,11 +95,11 @@ bool module_busy(const ManagerState& state, const std::string& id, bool* running
     return now || waiting_job(state, id) != nullptr;
 }
 
-ModuleKey module_key(const ManagerState& state, const ModuleState& module) {
+ModuleKey module_key(const ManagerState& state, const ModuleState& module, bool opened) {
     if (module_busy(state, module.id) || module.support != Support::Yes) return ModuleKey::None;
     if (module.installed) {
         if (module.in_catalog && module.update) return ModuleKey::Update;
-        if (module.in_catalog && !module.again.empty()) return ModuleKey::Again;
+        if (module.in_catalog && !module.again.empty() && (opened || !state.plugin_list)) return ModuleKey::Again;
         return module.folder.empty() ? ModuleKey::None : ModuleKey::Load;
     }
     return module.in_catalog ? ModuleKey::Install : ModuleKey::None;
@@ -98,6 +125,16 @@ std::string module_needers(const ManagerState& state, const ModuleState& module)
     return joined(by);
 }
 
+RemoveAsks module_remove_asks(const ManagerState& state, const ModuleState& module) {
+    return !state.plugin_list ? RemoveAsks::Module : module.takes_all ? RemoveAsks::PluginAndFiles : RemoveAsks::Plugin;
+}
+
+std::array<std::string, 2> module_remove_lines(RemoveAsks asks) {
+    if (asks == RemoveAsks::Module) return {"The module goes. Get more brings it back.", "Undo can't."};
+    return {"The plug-in goes. Get more brings it back.",
+            asks == RemoveAsks::PluginAndFiles ? "Undo can't. Files you added go too." : "Undo can't. Files you added stay."};
+}
+
 std::string module_name(const ManagerState& state, const std::string& id) {
     const auto* m = state.find(id);
     return m && !m->name.empty() ? m->name : id;
@@ -110,26 +147,27 @@ std::string module_mb(uint64_t bytes) {
     return text;
 }
 
-std::string module_job_words(const ManagerState::Job& job) {
+std::string module_job_words(const ManagerState::Job& job, bool plugin_list) {
     if (job.step == "release") return "Starting";
     if (job.step == "download")
         return job.total ? "Downloading " + module_mb(job.done) + " of " + module_mb(job.total) + " MB" : "Installing";
     if (job.step == "install") return "Installing";
     if (job.step == "remove") return "Removing";
-    if (job.step == "catalog") return "Checking the catalog";
+    if (job.step == "catalog") return std::string("Checking the ") + catalog_words(plugin_list).list;
     if (job.step == "setting") return "Saving";
     return job.kind == "remove" ? "Removing" : "Starting";
 }
 
 std::string module_fact(const ManagerState& state, const ModuleState& module, bool& dim) {
     dim = module.support != Support::Yes && !module.installed;
-    if (const auto* job = running_job(state, module.id)) return module_job_words(*job);
+    if (const auto* job = running_job(state, module.id)) return module_job_words(*job, state.plugin_list);
     if (const auto* waiting = waiting_job(state, module.id)) return waiting->kind == "remove" ? "Removing next" : "Queued";
     if (state.have_last && !state.last.ok && state.last.id == module.id) {
         if (state.last.kind == "remove") return "Not removed";
         if (state.last.kind == "install") return module.installed ? "Not updated" : "Not installed";
     }
     if (module.update) return "Update";
+    if (module.installed && state.plugin_list) return module.again.empty() ? "Installed" : "Panel missing"; // it loads all the same
     if (module.installed) return !module.again.empty() ? "Install again" : module.in_catalog ? "Installed" : "From a file";
     if (module.support == Support::MoveOnly) return "Move only";
     if (module.support == Support::NotWorking) return "Can't run here";
@@ -148,16 +186,19 @@ std::vector<ModuleLine> module_lines(const ManagerState& state, const ModuleStat
     std::vector<ModuleLine> out;
     out.push_back({Kind::Name, module.name.empty() ? module.id : module.name});
     if (!module.author.empty()) out.push_back({Kind::Author, module.author}); // as the catalog says it ("X by Y (port: Z)")
-    // Its version: the one out, or the one installed and the one out after it.
-    std::string version = module.installed ? module.installed_version + " installed" : module.latest;
-    if (module.installed && module.update && !module.latest.empty()) version = module.installed_version + " installed, " + module.latest + " out";
+    // Its version: the one out, or the one installed (where it is known) and the one out after it.
+    std::string version = !module.installed ? module.latest : module.installed_version.empty() ? "" : module.installed_version + " installed";
+    if (module.installed && module.update && !module.latest.empty()) version += (version.empty() ? "" : ", ") + module.latest + " out";
     if (!version.empty()) out.push_back({Kind::Fact, "Version " + version});
-    if (const auto* job = running_job(state, module.id)) out.push_back({Kind::Job, module_job_words(*job)});
+    if (const auto* job = running_job(state, module.id)) out.push_back({Kind::Job, module_job_words(*job, state.plugin_list)});
     else if (const auto* waiting = waiting_job(state, module.id)) out.push_back({Kind::Job, waiting->kind == "remove" ? "Removing next" : "Queued"});
     // Why it will not run here, or what stands in the way, as the page's line under it says.
     std::vector<std::string> first; // what installing it installs first
     for (const auto& id : module.needs)
         if (const auto* need = state.find(id); !need || !need->installed) first.push_back(module_name(state, id));
+    // A plug-in's last job was done, but not all of it: its panel did not come (store/store.h).
+    const bool part_done = state.plugin_list && state.have_last && state.last.ok && !state.last.why.empty() && state.last.id == module.id
+                           && module.installed && !module_busy(state, module.id);
     if (module.support == Support::MoveOnly) {
         std::string why = module.why_not;
         size_t at = 0;
@@ -172,6 +213,8 @@ std::vector<ModuleLine> module_lines(const ManagerState& state, const ModuleStat
         out.push_back({Kind::Why, "Runs only on Ableton Move" + (why.empty() ? std::string(".") : ": " + why + (ends ? "" : "."))});
     } else if (module.support == Support::NotWorking) {
         out.push_back({Kind::Why, module_sentence(module.why_not)});
+    } else if (part_done) {
+        out.push_back({Kind::Why, module_sentence(state.last.why)});
     } else if (module.installed && !module.again.empty()) {
         out.push_back({Kind::Why, module_sentence(module.again)});
     } else if (!module.needed_by.empty()) {
@@ -216,12 +259,16 @@ std::string module_ago(int64_t seconds) {
 }
 
 std::string module_catalog_words(const ManagerState& state) {
-    if (state.card.empty()) return "No SD card in the MPC. Put one in to install modules.";
-    if (state.refreshing()) return "Checking the catalog";
-    if (state.live) return "Catalog up to date, checked " + module_ago(std::max<int64_t>(0, state.catalog_age));
-    if (state.catalog_at) return "Saved copy of the catalog, from " + module_ago(std::max<int64_t>(0, state.catalog_age));
-    if (!state.catalog_error.empty()) return "No catalog yet";
-    return "Reading the catalog";
+    const auto& words = catalog_words(state.plugin_list);
+    const std::string list = words.list;
+    std::string title = list;
+    title[0] = char(std::toupper(static_cast<unsigned char>(title[0])));
+    if (state.card.empty()) return std::string("No SD card in the MPC. Put one in to install ") + words.things + ".";
+    if (state.refreshing()) return "Checking the " + list;
+    if (state.live) return title + " up to date, checked " + module_ago(std::max<int64_t>(0, state.catalog_age));
+    if (state.catalog_at) return "Saved copy of the " + list + ", from " + module_ago(std::max<int64_t>(0, state.catalog_age));
+    if (!state.catalog_error.empty()) return "No " + list + " yet";
+    return "Reading the " + list;
 }
 
 bool modules_offline(const ManagerState& state) { return !state.live && state.network == "offline"; }

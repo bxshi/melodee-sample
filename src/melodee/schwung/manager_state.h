@@ -29,6 +29,9 @@ struct ModuleState {
 };
 
 struct ManagerState {
+    // Ellic Studio's plug-in list (store/store.h), not Schwung's catalog: its words and its groups are GET MORE's
+    // (shell/module_list.h).
+    bool plugin_list = false;
     // The catalog held: fetched just now (live), when (0 none), how old by the MPC's clock (-1 none), why the last
     // fetch failed.
     bool live = false;

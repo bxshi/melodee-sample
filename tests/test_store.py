@@ -6,7 +6,9 @@ src/data/plugin-list/) and a key made here; and installing, updating and removin
 each step (src/melodee/store/plugin_installer.h), by tests/store/installer_tests.cpp with zips made here; and the
 store's thread (src/melodee/store/store.h), by tests/store/store_tests.cpp against Schwung's tests' stand-in servers
 (tests/schwung/catalog_server.py) with lists signed here. Built with the host's c++ against JUCE's core (compiled once
-into build/store-host/), so it runs on the Mac and on Linux without the device's objects or Docker.
+into build/store-host/), so it runs on the Mac and on Linux without the device's objects or Docker. And the list in
+GET MORE on a real shell, by build/melodee's --melodee-store (src/melodee/store_check.cpp): where build/melodee runs, or
+with $MELODEE_BINARY another build of it.
 
 The signature checks need an openssl with -rawin (OpenSSL 3): $MELODEE_OPENSSL, else the first of `openssl` and
 Homebrew's openssl@3 that has it. macOS's own is LibreSSL and has not. The store's tests fetch through the system's
@@ -27,6 +29,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests/schwung"))
 import catalog_server  # noqa: E402
+sys.path.insert(0, str(ROOT / "tests"))
+from test_schwung_manager import make_archives  # noqa: E402
 JUCE = ROOT / "build/deps/JUCE/modules"
 CACHE = ROOT / "build/store-host"
 DEFINES = ["-DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1", "-DJUCE_STANDALONE_APPLICATION=1", "-DJUCE_USE_CURL=0",
@@ -186,6 +190,12 @@ def make_key(openssl, folder, name):
     return private
 
 
+def sign(openssl, private, path):
+    """`path`'s signature, beside it."""
+    subprocess.run([openssl, "pkeyutl", "-sign", "-inkey", str(private), "-rawin", "-in", str(path), "-out", str(path) + ".sig"],
+                   check=True, capture_output=True)
+
+
 def store_lists(openssl, private, lists, served):
     """The zips the stand-in GitHub serves, in `served`, and in `lists` the lists naming them, signed: one (serial 1),
     two (serial 2: Good is 2.0.0), replaced (serial 3: what is served is not what it names), format (a newer format),
@@ -232,8 +242,7 @@ def store_lists(openssl, private, lists, served):
         text = json.dumps({"format": format, "serial": serial, "entries": listed, "panels": {
             "url": "https://github.com/panels.zip", "sha256": hashlib.sha256(panels).hexdigest(), "size": len(panels)}}, indent=1)
         (lists / (name + ".json")).write_text(text)
-        subprocess.run([openssl, "pkeyutl", "-sign", "-inkey", str(private), "-rawin", "-in", str(lists / (name + ".json")),
-                        "-out", str(lists / (name + ".json.sig"))], check=True, capture_output=True)
+        sign(openssl, private, lists / (name + ".json"))
 
     write("one", 1, entries("good-1.zip"))
     write("two", 2, entries("good-2.zip"))
@@ -247,9 +256,68 @@ def store_lists(openssl, private, lists, served):
     shutil.copy(lists / "one.json.sig", lists / "bad.json.sig")
 
 
+def shop_lists(openssl, private, lists, served):
+    """The lists --melodee-store reads, signed, in `lists`: shop-1, and shop-2 (serial 2, Melodee Poly 1.1.0), and their
+    zips in `served`: plug-ins in each shape the real list has, named as there. served/by-hand: Melodee Chip's files."""
+    # The start of an aarch64 library, which is all the picker reads of one; nothing here can be opened.
+    elf = b"\x7fELF\2\1\1" + bytes(9) + (3).to_bytes(2, "little") + (183).to_bytes(2, "little") + bytes(44)
+
+    libraries = {"Melodee Poly": "melodee_poly.so", "Melodee PD": "melodee_pd.so", "Melodee Chip": "melodee_chip.so", "MPC Plaits": "plaits.so"}
+
+    def mpc(name, instrument, library):
+        return json.dumps({"name": name, "isInstrument": instrument, "file64": library})
+
+    def add(id, name, about, type, folder, library, files, version="1.0.0", group="", author="Ellic Studio", keep=(), panel=""):
+        data = elf + (id + version).encode()
+        file = f"{id}-{version}.zip"
+        with zipfile.ZipFile(served / file, "w", zipfile.ZIP_STORED) as z:
+            top = folder.rsplit("/", 1)[-1]
+            z.writestr(f"{top}/{library}", data)
+            for path, text in files:
+                z.writestr(f"{top}/{path}", text)
+            z.writestr(f"{top}/about.bin", os.urandom(600 << 10))  # a download to be seen
+        zipped = (served / file).read_bytes()
+        return {"id": id, "name": name, "about": about, "author": author, "type": type, "group": group, "version": version, "licence": "MIT",
+                "url": "https://github.com/" + file, "sha256": hashlib.sha256(zipped).hexdigest(), "size": len(zipped), "card": len(zipped),
+                "folder": folder, "keep": list(keep), "needs": "", "panel": panel,
+                "library": {"path": f"{folder}/{library}", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}}
+
+    def instrument(id, name, about, maker="Ellic Studio", **more):
+        return add(id, name, about, "instrument", f"{maker} - VST - {name}", libraries[name], [("plugin.json", mpc(name, True, libraries[name]))], author=maker, **more)
+
+    poly = instrument("melodee-poly", "Melodee Poly", "Polysynth")
+    chip = instrument("melodee-chip", "Melodee Chip", "Chip synth")
+    rest = [instrument("melodee-pd", "Melodee PD", "Phase distortion synth"), chip,
+            add("melodee-modules", "Melodee Modules", "Synth modules", "instrument", "Melodee Modules", "Melodee Modules.clap",
+                [("Modules/factory.mmod", "factory"), ("SysEx/", "")], keep=("Modules", "SysEx")),
+            instrument("mpc-plaits", "MPC Plaits", "Macro oscillator", maker="poloq"),
+            add("neural-amp-modeler", "Neural Amp Modeler", "Guitar amps", "effect", "Neural Amp Modeler",
+                "NeuralAmpModeler.vst3/Contents/aarch64-linux/NeuralAmpModeler.so", [], author="Steven Atkinson")]
+    for name in ("Backspinz", "Bathhouse", "Bugz"):
+        rest.append(add(name.lower(), name, "Effect", "effect", f"GreasyCratez/GreasyCratez - VST - {name}", "VST/plugin.so",
+                        [("plugin.json", mpc(name, False, "VST/plugin.so"))], group="GreasyCratez", author="GreasyCratez", panel=name + " Panel"))
+    with zipfile.ZipFile(served / "shop-panels.zip", "w", zipfile.ZIP_STORED) as z:
+        for name in ("Backspinz", "Bathhouse", "Bugz"):
+            z.writestr(f"{name} Panel/screen.json", "{}")
+    panels = (served / "shop-panels.zip").read_bytes()
+    hand = served / "by-hand"
+    hand.mkdir()
+    with zipfile.ZipFile(served / "melodee-chip-1.0.0.zip") as z:
+        for file in ("plugin.json", "melodee_chip.so"):
+            (hand / file).write_bytes(z.read(f"{chip['folder']}/{file}"))
+
+    def write(name, serial, listed):
+        (lists / (name + ".json")).write_text(json.dumps({"format": 1, "serial": serial, "entries": listed, "panels": {
+            "url": "https://github.com/shop-panels.zip", "sha256": hashlib.sha256(panels).hexdigest(), "size": len(panels)}}, indent=1))
+        sign(openssl, private, lists / (name + ".json"))
+
+    write("shop-1", 1, [poly, *rest])
+    write("shop-2", 2, [instrument("melodee-poly", "Melodee Poly", "Polysynth", version="1.1.0"), *rest])
+
+
 class ListHandler(catalog_server.Handler):
     """The stand-in's pages, and /torn/plugins.json and .sig: the served list, its signature another's the first time, as
-    one fetched while the two are replaced is."""
+    one fetched while the two are replaced is; and /zips/<file>: the served file, slowly while the control says zips=slow."""
 
     def answer(self, site, path, query):
         if path.startswith("/torn/"):
@@ -257,6 +325,10 @@ class ListHandler(catalog_server.Handler):
             with site.lock:
                 first = sum(1 for r in site.log if r["path"] == "/torn/plugins.json.sig") == 1
             return self.send(200, bytes(64) if path.endswith(".sig") and first else file)
+        if path.startswith("/zips/"):
+            with site.lock:
+                kind = "/slow/" if site.control.get("zips") == "slow" else "/files/"
+            path = kind + path[len("/zips/"):]
         return super().answer(site, path, query)
 
 
@@ -289,6 +361,41 @@ class StoreTests(unittest.TestCase):
                               capture_output=True, text=True, env=env, timeout=600)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("all checks passed", done.stdout)
+
+
+# build/melodee is aarch64 Linux's; another build of it, as one made for the Mac, is named by $MELODEE_BINARY.
+BINARY = Path(os.environ.get("MELODEE_BINARY") or ROOT / "build/melodee")
+
+
+class GetMoreTests(unittest.TestCase):
+    @unittest.skipUnless(BINARY.is_file() and ("MELODEE_BINARY" in os.environ or platform.system() == "Linux"), "needs make's build/melodee, on Linux")
+    def test_get_more(self):
+        """The Get more row ending the main Plugins list, and where there is none; the instruments, the effects and the
+        GreasyCratez folder; installs beside Schwung's; LOAD for each shape of plug-in; a missing panel; an update; REMOVE;
+        the card pulled; offline; Schwung's own list as it was."""
+        openssl = find_openssl()
+        if not openssl:
+            self.skipTest("no openssl with -rawin (OpenSSL 3): set MELODEE_OPENSSL")
+        work = Path(tempfile.mkdtemp(prefix="melodee-store-"))
+        self.addCleanup(shutil.rmtree, work, True)
+        for name in ("lists", "served", "keys", "home"):
+            (work / name).mkdir()
+        shop_lists(openssl, make_key(openssl, work / "keys", "key"), work / "lists", work / "served")
+        make_archives(work / "served")  # Schwung's modules, for its manager beside the store
+        server = catalog_server.CatalogServer(work / "served", work / "keys")
+        for each in server.servers:
+            each.RequestHandlerClass = ListHandler
+        server.start()
+        self.addCleanup(server.stop)
+        env = dict(os.environ, **server.environment(), MELODEE_OPENSSL=openssl, HOME=str(work / "home"),
+                   MELODEE_STORE_LIST=f"{server.secure}/files/plugins.json", MELODEE_STORE_GITHUB=f"{server.secure}/zips")
+        if MAC:
+            env.setdefault("MELODEE_CURL", "/usr/lib/libcurl.4.dylib")
+        done = subprocess.run([str(BINARY), "--melodee-store", str(work / "card-work"), str(work / "lists"), str(work / "served"), str(work / "keys/key.pem")],
+                              cwd=work, capture_output=True, text=True, env=env, timeout=900)
+        print(done.stdout.splitlines()[-1] if done.stdout else "", flush=True)
+        self.assertEqual(done.returncode, 0, done.stdout[-6000:] + done.stderr[-3000:])
+        self.assertRegex(done.stdout, r"STORE (\d+) of \1 checks passed")
 
 
 if __name__ == "__main__":

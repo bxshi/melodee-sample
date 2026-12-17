@@ -88,7 +88,10 @@ MelodeeApp::MelodeeApp()
     shell.set_library(&library);
     plugins.keep_index();
     shell.set_plugins(&plugins);
-    if (schwung::device().on_card) shell.set_modules(&modules); // GET MORE: where Melodee installs modules itself (the MPC)
+    if (schwung::device().on_card) { // GET MORE: where Melodee installs modules, and plug-ins, itself (the MPC)
+        shell.set_modules(&modules);
+        shell.set_plugin_store(&plugin_store);
+    }
     shell.set_printer(&printer);
     printer.set_pager(&host.streams()); // freeze plan F2b: prints are read through the instruments' pager
     shell.set_store(&store);
