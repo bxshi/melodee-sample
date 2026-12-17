@@ -2455,6 +2455,7 @@ void PluginRack::screen_run() {
     std::deque<QueuedInput> inputs;
     std::deque<ScreenText> texts;
     const PluginHandle* drawn = nullptr;
+    uint32_t drawn_generation = 0;
     unsigned drawn_entry = no_plugin;
     uint8_t drawn_area = 0;
     uint16_t drawn_rows = 0;
@@ -2513,7 +2514,10 @@ void PluginRack::screen_run() {
             const auto& e = entries[view.entry];
             if (e.live != h || !h->has_screen) h = nullptr;
         }
-        if (!h || !h->screen_source) { wait = missing; continue; }
+        auto drop_all = [&] { done_with(inputs.size() + texts.size() + std::exchange(handed, 0)); inputs.clear(); texts.clear(); };
+        // The entry loading, emptied, or with nothing to draw: what was held for its page is dropped, never handed to
+        // whatever opens there next.
+        if (!h || !h->screen_source) { wait = missing; drop_all(); continue; }
         auto* source = h->screen_source;
         // A companion that crashed, hung or misbehaved (plugin/companion_screen.h): its plug-in's pages again, the
         // shell says whose once, the log why.
@@ -2531,10 +2535,14 @@ void PluginRack::screen_run() {
             }
             return true;
         };
-        auto drop_all = [&] { done_with(inputs.size() + texts.size() + std::exchange(handed, 0)); inputs.clear(); texts.clear(); };
         if (stopped()) { drawn = nullptr; wait = missing; drop_all(); continue; }
-        if (h != drawn || view.entry != drawn_entry || view.area != drawn_area || view.rows != drawn_rows || page != drawn_page) {
-            drawn = h; drawn_entry = view.entry; drawn_area = view.area; drawn_rows = view.rows; drawn_page = page;
+        const bool other = h != drawn || h->generation != drawn_generation;
+        if (other || view.entry != drawn_entry || view.area != drawn_area || view.rows != drawn_rows || page != drawn_page) {
+            // Another plug-in in the entry, under the same page (replaced, opened again between two looks): what was
+            // held was for the one last drawn.
+            if (other && drawn && view.entry == drawn_entry && page == drawn_page) drop_all();
+            drawn = h; drawn_generation = h->generation;
+            drawn_entry = view.entry; drawn_area = view.area; drawn_rows = view.rows; drawn_page = page;
             whole = owed = ask_controls = true;
         }
         if (source->takeRedraw()) owed = true;

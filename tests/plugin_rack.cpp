@@ -15,6 +15,8 @@
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/plugin_kinds.h"
 #include "melodee/plugin/plugin_rack.h"
+#include "melodee/plugin/plugin_screen.h"
+#include "melodee/plugin/screen_source.h"
 #include "melodee/schwung/module_host.h"
 #include "melodee/schwung/module_plugin.h"
 #include "melodee/schwung/mpc_device.h"
@@ -32,6 +34,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -91,6 +94,58 @@ struct Other final : juce::AudioPluginInstance {
     void changeProgramName(int, const juce::String&) override {}
     void getStateInformation(juce::MemoryBlock&) override {}
     void setStateInformation(const void*, int) override {}
+};
+
+// A plug-in with a page of its own, for any file named .page: each one opened numbered, and the inputs handed to it
+// kept, by which one. While `busy` it takes none (a page waiting on its module), so the rack holds them for it.
+struct Paged final : juce::AudioPluginInstance, ScreenSource {
+    static inline std::atomic<bool> busy {false};
+    static inline std::atomic<int> opened {0};
+    static inline std::mutex heard_lock;
+    static inline std::vector<std::pair<int, int>> heard; // {which one, the input's value}
+    const int which = ++opened;
+    static bool describe(const std::string& path, PluginFile& out) {
+        if (path.size() < 5 || path.compare(path.size() - 5, 5, ".page") != 0) return false;
+        out.path = out.library = path;
+        out.name = "Paged";
+        out.instrument = true;
+        return true;
+    }
+    static std::unique_ptr<juce::AudioPluginInstance> open(const PluginFile&, double, int, std::string&) { return std::make_unique<Paged>(); }
+    static std::vector<std::pair<int, int>> inputs() {
+        std::lock_guard<std::mutex> held(heard_lock);
+        return heard;
+    }
+    const juce::String getName() const override { return "Paged"; }
+    void fillInPluginDescription(juce::PluginDescription& d) const override { d.name = getName(); d.isInstrument = true; }
+    void prepareToPlay(double, int) override {}
+    void releaseResources() override {}
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override { buffer.clear(); midi.clear(); }
+    double getTailLengthSeconds() const override { return 0; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const juce::String&) override {}
+    void getStateInformation(juce::MemoryBlock&) override {}
+    void setStateInformation(const void*, int) override {}
+    bool hasScreen() const override { return true; }
+    bool screenDraw(const sample_screen_frame&, bool& changed) override { changed = false; return true; }
+    bool screenInput(const sample_screen_input&, bool& used) override { used = false; return true; }
+    bool screenControls(std::array<int, 3>&) override { return false; }
+    bool takeRedraw() override { return true; } // a frame each tick: the page goes on
+    bool screenEvent(const ScreenInput& input, bool& used) override {
+        if (busy) return false;
+        std::lock_guard<std::mutex> held(heard_lock);
+        heard.emplace_back(which, input.value);
+        used = true;
+        return true;
+    }
+    bool wantsProcess() const override { return false; }
 };
 
 using Note = std::tuple<bool, int>; // start or end, key
@@ -971,6 +1026,69 @@ void schwung_states_held(const std::string& builds) {
     dsp::device_rate = rate_was;
 }
 
+// Issue 5 of the final review: an input on a plug-in's page, held for it (its page busy), while the plug-in in that
+// entry is replaced by another: dropped, never handed to the new one, which takes the next input made on its page.
+void held_inputs(const std::string& builds) {
+    namespace fs = std::filesystem;
+    const fs::path first = fs::path(builds) / "first.page", second = fs::path(builds) / "second.page";
+    std::ofstream(first).put('\n');
+    std::ofstream(second).put('\n');
+    auto project = std::make_unique<Project>();
+    auto bank = std::make_unique<PatternBank>();
+    auto host = std::make_unique<EngineHost>();
+    auto rack = std::make_unique<PluginRack>(*host, "page-");
+    std::snprintf(project->plugins[0].path, sizeof(project->plugins[0].path), "%s", first.c_str());
+    load_sound(project->tracks[0], EngineKind::Plugin, 0);
+    project->tracks[0].plugin = 0;
+    host->load(*project, *bank);
+    std::vector<int32_t> out(EngineHost::block * 2);
+    auto ready = [&](int which) {
+        for (int n = 0; n < 3000 && !(rack->status(0) == PluginStatus::Ready && Paged::opened == which); ++n) {
+            host->render(out.data(), EngineHost::block, 1.0f);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return rack->status(0) == PluginStatus::Ready && Paged::opened == which;
+    };
+    auto frames = [&](unsigned n) { // the page goes on: n frames drawn
+        const uint64_t from = rack->screen_frames();
+        for (int k = 0; k < 500 && rack->screen_frames() < from + n; ++k) {
+            ScreenView view;
+            view.entry = 0;
+            rack->screen_view(view);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return rack->screen_frames() >= from + n;
+    };
+    const int before = Paged::opened;
+    rack->sync(*project);
+    CHECK(ready(before + 1));
+    ScreenView view;
+    view.entry = 0;
+    rack->screen_view(view);
+    CHECK(frames(2));
+    ScreenInput input;
+    input.key = ScreenKey::Wheel;
+    input.value = 7;
+    Paged::busy = true;
+    CHECK(rack->screen_input(0, input)); // taken by the rack, held: the page is busy
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    std::snprintf(project->plugins[0].path, sizeof(project->plugins[0].path), "%s", second.c_str());
+    rack->sync(*project);
+    CHECK(ready(before + 2));
+    Paged::busy = false;
+    CHECK(frames(3));
+    input.value = 9;
+    CHECK(rack->screen_input(0, input));
+    CHECK(frames(3));
+    const auto heard = Paged::inputs();
+    CHECK((heard == std::vector<std::pair<int, int>> {{before + 2, 9}}));
+    if (heard != std::vector<std::pair<int, int>> {{before + 2, 9}})
+        for (const auto& [which, value] : heard) std::fprintf(stderr, "held inputs: plug-in %d got %d\n", which - before, value);
+    view.entry = no_plugin;
+    rack->screen_view(view);
+    rack.reset();
+}
+
 // A clip of four bars on the first track, a note each 1/8 rising, played as the song.
 void clip_of_notes(Project& project, PatternBank& bank) {
     auto& pattern = bank.at[0][0];
@@ -1135,6 +1253,7 @@ int main(int argc, char** argv) {
     const std::string clap = argv[1], folder = argv[2], other = argv[3], builds = argv[4];
     const int32_t id = clap_id_hash("org.melodee.test.notes");
     register_plugin_kind({"OTHER", &Other::describe, &Other::open, nullptr, nullptr});
+    register_plugin_kind({"PAGE", &Paged::describe, &Paged::open, nullptr, nullptr});
     dsp::device_rate = 48000;
     // Set here, once: a rack's thread may read the environment as long as it lives. The CLAP one will not start while
     // the file `kept_out` is there.
@@ -1174,6 +1293,7 @@ int main(int argc, char** argv) {
     }
 
     song_loop(std::filesystem::path(other).replace_filename("Synth.other").string());
+    held_inputs(builds);
     Other::blocks = 0; // run there
 
     { // a format whose notes are not taken (-1): they go past it, and it is not run
