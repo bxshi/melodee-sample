@@ -1096,7 +1096,9 @@ void schwung_healthy_after_stuck(const std::string& builds) {
 }
 
 // Extra round: a Schwung synth whose track sleeps (freeze plan F2d) while its state cannot be read (the thread that
-// plays it held up a second): not put to sleep with an older state, but put off; it sleeps once read, with its newest.
+// plays it held up two seconds): not put to sleep with an older state, but put off; it sleeps once read, with its
+// newest. Last round: its sleep asked again meanwhile never holds the rack's lock long, as another thread (the shell's)
+// finds it: a module held costs nothing, one that is not a few blocks at most.
 void schwung_sleep_put_off(const std::string& builds) {
     namespace fs = std::filesystem;
     const float rate_was = dsp::device_rate;
@@ -1118,11 +1120,28 @@ void schwung_sleep_put_off(const std::string& builds) {
         std::thread audio([&] { while (!done) t.render(1, nullptr, true); });
         std::this_thread::sleep_for(std::chrono::milliseconds(100)); // its block a second long now
         t.rack->sync(*t.project, 1u); // track 1 frozen deep: its synth to sleep
-        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        const auto slept = std::chrono::steady_clock::now();
+        double longest = 0; // the longest another thread waited for the rack, while its sleep is asked again
+        std::thread shell([&] {
+            std::this_thread::sleep_until(slept + std::chrono::milliseconds(450)); // the first ask is over
+            while (std::chrono::steady_clock::now() < slept + std::chrono::milliseconds(3800)) {
+                const auto from = std::chrono::steady_clock::now();
+                (void)t.rack->holds(0);
+                longest = std::max(longest, std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count());
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        });
+        std::this_thread::sleep_until(slept + std::chrono::milliseconds(800));
+        t.host->send({Command::Type::NoteOn, 0, 0, 61, 1}); // a second more, past the sleep's first retry
+        std::this_thread::sleep_until(slept + std::chrono::milliseconds(2200));
         t.host->send({Command::Type::NoteOff, 0, 0, 60, 0});
-        std::this_thread::sleep_for(std::chrono::milliseconds(2500)); // read again, now that it answers
+        t.host->send({Command::Type::NoteOff, 0, 0, 61, 0});
+        shell.join();
+        std::this_thread::sleep_until(slept + std::chrono::milliseconds(4300)); // read again, now that it answers
         done = true;
         audio.join();
+        CHECK(longest < 0.02);
+        if (longest >= 0.02) std::fprintf(stderr, "a sleep put off, asked again: the rack held %.0f ms\n", longest * 1000);
         t.host->send({Command::Type::NoteOn, 0, 0, 62, 100});
         std::vector<int32_t> left;
         t.render(100, &left);

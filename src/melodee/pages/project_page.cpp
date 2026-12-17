@@ -271,7 +271,12 @@ void act(Context& c, Action action) {
     }
     switch (action) {
     case Load:
-        if (saves_before_leaving(c.ui.settings.autosave, c.dirty, c.project_path)) c.save_project(); // as NEW: written before the load (one queue)
+        if (!c.save_before_leaving()) { // as NEW: written before the load (one queue); late (a plug-in busy): asked as with Autosave Off
+            c.load_asked = e->path;
+            std::snprintf(c.ui.ask_name.data(), c.ui.ask_name.size(), "%s", e->name.c_str());
+            ask(c, UiState::Ask::LoadLoses, 3);
+            return;
+        }
         if (e->mpc()) c.notice(ui::Icon::Folder, "Opening " + notice_name(e->name));
         c.store->load(e->path);
         break;

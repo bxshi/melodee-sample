@@ -21,7 +21,8 @@ namespace melodee {
 namespace {
 // INSTALL on the update question: stops playback and saves the project if it has unsaved changes.
 // Shell::update_tick() starts the install when the save has finished.
-void begin_update(Context& c) {
+// `save` false: INSTALL again after a late save (a plug-in busy), the project left as last saved.
+void begin_update(Context& c, bool save) {
     c.send({Command::Type::Stop});
     c.send({Command::Type::AllNotesOff, 255});
     auto& u = c.ui.update;
@@ -31,7 +32,15 @@ void begin_update(Context& c) {
     ProjectStore::View v;
     if (c.store) c.store->view(v);
     if (c.dirty && !v.root.empty() && app_profile().stock_projects) { u.after_save = int(c.store->saves()) + 1; c.autosave_temp(); } // the stock app's temp project
-    else if (c.dirty && !v.root.empty() && !stock_project_path(c.project_path)) { u.after_save = int(c.store->saves()) + 1; c.save_project(); } // an .xpj: only SAVE writes it
+    else if (save && c.dirty && !v.root.empty() && !stock_project_path(c.project_path)) { // an .xpj: only SAVE writes it
+        u.after_save = int(c.store->saves()) + 1;
+        c.save_project();
+        if (c.plugins_late) { // a plug-in busy: asked again, as with changes that would go; INSTALL then goes as it is
+            u.phase = 0;
+            u.after_save = 0;
+            ask(c, UiState::Ask::InstallUpdate, 1);
+        }
+    }
 }
 // B3 on a question, or what undo restores done at once (D1-A): the job asked about.
 void do_asked(Context& c, UiState::Ask kind) {
@@ -39,7 +48,7 @@ void do_asked(Context& c, UiState::Ask kind) {
     if (kind == UiState::Ask::EraseKeyEvents) erase_key_events(c, int(ui.ask_target));
     else if (kind == UiState::Ask::EraseLane) c.clear_lane(int(ui.ask_target));
     else if (kind == UiState::Ask::ResetSettings) c.reset_settings();
-    else if (kind == UiState::Ask::NewProject) c.start_new_project();
+    else if (kind == UiState::Ask::NewProject) c.start_new_project(false, ui.ask_target != 3); // 3: left as last saved
     else if (kind == UiState::Ask::ClearLoop) { looper_do(c, looper::Do::Clear, unsigned(ui.ask_target)); c.notice(ui::Icon::Trash, "L" + std::to_string(ui.ask_target + 1) + " cleared"); }
     else if (kind == UiState::Ask::LooperOff) set_looper(c, false);
     else if (kind == UiState::Ask::ClearPattern) { // Seq held + Erase + pad: that pattern of the selected track
@@ -54,7 +63,7 @@ void do_asked(Context& c, UiState::Ask kind) {
         if (const int row = c.plugin_row_seen(view.files, view.note_fx); row >= 0) { ui.plugin_replace = true; c.choose_plugin(view.files[size_t(row)]); }
         ui.plugin_replace = false;
     }
-    else if (kind == UiState::Ask::InstallUpdate) begin_update(c); // shell/update.h
+    else if (kind == UiState::Ask::InstallUpdate) begin_update(c, ui.ask_target == 0); // shell/update.h
     else if (kind == UiState::Ask::MissingSamples && c.store) c.store->settle_missing(true); // RESOLVE: opened without them
     else if (kind == UiState::Ask::OverwriteMixdown) { c.mixdown_overwrite = true; c.mixdown(ui.ask_name.data()); } // Yes: written over
     else if (kind == UiState::Ask::LoadProject && c.store && !c.load_asked.empty()) { // Yes: opened, then Sample mode, as the stock app
@@ -150,7 +159,7 @@ bool ask_button(Context& c, SurfaceButton button) {
     }
     if (button == B::TopMiddle && ui.ask == UiState::Ask::NewProject && !app_profile().stock_projects) { // KIT: a new project with the factory kit on track 1 (the stock app has No and Yes only)
         ui.ask = UiState::Ask::None;
-        c.start_new_project(true);
+        c.start_new_project(true, ui.ask_target != 3);
         return true;
     }
     if (button != B::TopRight) return true;                                  // the rest wait
@@ -212,7 +221,8 @@ std::string ask_detail(const Project& project, const UiState& ui, const Pattern&
     if (ui.ask == UiState::Ask::LooperOff) return "Every loop goes, and L1-L4 with them.";
     if (ui.ask == UiState::Ask::ClearPattern) return "Its notes, audio and motion go; Shift + Minus brings them back.";
     if (ui.ask == UiState::Ask::ClearTrack) return "Its sound and clips go; Shift + Minus brings them back.";
-    if (ui.ask == UiState::Ask::InstallUpdate) return "The project is saved first, then Melodee restarts.";
+    if (ui.ask == UiState::Ask::InstallUpdate)
+        return ui.ask_target == 1 ? "This project stays as last saved. Its changes are lost." : "The project is saved first, then Melodee restarts.";
     if (ui.ask == UiState::Ask::Unfreeze) return "Its sound plays live again; prints stay until what made them changes.";
     if (ui.ask == UiState::Ask::DeleteFile) return "It goes from the card. Undo can't bring it back.";
     if (ui.ask == UiState::Ask::DeleteProject) return "Its file goes from the card. Undo can't bring it back.";

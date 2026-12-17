@@ -151,10 +151,14 @@ bool ask_words(const Snapshot& s, AskWords& words) {
         sheet.icon = Icon::Card;
         sheet.title = "Update to " + juce::String(s.ui.update.version) + "?";
         sheet.lines = {"The project is saved first,", "then Melodee restarts."};
+        if (s.ui.ask_target == 1) { // its save was late (a plug-in busy): as with Autosave Off
+            juce::String name = s.project.name[0] ? juce::String::fromUTF8(s.project.name) : juce::String("This project");
+            sheet.lines = {name + " stays as last saved.", "Its changes are lost."};
+        }
         sheet.chip = juce::String("INSTALLED ") + melodee_version();
         sheet.chip_colour = colour::sec;
         verb = "INSTALL"; verb_glyph = Icon::Check; cancel = "LATER";
-        accent = colour::text; sheet.accent = colour::text; // nothing lost (saved first): no red
+        if (s.ui.ask_target != 1) { accent = colour::text; sheet.accent = colour::text; } // nothing lost (saved first): no red
         break;
     case Ask::DeleteFile: { // Erase in a browser (shell/delete_jobs.h): a file, a folder, a program, a plug-in
         const auto what = DeleteWhat(s.ui.ask_target);

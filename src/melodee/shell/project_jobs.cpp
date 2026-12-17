@@ -31,20 +31,27 @@ void Context::ask_new_project() {
     ask(*this, UiState::Ask::NewProject, !dirty ? 0 : project_path.empty() ? 2 : !saves_by_hand(ui.settings.autosave, project_path) ? 1 : 3);
 }
 
-void Context::start_new_project(bool kit) {
-    if (saves_before_leaving(ui.settings.autosave, dirty, project_path)) save_project(); // Autosave Off: left as it was saved
+bool Context::save_before_leaving() {
+    if (!saves_before_leaving(ui.settings.autosave, dirty, project_path)) return true; // Autosave Off: left as it was saved
+    save_project();
+    return !plugins_late;
+}
+
+bool Context::start_new_project(bool kit, bool save) {
+    if (save && !save_before_leaving()) { ask(*this, UiState::Ask::NewProject, 3); return false; } // a plug-in busy: its changes would go
     if (app_profile().stock_projects && app_profile().blank_project && store) { // the MPC's blank project, unsaved (app_profile.h)
         store->new_stock();
         notice(ui::Icon::Check, "New project");
-        return;
+        return true;
     }
     // KIT: the MPC's factory kit on track 1 (shell/lesson.h), onto an empty kit while it loads. Not there (another
     // firmware): no tracks, as NEW.
     const bool factory = kit && store && std::filesystem::exists(factory_kit_path);
     new_project(factory);
     notice(ui::Icon::Check, "New project");
-    if (factory) { open(PageId::Stage); load_kit_file(factory_kit_path, factory_kit_name); return; }
+    if (factory) { open(PageId::Stage); load_kit_file(factory_kit_path, factory_kit_name); return true; }
     offer_new_track(*this); // no tracks: the track types on track 1 at once
+    return true;
 }
 
 // The name is not used: load_kit() names the kit by its file. The header's job pill shows the load while it runs

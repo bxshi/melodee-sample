@@ -830,11 +830,17 @@ public:
     // through the kit's volume, as the stock app plays a preview at the file's own level (40 log10 v + 6 dB).
     uint8_t stock_preview_level() const;
     void save_project();              // to its file, or a new one
+    // NEW, LOAD of another project: saved first where it is on the way out (shell/app_profile.h). False where that
+    // save was late (plugins_late): the project still changed, the caller asks as with Autosave Off.
+    bool save_before_leaving();
     void save_and_say();              // SAVE (pages/project_page.cpp): to its file now, the header saying so
     void new_project(bool kit = false); // every track empty (kit: track 1 an empty kit)
     // Parity phase 10 (shell/project_jobs.cpp): New project asks first (B3 / B1); Load Kit.
     void ask_new_project();                   // the question, with what happens to unsaved changes
-    void start_new_project(bool kit = false); // its B3: saved first if it has a file, then a new one with no tracks and the track types on track 1 (B2 KIT: the factory kit on track 1, Stage)
+    // Its B3: saved first if it has a file, then a new one with no tracks and the track types on track 1 (B2 KIT: the
+    // factory kit on track 1, Stage). `save` false: left as last saved (asked so). False: not started, asked first, as
+    // with Autosave Off, the save on the way out late (save_before_leaving()).
+    bool start_new_project(bool kit = false, bool save = true);
     std::string lesson_return;                // a lesson runs (shell/lesson_jobs.h): the file of the project open before it, "" none
     void load_kit_file(const std::string& path, const std::string& name, bool ask = false); // a project's kit onto the selected track, once loaded (ask: the LOAD KIT sheet first)
     // That kit onto the selected track, one undo; `effects`: with the buses and submixes its pads use (issue 109).

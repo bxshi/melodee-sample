@@ -8,6 +8,7 @@
 #include "melodee/plugin/plugin_screen.h"
 #include "melodee/plugin/plugin_sleep.h"
 #include "melodee/plugin/plugin_watch.h"
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -246,6 +247,17 @@ private:
         bool sleep_put_off = false, reopen_put_off = false;
         uint32_t put_off_generation = 0;
         std::chrono::steady_clock::time_point retry_at {};
+        uint8_t put_off_tries = 0;        // tries that failed in a row
+        // Put off, or tried again and put off again: the next try 1 s after the first, then twice as long after each
+        // that fails, 30 s at most; counted afresh once a read is whole (the put-off flags cleared).
+        void put_off(bool sleep, std::chrono::steady_clock::time_point now) {
+            if (!sleep_put_off && !reopen_put_off) put_off_tries = 0;
+            sleep_put_off = sleep;
+            reopen_put_off = !sleep;
+            put_off_generation = generation;
+            retry_at = now + std::chrono::milliseconds(std::min(30000, 1000 << put_off_tries));
+            if (put_off_tries < 5) ++put_off_tries;
+        }
         bool readable() const { return live && (status == PluginStatus::Ready || sleeping); } // its state from the plug-in
     };
     struct Job {
@@ -257,11 +269,14 @@ private:
         int32_t id = 0;
         std::string row {}; // Browse: the row to find again (browse())
         bool note_fx = false; // Load: for a MIDI FX slot (plugin_plays_notes()); NoteFxMark: marked, or no longer
+        std::chrono::steady_clock::time_point until {}; // Sleep: its state read by then, one time for those a sync() asks
     };
     void run();                                     // the rack's thread
     void load(const Job& job);
     void unload(unsigned entry, uint32_t generation);
-    void sleep(unsigned entry, uint32_t generation); // freeze plan F2d: its state taken, then let go as unload() does
+    // Freeze plan F2d: its state taken, then let go as unload() does. `wait` false: another thread holding it is not
+    // waited for (a retry: retry_put_off()).
+    void sleep(unsigned entry, uint32_t generation, std::chrono::steady_clock::time_point until, bool wait);
     void switch_program(unsigned entry, uint32_t generation, int program);
     void find_presets(unsigned entry, uint32_t generation); // a CLAP plug-in's, once it plays
     std::string use_plugin_home();                  // before a plug-in opens: $HOME on the card; it ("" no card)
@@ -274,7 +289,9 @@ private:
     void free_retired();                            // plug-ins the audio thread has handed back
     void watch_files();                             // plug-ins whose file changed: opened again (live rack only)
     void restart(PluginHandle* handle);             // a CLAP plug-in's request_restart(): opened again
-    bool keep_state(Entry& entry);                  // a working plug-in's state now into `state` (under `lock`)
+    // A working plug-in's state now into `state` (under `lock`), read by `until`; `wait` false: another thread
+    // holding it is not waited for (a retry).
+    bool keep_state(Entry& entry, std::chrono::steady_clock::time_point until, bool wait = true);
     void retry_put_off();                           // sleeps and openings again put off, when their time comes
     void idle_plugins();                            // CLAP plug-ins' main-thread requests
     void write_page_problems(const std::string& top); // the page files' problems on the card (plugin/page_file.h)

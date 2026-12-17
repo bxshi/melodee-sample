@@ -691,6 +691,53 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
                     "saved once let go: the value and its own state as it is now", [&] { return std::to_string(free_level) + ", " + own; });
         check(clean, "saved once let go: the project saved");
         check_found(said_free == "Held", "saved once let go: SAVE names the project", [&] { return said_free; });
+
+        // Last round, LOAD of another project while the synth is held, Autosave on: saved first, late, so asked as with
+        // Autosave Off, the project still open; leaving anyway opens the other.
+        const std::string other = (top / "Projects" / "Other.mldp").string();
+        fs::copy_file(path, other, fs::copy_options::overwrite_existing);
+        ::setenv("FAKE_PAGE_STALL", flag.c_str(), 1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        std::ofstream(flag).put('\n');
+        for (int n = 0; n < 300 && fs::exists(flag); ++n) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        check(!fs::exists(flag), "the slow synth's page waits on it again");
+        with([&](Context& c) {
+            c.set_plugin_param(plugin_binding(slow, 0), 800);
+            c.ui.settings.autosave = true;
+            c.open(PageId::Project);
+            c.ui.project_list = true;
+            c.project_folder.clear();
+            c.store->list("");
+            return 0;
+        });
+        for (int n = 0; n < 8; ++n) store->service(platform);
+        const int row = with([&](Context& c) {
+            ProjectStore::View v;
+            c.store->view(v);
+            sort_projects(v, c.ui.settings.project_sort);
+            for (size_t n = 0; n < v.entries.size(); ++n)
+                if (v.entries[n].path == other) return int(n) + 1; // under SD card access
+            return -1;
+        });
+        check(row > 0, "the other project listed");
+        with([&](Context& c) { c.ui.project_cursor = uint16_t(std::max(row, 0)); c.ui.sheet_open = true; c.ui.sheet_row = 0; return 0; });
+        key(B::WheelPush, true); // its LOAD
+        key(B::WheelPush, false);
+        for (int n = 0; n < 8; ++n) store->service(platform);
+        const bool asked = with([&](Context& c) { return c.ui.ask == UiState::Ask::LoadLoses && c.project_path == path && c.dirty; });
+        check(asked, "LOAD while held, Autosave on: saved late, asked as with Autosave Off, the project still open");
+        key(B::TopRight, true); // leave anyway
+        key(B::TopRight, false);
+        bool opened = false;
+        for (int n = 0; n < 400 && !opened; ++n) {
+            store->service(platform);
+            shell.lights(lights, now += 20);
+            opened = with([&](Context& c) { return c.project_path == other; });
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        check(opened, "leaving anyway: the other project opens");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1600)); // the page done waiting
+        ::unsetenv("FAKE_PAGE_STALL");
         shell.set_store(nullptr);
         ::unsetenv("MELODEE_PROJECTS");
     }

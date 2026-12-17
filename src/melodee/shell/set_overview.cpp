@@ -90,7 +90,7 @@ void overview_enter(Context& c) {
     }
     if (picked(c) < 0) { c.open(PageId::Stage); return; } // nothing picked: Back, as from any page
     const int16_t pad = c.ui.overview_pick; // an empty pad: a new project, on that pad from its first save
-    c.start_new_project();
+    if (!c.start_new_project()) return; // asked first: the open project's save was late
     c.ui.overview_new = pad;
     c.open(PageId::Stage);
 }
