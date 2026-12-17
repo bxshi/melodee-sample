@@ -327,7 +327,7 @@ struct HeardInput {
 // silence. Allocates nothing, waits for nothing.
 void module_input_heard(const HeardInput& heard);
 // Whether the input module_input() or module_input_heard() put on the page last is louder than IdleGate's quiet level
-// (plugin/idle_gate.h): a sound generator that reads it (module.json's "audio_in") is run while it is, asleep or not,
+// (plugin/idle_gate.h), judged before it was made the page's 16 bits: a sound generator that reads it (module.json's "audio_in") is run while it is, asleep or not,
 // from the block the input arrives in (module_plugin.cpp, wantsProcess()). Any thread; locks nothing.
 bool module_input_loud();
 

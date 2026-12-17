@@ -35,9 +35,11 @@ namespace fs = std::filesystem;
 alignas(64) uint8_t mapped_page[4096] {};
 constexpr int audio_out_offset = 256, audio_in_offset = 2048 + 256;
 // Whether the input on the page is louder than IdleGate's quiet level (module_input_loud()): set by whoever put it there
-// each block. A page sample is that loud once it is not zero (1 of 32768 is over -100 dB).
+// each block, judged as IdleGate judges an effect's input, before it is made the page's 16 bits (which floor: noise far
+// under -100 dB of either sign is not loud, though its negative side is a step down on the page; a value over it, under
+// a step, is).
 std::atomic<bool> input_loud {false};
-constexpr int quiet_sample = int(melodee::IdleGate::quiet_level * 32768.0f);
+bool loud_sample(float value) { return std::fabs(value) > melodee::IdleGate::quiet_level; }
 std::atomic<float> tempo {120.0f};
 // Melodee's transport as the modules read it (set_module_transport()): playing, where, the time signature.
 std::atomic<bool> transport_playing {false};
@@ -1067,8 +1069,8 @@ void SynthPlayer::pressure(int note, int value) { midi(0xa0, uint8_t(std::clamp(
 void module_input(const AudioBlock& input) {
     bool loud = false;
     for (unsigned n = 0; n < input.size(); ++n) {
+        loud = loud || loud_sample(float(input[n]) * (1.0f / 2147483648.0f));
         const auto value = int16_t(input[n] >> 16);
-        loud = loud || std::abs(int(value)) > quiet_sample;
         const auto sample = uint16_t(value);
         mapped_page[audio_in_offset + 2 * n] = uint8_t(sample);
         mapped_page[audio_in_offset + 2 * n + 1] = uint8_t(sample >> 8);
@@ -1091,8 +1093,8 @@ void module_input_heard(const HeardInput& heard) {
     constexpr float scale = 1.0f / 2147483648.0f;
     bool loud = false;
     auto put = [&loud](unsigned n, float value) {
+        loud = loud || loud_sample(value);
         const auto held = int16_t(std::clamp(std::floor(value * 32768.0f), -32768.0f, 32767.0f));
-        loud = loud || std::abs(int(held)) > quiet_sample;
         const auto sample = uint16_t(held);
         mapped_page[audio_in_offset + 2 * n] = uint8_t(sample);
         mapped_page[audio_in_offset + 2 * n + 1] = uint8_t(sample >> 8);

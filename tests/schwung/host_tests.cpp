@@ -2031,6 +2031,16 @@ void test_module_input() {
                 block(heard(InputSource::Rear));
                 CHECK(frame(0) == std::make_pair(4321, -1234) && frame(127) == std::make_pair(4321, -1234));
                 CHECK(schwung::module_input_loud());
+                // Noise of about -138 dB, either sign, far under IdleGate's quiet level (-100 dB): not loud, though the
+                // page has its negative side as one step down (as before); just over -100 dB, under a step: loud.
+                for (unsigned n = 0; n < device_input.size(); ++n) device_input[n] = n % 2 ? -270 : 270;
+                schwung::module_input(device_input);
+                CHECK(!schwung::module_input_loud());
+                block(heard(InputSource::Rear));
+                CHECK(frame(0) == std::make_pair(0, -1));
+                device_input.fill(25770);
+                schwung::module_input(device_input);
+                CHECK(schwung::module_input_loud());
                 device_input.fill(0);
                 schwung::module_input(device_input);
                 CHECK(!schwung::module_input_loud());
@@ -2077,6 +2087,14 @@ void test_module_input() {
             fill(0, 0);
             block(heard(InputSource::Rear));
             CHECK(!schwung::module_input_loud());
+            // Noise of about -138 dB, either sign: not loud, the page as before (its negative side one step down); just
+            // over -100 dB, under a step of the page's: loud.
+            for (unsigned f = 0; f < schwung::audio_frames; ++f) { input[2 * f] = 270; input[2 * f + 1] = -270; }
+            block(heard(InputSource::Rear));
+            CHECK(frame(5) == std::make_pair(0, -1) && !schwung::module_input_loud());
+            for (unsigned f = 0; f < schwung::audio_frames; ++f) input[2 * f] = input[2 * f + 1] = 25770;
+            block(heard(InputSource::Rear));
+            CHECK(frame(5) == std::make_pair(0, 0) && schwung::module_input_loud());
             fill(1000, 3000);
             block(heard(InputSource::Rear, 1, 48000));
             CHECK(!schwung::module_input_loud()); // silence on the page at a rate modules do not run at

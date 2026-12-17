@@ -696,6 +696,17 @@ void schwung_input(const std::string& builds) {
         render(200, 0); // 0.58 s of silence
         CHECK(rack->idle(0));
         if (!rack->idle(0)) std::fprintf(stderr, "%s: awake after 0.58 s of silence\n", what.c_str());
+        if (hears) { // noise of about -138 dB, either sign, far under IdleGate's quiet level (-100 dB): asleep through it
+            for (const float level : {-1.26e-7f, 1.26e-7f}) {
+                render(20, level);
+                CHECK(rack->idle(0));
+                if (!rack->idle(0)) std::fprintf(stderr, "%s: woken by noise at %g\n", what.c_str(), double(level));
+            }
+            render(1, 1.2e-5f); // just over it: woken
+            CHECK(!rack->idle(0));
+            render(200, 0);
+            CHECK(rack->idle(0));
+        }
         const auto first = render(1, 0.25f);
         if (hears) {
             CHECK(first.first && !rack->idle(0));
