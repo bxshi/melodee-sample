@@ -34,6 +34,7 @@ void Context::open_modules() {
     ui.modules_scroll = 0;
     ui.modules_trying = 0;
     module_loading.clear();
+    if (!modules_view || (!modules_view->working && modules_view->queue.empty())) modules_said = ~0ull; // what ended unseen is old by now
     open(PageId::Modules);
     look_at_modules(); // the state now, and a fetch of the catalog where it is due
     modules_looked = now;
@@ -70,7 +71,12 @@ void Context::look_at_modules() {
     if (ui.modules_trying == 1 && !s.refreshing()) ui.modules_trying = modules_offline(s) ? 2 : 0; // TRY AGAIN's answer
     if (ui.modules_offline && s.live) { ui.modules_offline = false; ui.modules_trying = 0; } // online again: the list
     if (ui.page == PageId::Modules) {
-        ui.modules_count = uint16_t(module_rows(s, ui.modules_kind).size());
+        const auto* held = module_in_hand(); // as the last look had it (modules_view still)
+        const auto rows = module_rows(s, ui.modules_kind);
+        ui.modules_count = uint16_t(rows.size());
+        if (held && (ui.modules_cursor >= rows.size() || s.modules[rows[ui.modules_cursor]].id != held->id))
+            for (size_t n = 0; n < rows.size(); ++n)
+                if (s.modules[rows[n]].id == held->id) ui.modules_cursor = uint16_t(n);
         if (ui.modules_cursor >= ui.modules_count) ui.modules_cursor = uint16_t(ui.modules_count ? ui.modules_count - 1 : 0);
     }
     modules_view = std::move(next);
@@ -91,6 +97,11 @@ void Context::modules_tick(uint32_t at) {
     }
     if (module_loading.empty() || !plugins) return;
     if (ui.page != PageId::Modules) { module_loading.clear(); return; } // left meanwhile: nothing loads by itself
+    if (ui.track != module_loading_track) { // another track in hand meanwhile: not its sound that was asked for
+        module_loading.clear();
+        notice(ui::Icon::PlugBroken, "Not loaded");
+        return;
+    }
     if (plugins->changes() != module_loading_seen) { // the module's folder as the rack lists it: its row picked
         const auto view = plugins->view();
         if (!view.looking && last_part(view.folder) == last_part(module_loading_in))
@@ -127,7 +138,8 @@ void Context::module_b3() {
     if (key == ModuleKey::Load) {
         if (!plugins) return;
         if (!plugin_place_there(project, ui)) { close_plugin_picker(); return; }
-        module_loading = m->id;
+        module_loading = last_part(m->folder);
+        module_loading_track = ui.track;
         module_loading_in = m->folder.substr(0, m->folder.find_last_of('/'));
         module_loading_at = now;
         module_loading_seen = plugins->changes();
@@ -136,8 +148,9 @@ void Context::module_b3() {
     }
     if (s.card.empty()) { notice(ui::Icon::Card, "Needs a card"); return; }
     if (modules_offline(s)) { ui.modules_offline = true; ui.modules_trying = 0; return; } // says how to go online first
-    if (!modules->install(m->id)) notice(ui::Icon::Ban, "Not now"); // the queue full: why in its row
+    const bool queued = modules->install(m->id);
     look_at_modules();
+    if (!queued) notice(ui::Icon::Ban, "Not now"); // in place of the look's own words for a job refused
 }
 
 void Context::module_remove() {
@@ -147,6 +160,7 @@ void Context::module_remove() {
     if (!m || !module_removable(s, *m)) return;
     if (s.card.empty()) { notice(ui::Icon::Card, "Needs a card"); return; }
     if (!m->needed_by.empty()) { notice(ui::Icon::Ban, "Needed by " + notice_name(module_needers(s, *m))); return; } // as the page: remove those first
+    module_loading.clear(); // LOAD just pressed: not loaded behind the question
     module_asked = m->id;
     std::snprintf(ui.ask_name.data(), ui.ask_name.size(), "%s", (m->name.empty() ? m->id : m->name).c_str());
     ask(*this, UiState::Ask::RemoveModule, 0);

@@ -291,6 +291,13 @@ int get_more_check(const std::string& work_folder, const std::string& archives) 
     check(get_more(UiState::PluginTarget::Instrument), "GET MORE for the instrument");
     check(cursor_to("Fake") && key_of("fake") == ModuleKey::Load, "Fake installed: LOAD");
     check(with([](Context& c) { return c.track().engine != EngineKind::Plugin; }), "nothing loaded by itself");
+    // Another track taken in hand between LOAD and the rack's list: it loads on neither.
+    with([](Context& c) { c.module_b3(); c.select_track(1); return 0; });
+    check(until([&](Context&) { return notice() == "Not loaded"; }, 5), "another track in hand: not loaded (" + notice() + ")");
+    check(with([](Context& c) { return c.project.tracks[0].engine != EngineKind::Plugin && c.project.tracks[1].engine != EngineKind::Plugin
+                                       && c.ui.page == PageId::Modules; }), "on neither track, GET MORE still open");
+    with([](Context& c) { c.select_track(0); return 0; });
+    check(cursor_to("Fake"), "Fake in hand on track 1 again");
     press(B::TopRight);
     check(until([&](Context& c) { return c.track().engine == EngineKind::Plugin && c.track().plugin < max_plugins
                                          && ends_with(c.project.plugins[c.track().plugin].path, "/sound_generators/fake"); }, 10),

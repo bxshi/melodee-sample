@@ -317,7 +317,7 @@ void Manager::change_card(const std::string& top) {
         }
         last = {int(it->kind), it->shown(), reason, false};
         have_last = true;
-    ++lasts;
+        ++lasts;
         if (it->kind == Job::Kind::File) dropped.push_back({it->id, was});
         it = jobs.erase(it);
     }
@@ -345,7 +345,7 @@ bool Manager::queue(Job job) {
     if (!refused.empty()) {
         last = {int(job.kind), job.shown(), refused, false};
         have_last = true;
-    ++lasts;
+        ++lasts;
         return false;
     }
     if (jobs.size() >= most_jobs) return false;
@@ -580,7 +580,7 @@ void Manager::work(const Job& job) {
     changed = true; // plug-ins look again, whatever part of it was done
     last = {int(job.kind), id, why, ok};
     have_last = true;
-    ++lasts;
+        ++lasts;
 }
 
 void Manager::look_at_card() {

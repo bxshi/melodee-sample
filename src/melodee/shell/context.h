@@ -617,7 +617,7 @@ public:
     void open_modules();          // the picker's Get more row: the catalog for its slot's kind
     void close_modules();         // B1 BACK: the picker again, on that row
     void modules_tick(uint32_t now);
-    void look_at_modules();       // the state now, the rows and the cursor kept to them
+    void look_at_modules();       // the state now, the cursor kept on its module as the rows change
     const schwung::ModuleState* module_in_hand() const; // the row under the cursor, null none
     void module_b3();             // INSTALL, UPDATE, INSTALL AGAIN or LOAD on the module in hand; TRY AGAIN offline
     void module_remove();         // REMOVE: asked first (Ask::RemoveModule), refused while another needs it
@@ -625,7 +625,8 @@ public:
     void module_try_again();      // the catalog fetched again
     std::string module_asked;     // the module REMOVE asks about
     // LOAD: the module's folder listed by the rack (its thread reads the card), then picked as the picker picks it.
-    std::string module_loading, module_loading_in; // its id, and its kind's folder
+    std::string module_loading, module_loading_in; // its folder's name, and its kind's folder
+    unsigned module_loading_track = 0;             // the track in hand at the press: another by the time it is listed, none loads
     uint32_t module_loading_at = 0;
     unsigned module_loading_seen = 0;
     // Prints (freeze plan F2a, shell/print_jobs.cpp): the engine (set by the app), the project's prints (PRNT, saved
