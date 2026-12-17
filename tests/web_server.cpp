@@ -9,6 +9,9 @@
 #include <algorithm>
 #include <cstring>
 #include <vector>
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -183,6 +186,12 @@ int main() {
     std::string error;
     bool started = server.start(0, [](const Request& request, const Body& body) {
         if (request.path == "/early") return Reply {409, "text/plain", "early"}; // the body left unread
+        if (request.path == "/cookie" || request.path == "/split" || request.path == "/who" || request.path == "/wait") {
+            Reply reply {request.path == "/who" ? 401 : request.path == "/wait" ? 429 : 200, "text/plain", "x"};
+            if (request.path == "/cookie") reply.cookie = "a=b; Path=/";
+            if (request.path == "/split") reply.cookie = "a=b\r\nX-Evil: 1";
+            return reply;
+        }
         if (request.path == "/sample") return Reply {200, "audio/wav", {}, request.query.at("file"), "kick \"1\".wav"};
         uint64_t got = 0;
         bool all_x = true;
@@ -229,6 +238,33 @@ int main() {
           "a file sent from disk, named for a save");
     r = ask(port, "GET /sample?file=" + (card / "Samples").string() + " HTTP/1.1\r\n" + host + "\r\n");
     check(status_is(r, 404), "a folder is not sent as a file");
+    r = ask(port, "GET /cookie HTTP/1.1\r\n" + host + "\r\n");
+    check(status_is(r, 200) && r.find("\r\nSet-Cookie: a=b; Path=/\r\n") != std::string::npos, "a reply sets a cookie");
+    r = ask(port, "GET /split HTTP/1.1\r\n" + host + "\r\n");
+    check(status_is(r, 200) && r.find("Set-Cookie") == std::string::npos && r.find("X-Evil") == std::string::npos, "a cookie of two lines is not sent");
+    r = ask(port, "GET /status HTTP/1.1\r\n" + host + "\r\n");
+    check(r.find("Set-Cookie") == std::string::npos, "no cookie without one");
+    check(ask(port, "GET /who HTTP/1.1\r\n" + host + "\r\n").rfind("HTTP/1.1 401 Unauthorized\r\n", 0) == 0
+          && ask(port, "GET /wait HTTP/1.1\r\n" + host + "\r\n").rfind("HTTP/1.1 429 Too Many Requests\r\n", 0) == 0, "401 and 429 by name");
+
+    // One that sends its head a byte a second holds the page from the others for 15 seconds, and no longer after it.
+    const auto began = std::chrono::steady_clock::now();
+    const auto seconds = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(); };
+    std::atomic<bool> over {false};
+    std::thread slow([&] {
+        int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in to {};
+        to.sin_family = AF_INET; to.sin_port = htons(port); to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (::connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof(to)) == 0)
+            while (!over.load() && seconds() < 60 && ::send(fd, "G", 1, MSG_NOSIGNAL) == 1) std::this_thread::sleep_for(std::chrono::seconds(1));
+        ::close(fd);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(300)); // the slow one is in first
+    r = ask(port, "GET /status HTTP/1.1\r\n" + host + "\r\n");
+    const double waited = seconds();
+    over.store(true);
+    slow.join();
+    check(status_is(r, 200) && waited > 10 && waited < 18, "a slow head lets the next one in");
     server.stop();
     fs::remove_all(card, e);
     fs::remove_all(card.string() + "-outside", e);
