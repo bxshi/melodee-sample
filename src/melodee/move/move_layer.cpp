@@ -295,7 +295,7 @@ void MoveLayer::use(const Use& u, uint32_t now) {
 }
 
 bool MoveLayer::run(Job job, const Use& u, const Where& w, uint32_t now) {
-    return pad_job(job, u, w, now) || step_job(job, u, w, now) || door_job(job, u, w, now) || track_job(job, u, w, now)
+    return new_track_job(job, u, w, now) || pad_job(job, u, w, now) || step_job(job, u, w, now) || door_job(job, u, w, now) || track_job(job, u, w, now)
         || knob_job(job, u, w, now) || wheel_job(job, u, w, now) || key_job(job, u, w, now) || more_job(job, u, w, now)
         || rest_job(job, u, w, now);
 }

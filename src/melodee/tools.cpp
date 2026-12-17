@@ -8405,6 +8405,121 @@ unsigned overview_unsaved() {
     return failed;
 }
 
+// The Move's new-track sheet (an empty track's Stage, shell/new_track.h) on its wheel: however the empty track was
+// reached (a track button held + an empty step, a track button on an empty track, a new project), the wheel turns
+// its cards and the Move's screen with them, the push picks (a type's sources, then the source), Back goes back a
+// step (the types again, then the track and page it was picked from); with Shift held or locked too. A used track's
+// wheel still walks its items.
+unsigned new_track_wheel() {
+    auto owned_host = std::make_unique<EngineHost>();
+    auto owned_shell = std::make_unique<Shell>(*owned_host);
+    auto& shell = *owned_shell;
+    starter_project(shell.project(), shell.patterns()); // tracks 1-6 used (6 a kit), the rest empty
+    shell.load_engine();
+    move::MoveLayer layer(shell);
+    uint32_t now = 1000;
+    shell.console(now, [](Context& c) { c.ui.settings.full_features = true; });
+    using M = move_surface::Button;
+    unsigned failed = 0;
+    auto check = [&](bool ok, const std::string& what) {
+        if (!ok) { std::printf("MOVE_JOBS failed: the new-track sheet, %s\n", what.c_str()); ++failed; }
+    };
+    auto send = [&](MoveInput in) { in.timestamp_ns = uint64_t(now) * 1000000; layer.input(in, now); now += 20; layer.tick(now); };
+    auto key = [&](M b, bool down) { send(move_key(b, down)); };
+    auto press = [&](M b) { key(b, true); key(b, false); };
+    auto step = [&](unsigned n, bool down) {
+        MoveInput in; in.kind = MoveInput::Kind::Step; in.index = uint8_t(n); in.down = down; in.value = down ? 100 : 0;
+        send(in);
+    };
+    auto pad = [&](unsigned n, bool down) {
+        MoveInput in; in.kind = MoveInput::Kind::Pad; in.index = uint8_t(n); in.down = down; in.value = down ? 100 : 0;
+        send(in);
+    };
+    auto wheel = [&](int delta) { MoveInput in; in.kind = MoveInput::Kind::Wheel; in.delta = delta; send(in); };
+    auto ui = [&] { return shell.console(now, [](Context& c) { return c.ui; }); };
+    auto used = [&](unsigned t) { return shell.console(now, [&](Context& c) { return c.project.tracks[t % track_count].used(); }); };
+    auto drawn = [&] { // the Move's screen as drawn now
+        auto s = std::make_unique<Snapshot>();
+        shell.snapshot(*s, now);
+        melodee::move_screens::Screen screen;
+        melodee::move_screens::draw(screen, *s);
+        std::string bits;
+        for (int y = 0; y < melodee::move_screens::height; ++y)
+            for (int x = 0; x < melodee::move_screens::width; ++x) bits += screen.get(x, y) ? '1' : '0';
+        return bits;
+    };
+    auto on_sheet = [&](unsigned t, const std::string& how) {
+        const auto u = ui();
+        check(u.page == PageId::Stage && u.track == t && !used(t) && !u.new_sources, how + ": the new-track sheet, its types");
+    };
+    // The cards turned and pushed, `shifted`: Shift held through it (`locked`: Shift locked first, unlocked after).
+    auto walk = [&](unsigned t, const std::string& how, bool shifted, bool locked) {
+        if (locked) { now += 400; press(M::Shift); press(M::Shift); }
+        if (shifted) key(M::Shift, true);
+        const auto from = ui().new_pick;
+        const std::string before = drawn();
+        wheel(1);
+        check(ui().new_pick == from + 1, how + ": the wheel turns the types");
+        check(drawn() != before, how + ": the Move's screen turns with them");
+        wheel(-1);
+        check(ui().new_pick == from && drawn() == before, how + ": and back");
+        while (ui().new_pick > uint8_t(NewType::Drum)) wheel(-1);
+        press(M::WheelPush);
+        auto u = ui();
+        check(u.page == PageId::Stage && u.new_sources && u.new_type == uint8_t(NewType::Drum) && !used(t), how + ": the push opens the kit's sources");
+        wheel(1);
+        check(ui().new_pick == 1, how + ": the wheel turns the sources");
+        if (shifted) key(M::Shift, false);
+        if (locked) press(M::Shift); // unlocked
+        now += 600;
+        press(M::Back);
+        u = ui();
+        check(u.page == PageId::Stage && !u.new_sources && u.new_pick == uint8_t(NewType::Drum) && u.track == t && !used(t), how + ": Back, the types again");
+    };
+
+    // A track button held + an empty step (track 12).
+    shell.console(now, [](Context& c) { c.open(PageId::Stage); c.select_track(0); });
+    key(M::Row1, true); step(11, true); step(11, false); key(M::Row1, false);
+    on_sheet(11, "a track button held + step 12");
+    walk(11, "a track button held + step 12", false, false);
+    now += 600;
+    press(M::Back);
+    {
+        const auto u = ui();
+        check(u.page == PageId::Stage && u.track != 11 && used(u.track), "Back on the types: back to a used track, the sheet left");
+    }
+    // A track button on an empty track (the third bank's first, track 9).
+    shell.console(now, [](Context& c) { c.ui.track_bank = 2; });
+    press(M::Row1);
+    on_sheet(8, "a track button on track 9");
+    walk(8, "Shift held", true, false);
+    walk(8, "Shift locked", false, true);
+    // A used track: the wheel still walks its items.
+    shell.console(now, [](Context& c) { c.ui.track_bank = 1; });
+    press(M::Row2); // track 6, the kit
+    {
+        const auto was = ui().device_focus;
+        wheel(1);
+        check(used(5) && ui().track == 5 && layer.last_job() == "Focus" && ui().device_focus != was, "a used track: the wheel walks its items");
+        wheel(-1);
+    }
+    // A new project (the Set Overview's empty pad): every track empty, its first on the sheet.
+    now += 400; key(M::Shift, true); step(0, true); step(0, false); key(M::Shift, false);
+    pad(3, true); pad(3, false);
+    press(M::Back);
+    if (ui().ask == UiState::Ask::NewProject) { wheel(1); press(M::WheelPush); } // the walk's changes, never saved: yes
+    { // in: the audio thread takes it, the Loading sheet goes
+        std::array<int32_t, 2 * EngineHost::block> out {};
+        SurfaceLights lights;
+        for (int n = 0; n < 20 && ui().loading; ++n) { owned_host->render(out.data(), EngineHost::block, 1.0f); shell.lights(lights, now += 20); }
+        check(!ui().loading, "a new project: in");
+    }
+    on_sheet(0, "a new project");
+    walk(0, "a new project", false, false);
+    check(layer.jobs_missing() == 0, "every job reached is done");
+    return failed;
+}
+
 // --melodee-move-jobs: the Move layer (melodee/move/) on a real shell: Ableton Move's controls, as the Move sends
 // them, do what docs/MOVE_CONTROLS.md says, and nothing reached here is a job the layer does not do yet.
 int move_jobs() {
@@ -8921,6 +9036,7 @@ int move_jobs() {
     failed += move_navigation();
     failed += project_file_jobs();
     failed += overview_unsaved();
+    failed += new_track_wheel();
     std::printf("MOVE_JOBS failed=%u\n", failed);
     return failed ? 1 : 0;
 }

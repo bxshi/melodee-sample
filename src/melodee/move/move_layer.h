@@ -80,6 +80,7 @@ private:
     void pot(unsigned card, bool shift, int delta, bool fine, uint32_t now);
 
     // Jobs by area (move_jobs.cpp).
+    bool new_track_job(bindings::Job job, const bindings::Use& u, const bindings::Where& w, uint32_t now); // before the rest
     bool pad_job(bindings::Job job, const bindings::Use& u, const bindings::Where& w, uint32_t now);
     bool step_job(bindings::Job job, const bindings::Use& u, const bindings::Where& w, uint32_t now);
     bool door_job(bindings::Job job, const bindings::Use& u, const bindings::Where& w, uint32_t now);

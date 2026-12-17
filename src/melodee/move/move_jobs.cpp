@@ -425,6 +425,28 @@ bool MoveLayer::knob_job(Job job, const Use& u, const Where& w, uint32_t now) {
 
 // ---------------------------------------------------------------- the wheel
 
+// An empty track's Stage is its new-track sheet (shell/new_track.h): its wheel, push and Back are the sheet's, Shift
+// held or locked or not, in place of Play's (the Device View's items, the browser, the page before): the wheel turns
+// its cards, the push picks (a type's sources, then the source made), Back goes a step back (the types again, then
+// the track and page it was picked from; every track empty, Back as from any page). A used track's: as they are.
+bool MoveLayer::new_track_job(Job job, const Use& u, const Where& w, uint32_t now) {
+    if (!deliver || w.screen != Screen::Play) return false;
+    const bool turn = job == J::Focus || job == J::Page;
+    const bool push = job == J::OpenBrowser || job == J::ModuleMenu || job == J::SampleOptions;
+    if (!turn && !push && job != J::Back) return false;
+    bool sheet = false;
+    shell.view([&](const Context& c) {
+        sheet = c.ui.page == PageId::Stage && !c.project.tracks[c.ui.track % track_count].used()
+             && (job != J::Back || c.ui.new_sources || nearest_used_track(c) >= 0);
+        return 0;
+    });
+    if (!sheet) return false;
+    if (turn) look(now, [&](Context& c) { new_pick_turn(c.ui, u.delta, c.now); });
+    else if (push) edit(now, [](Context& c) { new_track_push(c); }); // one step: the track made (or its sources opened)
+    else look(now, [](Context& c) { if (c.ui.new_sources) new_track_types(c); else cancel_new_track(c); });
+    return true;
+}
+
 bool MoveLayer::wheel_job(Job job, const Use& u, const Where& w, uint32_t now) {
     if (job == J::ListTurn || job == J::ListTurnFine) { // Tempo opened by Shift + Step 7: the wheel turns the swing
         bool swing = false;
