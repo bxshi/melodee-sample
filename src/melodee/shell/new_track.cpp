@@ -28,6 +28,7 @@ bool new_track_lock(Context& c, SurfaceButton button, bool pressed) {
     }
     if (!new_track_locked(c)) return false;
     if (ui.ask != UiState::Ask::None) return false; // a question on screen (Erase on the picker): its keys answer it
+    if (ui.exit_open && (button == B::TopMiddle || button == B::TopRight || button == B::WheelPush)) return false; // the Exit sheet's: POWER OFF, MPC APP
     if (ui.menu && (button == B::TopMiddle || button == B::TopRight)) return false; // the MENU's HERE and GO: its places with every track empty
     bool carousel = ui.page == PageId::Stage;
     switch (button) {

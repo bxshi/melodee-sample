@@ -8841,6 +8841,7 @@ unsigned failed_saves() {
         const std::string mine = (root / "Mine.mldp").string(), other = (root / "Other.mldp").string();
         const std::string words = card.full ? "Unsaved \xc2\xb7 card full" : "Could not save";
         const std::string how = card.full ? " (card full)" : " (read only)";
+        const std::string failed_words = card.full ? "Failed \xc2\xb7 card full" : "Could not save"; // nothing unsaved
         // What a refused save leaves: Mine open with its changes, still changed, its file as it was, and why said.
         auto kept = [&](OverviewBench& b, const std::string& what, const std::vector<uint8_t>& file) {
             check(b.path() == mine && b.tempo_now() == 140, what + how + ": Mine still open, its changes in hand");
@@ -9120,7 +9121,8 @@ unsigned failed_saves() {
             card.refuse();
             b.with([](Context& c) { c.save_and_say(); });
             b.settle_all();
-            check(b.path() == mine && !b.dirty() && bytes(mine) == file && said(b) == words, "SAVE refused with nothing changed" + how + ": said so, not marked changed");
+            check(b.path() == mine && !b.dirty() && bytes(mine) == file, "SAVE refused with nothing changed" + how + ": not marked changed");
+            check(said(b) == failed_words, "SAVE refused with nothing changed" + how + ": says it failed and why, not unsaved (\"" + said(b) + "\")");
             b.shell->power_pressed();
             b.tick();
             mpc_press(b, B::TopRight);
@@ -9131,7 +9133,7 @@ unsigned failed_saves() {
             b.settle_all();
             b.with([](Context& c) { c.save_and_say(); });
             b.settle_all();
-            check(b.path().empty() && !b.dirty() && said(b) == words, "SAVE refused on a new project with nothing in it" + how + ": still never saved, not marked changed");
+            check(b.path().empty() && !b.dirty() && said(b) == failed_words, "SAVE refused on a new project with nothing in it" + how + ": still never saved, not marked changed");
         }
         // Fix round 1. No question's yes, and no load, runs ahead of a save on its way: the question opens once that
         // save has ended, and says what is so then. Autosave Off, SAVE on its way, a change after it.
@@ -9190,6 +9192,33 @@ unsigned failed_saves() {
             check(b.path() == mine && b.tempo_now() == 150 && b.dirty() && bytes(mine) == file && !b.playing(), "Autosave Off, the Set Overview's Back while a refused SAVE was on its way" + how + ": Mine open with every change");
             check(b.ui().ask == Ask::LoadLoses && b.ui().ask_target == 3 && b.ui().page == PageId::Overview, "Autosave Off, the Set Overview's Back while a refused SAVE was on its way" + how + ": asked once it ended");
             b.no();
+        }
+        { // Tail. REVERT (TO SAVED) on the open project while SAVE is on its way, a change after it: asked once that SAVE
+          // has ended; refused, Mine keeps every change (its yes would open the file as it was before that SAVE).
+            card.room();
+            OverviewBench b(platform, root, false, true);
+            const auto file = bytes(mine);
+            list(b);
+            card.refuse();
+            b.with([](Context& c) { c.save_and_say(); });
+            b.edit(150);
+            b.with([&](Context& c) {
+                ProjectStore::View v;
+                c.store->view(v);
+                sort_projects(v, c.ui.settings.project_sort);
+                for (size_t n = 0; n < v.entries.size(); ++n)
+                    if (v.entries[n].path == mine) c.ui.project_cursor = uint16_t(n + 1);
+                c.ui.project_list = true;
+                c.ui.sheet_open = true;
+                c.ui.sheet_row = 1; // the open one's sheet: SAVE, REVERT, ...
+                project_page.push(c);
+            });
+            check(b.ui().ask == Ask::None, "REVERT while SAVE is on its way" + how + ": not asked yet");
+            b.with([](Context& c) { ask_button(c, SurfaceButton::TopRight); });
+            b.settle_all();
+            check(b.path() == mine && b.tempo_now() == 150 && b.dirty() && bytes(mine) == file, "REVERT while a refused SAVE was on its way" + how + ": Mine open with every change, its file as it was");
+            check(b.ui().ask == Ask::RevertProject, "REVERT while a refused SAVE was on its way" + how + ": asked once it ended");
+            answer(b, B::TopLeft);
         }
         { // Fix round 1. A plug-in late at a new project's first save, the card refusing: LOAD waits for that save, then
           // asks as for a project never saved, not "stays as last saved".
@@ -9314,6 +9343,72 @@ unsigned failed_saves() {
             fs::remove_all(temp, error);
             if (data_made) fs::remove(fs::path("/data"), error);
         }
+    }
+    { // Tail. The Exit sheet over an empty track (a new project's track types, the plug-in picker for one): its keys
+      // answer it, POWER OFF and MPC APP as anywhere else.
+        RefusingCard card(false);
+        const fs::path root = card.top / "Projects";
+        ::setenv("MELODEE_PROJECTS", root.c_str(), 1);
+        const Platform platform(card.top / "sys", card.top / "proc");
+        for (const bool picker : {false, true}) {
+            const std::string where = picker ? "the plug-in picker for an empty track" : "an empty track's Stage";
+            OverviewBench b(platform, root, true, false);
+            b.with([&](Context& c) {
+                c.start_new_project(false, false); // no tracks: the track types on track 1
+                if (picker) { c.ui.plugin_target = UiState::PluginTarget::Instrument; c.open(PageId::Plugins); }
+            });
+            b.settle_all();
+            check(b.with([](Context& c) { return new_track_locked(c); }), where + ": the empty track in hand");
+            b.shell->power_pressed();
+            b.tick();
+            mpc_press(b, picker ? B::TopMiddle : B::TopRight);
+            if (picker) check(b.ui().exit_off, "the Exit sheet over " + where + ": POWER OFF taken");
+            b.settle_all();
+            if (!picker) check(b.shell->leaving(), "the Exit sheet over " + where + ": MPC APP leaves");
+        }
+    }
+    { // Tail. The Set Overview's Play: its project in under the Overview, its samples loading. Play on its pad there
+      // starts it and Play again stops it: the musician's, so the wait for it ends and nothing starts it once they are in.
+        RefusingCard card(false);
+        const fs::path root = card.top / "Projects";
+        ::setenv("MELODEE_PROJECTS", root.c_str(), 1);
+        const Platform platform(card.top / "sys", card.top / "proc");
+        const std::string other = (root / "Other.mldp").string();
+        OverviewBench b(platform, root, false, false);
+        b.host->set_parking(true);
+        b.overview();
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Play);
+        b.settle(); // in, under the Overview
+        b.with([](Context& c) { c.slots_waiting.push_back(0); }); // a sample still to come (no library here to read it)
+        for (int n = 0; n < 3; ++n) { b.playing(); b.settle(); } // built, the audio thread running again
+        check(b.path() == other && b.ui().loading && b.waits_for() != 0, "the Overview's Play: in, its samples loading, waited for");
+        b.press(M::Play); // the open one now: started by hand
+        check(b.waits_for() == 0, "Play on it while its samples load: the wait for it ended");
+        check(b.playing() && b.ui().loading, "Play on it while its samples load: playing");
+        b.press(M::Play);
+        check(!b.playing(), "Play again while its samples load: stopped");
+        b.with([](Context& c) { c.slots_waiting.clear(); }); // its samples in
+        b.settle_all();
+        b.settle_all();
+        check(!b.ui().loading && !b.playing(), "its samples in after Play and Play again: not started again");
+    }
+    { // Tail. A pad picked while the save before the Overview's Play is on its way: Play's project opens (it was asked
+      // for), the pick stays where the musician put it, and so it does not play.
+        RefusingCard card(false);
+        const fs::path root = card.top / "Projects";
+        ::setenv("MELODEE_PROJECTS", root.c_str(), 1);
+        const Platform platform(card.top / "sys", card.top / "proc");
+        const std::string other = (root / "Other.mldp").string();
+        OverviewBench b(platform, root, true, true);
+        b.overview();
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Play); // Mine saved first
+        b.tap_pad(30);    // meanwhile, an empty pad
+        b.settle_all();
+        b.settle_all();
+        check(b.path() == other && b.ui().page == PageId::Overview, "a pad picked while Play's save was on its way: Other open, the Overview stays");
+        check(b.ui().overview_pick == 30 && !b.playing(), "a pad picked while Play's save was on its way: the pick kept, not playing");
     }
     { // SD card access while a save is on its way: not lent until it has ended ("Still writing", as for a take).
         RefusingCard card(false);

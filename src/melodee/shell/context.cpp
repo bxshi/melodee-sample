@@ -171,7 +171,7 @@ unsigned Context::save_ends() {
         if (s.other) continue; // a project no longer open
         const bool written = end.refused == SaveRefusal::None;
         if (s.temp) { // the stock app's temp project: the project's own file and `dirty` are not its
-            if (!written && end.number == last_temp) { out |= TempRefused; say_refused(end.refused); }
+            if (!written && end.number == last_temp) { out |= TempRefused; say_refused(end.refused, true); }
             continue;
         }
         if (written) {
@@ -191,7 +191,7 @@ unsigned Context::save_ends() {
         audio_sent_path = save_anchor.audio_sent;
         import_unsaved = save_anchor.import_unsaved;
         if (project_path.empty()) ui.overview_new = save_anchor.overview_new;
-        say_refused(end.refused);
+        say_refused(end.refused, dirty);
         out |= FileRefused;
     }
     return out;
@@ -215,7 +215,16 @@ uint32_t Context::latest_save_out() const {
     return latest;
 }
 
-void Context::say_refused(SaveRefusal why) {
+void Context::say_refused(SaveRefusal why, bool unsaved) {
+    if (!unsaved) { // nothing changed (the header says SAVED): only that this save failed, and why
+        switch (why) {
+        case SaveRefusal::Full: notice(ui::Icon::Save, "Failed \xc2\xb7 card full"); break;
+        case SaveRefusal::NoCard: notice(ui::Icon::Save, "Failed \xc2\xb7 no card"); break;
+        case SaveRefusal::ReadOnly: notice(ui::Icon::Save, "Failed \xc2\xb7 read only"); break;
+        default: notice(ui::Icon::Warn, "Could not save"); break;
+        }
+        return;
+    }
     switch (why) { // the Project page says it in full ("Could not save: card full")
     case SaveRefusal::Full: notice(ui::Icon::Warn, "Unsaved \xc2\xb7 card full"); break;
     case SaveRefusal::NoCard: notice(ui::Icon::Card, "Unsaved \xc2\xb7 no card"); break;

@@ -260,11 +260,21 @@ void act(Context& c, Action action) {
     const auto* e = entry_at(v, c.ui.project_cursor);
     if (!e || e->kind != ProjectEntry::Kind::Project || !c.store) return;
     // Delete and REVERT: undo can't bring back what they take, so the Ask sheet first (D1-A, one confirm style); its B3
-    // does it (project_ask_yes).
-    if (action == Delete || action == Revert) {
-        c.load_asked = action == Revert ? c.project_path : e->path;
+    // does it (project_ask_yes). REVERT opens the file again, so it is asked as LOAD is, once no save of the project is
+    // on its way (shell/ask.h leave_saved()): its yes never opens a file that save may yet leave older.
+    if (action == Revert) {
+        HeldLeave leave;
+        leave.kind = UiState::Ask::RevertProject;
+        leave.asks = HeldLeave::Asks::Always;
+        leave.path = c.project_path;
+        leave.name = e->name;
+        leave_saved(c, leave);
+        return;
+    }
+    if (action == Delete) {
+        c.load_asked = e->path;
         std::snprintf(c.ui.ask_name.data(), c.ui.ask_name.size(), "%s", e->name.c_str());
-        ask(c, action == Delete ? UiState::Ask::DeleteProject : UiState::Ask::RevertProject, 0);
+        ask(c, UiState::Ask::DeleteProject, 0);
         return;
     }
     switch (action) {

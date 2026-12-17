@@ -866,7 +866,7 @@ public:
     SaveState save_state(uint32_t number) const; // 0, or one ended long ago: Written
     bool file_save_out() const;            // a save of the open project to its file on its way
     uint32_t latest_save_out() const;      // the latest save of the open project on its way (its file or the temp project), 0 none
-    void say_refused(SaveRefusal why);     // the notice: "Unsaved · card full"
+    void say_refused(SaveRefusal why, bool unsaved); // the notice: "Unsaved · card full"; nothing unsaved: "Failed · card full"
     void file_gone();                      // the open project's file deleted: it has none now
     HeldLeave held_leave; // a way out of the open project waiting for its save (shell/ask.h leave_saved())
     uint32_t temp_serial = 0; // stock_projects: the store's opening this project came from (LoadedProject::serial); 0 none

@@ -62,13 +62,14 @@ void ask_leave(Context& c, const HeldLeave& leave, int target) {
 // not going (said why). `ended`: a save it was held for has just ended.
 bool leave_now(Context& c, HeldLeave leave, bool ended) {
     const auto& settings = c.ui.settings;
-    const int target = c.project_path.empty() ? 2 : 3; // never saved; or left as it was last saved
+    const bool revert = leave.kind == UiState::Ask::RevertProject; // REVERT: one question, whatever is so
+    const int target = revert ? 0 : c.project_path.empty() ? 2 : 3; // never saved; or left as it was last saved
     if (ended && c.save_refused && c.dirty) { // the card refused it (said why): leave without it, or stay; a lesson does not start
         if (!leave.lesson) ask_leave(c, leave, target);
         return false;
     } // refused with nothing changed: nothing to lose, as if written
-    if (leave.asks == HeldLeave::Asks::Always) { // NEW: nothing unsaved (0), saved first (1), or its changes lost
-        ask(c, leave.kind, !c.dirty ? 0 : target == 3 && !saves_by_hand(settings.autosave, c.project_path) ? 1 : target);
+    if (leave.asks == HeldLeave::Asks::Always) { // NEW: nothing unsaved (0), saved first (1), or its changes lost; REVERT
+        ask_leave(c, leave, revert || !c.dirty ? 0 : target == 3 && !saves_by_hand(settings.autosave, c.project_path) ? 1 : target);
         return false;
     }
     if (!c.dirty) return true; // on the card as it is
