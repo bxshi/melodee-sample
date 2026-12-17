@@ -91,6 +91,8 @@ int main() {
           "first_interface: the first among equals");
     check(first_interface({{2, true, true}, {2, true, false}}) == 1, "first_interface: its own address before the lease's");
     check(first_interface({{2, false, false}, {3, true, true}}) == 1, "first_interface: a cable before a name");
+    check(first_interface({{2, true, false, true}, {3, true, false}}) == 1 && first_interface({{2, false, false}, {3, true, false, true}}) == 1,
+          "first_interface: an iPhone after an adapter with a cable, before one without");
 
     // melodee.local's answers: an A question gets the address, anything else nothing.
     const uint32_t address = htonl(0xC0A89B01); // 192.168.155.1

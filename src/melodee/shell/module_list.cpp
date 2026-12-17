@@ -274,9 +274,9 @@ std::string module_catalog_words(const ManagerState& state) {
 bool modules_offline(const ManagerState& state) { return !state.live && state.network == "offline"; }
 
 const char* const offline_title = "The MPC can't reach the internet";
-const char* const offline_steps = "It goes online through your computer, over the USB cable. Share your computer's internet "
-                                  "with the USB network that appeared when you plugged the MPC in (it may be listed as MPC "
-                                  "Sample), then try again.";
+const char* const offline_steps = "It goes online through your computer, over the USB cable: share its internet with the USB "
+                                  "network the MPC makes (it may be listed as MPC Sample). Or use an iPhone or a USB Ethernet "
+                                  "adapter: Settings > SYSTEM > NETWORK.";
 
 std::string module_sentence(const std::string& text) {
     size_t from = 0, to = text.size();

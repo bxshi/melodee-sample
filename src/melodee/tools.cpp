@@ -3564,6 +3564,20 @@ const Preview previews[] {
     {"networknone", [](Shell&, Snapshot& s) { // a USB host with no adapter on it
          s.ui.page = PageId::Network; s.ui.settings.usb_port = 1; s.machine.network = "No adapter";
      }},
+    {"networktrust", [](Shell&, Snapshot& s) { // an iPhone in the hub that has not been told to trust the MPC
+         s.ui.page = PageId::Network; s.ui.settings.usb_port = 1; s.machine.network = "Tap Trust on the iPhone";
+     }},
+    {"networkhotspot", [](Shell&, Snapshot& s) { // trusted, and its Personal Hotspot off
+         s.ui.page = PageId::Network; s.ui.settings.usb_port = 1; s.machine.network = "Turn on Personal Hotspot";
+     }},
+    {"aboutiphone", [](Shell&, Snapshot& s) { // SYSTEM's row while the iPhone waits for Trust
+         s.ui.page = PageId::System; s.ui.system_cursor = 6; s.ui.settings.usb_port = 1;
+         s.audio_rate = 48000; s.audio_periods = 3;
+         auto& m = s.machine;
+         m.cores = 4; m.core_load = {{38, 52, 30, 44}}; m.render_load = 0.31f;
+         m.card = true; m.card_total = 31'900'000'000ull; m.card_free = 21'400'000'000ull;
+         m.usb_devices = 1; m.usb_device = "iPhone"; m.network = "Tap Trust on the iPhone";
+     }},
     {"aboutcredits", [](Shell&, Snapshot& s) { s.ui.page = PageId::System; s.ui.system_view = 1; }},
     {"usbdevice", [](Shell&, Snapshot& s) { // A2: an FM-1 on the port, Both, its in gain up 6 dB
          s.ui.page = PageId::UsbDevice; s.ui.settings.usb_port = 1; s.ui.settings.use_usb_device("FM-1"); s.ui.settings.usb_dev_gain = 6;

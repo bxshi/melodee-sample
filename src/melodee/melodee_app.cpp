@@ -19,6 +19,7 @@
 #include "melodee/shell/track_colours.h"
 #include "melodee/shell/update.h"
 #include "melodee/shell/screen_view.h"
+#include "melodee/shell/stems_find.h"
 #include "melodee/shell/voice.h"
 #include "melodee/engine/dsp.h"
 #include "melodee/pages/page.h"
@@ -775,16 +776,19 @@ void MelodeeApp::read_machine(Hardware& hardware) {
         std::lock_guard<std::mutex> lock(machine.usb_lock);
         machine.usb_device = devices.empty() ? std::string() : devices.front();
     }
-    // The USB Ethernet adapter, every two seconds while the port is a USB host; NEW PIN at once. Its address shows with
-    // the PIN in force.
+    // The USB Ethernet adapter or the iPhone, every two seconds while the port is a USB host; NEW PIN, and what the
+    // iPhone waits for, at once. The address shows with the PIN in force.
     const bool host = shell.context().usb_port().host(), new_pin = shell.context().take_new_network_pin();
     if (new_pin) page_access.renew();
-    if (!network_at || new_pin || now - network_at >= 2000 || (!host && machine.network_online.load(std::memory_order_relaxed))) {
+    const melodee::net::PhoneState phone = follow_iphone(hardware, host);
+    const bool phone_changed = phone != iphone_seen;
+    iphone_seen = phone;
+    if (!network_at || new_pin || phone_changed || now - network_at >= 2000 || (!host && machine.network_online.load(std::memory_order_relaxed))) {
         network_at = now ? now : 1;
         const melodee::net::Adapter adapter = host ? melodee::net::find_adapter() : melodee::net::Adapter {};
         {
             std::lock_guard<std::mutex> lock(machine.usb_lock);
-            machine.network = melodee::net::adapter_words(adapter);
+            machine.network = melodee::net::network_words(adapter, phone);
             machine.network_pin = page_access.pin();
         }
         machine.network_online.store(adapter.state == melodee::net::AdapterState::Online, std::memory_order_relaxed);
@@ -798,6 +802,22 @@ void MelodeeApp::read_machine(Hardware& hardware) {
     machine.card.store(card != nullptr, std::memory_order_relaxed);
     machine.card_free.store(card ? card->free_bytes : 0, std::memory_order_relaxed);
     machine.card_total.store(card ? card->total_bytes : 0, std::memory_order_relaxed);
+}
+
+// The iPhone's programs run while the port is a USB host. They are beside the app in RAM or on the card.
+melodee::net::PhoneState MelodeeApp::follow_iphone(Hardware& hardware, bool host) {
+    if (!host && !iphone) return melodee::net::PhoneState::None;
+    if (!iphone) {
+        melodee::net::TetherSetup setup;
+        setup.programs = [](const std::string& top) {
+            std::error_code error;
+            const auto exe = std::filesystem::read_symlink("/proc/self/exe", error);
+            return melodee::find_iphone_programs(error ? std::filesystem::path() : exe.parent_path(), top);
+        };
+        iphone = std::make_unique<melodee::net::IphoneTether>(std::move(setup));
+    }
+    iphone->want(host, hardware.card.status().state == CardShareState::Home ? library.card() : std::string());
+    return host ? iphone->state() : melodee::net::PhoneState::None;
 }
 
 // The audio device on the USB-C port while it is a USB host (an FM-1, say: audio and MIDI in one device; its MIDI ports

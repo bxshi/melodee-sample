@@ -32,8 +32,8 @@
 //   what they cost), USB HOST (the USB-C port a USB host, On, or a device,
 //   Off at every start; the wheel picks the row, Minus / Plus switch it on
 //   the service thread, shell/usb_host.h), DEVICES (how many are on the
-//   port) and NETWORK (a USB Ethernet adapter's address, net/adapter.h; Push:
-//   the NETWORK page, with the web page's PIN). It opens on USB HOST. B3 again shows what this is and what it is
+//   port) and NETWORK (the address a USB Ethernet adapter or an iPhone's
+//   internet gave, net/adapter.h; Push: the NETWORK page, with the web page's PIN). It opens on USB HOST. B3 again shows what this is and what it is
 //   made of.
 #include "drivers/audio.h"
 #include "drivers/screen_mirror.h"
@@ -387,7 +387,7 @@ void machine_draw(Paint& p, const Snapshot& s) {
     auto device_style = plain(m.usb_devices ? colour::text : colour::sec, type::body);
     float device_w = right - vx;
     p.text(devices, vx, y, device_w, 18, p.fit(devices, device_style, device_w, type::floor));
-    // NETWORK: the USB Ethernet adapter's address, or what it waits for.
+    // NETWORK: the USB Ethernet adapter's or the iPhone's address, or what it waits for.
     y += row_h;
     juce::String network = m.network.empty() ? juce::String("No adapter") : juce::String(m.network);
     p.text(network, vx, y, device_w, 18, p.fit(network, plain(m.network_online ? colour::text : colour::sec, type::body), device_w, type::floor));
@@ -514,8 +514,8 @@ void usb_device_nudge(Context& c, int way) { // Minus / Plus: the card turned la
     c.change_setting(Settings::UsbDevOut + card, way);
 }
 
-// NETWORK (SYSTEM, NETWORK, Push): where the web page is on a USB Ethernet adapter's network, and the PIN it asks for
-// (net/page_access.h), while the adapter is online; else the one thing it waits for. B3 another PIN, which signs every
+// NETWORK (SYSTEM, NETWORK, Push): where the web page is on the network of a USB Ethernet adapter or an iPhone, and the
+// PIN it asks for (net/page_access.h), while that is online; else the one thing it waits for, with none the two ways. B3 another PIN, which signs every
 // browser out.
 void network_draw(Paint& p, const Snapshot& s) {
     const auto& m = s.machine;
@@ -531,6 +531,8 @@ void network_draw(Paint& p, const Snapshot& s) {
         juce::String words = s.ui.settings.usb_port != 1 ? juce::String("USB host is Off")
                              : m.network.empty()         ? juce::String("No adapter") : juce::String(m.network);
         p.text(words, 0, zone::picture_y + 70, zone::width, 18, plain(colour::sec, type::body), juce::Justification::centred);
+        if (words == "No adapter" || s.ui.settings.usb_port != 1)
+            p.text("USB Ethernet adapter or iPhone, in a powered hub", 0, zone::picture_y + 90, zone::width, 16, plain(colour::mid, type::small), juce::Justification::centred);
         return;
     }
     constexpr float x = zone::pad + 6, vx = 88, w = zone::width - 12 - vx;

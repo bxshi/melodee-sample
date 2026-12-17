@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/web/mdns.h"
+#include "melodee/net/phone_state.h"
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>
@@ -147,7 +148,7 @@ std::vector<Here> own_addresses() {
         const Here here {{reinterpret_cast<sockaddr_in*>(i->ifa_addr)->sin_addr.s_addr, mask},
                          if_nametoindex(name.substr(0, colon).c_str())};
         (colon == std::string::npos ? found : labelled).push_back(here);
-        candidates.push_back({here.index, (i->ifa_flags & IFF_RUNNING) != 0, colon != std::string::npos});
+        candidates.push_back({here.index, (i->ifa_flags & IFF_RUNNING) != 0, colon != std::string::npos, name == net::phone_interface});
     }
     freeifaddrs(all);
     found.insert(found.end(), labelled.begin(), labelled.end());
@@ -198,7 +199,7 @@ void send_from(int fd, const std::vector<uint8_t>& packet, const sockaddr_in& to
 } // namespace
 
 size_t first_interface(const std::vector<Candidate>& all) {
-    const auto rank = [](const Candidate& one) { return (one.running ? 0 : 2) + (one.labelled ? 1 : 0); };
+    const auto rank = [](const Candidate& one) { return (one.running ? 0 : 4) + (one.phone ? 2 : 0) + (one.labelled ? 1 : 0); };
     size_t best = 0;
     for (size_t i = 1; i < all.size(); ++i)
         if (rank(all[i]) < rank(all[best])) best = i;

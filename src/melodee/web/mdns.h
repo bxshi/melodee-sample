@@ -37,8 +37,9 @@ uint32_t address_for(uint32_t asker, const std::vector<OwnAddress>& own);
 
 // The interface the name is answered on (the first of them alone is joined): the place in `all`, which is as the
 // kernel lists the addresses, of one with a cable (running), else one without; among those an interface's own address
-// before a labelled one (the lease's). So a USB Ethernet adapter (net/adapter.h) beside a usb0 with no computer on it.
-struct Candidate { unsigned index; bool running, labelled; };
+// before a labelled one (the lease's). So a USB Ethernet adapter (net/adapter.h) beside a usb0 with no computer on it,
+// and beside an iPhone, which comes after the others with a cable as it does there.
+struct Candidate { unsigned index; bool running, labelled; bool phone = false; };
 size_t first_interface(const std::vector<Candidate>& all); // 0 with none
 
 class Mdns {

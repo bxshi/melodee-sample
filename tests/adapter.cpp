@@ -75,5 +75,41 @@ int main(int argc, char** argv) {
     fresh(); add("eth0", "platform/fe010000.ethernet", "1"); // not on USB
     CHECK(find().state == AdapterState::None);
 
+    // An iPhone's internet (net/iphone_tether.h): a TAP interface, known by its name, with no device behind it.
+    const auto add_phone = [](const char* carrier) {
+        add("iphone0", "", carrier);
+        std::ofstream(top / "class/net/iphone0/tun_flags") << "0x5002\n";
+    };
+    fresh(); add("iphone0", "", "1"); // the name alone is not enough, nor is being a TAP interface
+    add("tap0", "", "1"); std::ofstream(top / "class/net/tap0/tun_flags") << "0x5002\n";
+    CHECK(find({at("iphone0", "172.20.10.10"), at("tap0", "10.0.0.9")}).state == AdapterState::None);
+    fresh(); add_phone("0");
+    CHECK(find().state == AdapterState::NoCable && find().phone && find().interface == "iphone0");
+    fresh(); add_phone("1");
+    CHECK(find({at("iphone0", "169.254.9.9")}).state == AdapterState::Connecting);
+    const Adapter phone = find({at("iphone0", "172.20.10.10")});
+    CHECK(phone.state == AdapterState::Online && phone.phone && phone.address == "172.20.10.10");
+
+    // An adapter and the iPhone: the furthest, and the adapter where both are as far, whichever name comes first.
+    for (const char* name : {"enu1u2", "lan0"}) {
+        fresh(); add_phone("1"); add(name, port, "1");
+        CHECK(find({at("iphone0", "172.20.10.10"), at(name, "192.168.1.42")}).interface == name);
+        CHECK(!find({at("iphone0", "172.20.10.10"), at(name, "192.168.1.42")}).phone);
+        CHECK(find({at("iphone0", "172.20.10.10")}).phone && find().interface == name);
+    }
+
+    // The words, with a phone on the port.
+    fresh();
+    const Adapter nothing = find();
+    CHECK(network_words(nothing, PhoneState::None) == "No adapter");
+    CHECK(network_words(nothing, PhoneState::Starting) == "Connecting");
+    CHECK(network_words(nothing, PhoneState::Trust) == "Tap Trust on the iPhone");
+    add_phone("0");
+    CHECK(network_words(find(), PhoneState::HotspotOff) == "Turn on Personal Hotspot");
+    CHECK(network_words(find(), PhoneState::Online) == "Connecting"); // its address not read yet
+    CHECK(network_words(phone, PhoneState::Online) == "172.20.10.10");
+    fresh(); add("eth0", port, "1"); // the adapter online, the phone not yet
+    CHECK(network_words(find({at("eth0", "192.168.1.42")}), PhoneState::Trust) == "192.168.1.42");
+
     find_adapter(); // this machine's own: whatever it has, it ends
 }

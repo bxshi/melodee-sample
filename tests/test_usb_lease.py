@@ -92,7 +92,7 @@ def build(folder):
     binary = Path(folder) / "usb_lease"
     subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread",
                     "-I" + str(ROOT / "src"), "-I" + str(ROOT / "core/src"), str(ROOT / "tests/usb_lease.cpp"),
-                    source("src/melodee/net/usb_lease.cpp"), source("src/melodee/net/https.cpp"),
+                    source("src/melodee/net/usb_lease.cpp"), source("src/melodee/net/child.cpp"), source("src/melodee/net/https.cpp"),
                     source("src/melodee/shell/update.cpp"), source("src/melodee/web/mdns.cpp"),
                     source("src/melodee/web/web_server.cpp"), "-ldl", "-o", str(binary)],
                    check=True)

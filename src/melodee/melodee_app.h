@@ -13,6 +13,7 @@
 #include "melodee/shell/sample_library.h"
 #include "melodee/store/store.h"
 #include "melodee/plugin/plugin_rack.h"
+#include "melodee/net/iphone_tether.h"
 #include "melodee/net/page_access.h"
 #include "melodee/net/usb_lease.h"
 #include "melodee/schwung/manager.h"
@@ -107,7 +108,7 @@ private:
         std::atomic<bool> card {false};
         std::atomic<uint64_t> card_free {0}, card_total {0};
         std::atomic<unsigned> usb_devices {0};
-        std::atomic<bool> network_online {false};    // a USB Ethernet adapter is online (net/adapter.h): the page asks for the PIN
+        std::atomic<bool> network_online {false};    // a USB Ethernet adapter or an iPhone is online (net/adapter.h): the page asks for the PIN
         std::string network, network_pin;            // its words and the PIN (under usb_lock)
         std::mutex usb_lock; std::string usb_device; // the first device's name; the lock is never the audio thread's
         std::vector<std::string> usb_cards;          // the USB audio devices' names (under usb_lock)
@@ -118,6 +119,7 @@ private:
     std::vector<CpuTimes> cpu_before; // service thread: the last reading of each core
     uint32_t machine_at = 0, card_at = 0, usb_at = 0, network_at = 0; // service thread: when they were read
     void read_machine(Hardware& hardware); // service thread
+    melodee::net::PhoneState follow_iphone(Hardware& hardware, bool host); // service thread
     // Roadmap P2: whether the render threads keep to cores 1-3 and the rest to core 0 unless $MELODEE_RENDER_THREADS
     // says otherwise (measured on the MPC, docs/ROADMAP.md); and the service thread's sweep that keeps the rest there.
     static constexpr bool render_pinned_default = false;
@@ -206,6 +208,9 @@ private:
     // their threads. usb_lease(): made and started once, the page told who may ask first; null where there is none.
     melodee::net::UsbLease* usb_lease();
     std::unique_ptr<melodee::net::UsbLease> lease;
+    // The iPhone's internet while the port is a USB host (net/iphone_tether.h); made with the first switch to it.
+    std::unique_ptr<melodee::net::IphoneTether> iphone;
+    melodee::net::PhoneState iphone_seen = melodee::net::PhoneState::None; // service thread: as last shown
     schwung::Manager modules; // before web: the page may use it until its own thread has stopped
     // Ellic Studio's plug-ins fetched and installed on the card (store/store.h), started, given the card and let go of
     // beside `modules`, and on the same lease.

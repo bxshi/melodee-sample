@@ -48,10 +48,13 @@ Adapter find_adapter(const std::string& sys_class_net, const std::vector<Interfa
     for (const auto& name : names) {
         const fs::path entry = fs::path(sys_class_net) / name;
         if (read_line(entry / "type") != "1") continue;
-        const fs::path device = fs::canonical(entry / "device", ec); // fails where the link points at nothing
-        if (ec || !on_usb_bus(device)) continue;
         Adapter found;
         found.interface = name;
+        found.phone = name == phone_interface && fs::exists(entry / "tun_flags", ec);
+        if (!found.phone) {
+            const fs::path device = fs::canonical(entry / "device", ec); // fails where the link points at nothing
+            if (ec || !on_usb_bus(device)) continue;
+        }
         found.state = AdapterState::Connecting;
         if (read_line(entry / "carrier") == "0") found.state = AdapterState::NoCable;
         else
@@ -65,7 +68,7 @@ Adapter find_adapter(const std::string& sys_class_net, const std::vector<Interfa
                 found.address = text;
                 break;
             }
-        if (found.state > best.state) best = found;
+        if (found.state > best.state || (found.state == best.state && best.phone)) best = found;
     }
     return best;
 }
@@ -90,6 +93,18 @@ std::string adapter_words(const Adapter& adapter) {
         case AdapterState::Online: break;
     }
     return adapter.address;
+}
+
+std::string network_words(const Adapter& adapter, PhoneState phone) {
+    if (adapter.state != AdapterState::Online) switch (phone) {
+        case PhoneState::None: break;
+        case PhoneState::Trust: return "Tap Trust on the iPhone";
+        case PhoneState::HotspotOff: return "Turn on Personal Hotspot";
+        case PhoneState::Starting:
+        case PhoneState::Connecting:
+        case PhoneState::Online: return "Connecting";
+    }
+    return adapter_words(adapter);
 }
 
 } // namespace melodee::net
