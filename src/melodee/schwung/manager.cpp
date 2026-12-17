@@ -951,7 +951,7 @@ bool Manager::install_module(const CatalogModule& module, std::string& why) {
 }
 
 bool Manager::download(const std::string& id, const std::string& url, const char* name, uint64_t base, uint64_t more,
-                       uint64_t& fetched, std::string& why) {
+                       uint64_t& fetched, std::string& why, uint64_t known) {
     // Onto the card: each try into a file opened there for it (a card that goes takes it along), closed before the
     // network is asked; ended where what comes would leave the card less room than an unpack needs (archive.h
     // unpack_reserve), by the length the server says and, every so often, by what has come.
@@ -973,7 +973,7 @@ bool Manager::download(const std::string& id, const std::string& url, const char
         write_error = 0;
         short_of_room = false;
         free_bytes = room_at(file);
-        step(id, "download", base, base + more);
+        step(id, "download", base, base + known + more);
         return true;
     };
     into.take = [&](const char* data, size_t n) {
@@ -1005,8 +1005,8 @@ bool Manager::download(const std::string& id, const std::string& url, const char
         ::close(cache);
         cache = -1;
     };
-    step(id, "download", base, base + more);
-    const auto got = get(url, limits.module_most_seconds, limits.module_idle_seconds, limits.most_module, into);
+    step(id, "download", base, base + known + more);
+    const auto got = get(url, limits.module_most_seconds, limits.module_idle_seconds, known ? known : limits.most_module, into);
     if (got.error != FetchError::None) {
         if (got.error == FetchError::Stopped || halt) {
             why = stopped_why();
@@ -1024,37 +1024,13 @@ bool Manager::download(const std::string& id, const std::string& url, const char
     return true;
 }
 
+// The release, no more than its pinned length; its length and sum are checked on the copy it is unpacked from
+// (add_python()).
 bool Manager::fetch_python(const std::string& id, uint64_t base, std::string& why) {
     const std::string url = sources.github + "/" + sources.python.path;
     uint64_t fetched = 0;
-    if (!download(id, url, python_file, base, 0, fetched, why)) {
+    if (!download(id, url, python_file, base, 0, fetched, why, sources.python.size)) {
         if (!halt) why = "its Python: " + why;
-        return false;
-    }
-    // The release Melodee was made with, or nothing: its length and its sum.
-    std::string sum, reason;
-    const int cache = open_cache(false, reason);
-    const int file = cache < 0 ? -1 : ::openat(cache, python_file, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (file >= 0) {
-        sum = sha256_of(file, reason);
-        ::close(file);
-    } else if (cache >= 0) {
-        reason = std::string("it cannot be read: ") + std::strerror(errno);
-    }
-    if (cache >= 0) ::close(cache);
-    if (halt) {
-        why = stopped_why();
-        return false;
-    }
-    if (sum.empty()) {
-        why = "its Python: " + reason;
-        remove_download();
-        return false;
-    }
-    if (fetched != sources.python.size || sum != sources.python.sha256) {
-        why = "its Python's download is not the release Melodee knows (" + std::to_string(fetched) + " bytes, SHA-256 " + sum
-            + "; expected " + std::to_string(sources.python.size) + " bytes, " + sources.python.sha256 + "): refused";
-        remove_download();
         return false;
     }
     return true;
@@ -1073,7 +1049,7 @@ AddToModule Manager::python_adder(bool& fetched) {
             const char* given = std::getenv("MELODEE_SCHWUNG_RUN");
             ram = given && *given ? given : run_folder;
         }
-        return add_python(schwung + "/" + cache_folder + "/" + python_file, folder, ram, &halt, why);
+        return add_python(schwung + "/" + cache_folder + "/" + python_file, sources.python, folder, ram, &halt, why);
     };
 }
 

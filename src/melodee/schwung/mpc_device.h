@@ -3,7 +3,11 @@
 #pragma once
 #include "melodee/schwung/device.h"
 #include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <string>
+#include <system_error>
 
 // Schwung's modules on the MPC Sample (device.h). They live on the card, in Melodee/Schwung: modules/<kind>/<id>, with
 // presets, the manager's cache and the folders modules keep their data in (cache, config, surge-config ...) beside
@@ -24,8 +28,35 @@ constexpr const char* run_folder = "/run/melodee-schwung"; // MELODEE_SCHWUNG_RU
 // Where the memory free for a module's copy in RAM is read (MemAvailable): MELODEE_SCHWUNG_MEMINFO in the tests.
 constexpr const char* meminfo_file = "/proc/meminfo";
 // What a module's copy leaves free of that: it is laid out only where MemAvailable is at least what it copies and this
-// (with Melodee running the MPC has about 1.28 GB available, so Webstream's 356 MB fits); unreadable, /run's room alone.
+// (with Melodee running the MPC has about 1.28 GB available, so Webstream's 390 MB with its Python fits); unreadable,
+// /run's room alone.
 constexpr uintmax_t memory_reserve = uintmax_t(300) << 20;
+// MemAvailable (meminfo_file), in bytes; false where it cannot be read.
+inline bool memory_available(uintmax_t& bytes) {
+    const char* given = std::getenv("MELODEE_SCHWUNG_MEMINFO");
+    std::ifstream in(given && *given ? given : meminfo_file);
+    std::string name, rest;
+    uintmax_t kb = 0;
+    while (in >> name >> kb) {
+        if (name == "MemAvailable:") {
+            bytes = kb * 1024;
+            return true;
+        }
+        std::getline(in, rest);
+    }
+    return false;
+}
+// The rule for anything Melodee puts in RAM for a module (a module's copy, mpc_device.cpp stage(); its Python as it is
+// prepared, python.h): `bytes` more in `folder` (a tmpfs) leave room there for them and 16 MB, and MemAvailable at
+// least them and memory_reserve. MemAvailable unreadable: the room alone. A copy that left the MPC too little would end
+// Melodee.
+inline bool fits_in_memory(const std::string& folder, uintmax_t bytes) {
+    std::error_code e;
+    const auto room = std::filesystem::space(folder, e);
+    uintmax_t available = 0;
+    if (!e && room.available < bytes + (uintmax_t(16) << 20)) return false;
+    return !(memory_available(available) && available < bytes + memory_reserve);
+}
 // Where the view is shown: the folder schwung_folder is in, as modules name folders beside it too.
 constexpr const char* view_at = "/data/UserData";
 

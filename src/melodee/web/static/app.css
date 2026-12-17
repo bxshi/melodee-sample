@@ -377,6 +377,7 @@ details.group[open] > summary::after { transform: translateY(0) rotate(-135deg);
 .mod-settings input:focus { border-color: var(--dim); }
 .mod-settings input::placeholder { color: var(--mid); }
 .mod-settings .mod-note { margin-top: 4px; }
+.mod-settings .mod-note strong { color: var(--amber); font-weight: 500; }
 .empty-list { margin: 28px 0; color: var(--mid); overflow-wrap: anywhere; }
 
 .from-file { --tone: var(--coral); margin-top: 36px; max-width: 760px; }

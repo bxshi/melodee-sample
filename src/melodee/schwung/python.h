@@ -31,8 +31,8 @@ struct PythonRelease {
 // cpython 3.13.18, python-build-standalone 20261215, aarch64-unknown-linux-gnu, install_only_stripped.
 PythonRelease python_release();
 // What it adds to the module's folder, for the page. Measured with Webstream 0.5.1: python3 14,978,008 bytes, the zip
-// 10,845,388, 60 shared objects 9,136,280, the stamp 104; yt-dlp precompiled 11,022,236 against its 3,022,494.
-constexpr uint64_t python_on_card = 42'959'522;
+// 10,845,475, 60 shared objects 9,136,280, the stamp 104; yt-dlp precompiled 11,022,236 against its 3,022,494.
+constexpr uint64_t python_on_card = 42'959'609;
 
 // The modules that get one, by id.
 bool needs_python(const std::string& id);
@@ -44,12 +44,21 @@ bool has_python(const std::string& folder);
 std::string sha256_hex(const void* data, size_t n);
 std::string sha256_of(int fd, std::string& why);
 
-// The Python release file `release` (its sum checked) added to `module`, an unpacked module's folder on the card. The
-// manager's thread. The release's parts it keeps are unpacked into a folder of its own in `ram` (made there, removed
-// after; the card is noexec), its own python3 run from there at the lowest priority there is (SCHED_IDLE) to precompile
-// the standard library and the module's bin/yt-dlp, and the results copied into `module`. `stop` set: the program is
+// What preparing it takes in RAM at the most, for mpc_device.h fits_in_memory(): measured with Webstream 0.5.1, the
+// release's copy 27.4 MB, its parts kept 34.4, the zip 10.8, yt-dlp 11.0, the program at its largest 52 (resident).
+constexpr uint64_t python_in_ram = 160ull << 20;
+// The module's bin/yt-dlp it takes (a zip: its files, their bytes together), and what its program may take.
+constexpr uint64_t most_yt_dlp = 64ull << 20, most_yt_dlp_files = 20000;
+constexpr uint64_t most_address_space = 512ull << 20, most_file = 128ull << 20;
+
+// The Python release file `release` added to `module`, an unpacked module's folder on the card. The manager's thread.
+// Refused where preparing it would leave too little memory (fits_in_memory()). The release is copied into a folder of
+// its own in `ram` (made there, removed after; the card is noexec) through one open, and that copy, its length and sum
+// those of `pinned`, is what is unpacked: the parts it keeps. Its own python3 runs from there at the lowest priority
+// there is (SCHED_IDLE), its address space and files limited, ended with Melodee, to precompile the standard library
+// and the module's bin/yt-dlp (most_yt_dlp), and the results are copied into `module`. `stop` set: the program is
 // ended, false with "stopped". False with `why`.
-bool add_python(const std::string& release, const std::string& module, const std::string& ram, const std::atomic<bool>* stop,
-                std::string& why);
+bool add_python(const std::string& release, const PythonRelease& pinned, const std::string& module, const std::string& ram,
+                const std::atomic<bool>* stop, std::string& why);
 
 } // namespace schwung

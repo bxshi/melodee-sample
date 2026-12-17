@@ -24,6 +24,7 @@
 #include <juce_core/juce_core.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <sys/resource.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -32,6 +33,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <regex>
 #include <cerrno>
 #include <climits>
 #include <cstdint>
@@ -2280,6 +2282,22 @@ std::string run_out(const std::string& command, int& code) {
     code = pipe ? ::pclose(pipe) : -1;
     return out;
 }
+// /proc/<pid>/limits of this program's child called `name` ("" none).
+std::string child_limits(const std::string& name) {
+    std::error_code error;
+    for (fs::directory_iterator it("/proc", error), end; !error && it != end; it.increment(error)) {
+        const std::string pid = it->path().filename().string();
+        if (pid.find_first_not_of("0123456789") != std::string::npos) continue;
+        std::ifstream stat(it->path() / "stat");
+        std::string line;
+        std::getline(stat, line);
+        const auto open = line.find('('), close = line.rfind(')');
+        if (open == std::string::npos || close == std::string::npos || line.substr(open + 1, close - open - 1) != name) continue;
+        if (std::atoi(line.c_str() + close + 4) != ::getpid()) continue;
+        return read(it->path() / "limits");
+    }
+    return "";
+}
 // A Webstream with its Python, as the installer leaves it: what it holds, and what runs.
 void check_python_in(const fs::path& folder) {
     CHECK(schwung::has_python(folder.string()));
@@ -2338,7 +2356,7 @@ void test_python() {
     const std::string ram = work + "/ram";
     const auto adder = [&](const std::atomic<bool>* stop) {
         return [&, stop](const std::string& id, const std::string& folder, std::string& reason) {
-            return !schwung::needs_python(id) || schwung::add_python(archive("python.tar.gz"), folder, ram, stop, reason);
+            return !schwung::needs_python(id) || schwung::add_python(archive("python.tar.gz"), stand_in_python(), folder, ram, stop, reason);
         };
     };
     {
@@ -2401,16 +2419,45 @@ void test_python() {
         CHECK(schwung::installed_in(root).empty() && !fs::exists(fs::path(root) / ".installing/unpack") && ram_clean());
         fs::remove_all(work + "/python-fails");
     }
+    // Too little memory (MemAvailable, mpc_device.h meminfo_file: the tests' here) for it to be prepared in RAM while
+    // Melodee keeps memory_reserve free, as for a module's copy: refused before anything is unpacked, saying so.
+    {
+        const std::string root = work + "/python-memory/modules";
+        const fs::path meminfo = fs::path(work) / "meminfo";
+        std::string id;
+        setenv("MELODEE_SCHWUNG_MEMINFO", meminfo.c_str(), 1);
+        std::ofstream(meminfo) << "MemTotal:        3887372 kB\nMemAvailable:     358400 kB\n"; // 350 MB
+        CHECK(!schwung::install_archive(archive("webstream-1.tar.gz"), root, "webstream", "0.5.1", id, why, nullptr, adder(nullptr)));
+        CHECK_SAYS(why, "not enough memory to prepare its Python");
+        CHECK(schwung::installed_in(root).empty() && ram_clean());
+        std::ofstream(meminfo) << "MemTotal:        3887372 kB\nMemAvailable:    1258291 kB\n"; // 1.2 GB
+        CHECK(schwung::install_archive(archive("webstream-1.tar.gz"), root, "webstream", "0.5.1", id, why, nullptr, adder(nullptr)));
+        unsetenv("MELODEE_SCHWUNG_MEMINFO");
+        fs::remove(meminfo);
+        fs::remove_all(work + "/python-memory");
+    }
+    // A yt-dlp that says it holds more than Melodee takes (64 MB in all; 0.5.1's is 11): refused before any of it is
+    // read, saying so: one file too large, or many that are together.
+    for (const char* name : {"webstream-big.tar.gz", "webstream-wide.tar.gz"}) {
+        const std::string root = work + "/python-big/modules";
+        std::string id;
+        CHECK(!schwung::install_archive(archive(name), root, "webstream", "0.5.1", id, why, nullptr, adder(nullptr)));
+        CHECK_SAYS(why, "the module's yt-dlp is larger than Melodee takes");
+        CHECK(schwung::installed_in(root).empty() && ram_clean());
+        fs::remove_all(work + "/python-big");
+    }
     // Stopped while it precompiles (the card going): its program ended at once, the RAM given back, the unpacked
-    // folder left for the next arrival, which clears it.
+    // folder left for the next arrival, which clears it. Meanwhile its program is limited: address space and file size.
     {
         const std::string root = work + "/python-stop/modules";
         std::string id;
         std::atomic<bool> stop {false};
         setenv("MELODEE_TEST_PYTHON_SLOW", "20", 1);
+        std::string limits;
         std::thread stopper([&] {
             wait_until([&] { return fs::exists(fs::path(ram)) && !fs::is_empty(fs::path(ram)); }, 10);
             std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            limits = child_limits("python3.13");
             stop = true;
         });
         const auto start = std::chrono::steady_clock::now();
@@ -2419,6 +2466,9 @@ void test_python() {
         unsetenv("MELODEE_TEST_PYTHON_SLOW");
         CHECK(!done && why == "stopped" && seconds_since(start) < 5 && ram_clean());
         CHECK(fs::exists(fs::path(root) / ".installing/unpack") && schwung::installed_in(root).empty());
+        CHECK(std::regex_search(limits, std::regex("Max file size +134217728 +134217728 +bytes"))
+              && std::regex_search(limits, std::regex("Max address space +536870912 +536870912 +bytes")));
+        if (limits.find("536870912") == std::string::npos) std::cerr << "its limits:\n" << limits << "\n";
         schwung::finish_interrupted(root);
         CHECK(!fs::exists(fs::path(root) / ".installing") && schwung::installed_in(root).empty());
         fs::remove_all(work + "/python-stop");
@@ -2633,8 +2683,11 @@ static int measure_python(const std::string& release, const std::string& module,
     double added = 0;
     const auto add = [&](const std::string&, const std::string& folder, std::string& reason) {
         const auto began = std::chrono::steady_clock::now();
-        const bool ok = schwung::add_python(release, folder, ram, nullptr, reason);
+        const bool ok = schwung::add_python(release, schwung::python_release(), folder, ram, nullptr, reason);
         added = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        rusage used {};
+        ::getrusage(RUSAGE_CHILDREN, &used);
+        std::cout << "its program at its largest: " << used.ru_maxrss << " kB resident\n";
         return ok;
     };
     const auto began = std::chrono::steady_clock::now();

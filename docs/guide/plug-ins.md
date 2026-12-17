@@ -515,7 +515,11 @@ Python of its own: installing it installs that Python too, into its folder
 on the card. Its **Details** say what comes with it: about 26 MB more to
 download, and about 41 MB on the card. Updating Webstream gets that Python
 again; removing Webstream removes it. Melodee prepares it once, as it
-installs, so the install takes a little longer than the download.
+installs, so the install takes a little longer than the download. Preparing
+it takes about 160 MB of the MPC's memory for a moment, beside the 300 MB
+Melodee keeps free; where that is not there, the install stops with **Not
+enough memory to prepare its Python**: try again with fewer modules and
+plug-ins loaded.
 
 A Webstream installed by an earlier Melodee, or copied onto the card, has
 no Python: it loads, but cannot search or play. Its row says so: click
@@ -531,7 +535,8 @@ Two of its sources need a key of your own, free, typed in the module's
 settings: on the **Modules** tab, click **Details** on Webstream's row and
 type it under **Settings**, then click **Save**. Melodee keeps it on the
 card, in Webstream's `secrets` folder, and does not show it again; **Clear**
-deletes it. Updating Webstream keeps it.
+deletes it. Updating Webstream keeps it. Webstream reads it as it starts,
+so a key you save is used from the next time Webstream is loaded.
 
 - **Crate Dig** needs a Discogs token: without one, Discogs refuses its
   searches. Webstream's own help calls it optional, but on the MPC it is
@@ -541,6 +546,11 @@ deletes it. Updating Webstream keeps it.
   at freesound.org/apiv2/apply, then type it under **FreeSound API Key**.
 
 YouTube, SoundCloud and archive.org need no key.
+
+Webstream is big: as it loads, its programs (ffmpeg, its Python and the
+others) are copied into the MPC's memory, about 390 MB. If it shows **Not
+enough memory for it**, see
+[When a module does not load](#when-a-module-does-not-load).
 
 ### Where modules keep their files
 
@@ -587,8 +597,9 @@ for a module that is there but does not open.
 
 - **Not enough memory for it**: a module is copied into the MPC's memory
   as it loads, and Melodee keeps 300 MB free. Most modules are small; Radio
-  Garden takes about 133 MB. Remove modules or
-  plug-ins the project does not need, then pick it again.
+  Garden takes about 133 MB, Webstream about 390 MB. Remove modules or
+  plug-ins the project does not need (a module loaded on two tracks is
+  copied once), then pick it again.
 - **Schwung's folder is not set up**: Melodee could not set up the folder
   modules read from as it started, and opens no module. Switch the MPC off
   and on. If it still says so, report it (see

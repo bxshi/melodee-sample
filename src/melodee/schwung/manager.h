@@ -217,10 +217,11 @@ private:
     bool install_with_needs(const std::string& id, std::string& why);
     bool install_module(const CatalogModule& module, std::string& why);
     // A download into the card's manager-cache/`name`, as `id`'s job: `base` bytes of the job's progress before it,
-    // `more` to come after it. `fetched`: its bytes.
+    // `more` to come after it. `known`: its length (a pinned file's), counted from the start and the most taken; 0:
+    // as the server says, ManagerLimits::most_module at the most. `fetched`: its bytes.
     bool download(const std::string& id, const std::string& url, const char* name, uint64_t base, uint64_t more,
-                  uint64_t& fetched, std::string& why);
-    bool fetch_python(const std::string& id, uint64_t base, std::string& why); // the release, checked
+                  uint64_t& fetched, std::string& why, uint64_t known = 0);
+    bool fetch_python(const std::string& id, uint64_t base, std::string& why); // the release, its pinned length at the most
     // What install_archive() adds to a module (its Python where it gets one); `fetched`: the release is in the cache.
     AddToModule python_adder(bool& fetched);
     bool remove_one(const std::string& id, std::string& why);

@@ -30,6 +30,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import zipfile
 import tempfile
 import unittest
 import urllib.request
@@ -267,6 +268,16 @@ def make_python(folder):
             ("webstream/bin/yt_dlp_daemon.py", b"print('daemon')\n"), ("webstream/settings-schema.json", SETTINGS),
             ("webstream/bin/yt-dlp", zipapp("import yt_dlp, pkgutil\nprint(yt_dlp.NAME, pkgutil.get_data('yt_dlp', 'data.txt').decode().strip())\n")),
         ])
+    # yt-dlp saying it holds more than Melodee takes (python.cpp): one file of 65 MB, or three of 25 (zeros: a few kB).
+    for name, sizes in (("big", [65 << 20]), ("wide", [25 << 20] * 3)):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("__main__.py", "print('too big')\n")
+            for n, size in enumerate(sizes):
+                z.writestr(f"yt_dlp/blob{n}.bin", bytes(size))
+        archive(folder, f"webstream-{name}.tar.gz", [
+            ("webstream/module.json", manifest("webstream", "sound_generator", "0.5.1")), ("webstream/dsp.so", b"dsp big"),
+            ("webstream/bin/yt-dlp", b"#!/usr/bin/env python3\n" + out.getvalue())])
     script = (b'#!/bin/sh\n[ -n "$MELODEE_TEST_PYTHON_SLOW" ] && sleep "$MELODEE_TEST_PYTHON_SLOW"\n'
               b'[ -n "$MELODEE_TEST_PYTHON_FAIL" ] && { echo "SyntaxError: what it was given"; exit 1; }\nexec python3 "$@"\n')
     with tarfile.open(folder / "python.tar.gz", "w:gz") as tar:

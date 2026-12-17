@@ -2,10 +2,12 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/schwung/python.h"
 #include "melodee/schwung/archive.h"
+#include "melodee/schwung/mpc_device.h"
 #include <fcntl.h>
 #include <sched.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -75,9 +77,18 @@ if any("yt_dlp_daemon.py" in a for a in getattr(sys, "orig_argv", [])):
 // Run by the release's own python3 (-I -S -B): the standard library at argv[1] into the zip argv[2], and the module's
 // yt-dlp argv[3] (a zipapp; none, or not a zip: left as it is) into argv[4] with a start line of its own. Each .py
 // precompiled (an unchecked hash: nothing is compared at a start), the rest as it is, stored (nothing to inflate).
+// argv[5]: Melodee's pid, which it ends with; argv[6], argv[7]: the most files and bytes yt-dlp may hold, looked at
+// before any of it is read (zipfile reads no more of an entry than it says it holds).
 constexpr const char* precompile = R"PY(
-import importlib.util, os, sys, zipfile
+import ctypes, importlib.util, os, sys, zipfile
 from importlib._bootstrap_external import _code_to_hash_pyc
+
+try:  # ended with Melodee (PR_SET_PDEATHSIG, SIGKILL), and not started after it
+    ctypes.CDLL(None).prctl(1, 9, 0, 0, 0)
+except (OSError, AttributeError):
+    pass
+if os.getppid() != int(sys.argv[5]):
+    sys.exit("Melodee has gone")
 
 def compiled(name, data):
     try:
@@ -105,16 +116,21 @@ def tree(top):
             with open(path, "rb") as f:
                 yield os.path.relpath(path, top).replace(os.sep, "/"), f.read()
 
-def members(path):
-    with zipfile.ZipFile(path) as z:
-        for i in z.infolist():
-            if not i.is_dir():
-                yield i.filename, z.read(i)
+def members(path, most_files, most_bytes):
+    z = zipfile.ZipFile(path)
+    entries = [i for i in z.infolist() if not i.is_dir()]
+    held = sum(i.file_size for i in entries)
+    if len(entries) > most_files or held > most_bytes:
+        sys.exit(f"the module's yt-dlp is larger than Melodee takes: {len(entries)} files, {held} bytes "
+                 f"({most_files} files and {most_bytes >> 20} MB at the most)")
+    return ((i.filename, z.read(i)) for i in entries)
 
 stdlib, library, given, program = sys.argv[1:5]
+zipped = given and os.path.isfile(given) and zipfile.is_zipfile(given)
+tool = members(given, int(sys.argv[6]), int(sys.argv[7])) if zipped else None
 pack(tree(stdlib), library)
-if given and os.path.isfile(given) and zipfile.is_zipfile(given):
-    pack(members(given), program, b'#!/bin/sh\nexec "${0%/*}/python3" "$0" "$@"\nexit 1\n')
+if tool is not None:
+    pack(tool, program, b'#!/bin/sh\nexec "${0%/*}/python3" "$0" "$@"\nexit 1\n')
     os.chmod(program, 0o755)
 )PY";
 
@@ -240,6 +256,17 @@ bool run_python(const fs::path& python, const std::vector<std::string>& args, co
         why = std::string("its Python could not be started: ") + std::strerror(spawned);
         return false;
     }
+    // Limited as it starts (before its first read: its own start takes milliseconds), the second line behind the
+    // script's own: what it may map and the largest file it may write.
+    const rlimit space {most_address_space, most_address_space}, file {most_file, most_file};
+    if (::prlimit(pid, RLIMIT_AS, &space, nullptr) != 0 || ::prlimit(pid, RLIMIT_FSIZE, &file, nullptr) != 0) {
+        const int failed = errno;
+        ::kill(pid, SIGKILL);
+        int status = 0;
+        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        why = std::string("its Python could not be limited: ") + std::strerror(failed);
+        return false;
+    }
     const auto began = std::chrono::steady_clock::now();
     int status = 0;
     for (;;) {
@@ -310,8 +337,16 @@ std::string sha256_of(int fd, std::string& why) {
     return sum.hex();
 }
 
-bool add_python(const std::string& release, const std::string& module, const std::string& ram, const std::atomic<bool>* stop,
-                std::string& why) {
+bool add_python(const std::string& release, const PythonRelease& pinned, const std::string& module, const std::string& ram,
+                const std::atomic<bool>* stop, std::string& why) {
+    // What it takes in RAM, as for a module's copy: refused before anything is put there.
+    if (!fits_in_memory(ram, python_in_ram)) {
+        uintmax_t available = 0;
+        why = "not enough memory to prepare its Python: it takes about " + std::to_string(python_in_ram >> 20) + " MB while Melodee keeps "
+            + std::to_string(memory_reserve >> 20) + " MB free"
+            + (memory_available(available) ? ", and " + std::to_string(available >> 20) + " MB are free" : std::string());
+        return false;
+    }
     static std::atomic<unsigned> made {0};
     std::error_code error;
     const fs::path work = fs::path(ram) / ("python-" + std::to_string(::getpid()) + "-" + std::to_string(++made));
@@ -322,16 +357,67 @@ bool add_python(const std::string& release, const std::string& module, const std
         why = "its Python has no room to be prepared in memory: " + error.message();
         return false;
     }
-    // 1. The release's parts it keeps, in RAM.
+    // 1. The release copied into RAM through one open, its length and sum taken as it is copied: what is unpacked is
+    // what was checked. Then the parts it keeps.
+    const fs::path copy = work / "release.tar.gz";
+    {
+        const int in = ::open(release.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        if (in < 0) {
+            why = std::string("its Python's download cannot be read: ") + std::strerror(errno);
+            return false;
+        }
+        const int out = ::open(copy.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+        Sha256 sum;
+        uint64_t length = 0;
+        std::vector<unsigned char> chunk(1 << 16);
+        int failed = out < 0 ? errno : 0;
+        bool wrote = out >= 0;
+        while (wrote && length <= pinned.size) {
+            if (stop && stop->load()) break;
+            const ssize_t got = ::read(in, chunk.data(), chunk.size());
+            if (got < 0 && errno == EINTR) continue;
+            if (got <= 0) {
+                failed = got < 0 ? errno : 0;
+                break;
+            }
+            sum.add(chunk.data(), size_t(got));
+            length += uint64_t(got);
+            for (ssize_t at = 0; wrote && at < got;) {
+                const ssize_t put = ::write(out, chunk.data() + at, size_t(got - at));
+                if (put < 0 && errno == EINTR) continue;
+                wrote = put > 0;
+                failed = put > 0 ? 0 : errno;
+                at += put > 0 ? put : 0;
+            }
+        }
+        ::close(in);
+        if (out >= 0) ::close(out);
+        if (stop && stop->load()) {
+            why = "stopped";
+            return false;
+        }
+        if (!wrote || failed) {
+            why = std::string(wrote ? "its Python's download cannot be read: " : "its Python has no room to be prepared in memory: ")
+                + std::strerror(failed ? failed : ENOSPC);
+            return false;
+        }
+        const std::string got = sum.hex();
+        if (length != pinned.size || got != pinned.sha256) {
+            why = "its Python's download is not the release Melodee knows (" + std::to_string(length) + (length > pinned.size ? "+" : "")
+                + " bytes, SHA-256 " + got + "; expected " + std::to_string(pinned.size) + " bytes, " + pinned.sha256 + "): refused";
+            return false;
+        }
+    }
     UnpackLimits limits;
     limits.stop = stop;
     limits.keep = kept;
     const fs::path unpacked = work / "release", python = unpacked / "python/bin/python3.13";
     const fs::path stdlib = unpacked / "python/lib/python3.13", dynload = stdlib / "lib-dynload";
-    if (!unpack(release, unpacked.string(), limits, why)) {
+    if (!unpack(copy.string(), unpacked.string(), limits, why)) {
         if (why != "stopped") why = "its Python could not be unpacked: " + why;
         return false;
     }
+    fs::remove(copy, error); // its room given back before the program runs
     if (!fs::is_regular_file(python, error)) {
         why = "its Python's release holds no python/bin/python3.13";
         return false;
@@ -346,7 +432,8 @@ bool add_python(const std::string& release, const std::string& module, const std
         }
     }
     const fs::path library = work / "python313.zip", program = work / "yt-dlp", given = fs::path(module) / "bin/yt-dlp";
-    if (!run_python(python, {"-I", "-S", "-B", "-c", precompile, stdlib.string(), library.string(), given.string(), program.string()},
+    if (!run_python(python, {"-I", "-S", "-B", "-c", precompile, stdlib.string(), library.string(), given.string(), program.string(),
+                             std::to_string(::getpid()), std::to_string(most_yt_dlp_files), std::to_string(most_yt_dlp)},
                     work / "log", stop, why))
         return false;
 

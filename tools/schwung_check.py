@@ -89,11 +89,11 @@ FIRST = ["braids", "303", "cloudseed", "dexed"]
 # ---------------------------------------------------------------- in the container
 
 def build(out):
-    """The helper, linked with make's objects as tests/test_schwung_host.py links its tests, and the manager's."""
+    """The helper, linked with make's objects as tests/test_schwung_host.py links its tests (the installer's among
+    them), and the manager's."""
     sys.path.insert(0, str(ROOT / "tests"))
     import test_schwung_host as host
-    manager = [f"melodee/schwung/{n}.o" for n in ("catalog", "archive", "installer", "manager", "python")] \
-        + ["melodee/net/https.o", "melodee/shell/update.o", "schwung_pack.o"]
+    manager = ["melodee/schwung/manager.o", "melodee/net/https.o", "melodee/shell/update.o", "schwung_pack.o"]
     objects = [str(host.OBJ / o) for o in host.OBJECTS + manager + host.GRAPHICS]
     missing = [o for o in objects if not Path(o).is_file()]
     if missing:

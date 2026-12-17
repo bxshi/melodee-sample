@@ -3277,22 +3277,32 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   `settings-schema.json`'s password items: keys, tokens) are typed on the
   tab and written by a job of their own into its `secrets/<key>.txt` (mode
   0600 where modes are kept), as Schwung Manager does; the state says
-  whether one is kept, never what.
+  whether one is kept, never what. A module reads them as it starts, so a
+  key saved is used from its next load; its RAM copy's `secrets` is a link
+  to the card's folder, there or not.
 - **A Python of its own** (`schwung/python.*`). Webstream (`needs_python()`)
   runs Python for every search and every play; the MPC has none. Its
   install fetches python-build-standalone's cpython 3.13.18 (release
   20261215, aarch64-unknown-linux-gnu, install_only_stripped, 27,388,148
   bytes, SHA-256 pinned in `python.cpp`) from GitHub through the same
-  client and limits, after the module, as one job with one progress; a
-  wrong size or sum is refused. An upload of the module fetches it too. The
+  client and limits, no more than its pinned length, after the module, as
+  one job with one progress. It is copied into RAM through one open, its
+  length and sum checked on that copy, which is what is unpacked; a wrong
+  one is refused. Refused before that where 160 MB (`python_in_ram`) and
+  the 300 MB kept free are not there (`fits_in_memory()`, as for a
+  module's copy). An upload of the module fetches it too. The
   installer's hook (`install_archive()`'s `add`) puts it into the
   unpacked module before the swap, so module and Python come in together
   or not at all, and go out together. In RAM (`$MELODEE_SCHWUNG_RUN`,
   `python-<pid>-<n>`, removed after), the release is unpacked without
   tests, tkinter, idlelib, turtledemo, ensurepip, pip, headers and
-  libpython, and its own python3.13 (posix_spawn, SCHED_IDLE, `-I -S -B`)
+  libpython, and its own python3.13 (posix_spawn, SCHED_IDLE, `-I -S -B`,
+  RLIMIT_AS 512 MB and RLIMIT_FSIZE 128 MB, PR_SET_PDEATHSIG; a
+  `python-*` left by a crash is cleared with `stage` at the next start)
   precompiles the standard library into `lib/python313.zip` (unchecked
-  hash .pyc, stored) and the module's `bin/yt-dlp` zipapp into a new one
+  hash .pyc, stored) and the module's `bin/yt-dlp` zipapp (refused over
+  20,000 files or 64 MB, as its zip declares them, before any is read;
+  0.5.1's holds 11 MB) into a new one
   whose start line is `#!/bin/sh` and `exec "${0%/*}/python3"` (0.5.1's
   says `#!/usr/bin/env python3`, which would find the system's). A
   `sitecustomize.py` in the zip spaces the lines the daemon writes to the
@@ -3340,7 +3350,7 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   the rest linked to the card. Refused with "Not enough memory for it"
   where MemAvailable is less than the copy and 300 MB
   (`memory_reserve`), or `/run` less than the copy and 16 MB. Radio
-  Garden takes about 133 MB. A module with
+  Garden takes about 133 MB, Webstream about 390 MB. A module with
   programs of its own, or libraries it opens itself, is told its RAM copy
   as its folder. SIGPIPE is ignored from the first copy on, so a module
   writing to a program that has gone gets EPIPE.

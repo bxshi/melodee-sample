@@ -35,19 +35,6 @@ std::string run() {
     return given && *given ? given : run_folder;
 }
 
-// MemAvailable (meminfo_file), in bytes; false where it cannot be read.
-bool memory_available(uintmax_t& bytes) {
-    const char* given = std::getenv("MELODEE_SCHWUNG_MEMINFO");
-    std::ifstream in(given && *given ? given : meminfo_file);
-    std::string name, rest;
-    uintmax_t kb = 0;
-    while (in >> name >> kb) {
-        if (name == "MemAvailable:") { bytes = kb * 1024; return true; }
-        std::getline(in, rest);
-    }
-    return false;
-}
-
 std::mutex card_lock;
 std::string card_top; // as set_card() last had it
 bool card_whole = false; // its folders read whole by show_card(): the same card again is not laid out again
@@ -273,15 +260,19 @@ bool stage(const ModuleInfo& info, std::string& library, std::string& folder, st
     }
     const fs::path to = stage_folder(build->number);
     if (build->users == 0) { // laid out (again: the same build at the same place)
-        // /run's room, and the memory it takes from: a copy in RAM that left the MPC too little would end Melodee.
-        const auto room = fs::space(run(), e);
-        uintmax_t available = 0;
-        if ((!e && room.available < bytes + (16u << 20)) || (memory_available(available) && available < bytes + memory_reserve)) {
+        if (!fits_in_memory(run(), bytes)) {
             why = "Not enough memory for it";
             return false;
         }
         fs::remove_all(to, e);
         if (!lay_out(from, to, copied, holding, why)) { fs::remove_all(to, e); return false; }
+        // Its secrets/ (keys typed on the page, installer.h Setting) linked even where there is none yet: one saved
+        // once it is laid out is read through the copy too.
+        if (!fs::exists(fs::symlink_status(to / "secrets", e))) {
+            e.clear();
+            fs::create_symlink(from / "secrets", to / "secrets", e);
+            e.clear();
+        }
     }
     ++build->users;
     build->library = (to / dsp).string();
@@ -373,6 +364,11 @@ bool use_mpc() {
     // run go: nothing maps them now.
     std::error_code e;
     fs::remove_all(fs::path(run()) / "stage", e);
+    std::vector<fs::path> preparing; // a Python being prepared as Melodee ended (python.h)
+    for (fs::directory_iterator it(run(), e), end; !e && it != end; it.increment(e))
+        if (it->path().filename().string().rfind("python-", 0) == 0) preparing.push_back(it->path());
+    for (const auto& path : preparing) fs::remove_all(path, e);
+    e.clear();
     std::string why;
     if (!make_view(view_folder(), code_place(), why)) std::fprintf(stderr, "schwung: %s\n", why.c_str());
     return true;

@@ -24,7 +24,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
   - Modules and everything they save are in `Melodee/Schwung` on the card.
   - Tools and overtake modules are Move only, and the tab says which few others cannot run on the MPC, and why: Structor, StreamRTSP and AirPlay. Radio Garden runs, with the computer's internet.
   - Webstream searches and plays: installing it installs a Python of its own with it, into its folder on the card (about 26 MB more to download, 41 MB on the card). A Webstream installed before says so on its row: **Install again**. Not yet confirmed on the MPC.
-  - A module's keys and tokens are typed in its settings on the tab (**Details**, **Settings**) and kept on the card. Webstream's Crate Dig needs a free Discogs token, and its Freesound source a free Freesound key.
+  - A module's keys and tokens are typed in its settings on the tab (**Details**, **Settings**) and kept on the card; one saved is used from the next time the module is loaded. Webstream's Crate Dig needs a free Discogs token, and its Freesound source a free Freesound key.
   - A module that listens to the input hears the source chosen on Record (Mic, Rear or USB) at its gain, at 44.1 kHz only. With Resample or a track as the source it hears silence.
   - A slot whose module is no longer on the card says **NOT INSTALLED**; **WON'T OPEN** is for a module that is there but does not open. Install it again and load the project again.
   - The plug-in picker opens where you last left it for instruments, effects and MIDI FX, each with its own folder. After a restart it starts at the top.

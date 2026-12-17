@@ -8,6 +8,7 @@
 // (shared/, shadow/, host/) as the argument.
 #include "melodee/schwung/canvas_page.h"
 #include "melodee/schwung/device.h"
+#include "melodee/schwung/installer.h"
 #include "melodee/schwung/midi_fx.h"
 #include "melodee/schwung/module_fork.h"
 #include "melodee/schwung/module_host.h"
@@ -2142,6 +2143,7 @@ void test_mpc_device() {
     fs::copy_file("build/test-modules/sound_generators/fake/module.json", module / "module.json");
     fs::copy_file("build/test-builds/libextra.so", module / "lib/libextra.so");
     std::ofstream(module / "presets/one.json") << "{}";
+    std::ofstream(module / "settings-schema.json") << R"({"items": [{"key": "token", "label": "Token", "type": "password"}]})";
     schwung::use_device(schwung::mpc_device());
     CHECK(fs::path(schwung::schwung_folder).parent_path() == schwung::view_at); // the view holds Schwung's folder
     // Every field the MPC gives, as it gives it: the app starts the manager (on_card) and asks usb0 for a lease by it.
@@ -2273,6 +2275,18 @@ void test_mpc_device() {
     CHECK(fs::is_directory(copy / "lib") && !fs::is_symlink(copy / "lib") && !fs::is_symlink(copy / "lib/libextra.so")
           && fs::file_size(copy / "lib/libextra.so") == fs::file_size(module / "lib/libextra.so"));
     CHECK(fs::read_symlink(copy / "module.json") == module / "module.json" && fs::read_symlink(copy / "presets") == module / "presets");
+    // A key saved on the page once it is laid out (installer.h set_secret(), into secrets/ on the card, not there as it
+    // was laid out) is read through the copy, where a module with a program of its own reads it.
+    {
+        CHECK(!fs::exists(module / "secrets"));
+        std::string said;
+        CHECK(schwung::set_secret(module.string(), "token", "abc", said) && said.empty());
+        std::ifstream in(copy / "secrets/token.txt");
+        std::string key;
+        std::getline(in, key);
+        CHECK(key == "abc");
+        CHECK(schwung::set_secret(module.string(), "token", "", said) && !fs::exists(copy / "secrets/token.txt"));
+    }
     // A module with no program of its own, its libraries named by its code, is told its folder as Schwung names it:
     // through the view, to the card.
     const std::string told = (own / "modules/sound_generators/fake").string();

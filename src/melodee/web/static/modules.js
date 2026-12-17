@@ -86,7 +86,8 @@
     if (last.ok) {
       const done = {install: "Installed " + name + ".", install_file: "Installed " + name + " from the file.",
                     remove: "Removed " + name + ".", update_all: "Modules updated."}[last.do];
-      if (last.do === "setting") return [name + ": " + why + ".", "ok"]; // "Discogs Token saved"
+      if (last.do === "setting") // "Discogs Token saved": a module reads its keys as it starts
+        return [name + ": " + why + ". " + name + " uses it from the next time it is loaded.", "ok"];
       return done ? [done + (why ? " " + why : ""), why ? "notice" : "ok"] : null;
     }
     const not = {install: "Not installed: " + name + ".", install_file: "Not installed: " + last.id + ".",
@@ -469,18 +470,19 @@
   }
 
   // What the module asks for (its settings-schema.json's keys and tokens): typed here, kept on the card in its
-  // secrets/ folder, never shown again; Clear deletes one.
+  // secrets/ folder, never shown again; Clear deletes one. Beside the module's own words, what is so on the MPC.
+  const ON_MPC = {"webstream/discogs_token": "Crate Dig needs one: without it, Discogs refuses its searches."};
   let fields = 0;
   function settingsOf(m, settings) {
     const box = make("div", "mod-settings");
-    box.append(make("h3", "", "Settings"));
+    box.append(make("h3", "", "Settings"), make("p", "mod-note", "Used from the next time " + (m.name || m.id) + " is loaded."));
     for (const s of settings) {
       const path = "/schwung/setting?id=" + encodeURIComponent(m.id) + "&key=" + encodeURIComponent(s.key);
       const form = make("form", "setting");
       const input = make("input");
       input.type = "password";
       input.id = "setting-" + ++fields;
-      input.autocomplete = "off";
+      input.autocomplete = "new-password";
       input.spellcheck = false;
       input.placeholder = s.set ? "Saved: type a new one to change it" : "Not set";
       const label = make("label", "", s.label || s.key);
@@ -498,10 +500,15 @@
         e.preventDefault();
         const value = input.value.trim();
         if (!value) return input.focus();
-        input.value = "";
-        post(path, null, value);
+        post(path, ok => { if (ok) input.value = ""; }, value); // refused: what was typed stays
       });
       box.append(form);
+      const so = ON_MPC[m.id + "/" + s.key];
+      if (so) {
+        const note = make("p", "mod-note");
+        note.append(make("strong", "", "On the MPC: "), document.createTextNode(so));
+        box.append(note);
+      }
       if (s.help || s.url) {
         const help = make("p", "mod-note", s.help ? s.help + " " : "");
         if (s.url) {
