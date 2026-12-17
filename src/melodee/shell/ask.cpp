@@ -6,6 +6,7 @@
 #include "melodee/shell/bindings.h"
 #include "melodee/shell/context.h"
 #include "melodee/shell/delete_jobs.h"
+#include "melodee/shell/lesson_jobs.h"
 #include "melodee/shell/looper_jobs.h"
 #include "melodee/plugin/plugin_rack.h"
 #include "melodee/shell/project_store.h"
@@ -21,8 +22,9 @@ namespace melodee {
 
 namespace {
 // INSTALL on the update question: stops playback and saves the project if it has unsaved changes.
-// Shell::update_tick() starts the install when the save has finished.
-// `save` false: INSTALL again after a late save (a plug-in busy), the project left as last saved.
+// Shell::update_tick() starts the install once that save is written (its number in `after_save`; a save already on
+// its way, the same); refused, it asks again as after a late save (task 8F).
+// `save` false: INSTALL again after a late or refused save, the project left as last saved.
 void begin_update(Context& c, bool save) {
     c.send({Command::Type::Stop});
     c.send({Command::Type::AllNotesOff, 255});
@@ -32,16 +34,29 @@ void begin_update(Context& c, bool save) {
     u.after_save = 0;
     ProjectStore::View v;
     if (c.store) c.store->view(v);
-    if (c.dirty && !v.root.empty() && app_profile().stock_projects) { u.after_save = int(c.store->saves()) + 1; c.autosave_temp(); } // the stock app's temp project
+    if (c.dirty && !v.root.empty() && app_profile().stock_projects) u.after_save = int32_t(c.autosave_temp()); // the stock app's temp project
     else if (save && c.dirty && !v.root.empty() && !stock_project_path(c.project_path)) { // an .xpj: only SAVE writes it
-        u.after_save = int(c.store->saves()) + 1;
-        c.save_project();
+        u.after_save = int32_t(c.save_project());
         if (c.plugins_late) { // a plug-in busy: asked again, as with changes that would go; INSTALL then goes as it is
             u.phase = 0;
             u.after_save = 0;
             ask(c, UiState::Ask::InstallUpdate, 1);
         }
-    }
+    } else u.after_save = int32_t(c.latest_save_out()); // SAVE or the background save on its way: after it
+}
+
+// A way out held for its save, its save written: its question's yes, as if asked and answered (nothing saved again).
+void leave_go(Context& c, const HeldLeave& leave) {
+    auto& ui = c.ui;
+    c.load_asked = leave.path;
+    std::snprintf(ui.ask_name.data(), ui.ask_name.size(), "%s", leave.name.c_str());
+    ui.overview_way = leave.way;
+    ui.overview_way_pad = leave.pad;
+    ui.overview_way_track = leave.track;
+    ui.ask_target = 3; // saved: left as saved
+    if (overview_yes(c, leave.kind, leave.kit)) return; // the Set Overview's (shell/set_overview.h)
+    if (leave.kind == UiState::Ask::NewProject) c.start_new_project(leave.kit, false);
+    else if (leave.kind == UiState::Ask::LoadLoses) project_ask_yes(c, leave.kind); // the Project list's LOAD
 }
 // B3 on a question, or what undo restores done at once (D1-A): the job asked about.
 void do_asked(Context& c, UiState::Ask kind) {
@@ -115,6 +130,55 @@ std::string gone_text(Context& c, UiState::Ask kind, int target) {
     }
 }
 } // namespace
+
+bool leave_saved(Context& c, const HeldLeave& leave) {
+    if (c.held_leave.held()) { c.notice(ui::Icon::Ban, "Still saving"); return false; } // one way out at a time
+    if (saves_before_leaving(c.ui.settings.autosave, c.dirty, c.project_path)) {
+        c.save_project();
+        if (c.plugins_late) { ask_leave(c, leave, 3); return false; } // a plug-in busy: its changes would go, asked as before
+    } else if (!c.file_save_out()) return true; // nothing to save, nothing on its way
+    c.held_leave = leave;
+    return false;
+}
+
+void ask_leave(Context& c, const HeldLeave& leave, int target) {
+    c.load_asked = leave.path;
+    std::snprintf(c.ui.ask_name.data(), c.ui.ask_name.size(), "%s", leave.name.c_str());
+    ask(c, leave.kind, target);
+    c.ui.overview_way = leave.way; // after ask(), which clears it: the Set Overview's yes goes its way
+    c.ui.overview_way_pad = leave.pad;
+    c.ui.overview_way_track = leave.track;
+}
+
+void leave_tick(Context& c) {
+    auto& held = c.held_leave;
+    if (!held.held() || c.file_save_out()) return;                     // its save on its way
+    if (c.ui.ask != UiState::Ask::None || c.ui.exit_open) return;       // another question, or the Exit sheet, first
+    HeldLeave leave = std::move(held);
+    held = {};
+    if (leave.lesson) { // a lesson (shell/lesson_jobs.h): no question; refused, it does not start (said why)
+        if (c.save_refused) return;
+        if (c.dirty && !c.plugins_late) { // changed while it was saved: saved again, once
+            if (leave.again || !c.autosave()) { c.notice(ui::Icon::Warn, "Not saved"); return; }
+            leave.again = 1;
+            held = std::move(leave);
+            return;
+        }
+        lesson_start(c, leave.lesson - 1u, true);
+        return;
+    }
+    const int target = c.project_path.empty() ? 2 : 3; // never saved; or left as it was last saved
+    if (c.save_refused) { ask_leave(c, leave, target); return; } // the card refused it (said why): leave without it, or stay
+    if (c.dirty) { // changed while it was saved: saved again, once; still changed (or a plug-in busy), asked
+        if (!leave.again && saves_before_leaving(c.ui.settings.autosave, c.dirty, c.project_path)) {
+            c.save_project();
+            if (!c.plugins_late) { leave.again = 1; held = std::move(leave); return; }
+        }
+        ask_leave(c, leave, target);
+        return;
+    }
+    leave_go(c, leave);
+}
 
 void ask(Context& c, UiState::Ask kind, int target) {
     if (acts_at_once(kind, asks_before_undoable())) { // D1-A: done, and undo brings it back

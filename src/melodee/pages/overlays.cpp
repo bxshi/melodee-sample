@@ -331,7 +331,7 @@ void draw_exit_sheet(Paint& p, const Snapshot& s) {
 
     // The header says what happens to the project: saved (a check), or no card to save it on.
     bool card = !s.projects.root.empty();
-    bool lost = card && !s.ui.settings.autosave && s.dirty; // Autosave Off (issue 18): leaving never saves
+    bool lost = card && (!s.ui.settings.autosave || s.ui.exit_unsaved) && s.dirty; // Autosave Off (issue 18), or its save refused (task 8F): leaving does not save
     Header h = header_of(s);
     h.playing = false; h.recording = false;
     if (!card) h.left.push_back(pill(Icon::Card, "NO CARD", colour::amber));

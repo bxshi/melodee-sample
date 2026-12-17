@@ -291,7 +291,7 @@ void options_sheet(Screen& s, const Snapshot& snap) {
 void exit_sheet(Screen& s, const Snapshot& snap) {
     s.clear();
     const bool card = !snap.projects.root.empty();
-    const bool lost = card && !snap.ui.settings.autosave && snap.dirty;
+    const bool lost = card && (!snap.ui.settings.autosave || snap.ui.exit_unsaved) && snap.dirty; // or its save refused (task 8F)
     rail(s, "PWR", {}, card ? (lost || snap.dirty ? "EDIT" : "SAVD") : "CARD");
     const std::string state = !card ? "No card" : lost ? "Unsaved: leaving discards it" : snap.ui.exit_off && !snap.ui.exit_saved ? "Saving"
                             : !snap.ui.exit_off && snap.dirty ? "Unsaved: saved first" : "Saved";

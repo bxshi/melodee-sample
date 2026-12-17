@@ -595,19 +595,26 @@ void Shell::press(Button b, bool pressed) {
         // Only the soft keys answer: B1 stays (even while a save to leave after is on its way), B2 turns
         // the MPC off, B3 leaves for the stock app. Push presses the key the wheel highlights.
         if (b == Button::WheelPush && !ui.exit_off) b = ui.exit_pick == 2 ? Button::TopRight : ui.exit_pick == 1 ? Button::TopMiddle : Button::TopLeft;
-        if (b == Button::TopLeft) { ui.exit_open = ui.exit_off = ui.exit_saved = ui.exit_asked = false; leave_after_save = -1; off_after_save = false; }
+        if (b == Button::TopLeft) { ui.exit_open = ui.exit_off = ui.exit_saved = ui.exit_asked = ui.exit_unsaved = false; leave_after_save = -1; off_after_save = false; }
         if ((b == Button::TopMiddle || b == Button::TopRight) && leave_after_save < 0) {
             off_after_save = ui.exit_off = b == Button::TopMiddle;
             context_.send({Command::Type::Stop});
             context_.send({Command::Type::AllNotesOff, 255});
-            // The project goes to the card first (a new file if it has none); then away. Autosave Off (issue 18):
-            // never saved here, it stays as it was last saved.
+            context_.held_leave = {}; // a way out of the project waiting for its save: leaving Melodee instead
+            // The project goes to the card first (a new file if it has none); then away, once its file is written
+            // (Shell::lights; refused: Melodee stays, exit_unsaved, task 8F). Autosave Off (issue 18): never saved
+            // here, it stays as it was last saved; a save already on its way (SAVE) is waited for all the same.
             ProjectStore::View v;
             if (store_) store_->view(v);
-            if (!v.root.empty() && !saves_by_hand(ui.settings.autosave, context_.project_path)) { leave_after_save = int(store_->saves()) + 1; context_.save_project(); }
-            else if (!v.root.empty() && app_profile().stock_projects && context_.dirty) { leave_after_save = int(store_->saves()) + 1; context_.autosave_temp(); } // the stock app's temp project, as it leaves it
-            else if (off_after_save) { ui.exit_saved = true; off_saved_at = context_.now; } // nothing to save: the second, then off
-            else leave.store(true);
+            if (!ui.exit_unsaved) { // its save refused (said so): now leaves without it
+                if (!v.root.empty() && !saves_by_hand(ui.settings.autosave, context_.project_path)) leave_after_save = int(context_.save_project());
+                else if (!v.root.empty() && app_profile().stock_projects && context_.dirty) leave_after_save = int(context_.autosave_temp()); // the stock app's temp project, as it leaves it
+                else if (const uint32_t out = context_.latest_save_out()) leave_after_save = int(out);
+            }
+            if (leave_after_save < 0) {
+                if (off_after_save) { ui.exit_saved = true; off_saved_at = context_.now; } // nothing to save: the second, then off
+                else leave.store(true);
+            }
         }
         return;
     }

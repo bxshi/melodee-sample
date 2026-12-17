@@ -58,20 +58,20 @@ void go(Context& c, Way way, const std::string& path, const std::string& name, i
 // Every way out that leaves the open project for another (`e`) or a new one (Back, a track button, Play), as the Project
 // list's LOAD and NEW: saved first where autosave is on; its question first where the changes would go (Autosave Off, no
 // file yet) or the save came late (a plug-in busy), the Overview staying under it until it is answered.
+// Saved first: gone on once its file is written (task 8F: held, shell/ask.h leave_saved()), the Overview staying until
+// then; refused by the card, asked as a late save asks.
 void leave(Context& c, Way way, const ProjectEntry* e, int track) {
-    const int pad = c.ui.overview_pick;
-    const bool loses = leaving_loses_changes(c.ui.settings.autosave, c.dirty, c.project_path);
-    if (!loses && c.save_before_leaving()) { go(c, way, e ? e->path : std::string(), e ? e->name : std::string(), pad, track); return; }
-    const int target = loses && c.project_path.empty() ? 2 : 3; // never saved; or left as it was last saved
-    if (way == Way::New) ask(c, UiState::Ask::NewProject, target);
-    else {
-        c.load_asked = e->path;
-        std::snprintf(c.ui.ask_name.data(), c.ui.ask_name.size(), "%s", e->name.c_str());
-        ask(c, UiState::Ask::LoadLoses, target);
+    HeldLeave leave;
+    leave.kind = way == Way::New ? UiState::Ask::NewProject : UiState::Ask::LoadLoses;
+    if (e) { leave.path = e->path; leave.name = e->name; }
+    leave.way = int8_t(way);
+    leave.pad = c.ui.overview_pick;
+    leave.track = int8_t(track);
+    if (leaving_loses_changes(c.ui.settings.autosave, c.dirty, c.project_path)) {
+        ask_leave(c, leave, c.project_path.empty() ? 2 : 3); // never saved; or left as it was last saved
+        return;
     }
-    c.ui.overview_way = int8_t(way);
-    c.ui.overview_way_pad = int16_t(pad);
-    c.ui.overview_way_track = int8_t(track);
+    if (leave_saved(c, leave)) go(c, way, leave.path, leave.name, leave.pad, track);
 }
 } // namespace
 
@@ -181,7 +181,7 @@ void overview_delete(Context& c, unsigned pad) {
     if (c.ui.overview_asks != at) { c.ui.overview_asks = int16_t(at); c.notice(ui::Icon::Trash, "Delete " + notice_name(e->name) + "? Again"); return; }
     if (!c.store) return;
     c.store->remove(e->path);
-    if (e->path == c.project_path) c.project_path.clear(); // still open, but no longer on the card
+    if (e->path == c.project_path) c.file_gone(); // still open, but no longer on the card
     c.ui.overview_asks = -1;
     c.store->list(c.project_folder);
     c.notice(ui::Icon::Trash, "Deleted " + notice_name(e->name));

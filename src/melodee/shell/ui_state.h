@@ -141,6 +141,8 @@ struct UiState {
     uint16_t loading_bar = 0;                   // the bar, 0..1000: it never goes back
     bool exit_off = false;         // the Exit sheet's POWER OFF chosen: saving, then the MPC turns off
     bool exit_saved = false;       // and the project is on the card: the sheet says so for a second first
+    bool exit_unsaved = false;     // the save it asked for refused by the card (task 8F): Melodee stayed; POWER OFF and
+                                   // MPC APP now leave without saving, the sheet saying so as with Autosave Off
     // The wheel's highlight on screens that offer their keys as choices (shell/key_pick.h): the power sheet's
     // key (B1 STAY when it opens), a question's (B1 CANCEL when asked), Project's tiles (B1 SAVE).
     uint8_t exit_pick = 0, ask_pick = 0, project_pick = 0;

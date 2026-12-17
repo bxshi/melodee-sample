@@ -100,6 +100,12 @@
 #include "runtime/util.h"
 #include "melodee/plugin/screen_ids.h"
 #include "surface/controls.h"
+#include "melodee/shell/autosave.h"
+#include "melodee/shell/update.h"
+#include <fcntl.h>
+#include <sys/fsuid.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -8636,6 +8642,379 @@ unsigned overview_unsaved() {
     return failed;
 }
 
+// A projects folder that really refuses the writes a save makes (task 8F): on a small tmpfs (a container's /dev/shm)
+// filled to its last byte, the card full; elsewhere, or with `want_full` false, folders no one may write to, written
+// to as another user (setfsuid) while this runs as root, which may write anywhere. room() gives the room back; so does
+// its end, which also takes its folder away.
+struct RefusingCard {
+    std::filesystem::path top; // the card's folder: the projects in top/Projects
+    bool full = false;         // filled; else its folders read only
+    bool refusing = false;
+    explicit RefusingCard(bool want_full) {
+        struct statvfs shm {};
+        full = want_full && ::statvfs("/dev/shm", &shm) == 0 && uint64_t(shm.f_blocks) * shm.f_frsize <= (uint64_t(256) << 20)
+            && ::access("/dev/shm", W_OK) == 0;
+        top = (full ? std::filesystem::path("/dev/shm") : std::filesystem::temp_directory_path())
+            / ((full ? "melodee-full-" : "melodee-locked-") + std::to_string(::getpid()));
+    }
+    ~RefusingCard() {
+        room();
+        std::error_code error;
+        std::filesystem::remove_all(top, error);
+    }
+    std::filesystem::path filler() const { return top / "filler"; }
+    std::vector<std::filesystem::path> folders() const { return {top, top / "Projects", top / "Projects" / "Set", top / "Projects" / "Mine Samples"}; }
+    void refuse() {
+        if (refusing) return;
+        refusing = true;
+        if (full) { // to the last byte: big blocks, then pages, then bytes, each until the next will not go
+            const int fd = ::open(filler().c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+            std::vector<char> block(size_t(1) << 16, 'x');
+            for (size_t size : {block.size(), size_t(4096), size_t(1)})
+                while (fd >= 0 && ::write(fd, block.data(), size) == ssize_t(size)) {}
+            if (fd >= 0) ::close(fd);
+            return;
+        }
+        for (const auto& folder : folders()) ::chmod(folder.c_str(), 0555);
+        if (::geteuid() == 0) ::setfsuid(65534); // this thread's writes (the bench's service thread) as nobody's
+    }
+    void room() {
+        if (!refusing) return;
+        refusing = false;
+        if (full) { ::unlink(filler().c_str()); return; }
+        if (::geteuid() == 0) ::setfsuid(0);
+        for (const auto& folder : folders()) ::chmod(folder.c_str(), 0755);
+    }
+};
+
+// A save the card refuses never costs the changes (task 8F). The project counts as saved only once its file is
+// written: refused, it stays open as it was, still changed (UNSAVED in the header, which reads `dirty`), its file as it
+// was before, and says why. With Autosave on every way out of it (the Project list's LOAD, NEW and its KIT, the Set
+// Overview's open, Play and empty pad, INSTALL, POWER OFF and MPC APP on the Exit sheet) goes on only once the project
+// is on the card; refused, the question that a late save asks lets the musician leave without it, or stay. SAVE by
+// hand and the background save the same, the background save trying again later; a project's first save refused
+// leaves it never saved; an edit made while a save is on its way stays a change. On real folders that refuse: a full
+// tmpfs where there is a small one (a container's /dev/shm), and folders no one may write to.
+unsigned failed_saves() {
+    namespace fs = std::filesystem;
+    using M = move_surface::Button;
+    using B = SurfaceButton;
+    using Ask = UiState::Ask;
+    unsigned failed = 0;
+    auto check = [&](bool ok, const std::string& what) {
+        if (!ok) { std::printf("MOVE_JOBS failed: a refused save, %s\n", what.c_str()); ++failed; }
+    };
+    const char* env = std::getenv("MELODEE_PROJECTS");
+    const std::string env_before = env ? env : "";
+    auto bytes = [](const std::string& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {});
+    };
+    auto said = [](OverviewBench& b) { return b.with([](Context& c) { return std::string(c.ui.notice); }); };
+    auto mpc_press = [](OverviewBench& b, B key) {
+        for (bool down : {true, false}) {
+            SurfaceEvent e;
+            e.input.kind = SurfaceInput::Kind::Button;
+            e.input.index = uint8_t(key);
+            e.input.pressed = down;
+            b.shell->surface(e, b.now += 20);
+            b.tick();
+        }
+    };
+    auto answer = [](OverviewBench& b, B key) { b.with([&](Context& c) { ask_button(c, key); }); b.settle_all(); };
+    // The Project list open on the card's top, then its LOAD on Other (its sheet's first card), as the shell does it.
+    auto list = [](OverviewBench& b) {
+        b.with([](Context& c) { c.open(PageId::Project); c.ui.project_list = true; c.project_folder.clear(); c.store->list(""); });
+        b.settle();
+    };
+    auto load = [](OverviewBench& b, const std::string& path) {
+        b.with([&](Context& c) {
+            ProjectStore::View v;
+            c.store->view(v);
+            sort_projects(v, c.ui.settings.project_sort);
+            for (size_t n = 0; n < v.entries.size(); ++n)
+                if (v.entries[n].path == path) c.ui.project_cursor = uint16_t(n + 1); // under SD card access
+            c.ui.project_list = true;
+            c.ui.sheet_open = true;
+            c.ui.sheet_row = 0;
+            project_page.push(c);
+        });
+    };
+    auto new_tile = [](OverviewBench& b) { b.with([](Context& c) { c.open(PageId::Project); c.ui.project_list = false; project_page.soft(c, 2); }); };
+
+    auto walk = [&](RefusingCard& card) {
+        const fs::path root = card.top / "Projects";
+        ::setenv("MELODEE_PROJECTS", root.c_str(), 1);
+        const Platform platform(card.top / "sys", card.top / "proc"); // no card of its own
+        const std::string mine = (root / "Mine.mldp").string(), other = (root / "Other.mldp").string();
+        const std::string words = card.full ? "Unsaved \xc2\xb7 card full" : "Could not save";
+        const std::string how = card.full ? " (card full)" : " (read only)";
+        // What a refused save leaves: Mine open with its changes, still changed, its file as it was, and why said.
+        auto kept = [&](OverviewBench& b, const std::string& what, const std::vector<uint8_t>& file) {
+            check(b.path() == mine && b.tempo_now() == 140, what + how + ": Mine still open, its changes in hand");
+            check(b.dirty(), what + how + ": still changed, UNSAVED in the header");
+            check(bytes(mine) == file, what + how + ": Mine's file as it was");
+            const std::string notice = said(b);
+            check(notice == words, what + how + ": says why (\"" + notice + "\")");
+        };
+
+        { // SAVE by hand (the Project page's B1), refused; SAVE again once there is room. A file in its samples folder
+          // the project no longer names stays until the save is written: the file as it was may still name it.
+            card.room();
+            OverviewBench b(platform, root, true, true);
+            const auto file = bytes(mine);
+            const fs::path old = root / "Mine Samples" / "Old.wav";
+            std::ofstream(old) << "x";
+            card.refuse();
+            b.with([](Context& c) { c.open(PageId::Project); c.ui.project_list = false; project_page.soft(c, 0); });
+            b.settle_all();
+            kept(b, "SAVE", file);
+            check(fs::exists(old), "SAVE refused" + how + ": the samples folder as it was");
+            card.room();
+            b.with([](Context& c) { project_page.soft(c, 0); });
+            b.settle_all();
+            check(!b.dirty() && b.tempo(mine) == 140 && said(b) == "Mine", "SAVE once there is room" + how + ": written, SAVED");
+        }
+        { // The background save, refused: tried again as after a save that found no card, and written once there is room.
+            card.room();
+            OverviewBench b(platform, root, true, false);
+            const auto file = bytes(mine);
+            card.refuse();
+            b.with([](Context& c) { c.samples_to_load = sample_slots; }); // no library here: every slot counts as read
+            b.edit(140);
+            b.now += autosave_idle_ms + 100; // the controls left alone
+            b.settle_all();
+            kept(b, "the background save", file);
+            card.room();
+            b.now += 1000;
+            b.settle_all();
+            check(b.dirty() && bytes(mine) == file, "the background save refused" + how + ": not tried again at once");
+            b.now += autosave_retry_ms;
+            b.settle_all();
+            check(!b.dirty() && b.tempo(mine) == 140, "the background save refused" + how + ", room again: tried again, written");
+        }
+        { // A project's first save refused: still a project never saved, leaving it asks so; written once there is room.
+            card.room();
+            OverviewBench b(platform, root, true, false);
+            b.with([](Context& c) { c.new_project(); });
+            b.settle_all();
+            b.with([](Context& c) { c.samples_to_load = sample_slots; });
+            const std::string name = b.name();
+            list(b);
+            card.refuse();
+            b.edit(90);
+            b.now += autosave_idle_ms + 100;
+            b.tick(); // the background save asked for
+            const std::string first = b.path();
+            b.settle_all();
+            check(!first.empty(), "a new project's first save: asked for" + how);
+            check(b.path().empty() && b.name() == name, "a new project's first save refused" + how + ": still never saved, its name as it was");
+            check(b.dirty() && !fs::exists(first), "a new project's first save refused" + how + ": still changed, no file");
+            check(said(b) == words, "a new project's first save refused" + how + ": says why (\"" + said(b) + "\")");
+            check(ProjectStore::read_settings_file(root).last != first, "a new project's first save refused" + how + ": not the one to open at the next start");
+            load(b, other);
+            b.settle_all();
+            check(b.ui().ask == Ask::LoadLoses && b.ui().ask_target == 2 && b.path().empty(), "a new project's first save refused" + how + ": LOAD asks, never saved");
+            answer(b, B::TopLeft);
+            card.room();
+            b.now += autosave_retry_ms;
+            b.settle_all();
+            check(b.path() == first && fs::exists(first) && !b.dirty(), "a new project's first save refused" + how + ", room again: written");
+        }
+        { // An edit made while a save is on its way stays a change, whichever way the save ends.
+            card.room();
+            OverviewBench b(platform, root, true, true);
+            const auto file = bytes(mine);
+            card.refuse();
+            b.with([](Context& c) { c.save_and_say(); });
+            b.edit(150); // before the card has the save
+            b.settle_all();
+            check(b.dirty() && b.tempo_now() == 150 && bytes(mine) == file, "an edit while a refused save was on its way" + how + ": still changed, the file as it was");
+            card.room();
+            b.with([](Context& c) { c.save_and_say(); });
+            b.edit(160);
+            b.settle_all();
+            check(b.tempo(mine) == 150 && b.dirty() && b.tempo_now() == 160, "an edit while a written save was on its way" + how + ": the file as saved, the edit still a change");
+        }
+        { // The Project list's LOAD, Autosave on: refused, asked; CANCEL stays, LOAD again asks again, its yes leaves.
+            card.room();
+            OverviewBench b(platform, root, true, true);
+            const auto file = bytes(mine);
+            list(b);
+            card.refuse();
+            load(b, other);
+            b.settle_all();
+            kept(b, "the Project list's LOAD of Other", file);
+            check(b.ui().ask == Ask::LoadLoses && b.ui().ask_target == 3, "the Project list's LOAD refused" + how + ": asked, Mine stays as last saved");
+            answer(b, B::TopLeft);
+            check(b.ui().ask == Ask::None && b.path() == mine && b.dirty() && bytes(mine) == file, "the Project list's LOAD refused" + how + ", CANCEL: as it was");
+            load(b, other);
+            b.settle_all();
+            check(b.ui().ask == Ask::LoadLoses && b.path() == mine && bytes(mine) == file, "the Project list's LOAD refused again" + how + ": asked again");
+            answer(b, B::TopRight);
+            b.settle_all();
+            check(b.path() == other && b.tempo_now() == 100 && bytes(mine) == file, "the Project list's LOAD refused" + how + ", yes: Other open, Mine's file as it was");
+        }
+        { // A save already on its way when LOAD is pressed (nothing changed since): LOAD waits for it; NEW meanwhile is
+          // not a second way out.
+            card.room();
+            OverviewBench b(platform, root, true, true);
+            const auto file = bytes(mine);
+            list(b);
+            card.refuse();
+            b.with([](Context& c) { c.save_and_say(); });
+            load(b, other);
+            b.with([](Context& c) { c.ui.project_list = false; project_page.soft(c, 2); ask_button(c, SurfaceButton::TopRight); });
+            b.settle_all();
+            kept(b, "a save on its way, then LOAD and NEW", file);
+            check(b.ui().ask == Ask::LoadLoses && b.ui().ask_target == 3, "a save on its way, then LOAD and NEW, refused" + how + ": LOAD's question, NEW not taken");
+            answer(b, B::TopLeft);
+            card.room();
+            list(b);
+            b.with([](Context& c) { c.save_and_say(); });
+            load(b, other);
+            b.settle_all();
+            check(b.path() == other && b.tempo(mine) == 140, "a save on its way, then LOAD, written" + how + ": Other open after it, Mine's file holds its changes");
+        }
+        { // NEW (B3) and NEW with KIT (B2), Autosave on: refused, asked again; CANCEL stays, the yes starts the new one.
+            card.room();
+            OverviewBench b(platform, root, true, true);
+            const auto file = bytes(mine);
+            card.refuse();
+            new_tile(b);
+            check(b.ui().ask == Ask::NewProject && b.ui().ask_target == 1, "NEW: asked, saved first");
+            answer(b, B::TopRight);
+            kept(b, "NEW", file);
+            check(b.ui().ask == Ask::NewProject && b.ui().ask_target == 3, "NEW refused" + how + ": asked, Mine stays as last saved");
+            answer(b, B::TopLeft);
+            check(b.ui().ask == Ask::None && b.path() == mine && b.dirty(), "NEW refused" + how + ", CANCEL: Mine open, unsaved");
+            new_tile(b);
+            answer(b, B::TopMiddle); // KIT
+            kept(b, "NEW with KIT", file);
+            check(b.ui().ask == Ask::NewProject && b.ui().ask_target == 3, "NEW with KIT refused" + how + ": asked");
+            answer(b, B::TopRight);
+            check(b.path().empty() && b.ui().ask == Ask::None && bytes(mine) == file, "NEW refused" + how + ", yes: a new project, Mine's file as it was");
+        }
+        { // The Exit sheet's MPC APP, Autosave on: refused, Melodee stays; MPC APP again leaves without saving.
+            card.room();
+            OverviewBench b(platform, root, true, true);
+            const auto file = bytes(mine);
+            card.refuse();
+            b.shell->power_pressed();
+            b.tick();
+            check(b.ui().exit_open, "Power: the Exit sheet");
+            mpc_press(b, B::TopRight);
+            b.settle_all();
+            check(!b.shell->leaving() && b.ui().exit_open && !b.ui().exit_off, "MPC APP refused" + how + ": Melodee stays, the sheet open");
+            kept(b, "MPC APP", file);
+            mpc_press(b, B::TopRight);
+            b.settle_all();
+            check(b.shell->leaving() && bytes(mine) == file, "MPC APP refused" + how + ", again: leaves without saving, Mine's file as it was");
+        }
+        { // POWER OFF the same.
+            card.room();
+            OverviewBench b(platform, root, true, true);
+            const auto file = bytes(mine);
+            card.refuse();
+            b.shell->power_pressed();
+            b.tick();
+            mpc_press(b, B::TopMiddle);
+            b.settle_all();
+            b.now += 1500;
+            b.settle_all();
+            check(!b.shell->powering_off() && b.ui().exit_open && !b.ui().exit_off, "POWER OFF refused" + how + ": stays on, the sheet open");
+            kept(b, "POWER OFF", file);
+            mpc_press(b, B::TopMiddle);
+            b.settle_all();
+            b.now += 1500;
+            b.settle_all();
+            check(b.shell->powering_off() && bytes(mine) == file, "POWER OFF refused" + how + ", again: off without saving, Mine's file as it was");
+        }
+        { // INSTALL, Autosave on: refused, asked again with the changes lost; INSTALL then installs as it is.
+            card.room();
+            OverviewBench b(platform, root, true, true);
+            const auto file = bytes(mine);
+            card.refuse();
+            b.with([](Context& c) {
+                std::snprintf(c.ui.update.version, sizeof(c.ui.update.version), "%s", "9.9.9");
+                ask(c, Ask::InstallUpdate, 0);
+                ask_button(c, SurfaceButton::TopRight);
+            });
+            b.settle_all();
+            kept(b, "INSTALL", file);
+            check(b.ui().ask == Ask::InstallUpdate && b.ui().ask_target == 1 && b.ui().update.phase == 0, "INSTALL refused" + how + ": asked again, the project as last saved");
+            answer(b, B::TopRight);
+            check(b.ui().update.phase >= uint8_t(UpdatePhase::Checking) && bytes(mine) == file, "INSTALL refused" + how + ", again: installs, Mine's file as it was");
+        }
+        { // The Move's Set Overview, Autosave on: Back and Play on Other refused, asked, the Overview staying and nothing
+          // playing; No stays, yes plays Other there.
+            card.room();
+            OverviewBench b(platform, root, true, true);
+            const auto file = bytes(mine);
+            card.refuse();
+            b.overview();
+            b.tap_pad(b.pad_of(other));
+            b.press(M::Back);
+            b.settle_all();
+            kept(b, "the Set Overview's Back on Other", file);
+            check(b.ui().ask == Ask::LoadLoses && b.ui().ask_target == 3 && b.ui().page == PageId::Overview && !b.playing(), "the Set Overview's Back on Other refused" + how + ": asked, the Overview stays, nothing playing");
+            b.no();
+            check(b.ui().ask == Ask::None && b.ui().page == PageId::Overview && b.path() == mine && b.dirty(), "the Set Overview's Back on Other refused" + how + ", No: as it was");
+            b.press(M::Play);
+            b.settle_all();
+            kept(b, "the Set Overview's Play on Other", file);
+            check(b.ui().ask == Ask::LoadLoses && b.ui().page == PageId::Overview && !b.playing(), "the Set Overview's Play on Other refused" + how + ": asked, nothing playing");
+            b.yes();
+            b.settle_all();
+            check(b.path() == other && b.ui().page == PageId::Overview && b.playing() && bytes(mine) == file, "the Set Overview's Play refused" + how + ", yes: Other plays there, Mine's file as it was");
+        }
+        { // Its empty pad: refused, asked; yes makes the new project for that pad.
+            card.room();
+            OverviewBench b(platform, root, true, true);
+            const auto file = bytes(mine);
+            card.refuse();
+            b.overview();
+            b.tap_pad(30);
+            b.press(M::Back);
+            b.settle_all();
+            kept(b, "the Set Overview's empty pad", file);
+            check(b.ui().ask == Ask::NewProject && b.ui().ask_target == 3 && b.ui().page == PageId::Overview && b.ui().overview_new < 0, "the Set Overview's empty pad refused" + how + ": asked, the pad not taken");
+            b.yes();
+            check(b.path().empty() && b.ui().page == PageId::Stage && b.ui().overview_new == 30 && bytes(mine) == file, "the Set Overview's empty pad refused" + how + ", yes: a new project for pad 31, Mine's file as it was");
+        }
+    };
+
+    RefusingCard full(true);
+    walk(full);
+    if (!full.full) std::printf("MOVE_JOBS note: a refused save, no small tmpfs here: walked on read-only folders only\n");
+    else { // read-only folders too: SAVE by hand
+        RefusingCard locked(false);
+        const fs::path root = locked.top / "Projects";
+        ::setenv("MELODEE_PROJECTS", root.c_str(), 1);
+        const Platform platform(locked.top / "sys", locked.top / "proc");
+        const std::string mine = (root / "Mine.mldp").string();
+        OverviewBench b(platform, root, true, true);
+        const auto file = bytes(mine);
+        locked.refuse();
+        b.with([](Context& c) { c.save_and_say(); });
+        b.settle_all();
+        check(b.path() == mine && b.dirty() && b.tempo_now() == 140 && bytes(mine) == file, "SAVE into a read-only folder: Mine open, still changed, its file as it was");
+        check(said(b) == "Could not save", "SAVE into a read-only folder: says so (\"" + said(b) + "\")");
+    }
+    { // SD card access while a save is on its way: not lent until it has ended ("Still writing", as for a take).
+        RefusingCard card(false);
+        const fs::path root = card.top / "Projects";
+        ::setenv("MELODEE_PROJECTS", root.c_str(), 1);
+        const Platform platform(card.top / "sys", card.top / "proc");
+        OverviewBench b(platform, root, true, true);
+        b.with([](Context& c) { c.save_and_say(); c.card_access(); });
+        check(b.ui().page != PageId::CardAccess && said(b) == "Still writing", "SD card access while a save is on its way: not lent, says so");
+        b.settle_all();
+    }
+    if (env_before.empty()) ::unsetenv("MELODEE_PROJECTS"); else ::setenv("MELODEE_PROJECTS", env_before.c_str(), 1);
+    return failed;
+}
+
 // The Move's new-track sheet (an empty track's Stage, shell/new_track.h) on its wheel: however the empty track was
 // reached (a track button held + an empty step, a track button on an empty track, a new project), the wheel turns
 // its cards and the Move's screen with them, the push picks (a type's sources, then the source), Back goes back a
@@ -9289,6 +9668,7 @@ int move_jobs() {
     failed += move_navigation();
     failed += project_file_jobs();
     failed += overview_unsaved();
+    failed += failed_saves();
     failed += new_track_wheel();
     std::printf("MOVE_JOBS failed=%u\n", failed);
     return failed ? 1 : 0;

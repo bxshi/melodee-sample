@@ -33,6 +33,7 @@
 #include <filesystem>
 #include <fstream>
 #include <set>
+#include <sys/statvfs.h>
 #include <map>
 #include <functional>
 #include <iterator>
@@ -299,14 +300,51 @@ ProjectStore::~ProjectStore() {
     while (loaded.pop(l)) delete l;
 }
 
-void ProjectStore::push(Request* request) {
+bool ProjectStore::push(Request* request) {
     request->moves_seen = moves_seen;
     if (request->kind == Request::Kind::Save) request->makes = request->path;
     const std::string makes = request->makes;
     if (!makes.empty()) { std::lock_guard<std::mutex> guard(lock); making.push_back(makes); } // before the service thread can have it
-    if (requests.push(request)) return;
+    if (requests.push(request)) return true;
+    const uint32_t number = request->number;
     delete request;
     if (!makes.empty()) { std::lock_guard<std::mutex> guard(lock); making.erase(std::find(making.begin(), making.end(), makes)); }
+    if (number) end_save(number, SaveRefusal::Unknown); // never asked of the card: as refused
+    return false;
+}
+
+void ProjectStore::end_save(uint32_t number, SaveRefusal refused) {
+    std::lock_guard<std::mutex> guard(lock);
+    save_ends.push_back({number, refused});
+}
+
+std::vector<SaveEnd> ProjectStore::take_save_ends() {
+    std::vector<SaveEnd> out;
+    std::lock_guard<std::mutex> guard(lock);
+    out.swap(save_ends);
+    return out;
+}
+
+// Task 8F: why a write to `path` (of about `bytes`) failed, as the folder it went to says now: no card (no root, or its
+// folder gone), the card locked or mounted read only, too little room, else not known (a folder that may not be
+// written, a card error). Nothing is written to find out.
+SaveRefusal ProjectStore::refusal_of(const std::string& path, size_t bytes) const {
+    std::error_code error;
+    if (root.empty() || !fs::is_directory(root, error)) return SaveRefusal::NoCard;
+    fs::path at = fs::path(path).parent_path();
+    while (!at.empty() && at != at.root_path() && !fs::is_directory(at, error)) at = at.parent_path();
+    struct statvfs space {};
+    if (at.empty() || ::statvfs(at.c_str(), &space) != 0) return SaveRefusal::NoCard;
+    if (space.f_flag & ST_RDONLY) return SaveRefusal::ReadOnly;
+    if (uint64_t(space.f_bavail) * space.f_frsize < uint64_t(bytes) + (uint64_t(64) << 10)) return SaveRefusal::Full;
+    return SaveRefusal::Unknown;
+}
+
+SaveRefusal ProjectStore::refuse_save(const Request& r, size_t bytes) {
+    const SaveRefusal why = refusal_of(r.path.empty() ? temp_file : r.path, bytes);
+    publish_message(why == SaveRefusal::Full ? "Could not save: card full" : why == SaveRefusal::NoCard ? "Could not save: no card"
+                    : why == SaveRefusal::ReadOnly ? "Could not save: card read only" : "Could not save");
+    return why;
 }
 
 bool ProjectStore::taken(const std::string& path) const {
@@ -358,20 +396,25 @@ void ProjectStore::follow_moves(Request& r) {
     }
 }
 void ProjectStore::list(const std::string& f) { push(new Request {Request::Kind::List, f, {}}); }
-void ProjectStore::save(const std::string& path, std::vector<uint8_t> bytes, const std::string& from) {
-    push(new Request {Request::Kind::Save, path, std::move(bytes), from});
+uint32_t ProjectStore::save(const std::string& path, std::vector<uint8_t> bytes, const std::string& from) {
+    auto* r = new Request {Request::Kind::Save, path, std::move(bytes), from};
+    const uint32_t number = r->number = ++save_number;
+    push(r);
+    return number;
 }
 void ProjectStore::save_copy(const std::string& path, std::vector<uint8_t> bytes) {
     push(new Request {Request::Kind::SaveCopy, path, std::move(bytes)});
 }
-void ProjectStore::save_collected(const std::string& path, std::vector<uint8_t> bytes, std::vector<uint8_t> linked, std::vector<CollectedSample> collect,
-                                  std::vector<std::pair<std::string, SampleChop>> chops, const std::string& from, bool replace) {
+uint32_t ProjectStore::save_collected(const std::string& path, std::vector<uint8_t> bytes, std::vector<uint8_t> linked, std::vector<CollectedSample> collect,
+                                      std::vector<std::pair<std::string, SampleChop>> chops, const std::string& from, bool replace) {
     auto* r = new Request {Request::Kind::Save, path, std::move(bytes), from};
     r->linked = std::move(linked);
     r->collect = std::move(collect);
     r->chops = std::move(chops);
     r->replace = replace;
+    const uint32_t number = r->number = ++save_number;
     push(r);
+    return number;
 }
 uint32_t ProjectStore::load(const std::string& path) {
     const uint32_t number = load_count.fetch_add(1, std::memory_order_release) + 1; // before the request: the app sees it no later than service() does
@@ -732,7 +775,10 @@ void ProjectStore::service(const Platform& platform) {
         std::unique_ptr<Request> owned(request);
         follow_moves(*owned);
         if (!root.empty()) run(*owned);
-        else publish_message("No card for projects");
+        else {
+            publish_message("No card for projects");
+            if (owned->number) end_save(owned->number, SaveRefusal::NoCard); // a save: refused
+        }
         if (!owned->makes.empty()) { // made, or refused
             std::lock_guard<std::mutex> guard(lock);
             making.erase(std::find(making.begin(), making.end(), owned->makes));
@@ -1014,7 +1060,15 @@ bool ProjectStore::collect_samples(const Request& r) {
         if (!copied) write_mpc_slices(to, chop);
     }
     if (failed) { publish_message(std::to_string(failed) + (failed == 1 ? " sample" : " samples") + " not copied"); return false; }
-    if (!samples_folder_made(folder.string())) return true; // a folder of that name made by hand: nothing taken out
+    return true;
+}
+
+// The files a save's project no longer names taken out of its samples folder, once its file is written (task 8F: a
+// save the card refuses leaves the file as it was, which may still name them).
+void ProjectStore::prune_samples(const Request& r) {
+    const fs::path folder(project_samples_folder(r.path));
+    std::error_code error;
+    if (!samples_folder_made(folder.string())) return; // a folder of that name made by hand: nothing taken out
     std::vector<fs::path> going;
     for (const auto& entry : fs::directory_iterator(folder, error)) {
         std::error_code e;
@@ -1024,7 +1078,6 @@ bool ProjectStore::collect_samples(const Request& r) {
         if (!kept) going.push_back(entry.path());
     }
     for (const auto& path : going) { std::error_code e; fs::remove(path, e); }
-    return true;
 }
 
 // SAVE on the MPC project open as itself: what changed since it was read (or last saved) written into its text,
@@ -1074,7 +1127,7 @@ bool ProjectStore::save_stock(const Request& r) {
     }
     stock_midi_into(document);
     const auto bytes = mpc_file_bytes(xpj::write(document));
-    if (!write_whole(r.path, bytes.data(), bytes.size(), true)) { publish_message("Could not save"); return false; }
+    if (!write_whole(r.path, bytes.data(), bytes.size(), true)) { stock_refusal = refuse_save(r, bytes.size()); return false; }
     // What the project no longer lists leaves its folder, as the stock app's Save leaves it: files only, and never one
     // a layer names, nor any when the file has no samples list.
     stock_open->document = std::move(document);
@@ -1136,10 +1189,15 @@ void ProjectStore::run(Request& r) {
         break;
     case Request::Kind::SaveCopy: case Request::Kind::Save: {
         if (r.kind == Request::Kind::Save && stock_project_path(r.path)) {
-            if (!save_stock(r)) return;
+            stock_refusal = SaveRefusal::Unknown;
+            if (!save_stock(r)) { // refused: said why (a name taken, nothing open, the card)
+                if (r.number) end_save(r.number, stock_refusal);
+                return;
+            }
             scanned.erase(r.path);
             remember(r.path);
             saved.fetch_add(1, std::memory_order_release);
+            if (r.number) end_save(r.number, SaveRefusal::None);
             break;
         }
         // Write beside it, then put it in place, so a pulled card never leaves half a project.
@@ -1147,15 +1205,22 @@ void ProjectStore::run(Request& r) {
         // Issue 90: its samples copied in first; one that cannot be: the project names the files where they are.
         // One with none of its own over another project (issue 183): that one's samples go.
         const bool clears = r.replace && samples_folder_made(project_samples_folder(r.path));
-        const bool collected = (r.collect.empty() && !clears) || collect_samples(r);
+        const bool collects = !r.collect.empty() || clears;
+        const bool collected = !collects || collect_samples(r);
         const auto& bytes = collected || r.linked.empty() ? r.bytes : r.linked;
-        if (!write_whole(r.path, bytes.data(), bytes.size(), true)) { publish_message("Could not save"); return; }
+        if (!write_whole(r.path, bytes.data(), bytes.size(), true)) { // the file as it was
+            const SaveRefusal why = refuse_save(r, bytes.size());
+            if (r.number) end_save(r.number, why);
+            return;
+        }
         error.clear();
+        if (collects && collected) prune_samples(r); // what it no longer names, now its file is there
         scanned.erase(r.path); // read again whatever its time says: a card's clock steps two seconds at a time
         if (r.kind == Request::Kind::SaveCopy) break; // not the open project: nothing to resume, no save counted
         if (!r.from.empty() && r.from != r.path) copy_prints(r.from, r.path); // Save As (freeze plan F2d)
         remember(r.path); // only the open project is saved, and before the count moves, so a leave after it keeps it
         saved.fetch_add(1, std::memory_order_release);
+        if (r.number) end_save(r.number, SaveRefusal::None);
         break;
     }
     case Request::Kind::NewStock: {
@@ -1167,15 +1232,15 @@ void ProjectStore::run(Request& r) {
         return;
     }
     case Request::Kind::SaveTemp: {
-        [&] {
-            if (!stock_open || r.serial != stock_open->serial) return; // made from another project than the one open
+        const bool written = [&] {
+            if (!stock_open || r.serial != stock_open->serial) return true; // made from another project than the one open: nothing to keep
             auto before = std::make_unique<Project>();
             auto before_patterns = std::make_unique<PatternBank>();
             auto after = std::make_unique<Project>();
             auto after_patterns = std::make_unique<PatternBank>();
             std::array<std::vector<uint8_t>, max_plugins> states;
             if (!load_project(stock_open->baseline, *before, *before_patterns).empty() || !load_project(r.bytes, *after, *after_patterns, nullptr, &states).empty())
-                return;
+                return false;
             xpj::Document document = stock_open->document; // the project's own text and map stay for SAVE
             MpcProjectMap map = stock_open->map;
             MpcSave report;
@@ -1183,9 +1248,11 @@ void ProjectStore::run(Request& r) {
                 WavReader reader;
                 return reader.open(path, 6 * 3600).empty() ? reader.frames() : 0u;
             }, [this](const std::string& path) { return stock_sample_name(path); }, stock_new_sequence_bpm(), wav_seconds, &states);
-            write_temp(document, {}, report.copy);
+            return write_temp(document, {}, report.copy);
         }();
-        saved.fetch_add(1, std::memory_order_release); // written or not: an exit or an update waiting on it goes on
+        saved.fetch_add(1, std::memory_order_release);
+        const SaveRefusal why = written ? SaveRefusal::None : refuse_save(r, r.bytes.size()); // an exit or an update waiting on it hears so (task 8F)
+        if (r.number) end_save(r.number, why);
         return;
     }
     case Request::Kind::ExportMpc3: case Request::Kind::ExportLive:
@@ -1242,8 +1309,8 @@ void ProjectStore::run(Request& r) {
         if (r.from == starred_projects) { list_remove(starred, r.path); list_write("StarredProjects.txt", starred); }
         else { list_remove(recent, r.path); list_write("RecentProjects.txt", recent); }
         break;
-    case Request::Kind::Pad:
-        keep_pad(r.path, r.pad, true);
+    case Request::Kind::Pad: // a new project's pad, after its first save: not when that save was refused (no file)
+        if (fs::exists(r.path, error)) keep_pad(r.path, r.pad, true);
         break;
     case Request::Kind::Remove:
         if (overview_in_use()) keep_pad(r.path, -1);
@@ -1351,7 +1418,7 @@ void ProjectStore::remember(const std::string& path) {
 // The stock app's temp project (stock_projects): `document` as its text, the file it stands for (the open project's
 // own, none while it has no file), and its samples: every file of `copy_all_from` (a project just loaded), or an empty
 // folder (`start_again`: NEW), else the samples already there and those in `copy` (put on pads since).
-void ProjectStore::write_temp(xpj::Document& document, const std::string& copy_all_from, const std::vector<MpcSave::Copy>& copy,
+bool ProjectStore::write_temp(xpj::Document& document, const std::string& copy_all_from, const std::vector<MpcSave::Copy>& copy,
                               bool start_again) {
     std::error_code error;
     schwung::make_folders(temp_data, error);
@@ -1374,25 +1441,29 @@ void ProjectStore::write_temp(xpj::Document& document, const std::string& copy_a
     // Written only when its text changed: a setting, a page or an undo back to where it was leaves the files alone.
     stock_midi_into(document);
     const std::string text = xpj::write(document);
+    bool written = true;
     if (mpc_file_text(read_file(temp_file)) != text) {
         const auto bytes = mpc_file_bytes(text);
-        write_whole(temp_file, bytes.data(), bytes.size());
+        written = write_whole(temp_file, bytes.data(), bytes.size());
     }
     if (start_again) fs::permissions(temp_file, fs::perms(0755), error); // the stock app's New Project writes a new one, 0755
     error.clear();
     if (!fresh) {
         const std::string link = fs::path(stock_open->path).stem().string() + "\r\n" + stock_open->path; // as the stock app writes it
         const auto was = read_file(temp_link);
-        if (std::string(was.begin(), was.end()) != link) write_whole(temp_link, link.data(), link.size());
+        if (std::string(was.begin(), was.end()) != link) written = write_whole(temp_link, link.data(), link.size()) && written;
     } else {
         fs::remove(temp_link, error); // the stock app's New Project leaves none
     }
+    return written;
 }
 
-void ProjectStore::save_temp(std::vector<uint8_t> bytes, uint32_t serial) {
+uint32_t ProjectStore::save_temp(std::vector<uint8_t> bytes, uint32_t serial) {
     auto* request = new Request {Request::Kind::SaveTemp, {}, std::move(bytes)};
     request->serial = serial;
+    const uint32_t number = request->number = ++save_number;
     push(request);
+    return number;
 }
 
 void ProjectStore::lists_read() {

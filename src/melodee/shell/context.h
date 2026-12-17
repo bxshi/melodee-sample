@@ -26,6 +26,7 @@
 #include "melodee/shell/notice.h"
 #include "melodee/shell/page_stack.h"
 #include "melodee/shell/progression_tree.h"
+#include "melodee/shell/save_end.h"
 #include "melodee/shell/song_range.h"
 #include "melodee/shell/undo_scope.h"
 #include "melodee/shell/ui_state.h"
@@ -60,6 +61,20 @@ class InputRoute;
 struct CardLink;
 class UpdateLink;
 struct LoadedSample;
+
+// A way out of the open project waiting for its save (task 8F, shell/ask.h leave_saved()): the question it asks where
+// leaving would lose the changes (its kind; None: nothing held), what it opens and the Set Overview's way, or the
+// lesson it starts.
+struct HeldLeave {
+    UiState::Ask kind = UiState::Ask::None;
+    bool kit = false;                  // NEW with KIT
+    uint8_t lesson = 0;                // a lesson's number + 1 (shell/lesson_jobs.h)
+    uint8_t again = 0;                 // saved again for a change made while its save was on its way
+    std::string path, name;            // LOAD's project (Context::load_asked, UiState::ask_name)
+    int8_t way = -1, track = -1;       // the Set Overview's (UiState::overview_way, overview_way_track)
+    int16_t pad = -1;                  // and its pad (UiState::overview_way_pad)
+    bool held() const { return kind != UiState::Ask::None || lesson; }
+};
 
 class Context {
 public:
@@ -813,9 +828,40 @@ public:
     // under the shell's lock.
     uint64_t heavy_serial = 1;
     bool import_unsaved = false;      // an MPC project just opened, with no file of its own: saved by hand (SAVE AS), never in the background
-    void save_project_to(const std::string& path, bool replace = false); // `replace`: over another project there (issue 183)
+    // Returns the save's number (ProjectStore::save()), 0 when none was asked for.
+    uint32_t save_project_to(const std::string& path, bool replace = false); // `replace`: over another project there (issue 183)
     bool autosave(); // background save (shell/autosave.h): false with no card
-    void autosave_temp(); // stock_projects: the background save into the stock app's temp project (shell/project_store.h)
+    uint32_t autosave_temp(); // stock_projects: the background save into the stock app's temp project (shell/project_store.h); its number
+
+    // Task 8F: the open project counts as saved only once its file is written. Its saves on their way to the card, by
+    // their numbers (`temp`: the stock app's temp project; `other`: of a project no longer open), and what is surely on
+    // the card: the file, name and first-save facts as last written (`save_anchor`, taken as a save is asked for with
+    // none on its way, moved on as one is written). The latest save refused: changed again, back to the anchor, said
+    // why. save_ends() takes the store's news (Shell::lights, each tick) and returns them (SavesEnded).
+    struct SaveOut {
+        uint32_t number = 0;
+        std::string path, name, audio_sent; // the file it writes, the name and takes' place it gave the project
+        bool temp = false, other = false, gone = false; // gone: its file deleted since (DELETE of the open project)
+    };
+    struct SaveAnchor {
+        std::string path, name, audio_sent;
+        bool import_unsaved = false;
+        int16_t overview_new = -1;
+    };
+    std::vector<SaveOut> saves_out;
+    SaveAnchor save_anchor;
+    uint32_t last_save = 0, last_temp = 0; // the open project's latest save to its file, to the temp project
+    bool save_refused = false;             // and the latest of those to its file was refused (not saved since)
+    std::vector<SaveEnd> saves_ended;      // the last few ended, any project's: save_state()
+    enum SavesEnded : unsigned { FileRefused = 1, TempRefused = 2 };
+    unsigned save_ends();
+    enum class SaveState : uint8_t { Out, Written, Refused };
+    SaveState save_state(uint32_t number) const; // 0, or one ended long ago: Written
+    bool file_save_out() const;            // a save of the open project to its file on its way
+    uint32_t latest_save_out() const;      // the latest save of the open project on its way (its file or the temp project), 0 none
+    void say_refused(SaveRefusal why);     // the notice: "Unsaved · card full"
+    void file_gone();                      // the open project's file deleted: it has none now
+    HeldLeave held_leave; // a way out of the open project waiting for its save (shell/ask.h leave_saved())
     uint32_t temp_serial = 0; // stock_projects: the store's opening this project came from (LoadedProject::serial); 0 none
     // stock_projects: the values the open project's empty pads hold (shell/project_store.h StockEmptyPads); a sample
     // loaded onto one starts from them, as in the stock app. Null: Melodee's new pad (PadSound {}).
@@ -842,17 +888,14 @@ public:
     // stock_browser: the preview's level for the stock app's Preview Vol (UiState::preview_volume) heard at full velocity
     // through the kit's volume, as the stock app plays a preview at the file's own level (40 log10 v + 6 dB).
     uint8_t stock_preview_level() const;
-    void save_project();              // to its file, or a new one
-    // NEW, LOAD of another project: saved first where it is on the way out (shell/app_profile.h). False where that
-    // save was late (plugins_late): the project still changed, the caller asks as with Autosave Off.
-    bool save_before_leaving();
+    uint32_t save_project();          // to its file, or a new one; the save's number
     void save_and_say();              // SAVE (pages/project_page.cpp): to its file now, the header saying so
     void new_project(bool kit = false); // every track empty (kit: track 1 an empty kit)
     // Parity phase 10 (shell/project_jobs.cpp): New project asks first (B3 / B1); Load Kit.
     void ask_new_project();                   // the question, with what happens to unsaved changes
     // Its B3: saved first if it has a file, then a new one with no tracks and the track types on track 1 (B2 KIT: the
-    // factory kit on track 1, Stage). `save` false: left as last saved (asked so). False: not started, asked first, as
-    // with Autosave Off, the save on the way out late (save_before_leaving()).
+    // factory kit on track 1, Stage). `save` false: left as last saved (asked so). False: not started yet, held until
+    // that save is written (shell/ask.h leave_saved()), or asked first as with Autosave Off (a late save, one refused).
     bool start_new_project(bool kit = false, bool save = true);
     std::string lesson_return;                // a lesson runs (shell/lesson_jobs.h): the file of the project open before it, "" none
     void load_kit_file(const std::string& path, const std::string& name, bool ask = false); // a project's kit onto the selected track, once loaded (ask: the LOAD KIT sheet first)

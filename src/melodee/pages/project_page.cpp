@@ -270,16 +270,18 @@ void act(Context& c, Action action) {
         return;
     }
     switch (action) {
-    case Load:
-        if (!c.save_before_leaving()) { // as NEW: written before the load (one queue); late (a plug-in busy): asked as with Autosave Off
-            c.load_asked = e->path;
-            std::snprintf(c.ui.ask_name.data(), c.ui.ask_name.size(), "%s", e->name.c_str());
-            ask(c, UiState::Ask::LoadLoses, 3);
-            return;
-        }
+    case Load: {
+        // As NEW: loaded once the open project's file is written (task 8F: held, shell/ask.h leave_saved()); late (a
+        // plug-in busy) or refused by the card: asked as with Autosave Off, its yes loading without the changes.
+        HeldLeave leave;
+        leave.kind = UiState::Ask::LoadLoses;
+        leave.path = e->path;
+        leave.name = e->name;
+        if (!leave_saved(c, leave)) return;
         if (e->mpc()) c.notice(ui::Icon::Folder, "Opening " + notice_name(e->name));
         c.store->load(e->path);
         break;
+    }
     case LoadKit: close_sheet(c); c.load_kit_file(e->path, e->name); return;
     case Save: c.save_project_to(e->path); break;
     case SaveAsNew: close_sheet(c); c.name_project(true); return;
@@ -503,7 +505,7 @@ void project_ask_yes(Context& c, UiState::Ask kind) {
     if (path.empty() || !c.store) return;
     if (kind == UiState::Ask::DeleteProject) {
         c.store->remove(path);
-        if (path == c.project_path) c.project_path.clear(); // still open, but no longer on the card
+        if (path == c.project_path) c.file_gone(); // still open, but no longer on the card
     } else if (kind == UiState::Ask::RevertProject) {
         c.store->load(path); // switch_to() clears dirty
         c.notice(ui::Icon::Undo, "Reverted to saved");

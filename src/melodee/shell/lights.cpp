@@ -123,10 +123,16 @@ void Shell::update_tick() {
         ui_.shift = false;
         ask(context_, UiState::Ask::InstallUpdate, 0);
     }
-    if (u.phase == uint8_t(UpdatePhase::Saving) && (!store_ || int(store_->saves()) >= u.after_save)
-        && !(library_ && library_->loops_busy())) {
-        u.phase = uint8_t(UpdatePhase::Checking);
-        update_link.install();
+    if (u.phase == uint8_t(UpdatePhase::Saving)) { // its save (0: none) written, then the install; refused, asked again
+        const auto saved = context_.save_state(uint32_t(std::max<int32_t>(u.after_save, 0)));
+        if (saved == Context::SaveState::Refused) { // said why: the project as last saved, INSTALL then goes as it is (task 8F)
+            u.phase = 0;
+            u.after_save = 0;
+            ask(context_, UiState::Ask::InstallUpdate, 1);
+        } else if (saved == Context::SaveState::Written && !(library_ && library_->loops_busy())) {
+            u.phase = uint8_t(UpdatePhase::Checking);
+            update_link.install();
+        }
     }
     if (u.phase >= uint8_t(UpdatePhase::Checking) && update_link.phase() != UpdatePhase::None) {
         u.phase = uint8_t(update_link.phase());
@@ -324,6 +330,14 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
             if (context_.kit_from == loaded->path && loaded->missing.empty()) context_.kit_from.clear(); // asked: kept for RESOLVE
         }
         for (const auto& m : store_->take_moves()) if (m.from == context_.project_path) context_.file_moved(m.to); // after a load: it may name the old path
+        // Task 8F: the saves that ended. One the card refused leaves the project changed (Context::save_ends()): the
+        // background save tries again later, as after a save that found no card; a way out waiting on it asks.
+        if (const unsigned refused = context_.save_ends()) {
+            autosave_failed_ = true;
+            autosave_try_ = now;
+            if (refused & Context::TempRefused) temp_for_ = last_input_ - 1; // the temp project again, the same input
+        }
+        leave_tick(context_);
         if (auto note = store_->take_note()) { // an MPC 3 or Live Set export's outcome
             const ui::Icon glyph = note->glyph;
             context_.notice(glyph, note->words);
@@ -331,7 +345,13 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
         if (auto relinked = store_->take_relinked(); relinked && relinked->project == context_.project_path) context_.relink_samples(relinked->found, relinked->missing);
         if (!start_seen) start_seen = now ? now : 1;
         if (ui_.starting && (!store_->start_waits() || now - start_seen >= start_most_ms)) ui_.starting = false;
-        if (leave_after_save >= 0 && int(store_->saves()) >= leave_after_save && !(library_ && library_->loops_busy())) { // loop files too
+        const auto exit_save = leave_after_save >= 0 ? context_.save_state(uint32_t(leave_after_save)) : Context::SaveState::Out;
+        if (leave_after_save >= 0 && exit_save == Context::SaveState::Refused) { // said why: Melodee stays, the sheet open
+            leave_after_save = -1;
+            off_after_save = ui_.exit_off = false;
+            ui_.exit_unsaved = true; // POWER OFF or MPC APP again leaves without it
+        }
+        if (leave_after_save >= 0 && exit_save == Context::SaveState::Written && !(library_ && library_->loops_busy())) { // loop files too
             if (!off_after_save) leave.store(true);
             else if (!ui_.exit_saved) { ui_.exit_saved = true; off_saved_at = now; } // the sheet says it is saved, then off
         }
@@ -461,7 +481,7 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
     unsigned presses = power.load(std::memory_order_relaxed);
     if (presses != power_seen) { // a second press while it is open closes it, as B1 STAY does
         power_seen = presses;
-        if (ui_.exit_open) { ui_.exit_open = ui_.exit_off = ui_.exit_saved = ui_.exit_asked = false; leave_after_save = -1; off_after_save = false; }
+        if (ui_.exit_open) { ui_.exit_open = ui_.exit_off = ui_.exit_saved = ui_.exit_asked = ui_.exit_unsaved = false; leave_after_save = -1; off_after_save = false; }
         else { // the wheel starts on STAY; where the device asked to shut down (Ableton Move), on POWER OFF
             ui_.exit_asked = power_asked.load(std::memory_order_relaxed);
             ui_.exit_pick = ui_.exit_asked ? 1 : 0;

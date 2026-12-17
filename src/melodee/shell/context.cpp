@@ -100,8 +100,10 @@ void Context::send(const Command& command) {
     }
 }
 
-void Context::save_project_to(const std::string& path, bool replace) {
-    if (!store || path.empty()) return;
+uint32_t Context::save_project_to(const std::string& path, bool replace) {
+    if (!store || path.empty()) return 0;
+    if (!file_save_out()) // what is surely on the card, as this save is asked for (task 8F): back to it if it is refused
+        save_anchor = {project_path, project.name, audio_sent_path, import_unsaved, ui.overview_new};
     const int new_pad = project_path.empty() ? ui.overview_new : -1; // the Set Overview's empty pad, at its first save
     if (project_path.empty()) ui.overview_new = -1;
     auto name = std::filesystem::path(path).stem().string();
@@ -117,7 +119,8 @@ void Context::save_project_to(const std::string& path, bool replace) {
     auto bytes = melodee::save_project(project, patterns, &states, &prints);
     write_jams(bytes, jams); // jam capture: the jams kept (a JAMS section)
     write_selected_track(bytes, ui.track); // issue 187: it opens on this track again
-    if (app_profile().stock_projects) store->save(path, bytes, from);
+    uint32_t number = 0;
+    if (app_profile().stock_projects) number = store->save(path, bytes, from);
     else { // issue 90: the file names the project's own copies of its samples (shell/project_samples.h), made first
         auto plan = plan_collect(project, path, [this](unsigned slot) {
             for (const auto& f : pending_files) if (f.slot == int(slot)) return true; // still being written: the next save
@@ -138,14 +141,87 @@ void Context::save_project_to(const std::string& path, bool replace) {
         name_copies(project, plan, true); // the open project plays on from the files it has
         write_jams(collected, jams);
         write_selected_track(collected, ui.track);
-        store->save_collected(path, std::move(collected), std::move(bytes), std::move(plan), std::move(chops), from, replace);
+        number = store->save_collected(path, std::move(collected), std::move(bytes), std::move(plan), std::move(chops), from, replace);
     }
-    if (new_pad >= 0) store->claim_pad(path, new_pad);
+    if (new_pad >= 0) store->claim_pad(path, new_pad); // once the file is there (refused: claimed at the next first save)
     if (project_path.empty() && !audio_staging_from.empty()) audio_sent_path = path; // its takes play on from where they are
     project_path = path;
     plugins_late = late != 0;
     dirty = plugins_late; // a plug-in not read whole: still changed, until a save reads it
     import_unsaved = false;
+    // Counted saved as the header shows it while it writes; refused, save_ends() makes it changed again. An edit made
+    // meanwhile sets `dirty` again and stays a change whichever way it ends.
+    saves_out.push_back({number, path, project.name, audio_sent_path});
+    last_save = number;
+    return number;
+}
+
+unsigned Context::save_ends() {
+    if (!store) return 0;
+    unsigned out = 0;
+    for (const auto& end : store->take_save_ends()) {
+        saves_ended.push_back(end);
+        if (saves_ended.size() > 32) saves_ended.erase(saves_ended.begin());
+        auto it = std::find_if(saves_out.begin(), saves_out.end(), [&](const SaveOut& s) { return s.number == end.number; });
+        if (it == saves_out.end()) continue;
+        const SaveOut s = std::move(*it);
+        saves_out.erase(it);
+        if (s.other) continue; // a project no longer open
+        const bool written = end.refused == SaveRefusal::None;
+        if (s.temp) { // the stock app's temp project: the project's own file and `dirty` are not its
+            if (!written && end.number == last_temp) { out |= TempRefused; say_refused(end.refused); }
+            continue;
+        }
+        if (written) {
+            if (!s.gone) save_anchor = {s.path, s.name, s.audio_sent, false, -1};
+            if (end.number == last_save) save_refused = false;
+            continue;
+        }
+        if (end.number != last_save) continue; // a later save carries the same changes: its end says
+        save_refused = true;
+        dirty = true; // still changed: UNSAVED, the background save tries again, leaving asks
+        project_path = save_anchor.path; // a first save refused: never saved, no file, no pad
+        std::snprintf(project.name, sizeof(project.name), "%s", save_anchor.name.c_str());
+        audio_sent_path = save_anchor.audio_sent;
+        import_unsaved = save_anchor.import_unsaved;
+        if (project_path.empty()) ui.overview_new = save_anchor.overview_new;
+        say_refused(end.refused);
+        out |= FileRefused;
+    }
+    return out;
+}
+
+Context::SaveState Context::save_state(uint32_t number) const {
+    if (!number) return SaveState::Written;
+    for (const auto& s : saves_out) if (s.number == number) return SaveState::Out;
+    for (const auto& e : saves_ended) if (e.number == number) return e.refused == SaveRefusal::None ? SaveState::Written : SaveState::Refused;
+    return SaveState::Written;
+}
+
+bool Context::file_save_out() const {
+    for (const auto& s : saves_out) if (!s.other && !s.temp) return true;
+    return false;
+}
+
+uint32_t Context::latest_save_out() const {
+    uint32_t latest = 0;
+    for (const auto& s : saves_out) if (!s.other) latest = std::max(latest, s.number);
+    return latest;
+}
+
+void Context::say_refused(SaveRefusal why) {
+    switch (why) { // the Project page says it in full ("Could not save: card full")
+    case SaveRefusal::Full: notice(ui::Icon::Warn, "Unsaved \xc2\xb7 card full"); break;
+    case SaveRefusal::NoCard: notice(ui::Icon::Card, "Unsaved \xc2\xb7 no card"); break;
+    case SaveRefusal::ReadOnly: notice(ui::Icon::Warn, "Unsaved \xc2\xb7 read only"); break;
+    default: notice(ui::Icon::Warn, "Could not save"); break;
+    }
+}
+
+void Context::file_gone() {
+    if (project_path == save_anchor.path) save_anchor.path.clear();
+    for (auto& s : saves_out) if (s.path == project_path) s.gone = true;
+    project_path.clear(); // still open, but no longer on the card
 }
 
 // Roadmap P3: a sample slot no pad's layer plays, no undo or redo could bring back onto one, no file being made
@@ -167,7 +243,7 @@ unsigned Context::free_unused_samples() {
     return freed;
 }
 
-void Context::save_project() { save_project_to(project_path.empty() && store ? store->free_path("") : project_path); }
+uint32_t Context::save_project() { return save_project_to(project_path.empty() && store ? store->free_path("") : project_path); }
 
 void Context::save_and_say() {
     save_project();
@@ -191,14 +267,20 @@ bool Context::autosave() {
 
 // stock_projects (shell/app_profile.h): the background save goes into the stock app's temp project, as the stock
 // app keeps one; the project's own file is written only by SAVE.
-void Context::autosave_temp() {
-    if (!store) return;
+uint32_t Context::autosave_temp() {
+    if (!store) return 0;
     keep_chop(); // the stock app writes Chop's slices into the temp project's copy of the sample as it goes
     PluginStates states;
     uint32_t late = 0;
     if (plugins) states = plugins->states(&late);
     plugins_late = late != 0;
-    store->save_temp(melodee::save_project(project, patterns, &states, &prints), temp_serial);
+    const uint32_t number = store->save_temp(melodee::save_project(project, patterns, &states, &prints), temp_serial);
+    SaveOut out;
+    out.number = number;
+    out.temp = true;
+    saves_out.push_back(out);
+    last_temp = number;
+    return number;
 }
 
 void Context::new_project(bool kit) {
@@ -287,6 +369,11 @@ void Context::switch_to(const Project& next, const PatternBank& bank, const std:
     project_path = path;
     if (store) store->opened(path); // a file of its own: the one the next start resumes
     dirty = false;
+    for (auto& s : saves_out) s.other = true; // the last project's saves end as they end, nothing here hangs on them
+    save_anchor = {path, project.name, {}, false, -1};
+    last_save = last_temp = 0;
+    save_refused = false;
+    held_leave = {}; // a way out waiting for the last project's save: this one is open now
     samples_to_load = 0; // every sample slot again, a few each tick
     slots_waiting.clear();
     load_loop_files(*this, path); // its loops, from beside its file (docs/LOOPER.md)
@@ -1605,8 +1692,11 @@ void Context::rename_project(const std::string& path, const std::string& name) {
 // The open project's file was renamed or moved on the card: its path, name and samples folder (issue 90) go with it.
 void Context::file_moved(const std::string& path) {
     samples_follow_project(project, project_path, path);
+    const std::string name = std::filesystem::path(path).stem().string();
+    for (auto& s : saves_out) if (!s.other && s.path == project_path) { s.path = path; s.name = name; } // the store follows it too
+    if (save_anchor.path == project_path) { save_anchor.path = path; save_anchor.name = name; }
     project_path = path;
-    std::snprintf(project.name, sizeof(project.name), "%s", std::filesystem::path(path).stem().string().c_str());
+    std::snprintf(project.name, sizeof(project.name), "%s", name.c_str());
 }
 
 void Context::name_marker(unsigned bar) {
