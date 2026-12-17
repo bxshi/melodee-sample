@@ -8571,12 +8571,18 @@ unsigned new_track_wheel() {
     };
     // The cards turned and pushed, `shifted`: Shift held through it (`locked`: Shift locked first, unlocked after).
     auto walk = [&](unsigned t, const std::string& how, bool shifted, bool locked) {
-        if (locked) { now += 400; press(M::Shift); press(M::Shift); }
+        if (locked) {
+            now += 400; press(M::Shift); press(M::Shift);
+            MoveLights a, b;
+            layer.lights(a, 0); layer.lights(b, 300);
+            check(a.button_at(M::Shift) != b.button_at(M::Shift), how + ": the lock on (Shift's light blinks)");
+        }
         if (shifted) key(M::Shift, true);
         const auto from = ui().new_pick;
         const std::string before = drawn();
         wheel(1);
         check(ui().new_pick == from + 1, how + ": the wheel turns the types");
+        check(layer.last_job() == ((shifted || locked) ? "Page" : "Focus"), how + ": the wheel's job with Shift " + ((shifted || locked) ? "on" : "off"));
         check(drawn() != before, how + ": the Move's screen turns with them");
         wheel(-1);
         check(ui().new_pick == from && drawn() == before, how + ": and back");
@@ -8633,6 +8639,15 @@ unsigned new_track_wheel() {
     }
     on_sheet(0, "a new project");
     walk(0, "a new project", false, false);
+    { // Back on the types with every track empty: nothing to go back to, so Back as from any page (here Play itself)
+        now += 600;
+        press(M::Back);
+        const auto u = ui();
+        bool none = true;
+        for (unsigned t = 0; t < track_count; ++t) none = none && !used(t);
+        check(layer.last_job() == "Back" && u.page == PageId::Stage && u.track == 0 && !u.new_sources && none,
+              "a new project, Back on the types: still the sheet, no track made");
+    }
     check(layer.jobs_missing() == 0, "every job reached is done");
     return failed;
 }
