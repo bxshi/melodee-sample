@@ -138,6 +138,14 @@ def installer_zips(folder):
     make("twice", two + [("Good/PLUGIN.json", "x")])
     make("file-and-folder", two + [("Good/plugin.json/x", "x")])
     make("big", [("Good/lib/big.bin", bytes(128 << 20))] + two)
+    make("extra-folder", two + [("Good/extra/x.txt", "x")])
+    make("reserved", two + [("Good/.melodee-files", "x")])
+    # A file larger than the directory says: 8 bytes, stated as 1.
+    make("oversize", two + [("Good/data.txt", "12345678")])
+    data = bytearray((folder / "oversize.zip").read_bytes())
+    last = data.rindex(b"PK\x01\x02")
+    data[last + 24:last + 28] = (1).to_bytes(4, "little")
+    (folder / "oversize.zip").write_bytes(data)
     (folder / "garbage.zip").write_bytes(b"no zip at all" * 100)
     # An entry's data damaged, the directory whole.
     make("damaged", [("Good/data.txt", os.urandom(50000).hex())] + two)

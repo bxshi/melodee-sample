@@ -115,15 +115,18 @@ void add_user_files(const fs::path& folder) {
     write(folder / "Modules/mine.mmod", "my module");
     write(folder / "Modules/deep/er.mmod", "my deep module");
     write(folder / "SysEx/mine.syx", "my sysex");
+    write(folder / "Presets/mine.preset", "my preset"); // in none of the kept folders
+    write(folder / "lib/mine.so", "my library");
 }
 bool user_files_kept(const fs::path& folder) {
     return read(folder / "Modules/mine.mmod") == "my module" && read(folder / "Modules/deep/er.mmod") == "my deep module"
-        && read(folder / "SysEx/mine.syx") == "my sysex";
+        && read(folder / "SysEx/mine.syx") == "my sysex" && read(folder / "Presets/mine.preset") == "my preset"
+        && read(folder / "lib/mine.so") == "my library";
 }
 // Nothing of the installer's left anywhere on the card.
 bool clean(const Card& card) {
     for (const auto& [name, text] : tree(card.top))
-        if (name.find(".melodee") != std::string::npos) {
+        if (name.find(".melodee") != std::string::npos && fs::path(name).filename() != ".melodee-files") {
             std::cout << "left on the card: " << name << std::endl;
             return false;
         }
@@ -149,11 +152,15 @@ void test_install() {
     CHECK(install(card, entry("one"), "one", why));
     CHECK(why.empty());
     // What the zip holds, without what a Mac added to it.
-    const Tree whole {{"Good/", ""}, {"Good/Modules/", ""}, {"Good/Modules/factory.mmod", "factory one"}, {"Good/SysEx/", ""}, {"Good/lib/", ""},
+    Tree whole {{"Good/", ""}, {"Good/Modules/", ""}, {"Good/Modules/factory.mmod", "factory one"}, {"Good/SysEx/", ""}, {"Good/lib/", ""},
                       {"Good/lib/good.so", "library one"}, {"Good/only-one.txt", "one"}, {"Good/plugin.json", "one"}};
+    const auto record = read(card.plugins / "Good/.melodee-files");
+    CHECK_SAYS(record, "\ngood\nlib/good.so\n");
+    CHECK(record.find("factory") == std::string::npos); // in a kept folder: the user's
+    whole["Good/.melodee-files"] = record;
     CHECK(tree(card.plugins) == whole);
     auto found = store::placed(card.path(), entry("one"));
-    CHECK(found.state == store::OnCard::Same && found.folder == (card.plugins / "Good").string());
+    CHECK(found.state == store::OnCard::Same && found.folder == (card.plugins / "Good").string() && found.recorded);
     found = store::placed(card.path(), entry("two"));
     CHECK(found.state == store::OnCard::Other && found.folder == (card.plugins / "Good").string());
     // The same size, other bytes.
@@ -201,7 +208,9 @@ void test_copied_by_hand() {
     write(bare.plugins / "Good/Modules/mine.mmod", "my module");
     CHECK(store::placed(bare.path(), entry("one")).state == store::OnCard::Absent);
     // The list's folder first, then the one directly in Plugins.
-    write(bare.plugins / "Group/Good/any/Other.CLAP", "x");
+    write(bare.plugins / "Group/Good/any/Other.CLAP", "x"); // a library, not at this one's place
+    CHECK(store::placed(bare.path(), entry("one", "Group/Good")).state == store::OnCard::Absent);
+    write(bare.plugins / "Group/Good/lib/good.so", "x");
     write(bare.plugins / "Good/lib/good.so", "library one");
     CHECK(store::placed(bare.path(), entry("one", "Group/Good")).folder == (bare.plugins / "Group/Good").string());
     CHECK(store::placed(bare.path(), entry("one", "Group/Good")).state == store::OnCard::Other);
@@ -261,6 +270,17 @@ void test_remove_keeps() {
     CHECK(!install(mine, entry("one"), "one", why));
     CHECK_SAYS(why, "notes.txt");
     CHECK(tree(mine.top) == before);
+    // Others' libraries in a folder of its name: not this plug-in, neither replaced nor removed.
+    Card vendors("a folder of other plug-ins");
+    write(vendors.plugins / "Good/Vendor A/a.so", "a");
+    write(vendors.plugins / "Good/Vendor B/b.clap", "b");
+    write(vendors.plugins / "Good/notes.txt", "mine");
+    const auto theirs = tree(vendors.top);
+    CHECK(store::placed(vendors.path(), entry("one")).state == store::OnCard::Absent);
+    CHECK(!store::remove_plugin(vendors.path(), entry("one"), why));
+    CHECK(!install(vendors, entry("one"), "one", why));
+    CHECK_SAYS(why, "Melodee/Plugins/Good");
+    CHECK(tree(vendors.top) == theirs);
     // Another plug-in in the group: the group stays.
     Card group("a group with another in it");
     write(group.plugins / "Group/Else/else.so", "else");
@@ -270,11 +290,120 @@ void test_remove_keeps() {
     CHECK((tree(group.plugins) == Tree {{"Group/", ""}, {"Group/Else/", ""}, {"Group/Else/else.so", "else"}}));
 }
 
+// The user's files outside the kept folders, with the record an install writes and without it.
+void test_user_files() {
+    std::string why;
+    const auto preset = [](const Card& card) { return card.plugins / "Good/Presets/mine.preset"; };
+    auto none_kept = entry("one"), none_kept_two = entry("two");
+    none_kept.keep.clear();
+    none_kept_two.keep.clear();
+    {
+        Card card("presets through two updates");
+        CHECK(install(card, none_kept, "one", why));
+        write(preset(card), "my preset");
+        write(card.plugins / "Good/only-two.txt", "the user's, until the new version ships one");
+        CHECK(install(card, none_kept_two, "two", why) && why.empty());
+        CHECK(is_version(card.plugins / "Good", "two") && read(preset(card)) == "my preset");
+        CHECK(read(card.plugins / "Good/only-two.txt") == "two");
+        CHECK(install(card, none_kept, "one", why) && why.empty()); // only-two.txt, recorded, goes
+        CHECK(is_version(card.plugins / "Good", "one") && read(preset(card)) == "my preset" && clean(card));
+        // Its removal leaves them where they are, and what is empty then goes.
+        CHECK(store::remove_plugin(card.path(), none_kept, why) && why.empty());
+        CHECK((tree(card.plugins) == Tree {{"Good/", ""}, {"Good/Presets/", ""}, {"Good/Presets/mine.preset", "my preset"}}));
+    }
+    for (const bool damaged : {false, true}) {
+        Card card(damaged ? "a damaged record" : "no record");
+        const auto record = card.plugins / "Good/.melodee-files";
+        const auto by_hand = [&] {
+            CHECK(install(card, entry("one"), "one", why));
+            if (damaged) write(record, read(record).replace(20, 1, "?"));
+            else fs::remove(record);
+            add_user_files(card.plugins / "Good");
+            const auto found = store::placed(card.path(), entry("one"));
+            CHECK(found.state == store::OnCard::Same && !found.recorded);
+        };
+        by_hand();
+        CHECK(install(card, entry("two"), "two", why) && why.empty());
+        CHECK(read(card.plugins / "Good/lib/good.so") == "library two" && user_files_kept(card.plugins / "Good"));
+        CHECK(read(card.plugins / "Good/only-one.txt") == "one"); // not told from the user's: carried
+        CHECK(store::placed(card.path(), entry("two")).recorded && clean(card));
+        CHECK(store::remove_plugin(card.path(), entry("two"), why));
+        CHECK(user_files_kept(card.plugins / "Good") && read(card.plugins / "Good/only-one.txt") == "one");
+        CHECK(!fs::exists(card.plugins / "Good/lib/good.so") && !fs::exists(record));
+        fs::remove_all(card.plugins / "Good");
+        by_hand(); // its removal: all but the kept folders
+        CHECK(store::remove_plugin(card.path(), entry("one"), why));
+        CHECK(!fs::exists(card.plugins / "Good/Presets") && !fs::exists(card.plugins / "Good/lib"));
+        CHECK(read(card.plugins / "Good/Modules/deep/er.mmod") == "my deep module");
+    }
+    {
+        Card card("another plug-in's record");
+        CHECK(install(card, entry("one"), "one", why));
+        auto other = entry("one");
+        other.id = "other";
+        CHECK(!store::placed(card.path(), other).recorded);
+        fs::remove(card.plugins / "Good/lib/good.so");
+        CHECK(store::placed(card.path(), other).state == store::OnCard::Absent);
+        CHECK(store::placed(card.path(), entry("one")).state == store::OnCard::Other);
+    }
+    {
+        Card card("a Mac's files");
+        CHECK(install(card, entry("one"), "one", why));
+        write(card.plugins / "Good/Modules/mine.mmod", "my module");
+        write(card.plugins / "Good/Modules/._mine.mmod", "mac");
+        write(card.plugins / "Good/Modules/.DS_Store", "mac");
+        write(card.plugins / "Good/.DS_Store", "mac");
+        CHECK(install(card, entry("two"), "two", why) && why.empty());
+        CHECK(read(card.plugins / "Good/Modules/._mine.mmod") == "mac" && read(card.plugins / "Good/Modules/.DS_Store") == "mac");
+        fs::remove_all(card.plugins / "Good/Modules");
+        write(card.plugins / "Good/Modules/.DS_Store", "mac");
+        write(card.plugins / "Good/lib/._good.so", "mac");
+        CHECK(store::remove_plugin(card.path(), entry("two"), why)); // they alone keep no folder
+        CHECK(tree(card.plugins).empty());
+    }
+    for (const bool as_file : {true, false}) {
+        Card card(as_file ? "a file where the update has a folder" : "a folder where the update has a file");
+        CHECK(install(card, entry("one"), "one", why));
+        if (as_file) {
+            write(card.plugins / "Good/extra", "mine");
+        } else {
+            write(card.plugins / "Good/only-two.txt/mine", "mine");
+        }
+        const auto before = tree(card.top);
+        CHECK(!install(card, entry("two"), as_file ? "extra-folder" : "two", why));
+        CHECK_SAYS(why, as_file ? "extra" : "only-two.txt");
+        CHECK(tree(card.top) == before);
+    }
+    {
+        Card card("no room for the user's files");
+        CHECK(install(card, entry("one"), "one", why));
+        write(card.plugins / "Good/Presets/big.bin", std::string(16 << 20, 'x'));
+        auto large = entry("two");
+        large.card = fs::space(card.top).available - (72ull << 20); // it fits with 64 MiB left; with them it does not
+        const auto before = tree(card.top);
+        CHECK(!install(card, large, "two", why));
+        CHECK_SAYS(why, "full");
+        CHECK(tree(card.top) == before);
+    }
+    // The card refuses a step past the old folder's going aside, and what finishes it does finish it: said so.
+    for (const bool removal : {false, true}) {
+        Card card(removal ? "a removal finished after a failure" : "an update finished after a failure");
+        CHECK(install(card, entry("one"), "one", why));
+        fs::remove_all(card.plugins / "Good/Modules");
+        setenv("MELODEE_STORE_CUT", "failing:aside", 1);
+        CHECK(removal ? store::remove_plugin(card.path(), entry("one"), why) : install(card, entry("two"), "two", why));
+        unsetenv("MELODEE_STORE_CUT");
+        CHECK(why.empty() && clean(card));
+        CHECK(removal ? tree(card.plugins).empty() : is_version(card.plugins / "Good", "two"));
+    }
+}
+
 void test_refusals() {
     const struct { const char* zip; const char* says; } bad[] {
         {"dotdot", ".."}, {"absolute", "absolute"}, {"link", "link"}, {"colon", "cannot hold"}, {"backslash", "cannot hold"},
         {"trailing-dot", "cannot hold"}, {"no-library", "lib/good.so"}, {"other-library", "lib/good.so"}, {"other-folder", "Good"},
         {"twice", "twice"}, {"file-and-folder", "twice"}, {"garbage", "zip"}, {"damaged", "damaged"}, {"not-there", "zip"},
+        {"oversize", "damaged"}, {"reserved", ".melodee-"},
     };
     std::string why;
     for (const bool update : {true, false})
@@ -447,7 +576,7 @@ void test_cuts_in_removals() {
                 CHECK(clean(card));
                 if (each.keeps) CHECK(user_files_kept(folder));
                 if (each.removal) {
-                    CHECK(!fs::exists(folder / "lib") && !fs::exists(card.screens / "Good Panel"));
+                    CHECK(!fs::exists(folder / "lib/good.so") && !fs::exists(card.screens / "Good Panel"));
                 } else {
                     // Cut in the update itself: either, whole. Else as the cut before it says.
                     const std::string now = each.before ? (std::string(each.before) == "noted" ? "one" : "two")
@@ -585,6 +714,7 @@ int main(int argc, char** argv) {
     test_copied_by_hand();
     test_panel();
     test_remove_keeps();
+    test_user_files();
     test_refusals();
     test_stop();
     test_no_card();

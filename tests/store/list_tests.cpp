@@ -417,6 +417,9 @@ void shared_folders() {
     CHECK_EQ(ids(read_ok(list_json({at("a", "F"), at("b", "F/Inner"), at("c", "G")}))), std::string("a c "));
     // Beside each other, or a name that only starts the same, they stay.
     CHECK_EQ(ids(read_ok(list_json({at("a", "G/A"), at("b", "G/B"), at("c", "G/A2"), at("d", "G2")}))), std::string("a b c d "));
+    // A copy made by hand is looked for directly in Plugins, under the folder's last name: one entry's alone.
+    CHECK_EQ(ids(read_ok(list_json({at("a", "G/Good"), at("b", "gOOD"), at("c", "H/Good"), at("d", "Other")}))), std::string("a d "));
+    CHECK_EQ(ids(read_ok(list_json({at("a", "Good"), at("b", "G/Good")}))), std::string("a "));
     // The same panel twice: the later entry stays, with none.
     const auto panels = read_ok(list_json({at("a", "A", "P"), at("b", "B", "p"), at("c", "C", "Q")}));
     CHECK_EQ(panels.entries.size(), size_t(3));

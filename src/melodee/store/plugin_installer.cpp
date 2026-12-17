@@ -16,6 +16,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace store {
@@ -25,12 +26,19 @@ namespace fs = std::filesystem;
 
 constexpr const char* work_folder = ".melodee-store";
 constexpr const char* marker = ".melodee-change"; // in a folder: the note's token (plugin_installer.h)
+constexpr const char* record_file = ".melodee-files"; // in a plug-in's folder: the files an install put there
+constexpr const char* own_names = ".melodee-";    // what the names above start with: no zip may ship one
 constexpr uint64_t reserve = 64ull << 20;         // left free on the card by an install, at the least
 constexpr uint64_t removal_reserve = 4ull << 20;  // by a removal that copies what is kept: it frees room itself
-constexpr uintmax_t most_note = 64 << 10;
+constexpr uintmax_t most_note = 64 << 10, most_record = 16 << 20;
 
 void cut(const char* step) {
     if (const char* at = std::getenv("MELODEE_STORE_CUT"); at && !std::strcmp(at, step)) _exit(75);
+}
+// MELODEE_STORE_CUT=failing:<step> (the tests): the card takes nothing more at that step.
+bool failing(const std::string& step) {
+    const char* at = std::getenv("MELODEE_STORE_CUT");
+    return at && at == "failing:" + step;
 }
 const char* removal_cut() {
     const char* at = std::getenv("MELODEE_STORE_CUT");
@@ -119,6 +127,14 @@ bool move(const fs::path& from, const fs::path& to, std::string& why) {
     return !error;
 }
 
+bool read_text(const fs::path& path, std::string& out, uintmax_t most = most_note) {
+    std::error_code error;
+    if (what_is(path) != Is::File || fs::file_size(path, error) > most || error) return false;
+    std::ifstream in(path, std::ios::binary);
+    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return !in.bad() && !out.empty();
+}
+
 struct Card {
     fs::path melodee, plugins, screens, work;
     explicit Card(const std::string& card)
@@ -147,39 +163,73 @@ bool is_library(const fs::path& file, const Library& library) {
     ::close(fd);
     return !sum.empty() && sum == library.sha256;
 }
-// Whether any .so or .clap is in `folder`, at any depth; also where that cannot be told.
-bool holds_library(const fs::path& folder) {
-    std::vector<fs::path> entries;
-    if (!list(folder, entries)) return true;
-    for (const auto& entry : entries) {
-        const auto name = folded(entry.filename().string());
-        if (mac_file(name)) continue;
-        const auto ends = [&](const std::string& end) { return name.size() >= end.size() && name.compare(name.size() - end.size(), end.size(), end) == 0; };
-        if (ends(".so") || ends(".clap") || (is_folder(entry) && holds_library(entry))) return true;
-    }
-    return false;
+
+// The record of an install: a first line, the plug-in's id, each file it put there as a path below the folder, then the
+// SHA-256 of all of that, so one that is not whole is never taken for one. The files in the kept folders are not in
+// it: those are the user's, whoever put them there.
+constexpr const char* record_head = "Melodee plug-in files 1";
+struct Record {
+    bool whole = false;
+    std::set<std::string> files; // folded
+};
+bool write_record(const fs::path& folder, const std::string& id, const std::vector<std::string>& files) {
+    std::string text = std::string(record_head) + "\n" + id + "\n";
+    for (const auto& file : files) text += file + "\n";
+    text += schwung::sha256_hex(text.data(), text.size()) + "\n";
+    return text.size() <= most_record && melodee::write_whole((folder / record_file).string(), text.data(), text.size(), true);
 }
+Record read_record(const fs::path& folder, const std::string& id) {
+    constexpr size_t sum = 65; // 64 digits and a line's end
+    const std::string head = std::string(record_head) + "\n" + id + "\n";
+    std::string text;
+    if (!read_text(folder / record_file, text, most_record) || text.size() < head.size() + sum || text.compare(0, head.size(), head) != 0) return {};
+    const auto end = text.size() - sum;
+    if (text.substr(end) != schwung::sha256_hex(text.data(), end) + "\n") return {};
+    Record out;
+    out.whole = true;
+    for (size_t at = head.size(); at < end;) {
+        const auto line = text.find('\n', at);
+        out.files.insert(folded(text.substr(at, line - at)));
+        at = line + 1;
+    }
+    return out;
+}
+
 std::vector<fs::path> places(const Card& card, const Entry& e) {
     std::vector<fs::path> out {card.plugins / e.folder};
     if (e.folder.find('/') != std::string::npos) out.push_back(card.plugins / last_part(e));
     return out;
 }
 
-// A file in `folder` that is in none of the `keep` folders and is not a Mac's or the marker; empty where there is
-// none. `known` false where the folder cannot be read whole.
-std::string not_kept(const fs::path& folder, const fs::path& below, const std::vector<std::string>& keep, bool& known) {
+bool is_kept(const std::string& path, const std::vector<std::string>& keep) {
+    return std::any_of(keep.begin(), keep.end(), [&](const std::string& k) { return folded(k) == folded(path); });
+}
+bool is_own(const std::string& path) { return folded(path).rfind(own_names, 0) == 0; } // at the folder's top
+
+// The files in `folder` from `below` on, as paths below it, that are in none of the `keep` folders, not `recorded` and
+// not Melodee's own; a folder's Mac files only where others of it are among them. False where it cannot be read whole.
+bool others(const fs::path& folder, const fs::path& below, const std::vector<std::string>& keep, const std::set<std::string>& recorded,
+            std::vector<std::string>& out) {
     std::vector<fs::path> entries;
-    if (!list(folder / below, entries)) known = false;
+    if (!list(folder / below, entries)) return false;
+    const auto before = out.size();
+    bool any = false; // more than a Mac's files
     for (const auto& entry : entries) {
         const auto name = entry.filename().string(), path = (below / name).generic_string();
-        if (std::any_of(keep.begin(), keep.end(), [&](const std::string& k) { return folded(k) == folded(path); })) continue;
-        if (is_folder(entry)) {
-            if (const auto found = not_kept(folder, path, keep, known); !found.empty()) return found;
-        } else if (!mac_file(name) && path != marker) {
-            return path;
+        const auto is = what_is(entry);
+        if (is == Is::Unknown) return false;
+        if (is_kept(path, keep) || (below.empty() && is_own(name))) continue;
+        if (is == Is::Folder) {
+            const auto was = out.size();
+            if (!others(folder, path, keep, recorded, out)) return false;
+            any = any || out.size() > was;
+        } else if (!recorded.count(folded(path))) {
+            out.push_back(path);
+            any = any || !mac_file(name);
         }
     }
-    return {};
+    if (!any) out.resize(before);
+    return true;
 }
 // The bytes of the files at or below `path`, and whether there is any but a Mac's. False where it cannot be read whole.
 bool measure(const fs::path& path, uint64_t& bytes, bool& any) {
@@ -260,6 +310,7 @@ struct Zip {
                 item.path.pop_back();
             }
             if (!path_ok(item.path)) return refuse("a name the card cannot hold");
+            if (folded("/" + item.path).find(std::string("/") + own_names) != std::string::npos) return refuse("a name Melodee keeps for its own files");
             // A name is a folder or one file, however often a folder is named.
             auto name = folded(item.path);
             const auto twice = [&](const std::string& as, bool folder) {
@@ -313,6 +364,29 @@ struct Zip {
         return std::any_of(items.begin(), items.end(), [&](const Item& item) { return !item.folder && item.path == path; });
     }
 
+    // Its files but those in the kept folders: what the record names.
+    std::vector<std::string> own_files(const std::vector<std::string>& keep) const {
+        std::vector<std::string> out;
+        for (const auto& item : items) {
+            bool kept = item.folder;
+            for (fs::path at = item.path; !kept && !at.empty(); at = at.parent_path()) kept = is_kept(at.generic_string(), keep);
+            if (!kept) out.push_back(item.path);
+        }
+        return out;
+    }
+
+    // Whether one of its folders or files has the place of `path`, a file of the user's: as a file there the zip's wins;
+    // `clash` where one has a folder and the other a file, so both cannot be.
+    bool ships(const std::string& path, bool& clash) const {
+        const auto mine = folded(path);
+        for (const auto& item : items) {
+            const auto its = folded(item.path);
+            if (its == mine && !item.folder) return true;
+            clash = clash || its == mine || its.rfind(mine + "/", 0) == 0 || (!item.folder && mine.rfind(its + "/", 0) == 0);
+        }
+        return false;
+    }
+
     // All of it into the new folder `into`, whose parent is there.
     bool unpack(const fs::path& into, const std::atomic<bool>& stop, std::string& why) {
         if (!make_below(into.parent_path(), into)) {
@@ -347,8 +421,9 @@ private:
         why.clear();
         while (in && why.empty()) {
             const int got = in->read(chunk.data(), int(chunk.size()));
-            if (got <= 0 || written + uint64_t(got) > item.size) {
-                if (got > 0) ++written; // more than the zip says: not `size` below
+            if (got <= 0) break;
+            if (written + uint64_t(got) > item.size) { // more than the zip says
+                why = "the zip is damaged: " + item.path;
                 break;
             }
             for (int done = 0; done < got && why.empty();) {
@@ -389,13 +464,6 @@ bool write_note(const Card& card, const Note& note) {
     object->setProperty("leaves", note.leaves);
     const auto json = juce::JSON::toString(value).toStdString();
     return melodee::write_whole(note_at(card, note.id).string(), json.data(), json.size(), true);
-}
-bool read_text(const fs::path& path, std::string& out) {
-    std::error_code error;
-    if (what_is(path) != Is::File || fs::file_size(path, error) > most_note || error) return false;
-    std::ifstream in(path, std::ios::binary);
-    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    return !in.bad() && !out.empty();
 }
 bool read_note(const Card& card, const std::string& id, Note& note) {
     std::string json;
@@ -556,7 +624,7 @@ bool begin_change(const Card& card, const Note& note, std::string& why, std::str
     if (!settle(card.plugins)) return unwritten();
     cut("panel-aside");
     if (!is_gone(plugin.live) && !move(plugin.live, plugin.old, why)) return false;
-    if (!settle(card.plugins)) return unwritten();
+    if (!settle(card.plugins) || failing("aside")) return unwritten();
     cut("aside");
     return true;
 }
@@ -568,8 +636,11 @@ Placed placed(const std::string& card_path, const Entry& entry) {
     const Card card(card_path);
     for (const auto& folder : places(card, entry)) {
         if (!is_folder(folder)) continue;
-        if (is_library(folder / library_below(entry), entry.library)) return {OnCard::Same, folder.string()};
-        if (holds_library(folder)) return {OnCard::Other, folder.string()};
+        const auto library = folder / library_below(entry);
+        const bool recorded = read_record(folder, entry.id).whole;
+        if (is_library(library, entry.library)) return {OnCard::Same, folder.string(), recorded};
+        const auto is = what_is(library);
+        if (recorded || is == Is::File || is == Is::Unknown) return {OnCard::Other, folder.string(), recorded};
     }
     return {};
 }
@@ -596,8 +667,8 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
     // 1. Where it goes: where a copy is, else where a removal left what is kept, else the list's folder.
     const auto found = placed(card_path, entry);
     const auto holds_kept = [&](const fs::path& folder) { // no plug-in there, and nothing but what is kept
-        bool known = true;
-        return is_folder(folder) && not_kept(folder, {}, entry.keep, known).empty() && known;
+        std::vector<std::string> other;
+        return is_folder(folder) && others(folder, {}, entry.keep, {}, other) && other.empty();
     };
     const auto all = places(card, entry);
     fs::path live = found.state == OnCard::Absent ? all.front() : fs::path(found.folder);
@@ -608,9 +679,9 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
         return false;
     }
     if (found.state == OnCard::Absent && !is_gone(live) && !holds_kept(live)) {
-        bool known = true;
-        const auto other = not_kept(live, {}, entry.keep, known);
-        why = "Melodee/Plugins/" + named + (other.empty() ? " cannot be read" : " holds " + other + ", which is not the plug-in's. Move it away first");
+        std::vector<std::string> other;
+        const bool known = others(live, {}, entry.keep, {}, other);
+        why = "Melodee/Plugins/" + named + (known && !other.empty() ? " holds " + other[0] + ", which is not the plug-in's. Move it away first" : " cannot be read");
         return false;
     }
 
@@ -622,17 +693,36 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
         return false;
     }
     std::string panel_why;
+    const auto no_panel = [&](const std::string& reason) {
+        return name_of(entry) + " is installed, but its panel is missing" + (reason.empty() ? "" : ": " + reason);
+    };
     const bool wants_panel = !entry.panel.empty() && !panels_path.empty();
     bool has_panel = wants_panel && panels.open(panels_path, panel_why) && panels.keep_folder(entry.panel, {}, panel_why);
     if (has_panel && !is_gone(card.screens / entry.panel) && !is_folder(card.screens / entry.panel)) {
         has_panel = false;
         panel_why = "Melodee/Plugin Screens/" + entry.panel + " is not a folder";
     }
+    // What comes over from the copy there: the kept folders, and each file that is not the old version's own.
+    std::vector<std::string> staying;
+    if (!is_gone(live) && !others(live, {}, entry.keep, read_record(live, entry.id).files, staying)) {
+        why = "Melodee/Plugins/" + named + " cannot be read";
+        return false;
+    }
+    std::vector<std::string> carried = entry.keep;
+    for (const auto& file : staying) {
+        bool clash = false;
+        if (zip.ships(file, clash)) continue;
+        if (clash) {
+            why = "Melodee/Plugins/" + named + "/" + file + " is in the way of the new version's files. Move it away first";
+            return false;
+        }
+        carried.push_back(file);
+    }
     uint64_t kept = 0;
     bool any = false;
-    for (const auto& folder : entry.keep)
-        if (!measure(live / folder, kept, any)) {
-            why = "Melodee/Plugins/" + named + "/" + folder + " cannot be read";
+    for (const auto& path : carried)
+        if (!measure(live / path, kept, any)) {
+            why = "Melodee/Plugins/" + named + "/" + path + " cannot be read";
             return false;
         }
     const uint64_t needed = std::max(entry.card, zip.bytes() + (has_panel ? panels.bytes() : 0)) + kept;
@@ -641,7 +731,7 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
         return false;
     }
 
-    // 3. Unpacked beside, with the user's kept folders copied in.
+    // 3. Unpacked beside, with what comes over copied in.
     Note note {entry.id, token(), named, has_panel ? entry.panel : std::string(), false, false};
     const auto fresh = plugin_part(card, note).fresh, fresh_panel = card.work / "new" / (entry.id + ".panel");
     const auto refuse = [&](const std::string& reason) {
@@ -661,17 +751,21 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
         if (!remove_tree(fresh_panel)) return refuse("the card cannot be written");
     }
     cut("unpacked");
-    for (const auto& folder : entry.keep)
-        if (!keep_one(live, fresh, folder, &stop, why)) return refuse(why);
+    for (const auto& path : carried)
+        if (!keep_one(live, fresh, path, &stop, why)) return refuse(why);
     cut("kept");
     if (!is_library(fresh / library_below(entry), entry.library)) return refuse(library_below(entry) + " in the zip is not the one the list names");
-    if (!mark(fresh, note.token) || (has_panel && !mark(fresh_panel, note.token))) return refuse("the card cannot be written");
+    if (!write_record(fresh, entry.id, zip.own_files(entry.keep)) || !mark(fresh, note.token) || (has_panel && !mark(fresh_panel, note.token))) return refuse("the card cannot be written");
     if (stop.load()) return refuse("stopped");
 
     // 4. The change, from here on finished whatever `stop` says.
     if (!begin_change(card, note, why, panel_why)) {
         finish_interrupted(card_path);
-        return false;
+        const auto now = placed(card_path, entry); // finished by it after all, where the card takes it again
+        if (now.state != OnCard::Same || now.folder != live.string()) return false;
+        why = unfinished(card, entry);
+        if (why.empty() && wants_panel && !is_folder(card.screens / entry.panel)) why = no_panel(panel_why);
+        return true;
     }
     const auto end = finish_change(card, note);
     if (end.plugin != Outcome::Done) {
@@ -680,7 +774,7 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
     }
     why = unfinished(card, entry);
     if (why.empty() && wants_panel && (!has_panel || end.panel != Outcome::Done))
-        why = name_of(entry) + " is installed, but its panel is missing: " + (end.panel_why.empty() ? panel_why : end.panel_why);
+        why = no_panel(end.panel_why.empty() ? panel_why : end.panel_why);
     return true;
 }
 
@@ -696,8 +790,20 @@ bool remove_plugin(const std::string& card_path, const Entry& entry, std::string
         return false;
     }
     const fs::path live = found.folder;
-    std::vector<std::string> leaves; // the kept folders with files in them
+    // What stays: the kept folders with files in them and, where a record says which files are the plug-in's, all others.
+    std::vector<std::string> leaves;
+    if (found.recorded && !others(live, {}, entry.keep, read_record(live, entry.id).files, leaves)) {
+        why = "the folder of " + name_of(entry) + " cannot be read";
+        return false;
+    }
     uint64_t kept = 0;
+    for (const auto& file : leaves) {
+        bool any = false;
+        if (!measure(live / file, kept, any)) {
+            why = file + " in " + name_of(entry) + " cannot be read";
+            return false;
+        }
+    }
     for (const auto& folder : entry.keep) {
         bool any = false;
         if (!measure(live / folder, kept, any)) {
@@ -722,8 +828,8 @@ bool remove_plugin(const std::string& card_path, const Entry& entry, std::string
     if (!make_below(card.plugins, part.fresh.parent_path())) return refuse("the card cannot be written");
     if (!leaves.empty()) {
         if (!make_below(part.fresh.parent_path(), part.fresh)) return refuse("the card cannot be written");
-        for (const auto& folder : leaves)
-            if (!keep_one(live, part.fresh, folder, nullptr, why)) return refuse(why);
+        for (const auto& path : leaves)
+            if (!keep_one(live, part.fresh, path, nullptr, why)) return refuse(why);
         cut("kept");
         if (!mark(part.fresh, note.token)) return refuse("the card cannot be written");
     }
@@ -731,7 +837,9 @@ bool remove_plugin(const std::string& card_path, const Entry& entry, std::string
     if (!begin_change(card, note, why, panel_why)) {
         why = name_of(entry) + " cannot be removed: " + why;
         finish_interrupted(card_path);
-        return false;
+        if (placed(card_path, entry).folder == live.string()) return false;
+        why = unfinished(card, entry); // finished by it after all, where the card takes it again
+        return true;
     }
     const auto end = finish_change(card, note);
     if (end.plugin == Outcome::Kept) why = name_of(entry) + " cannot be removed: " + end.why;

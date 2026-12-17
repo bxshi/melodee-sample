@@ -250,6 +250,7 @@ bool read_list(const std::string& json, List& out, std::string& why) {
     out.serial = int64_t(serial);
     read_panels(field(list, "panels"), out.panels);
     std::unordered_set<std::string> ids, panels; // the first entry of an id is the one kept
+    std::unordered_set<std::string> last_names;   // folded: a copy made by hand is looked for in Plugins under it
     std::vector<std::string> folders;             // folded: exFAT does not tell "A" from "a"
     for (const auto& item : *entries) {
         if (out.entries.size() >= most_entries) break;
@@ -261,7 +262,7 @@ bool read_list(const std::string& json, List& out, std::string& why) {
         for (const auto& other : folders)
             shared = shared || other == folder || other.compare(0, folder.size() + 1, folder + "/") == 0 ||
                      folder.compare(0, other.size() + 1, other + "/") == 0;
-        if (shared) continue;
+        if (shared || !last_names.insert(folder.substr(folder.rfind('/') + 1)).second) continue;
         folders.push_back(folder);
         if (!entry.panel.empty() && !panels.insert(folded(entry.panel)).second) entry.panel.clear();
         out.entries.push_back(std::move(entry));
