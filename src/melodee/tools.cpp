@@ -3456,11 +3456,27 @@ const Preview previews[] {
          m.usb_devices = 0;
      }},
     {"aboutsharing", [](Shell&, Snapshot& s) { // FILE SHARING in hand (step 8: from Settings > AUDIO), Minus / Plus turn it on
-         s.ui.page = PageId::System; s.ui.system_cursor = 6; s.ui.settings.file_sharing = true;
+         s.ui.page = PageId::System; s.ui.system_cursor = 7; s.ui.settings.file_sharing = true;
          s.audio_rate = 48000; s.audio_periods = 3;
          auto& m = s.machine;
          m.cores = 4; m.core_load = {{38, 52, 30, 44}}; m.render_load = 0.31f;
          m.card = true; m.card_total = 31'900'000'000ull; m.card_free = 21'400'000'000ull;
+     }},
+    {"aboutnetwork", [](Shell&, Snapshot& s) { // a USB Ethernet adapter online, NETWORK in hand
+         s.ui.page = PageId::System; s.ui.system_cursor = 6; s.ui.settings.usb_port = 1;
+         s.audio_rate = 48000; s.audio_periods = 3;
+         auto& m = s.machine;
+         m.cores = 4; m.core_load = {{38, 52, 30, 44}}; m.render_load = 0.31f;
+         m.card = true; m.card_total = 31'900'000'000ull; m.card_free = 21'400'000'000ull;
+         m.usb_devices = 1; m.usb_device = "USB 10/100/1000 LAN";
+         m.network = "192.168.1.42"; m.network_online = true;
+     }},
+    {"network", [](Shell&, Snapshot& s) { // where the web page is on the network, and its PIN
+         s.ui.page = PageId::Network; s.ui.settings.usb_port = 1;
+         s.machine.network = "192.168.1.42"; s.machine.network_online = true; s.machine.network_pin = "482915";
+     }},
+    {"networknone", [](Shell&, Snapshot& s) { // a USB host with no adapter on it
+         s.ui.page = PageId::Network; s.ui.settings.usb_port = 1; s.machine.network = "No adapter";
      }},
     {"aboutcredits", [](Shell&, Snapshot& s) { s.ui.page = PageId::System; s.ui.system_view = 1; }},
     {"usbdevice", [](Shell&, Snapshot& s) { // A2: an FM-1 on the port, Both, its in gain up 6 dB
@@ -3592,7 +3608,7 @@ const Preview previews[] {
          s.ui.midi_cursor = CvDivisionRow; s.ui.midi_out_at = s.now;
      }},
     {"midireset", [](Shell&, Snapshot& s) { // SYSTEM's RESET (step 8: no longer MIDI Config's): asks first, B1 CANCEL, B3 RESET
-         s.ui.page = PageId::System; s.ui.system_cursor = 7; s.ui.ask = UiState::Ask::ResetSettings;
+         s.ui.page = PageId::System; s.ui.system_cursor = 8; s.ui.ask = UiState::Ask::ResetSettings;
      }},
     // MIDI tracks (docs/MIDI_TRACKS.md, phase M1).
     {"miditrack", [](Shell&, Snapshot& s) { // Edit on a MIDI track: DEVICE, USB-C on channel 10, the channel just turned

@@ -65,7 +65,8 @@ void shift_pad(Context& c, unsigned pad) {
         break;
     case 7: // Settings, as doors (MIDI Config one of them; Kerem's choice over the printed MIDI Config)
         if (stock_controls()) { open_tool(PageId::MidiConfig); return; } // the stock app: MIDI Config, as printed
-        if (c.ui.page == PageId::SettingsPage || c.ui.page == PageId::MidiConfig || c.ui.page == PageId::System || c.ui.page == PageId::UsbDevice) { c.back(); return; }
+        if (c.ui.page == PageId::SettingsPage || c.ui.page == PageId::MidiConfig || c.ui.page == PageId::System || c.ui.page == PageId::UsbDevice
+            || c.ui.page == PageId::Network) { c.back(); return; }
         c.ui.settings_in = false; c.ui.settings_look = false;
         c.open(PageId::SettingsPage);
         return;

@@ -69,6 +69,7 @@ const PageSpec& melodee_page_spec(PageId page) {
     case PageId::Overview: return overview_page; // shell/set_overview.h
     case PageId::Workflow: return workflow_page; // shell/workflow.h
     case PageId::UsbDevice: return usb_device_page;
+    case PageId::Network: return network_page;
     case PageId::Modules: return modules_page; // GET MORE
     case PageId::Mixer: case PageId::Tracks: case PageId::Sends: return mixer_page; // the last two gone with it (step 6)
     case PageId::Trim: // lives on Stage now (Context::open lands there)

@@ -412,6 +412,32 @@ It has five tabs:
 Uploads wait while the card is on a computer with SD card access. When
 Melodee stops, the MPC's own web page comes back.
 
+### A USB Ethernet adapter
+
+A USB Ethernet adapter puts the MPC on your network and online: the
+**Modules** tab and **Get more** download without a computer, and any
+computer, phone or tablet on the network can open the web page.
+
+1. Put the adapter in a powered USB hub and the hub in the MPC's USB-C
+   port. The port gives no power.
+2. Connect the adapter to your router with a network cable.
+3. In **Settings** > **SYSTEM**, set **USB HOST** to **On**.
+4. Wait until **NETWORK** shows an address. Push the encoder on it: the
+   page shows the address and a **PIN**.
+5. Open **http://melodee.local** or **http://** and that address on a
+   device on the same network, and type the PIN.
+
+The browser stays signed in until the MPC restarts or you press **B3
+NEW PIN**. The PIN is another one at each start. After five wrong PINs no
+one can sign in for a minute.
+
+The page is plain HTTP: someone who can read your network's traffic can
+read the PIN too. Use the adapter on a network you trust.
+
+While USB HOST is On, USB audio, MIDI and file sharing to a computer are
+off. Tried with a Realtek adapter (the `r8152` driver) on
+firmware 1.3.
+
 ## Update Melodee
 
 1. Download the new release zip (`Melodee-MPC-Sample-<version>.zip`).

@@ -50,7 +50,7 @@ extern const PageSpec stage_page, keys_page, sounds_page, edit_page, roll_page, 
     pad_mix_page, pad_filter_page, filter_env_page, knob_fx_page, compressor_page, flex_beat_page,
     fader_page, midi_config_page, card_access_page, looper_page, plugins_page,
     plugin_presets_page, print_page, auto_sample_page, stems_page,
-    mixer_page, overview_page, workflow_page, usb_device_page, modules_page;
+    mixer_page, overview_page, workflow_page, usb_device_page, modules_page, network_page;
 // A step button of the bar in view (step 0-15), as Step Edit's STEPS pads: a note put on its press, cleared by
 // its tap (a device with step buttons of its own: Ableton Move, melodee/move/); and a step held turned by the wheel.
 void step_button(Context& c, unsigned step, uint8_t velocity, bool down);

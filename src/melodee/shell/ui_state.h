@@ -43,6 +43,7 @@ enum class PageId : uint8_t { Stage, Keys, Sounds, Edit, Roll, Motion, Patterns,
                             Workflow,                          // the patterns' workflow settings in one list (shell/workflow.h)
                             UsbDevice,                         // SYSTEM, DEVICES, Push: the USB audio device on the port (USB host)
                             Modules,                           // GET MORE: Schwung's catalog for the picker's slot (pages/modules_page.cpp)
+                            Network,                           // SYSTEM, NETWORK, Push: the USB Ethernet adapter's address and the web page's PIN
                             Count };
 
 // Takeover (shell/takeover.h): a pot or the fader drives its value once it has

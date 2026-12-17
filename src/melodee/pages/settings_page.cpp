@@ -31,8 +31,9 @@
 //   times it could not stream a sample in time), PLUG-INS (how many, and
 //   what they cost), USB HOST (the USB-C port a USB host, On, or a device,
 //   Off at every start; the wheel picks the row, Minus / Plus switch it on
-//   the service thread, shell/usb_host.h) and DEVICES (how many are on the
-//   port). It opens on USB HOST. B3 again shows what this is and what it is
+//   the service thread, shell/usb_host.h), DEVICES (how many are on the
+//   port) and NETWORK (a USB Ethernet adapter's address, net/adapter.h; Push:
+//   the NETWORK page, with the web page's PIN). It opens on USB HOST. B3 again shows what this is and what it is
 //   made of.
 #include "drivers/audio.h"
 #include "drivers/screen_mirror.h"
@@ -78,8 +79,8 @@ const Door& door_at(const UiState& ui, unsigned n) { return n == midi_door && ui
 // File sharing and Reset factory settings live here (step 8): the machine's own rows, not a door's.
 constexpr std::pair<Icon, const char*> system_rows[] {{Icon::Chip, "RENDER"}, {Icon::Speaker, "AUDIO"},
         {Icon::Card, "CARD"}, {Icon::Plug, "PLUG-INS"}, {Icon::Usb, "USB HOST"}, {Icon::Usb, "DEVICES"},
-        {Icon::Folder, "FILE SHARING"}, {Icon::Undo, "RESET"}};
-constexpr unsigned usb_host_row = 4, devices_row = 5, sharing_row = 6, reset_row = 7;
+        {Icon::Plug, "NETWORK"}, {Icon::Folder, "FILE SHARING"}, {Icon::Undo, "RESET"}};
+constexpr unsigned usb_host_row = 4, devices_row = 5, network_row = 6, sharing_row = 7, reset_row = 8;
 void trouble(Paint& p, float right, float cy, unsigned count);
 
 // Screen Mirror, under SCREEN's rows while it is on: how it goes (the runtime's state). Amber when it waits on the card or failed, and
@@ -321,7 +322,7 @@ void trouble(Paint& p, float right, float cy, unsigned count) {
 
 void machine_draw(Paint& p, const Snapshot& s) {
     const auto& m = s.machine;
-    constexpr float lx = zone::pad + 6, vx = 132, right = zone::width - 12, row_h = 18, top = 2; // eight rows fit the picture zone: 2 + 8 * 18
+    constexpr float lx = zone::pad + 6, vx = 132, right = zone::width - 12, row_h = 16, top = 2; // nine rows fit the picture zone: 2 + 9 * 16
     auto value = [&](float y, const juce::String& text, juce::Colour c) {
         p.text(text, right - 90, y - 2, 90, 18, plain(c, type::body, Weight::SemiBold), juce::Justification::centredRight);
     };
@@ -386,6 +387,10 @@ void machine_draw(Paint& p, const Snapshot& s) {
     auto device_style = plain(m.usb_devices ? colour::text : colour::sec, type::body);
     float device_w = right - vx;
     p.text(devices, vx, y, device_w, 18, p.fit(devices, device_style, device_w, type::floor));
+    // NETWORK: the USB Ethernet adapter's address, or what it waits for.
+    y += row_h;
+    juce::String network = m.network.empty() ? juce::String("No adapter") : juce::String(m.network);
+    p.text(network, vx, y, device_w, 18, p.fit(network, plain(m.network_online ? colour::text : colour::sec, type::body), device_w, type::floor));
     // FILE SHARING: the card shared on the network (Minus / Plus), as Settings' File sharing row was.
     y += row_h;
     cursor = s.ui.system_cursor == sharing_row;
@@ -438,9 +443,10 @@ void system_soft(Context& c, int key) {
     if (key == 0) c.back();
     else if (key == 2) c.ui.system_view = uint8_t((c.ui.system_view + 1) % 2);
 }
-void system_push(Context& c) { // Push on DEVICES: the USB DEVICE page; on RESET: factory settings, asked first
+void system_push(Context& c) { // Push on DEVICES: the USB DEVICE page; on NETWORK: the NETWORK page; on RESET: factory settings, asked first
     if (c.ui.system_view) return;
     if (c.ui.system_cursor == devices_row) c.open(PageId::UsbDevice);
+    else if (c.ui.system_cursor == network_row) c.open(PageId::Network);
     else if (c.ui.system_cursor == reset_row) ask(c, UiState::Ask::ResetSettings, 0);
 }
 void system_nudge(Context& c, int way) { // Minus / Plus on USB HOST (asks for the switch) and SHARING
@@ -507,9 +513,44 @@ void usb_device_nudge(Context& c, int way) { // Minus / Plus: the card turned la
     unsigned card = c.ui.turning >= 0 && c.ui.turning < 3 ? unsigned(c.ui.turning) : 0;
     c.change_setting(Settings::UsbDevOut + card, way);
 }
+
+// NETWORK (SYSTEM, NETWORK, Push): where the web page is on a USB Ethernet adapter's network, and the PIN it asks for
+// (net/page_access.h), while the adapter is online; else the one thing it waits for. B3 another PIN, which signs every
+// browser out.
+void network_draw(Paint& p, const Snapshot& s) {
+    const auto& m = s.machine;
+    const bool online = m.network_online && m.network_pin.size() == 6;
+    Header h = header_of(s);
+    h.left.push_back(chip(Icon::Plug, "NETWORK", colour::text));
+    h.right.push_back(label(s.project.name));
+    SoftKeys keys {{"BACK", "", online ? "NEW PIN" : ""}, -1, colour::text, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}};
+    keys.bright = online ? 1 | 4 : 1;
+    frame(p, s, keys, h);
+    if (!online) {
+        icon(p, Icon::Plug, zone::width / 2 - 10, zone::picture_y + 40, 20, colour::mid, 1.4f);
+        juce::String words = s.ui.settings.usb_port != 1 ? juce::String("USB host is Off")
+                             : m.network.empty()         ? juce::String("No adapter") : juce::String(m.network);
+        p.text(words, 0, zone::picture_y + 70, zone::width, 18, plain(colour::sec, type::body), juce::Justification::centred);
+        return;
+    }
+    constexpr float x = zone::pad + 6, vx = 88, w = zone::width - 12 - vx;
+    auto word = [&](float y, const char* name) { p.text(name, x, y, vx - x, 24, caps_text(colour::mid)); };
+    juce::String address(m.network), pin(m.network_pin);
+    word(zone::picture_y + 10, "ADDRESS");
+    p.text(address, vx, zone::picture_y + 10, w, 24, p.fit(address, plain(colour::text, type::title, Weight::SemiBold), w, type::floor));
+    word(zone::picture_y + 38, "OR");
+    p.text("melodee.local", vx, zone::picture_y + 38, w, 24, plain(colour::sec, type::list));
+    p.text("PIN", x, zone::picture_y + 84, vx - x, 36, caps_text(colour::mid));
+    p.text(pin.substring(0, 3) + " " + pin.substring(3), vx, zone::picture_y + 84, w, 36, plain(colour::text, type::hero, Weight::SemiBold));
+}
+void network_soft(Context& c, int key) {
+    if (key == 0) c.back();
+    else if (key == 2) c.new_network_pin();
+}
 } // namespace
 
 const PageSpec system_page {system_draw, play_pad, system_wheel, system_push, system_soft, system_nudge};
+const PageSpec network_page {network_draw, play_pad, no_wheel, no_push, network_soft, [](Context&, int) {}};
 const PageSpec usb_device_page {usb_device_draw, play_pad, usb_device_wheel, no_push, usb_device_soft, usb_device_nudge};
 
 unsigned settings_doors() { return unsigned(doors.size()); }

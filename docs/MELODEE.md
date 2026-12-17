@@ -3401,6 +3401,11 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   the lease, about 13 s after the first and 23 s after the computer went
   at the most. melodee.local answers each computer with the address in
   its own range (`web/mdns.cpp` `address_for()`).
+- **A USB Ethernet adapter** (`net/adapter.*`), while the port is a USB
+  host. The firmware's connman configures it; Melodee reads its state every
+  2 s (`find_adapter()`: an Ethernet interface under a USB device, never the
+  gadget's). Online, the manager fetches with no lease. SYSTEM's NETWORK row
+  and the NETWORK page (PageId::Network) show it.
 - **A computer left with no address** (`UsbLease::relink()`). A Mac that
   stops sharing can keep no address on the cable: IPConfiguration still
   holds the lease it had from the MPC's server before sharing began and
@@ -3808,6 +3813,15 @@ of zip:
   removes that entry from `Melodee/Plugins` (`POST /plugin/delete?file=`,
   one name straight in the folder), the header shows **Plug-in removed** and
   an open picker lists without it.
+
+While the port is a USB host or an adapter is online, every device but the
+MPC itself gives a PIN first (`net/page_access.*`, `web_app.h`
+`asker_for()`): six random digits, shown on the NETWORK page, in memory only
+and another at each start. `POST /pin` answers with a session cookie; five
+wrong ones close it for a minute; NEW PIN ends every session. Screen
+Mirror's stream asks the same rule (base `set_mirror_access()`), again each
+second while it is open. File sharing and SSH stay on the USB-C cable's
+network.
 
 Uploads need the card on the MPC (not mounted on a computer). The server
 (`web/web_server.*`) serves one request at a time and refuses a Host that is
