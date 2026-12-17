@@ -286,7 +286,9 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
             unsigned version = 0;
             PluginStates plugin_states;
             PrintTable prints;
+            bool opened = false; // how its load ends (Context::load_ends): opened as the project open now, or not
             if (!loaded->missing.empty()) { // an MPC project's samples not found: asked first, as the stock app asks
+                context_.load_held = loaded->load; // its load ends with the answer (shell/ask.cpp)
                 ask(context_, UiState::Ask::MissingSamples, int(loaded->missing.size()));
                 std::snprintf(context_.ui.ask_name.data(), context_.ui.ask_name.size(), "%s", loaded->missing.front().c_str());
             } else if (loaded->error.empty() && load_project(loaded->bytes, *project, *bank, &version, &plugin_states, &prints).empty()) {
@@ -296,6 +298,7 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
                 if (!context_.kit_from.empty() && context_.kit_from == loaded->path) // Load Kit: only its kit, onto the selected track
                     context_.load_kit(*project, std::filesystem::path(loaded->path).stem().string());
                 else if (loaded->imported) { // not saved yet: the .xpj stays as it is (its takes wait beside the projects)
+                    opened = true;
                     context_.switch_to(*project, *bank, {});
                     context_.temp_serial = 0;
                     context_.stock_empty = nullptr;
@@ -305,6 +308,7 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
                     context_.notice(glyph, loaded->note);
                 }
                 else {
+                    opened = true;
                     context_.switch_to(*project, *bank, loaded->path, &plugin_states, &prints);
                     if (!loaded->stock) context_.select_track(read_selected_track(loaded->bytes)); // issue 187: the one it was saved on
                     context_.temp_serial = loaded->serial; // its background saves go to its temp project only
@@ -315,10 +319,8 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
                     if (!loaded->stock) // issue 90: samples moved before it kept copies, looked for on the card
                         if (auto missing = missing_samples(context_.project); !missing.empty()) store_->relink(loaded->path, std::move(missing));
                 }
-            } else { // not opened: the Set Overview's Play has nothing to play (shell/set_overview.h)
-                context_.ui.overview_play = false;
-                if (!loaded->note.empty()) context_.notice(glyph, loaded->note);
-            }
+            } else if (!loaded->note.empty()) context_.notice(glyph, loaded->note);
+            if (loaded->missing.empty()) context_.load_ends(loaded->load, opened); // asked: it ends with the answer
             if (context_.kit_from == loaded->path && loaded->missing.empty()) context_.kit_from.clear(); // asked: kept for RESOLVE
         }
         for (const auto& m : store_->take_moves()) if (m.from == context_.project_path) context_.file_moved(m.to); // after a load: it may name the old path

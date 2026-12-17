@@ -8426,7 +8426,7 @@ unsigned overview_unsaved() {
         b.press(M::Play);
         b.settle_all();
         b.settle_all();
-        check(b.path() == mine && !b.ui().overview_play && !b.playing(), "Play on a project that cannot load: Mine open, nothing to play");
+        check(b.path() == mine && !b.playing(), "Play on a project that cannot load: Mine open, nothing to play");
         b.overview();
         b.overview(); // closed, opened again: Mine picked
         b.settle_all();
@@ -8492,6 +8492,96 @@ unsigned overview_unsaved() {
                   what + ", Delete + a track button: its own name and file kept");
             check(b.drawn(true) == drawn, what + ", Delete + a track button: every word drawn as before");
         }
+    }
+    // An MPC project beside them (Other's, written as MPC 3 writes one); `data` false: its samples' folder not there.
+    auto mpc_project = [&](const std::string& name, bool data) {
+        { // a real WAV under Mine's kick, so that the project's folder gets a copy
+            std::ofstream f(root / "Mine Samples" / "Kick.wav", std::ios::binary | std::ios::trunc);
+            auto le = [&](uint32_t v, int n) { for (int i = 0; i < n; ++i) f.put(char((v >> (8 * i)) & 0xff)); };
+            const uint32_t frames = 64;
+            f.write("RIFF", 4); le(36 + frames * 4, 4); f.write("WAVEfmt ", 8); le(16, 4); le(1, 2); le(2, 2);
+            le(44100, 4); le(44100 * 4, 4); le(4, 2); le(16, 2); f.write("data", 4); le(frames * 4, 4);
+            for (uint32_t n = 0; n < frames * 2; ++n) le(0, 2);
+        }
+        std::ifstream in(other, std::ios::binary);
+        const std::vector<uint8_t> bytes(std::istreambuf_iterator<char>(in), {});
+        auto project = std::make_unique<Project>();
+        auto patterns = std::make_unique<PatternBank>();
+        Mpc3Export report;
+        const bool made = load_project(bytes, *project, *patterns).empty() && export_mpc3_project(*project, *patterns, root.string(), name, report).empty();
+        if (!data) fs::remove_all(root / (name + "_[ProjectData]"), error);
+        const std::string path = (root / (name + ".xpj")).string();
+        check(made && fs::exists(path), "an MPC project " + name + " beside them");
+        return path;
+    };
+    { // Round 3: Play on an MPC project (opened as a copy, with no file of its own yet): played once it is in, as any
+      // other; and Play on its pad after is not dead (asked, as for any project not open: the copy is not saved).
+        OverviewBench b(platform, root, false, false);
+        const std::string imported = mpc_project("Imported", true);
+        b.overview();
+        check(b.pad_of(imported) >= 0, "the MPC project on a pad");
+        b.tap_pad(b.pad_of(imported));
+        b.press(M::Play);
+        b.settle_all();
+        b.settle_all();
+        check(b.path().empty() && b.with([](Context& c) { return c.import_unsaved; }) && b.ui().page == PageId::Overview && b.playing(),
+              "Play on an MPC project: opened as a copy and played, the Overview staying");
+        b.press(M::Play);
+        b.settle_all();
+        check(b.ui().ask == Ask::LoadLoses, "Play on the MPC project's pad again: not dead (asked, the copy not saved)");
+    }
+    { // Round 3: a load that fails before Play's lands (Play on a broken project, then on Other, before either is in):
+      // Other still plays once it is in.
+        OverviewBench b(platform, root, false, false);
+        const std::string broken = (root / "Broken.mldp").string();
+        std::ofstream(broken, std::ios::binary) << "not a project";
+        b.overview();
+        check(b.pad_of(broken) >= 0, "the broken project on a pad");
+        b.tap_pad(b.pad_of(broken));
+        b.press(M::Play);
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Play);
+        b.settle_all();
+        b.settle_all();
+        check(b.path() == other && b.ui().page == PageId::Overview && b.playing(), "a load failed before Play's: Other plays once in");
+    }
+    { // Round 3: the Overview closed and opened again before Play's project is in: its pad picked again, and it plays
+      // once it is in, the Overview staying. Play on it then: the open one, stopped.
+        OverviewBench b(platform, root, false, false);
+        auto shift_step = [&] { b.now += 400; b.key(M::Shift, true); b.step(0, true); b.step(0, false); b.key(M::Shift, false); };
+        b.overview();
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Play);
+        shift_step();
+        check(b.ui().page != PageId::Overview && b.path() == mine, "Shift + Step 1 before Other is in: the Overview closed");
+        shift_step();
+        check(b.ui().page == PageId::Overview && b.ui().overview_pick == b.pad_of(other), "opened again before Other is in: Other's pad picked");
+        b.settle_all();
+        b.settle_all();
+        check(b.path() == other && b.ui().page == PageId::Overview && b.playing(), "opened again before Other is in: Other plays once in");
+        b.press(M::Play);
+        b.settle_all();
+        check(b.ui().ask == Ask::None && !b.playing(), "Play on it then: the open one, stopped");
+    }
+    { // Round 3, the MPC's own projects (app_profile stock_projects): Play on one whose samples are not in its folder is
+      // asked about first, as its Load is ("Sample not found"). ABORT gives that load up: Mine stays, nothing plays, and
+      // Play on the pad again asks again.
+        OverviewBench b(platform, root, false, false);
+        const std::string stock = mpc_project("Stock", false);
+        const auto profile = app_profile();
+        app_profile().stock_projects = true;
+        b.overview();
+        b.tap_pad(b.pad_of(stock));
+        b.press(M::Play);
+        b.settle_all();
+        check(b.ui().ask == Ask::MissingSamples && b.path() == mine, "Play on an MPC project with its samples missing: asked first");
+        b.no();
+        check(b.ui().ask == Ask::None && b.path() == mine && b.ui().page == PageId::Overview && !b.playing(), "ABORT: Mine stays, nothing plays");
+        b.press(M::Play);
+        b.settle_all();
+        check(b.ui().ask == Ask::MissingSamples, "Play on it again after ABORT: asked again, not dead");
+        b.no();
+        app_profile() = profile;
     }
     { // Autosave on, changes, a plug-in whose state comes late: the save before leaving is late, so asked as with Autosave
       // Off; yes makes the new project on the pad picked.

@@ -735,11 +735,10 @@ struct UiState {
     uint8_t record_row = 0;
     bool input_turning = false;
     // The Set Overview (shell/set_overview.h): the page of 32 pads in view, the pad picked (page * 32 + pad; -1 none),
-    // the one Delete asks about (-1 none), the empty pad a new project takes at its first save (-1 none), and a
-    // project opened by Play to be played once it is in.
+    // the one Delete asks about (-1 none), the empty pad a new project takes at its first save (-1 none). The load Play
+    // waits for is the Context's (Context::overview_load).
     uint16_t overview_page = 0;
     int16_t overview_pick = -1, overview_asks = -1, overview_new = -1;
-    bool overview_play = false;
     // The way out of it the open question asks about (the Project list's LOAD or NEW question, asked first): open the
     // project (0), open it and play it (1), a new project (2); -1 none. With the pad picked and the track button's
     // track (-1 none), as they were when it was asked.

@@ -373,9 +373,12 @@ void ProjectStore::save_collected(const std::string& path, std::vector<uint8_t> 
     r->replace = replace;
     push(r);
 }
-void ProjectStore::load(const std::string& path) {
-    load_count.fetch_add(1, std::memory_order_release); // before the request: the app sees it no later than service() does
-    push(new Request {Request::Kind::Load, path, {}});
+uint32_t ProjectStore::load(const std::string& path) {
+    const uint32_t number = load_count.fetch_add(1, std::memory_order_release) + 1; // before the request: the app sees it no later than service() does
+    auto* request = new Request {Request::Kind::Load, path, {}};
+    request->serial = number;
+    push(request);
+    return number;
 }
 void ProjectStore::export_mpc3(const std::string& path, std::vector<uint8_t> bytes, const std::string& name) {
     push(new Request {Request::Kind::ExportMpc3, name, std::move(bytes), path});
@@ -1113,7 +1116,7 @@ void ProjectStore::open_stock(LoadedProject* l, bool ask) {
                 if (!fs::is_regular_file(fs::path(folder) / fs::path(file).filename(), error)) l->missing.push_back(file);
         }
         if (!l->missing.empty()) {
-            held = {l->path, std::move(l->bytes), l->missing};
+            held = {l->path, std::move(l->bytes), l->missing, l->load};
             l->bytes.clear();
             l->stock = true;
             if (!loaded.push(l)) { delete l; held = {}; }
@@ -1193,7 +1196,8 @@ void ProjectStore::run(Request& r) {
         return;
     case Request::Kind::Load: {
         auto* l = new LoadedProject {r.path, {}, read_file(r.path), false, {}, {}, card_of(root)};
-        held = {}; // a Load still waiting on its missing samples is dropped: this one asks instead
+        l->load = r.serial;
+        held = {}; // a Load still waiting on its missing samples is dropped: this one asks instead (it ends that one too)
         if (l->bytes.empty()) l->error = "Could not read";
         else if (stock_project_path(r.path)) { open_stock(l); return; }
         else if (is_mpc_project(r.path) || is_drum_program(r.path)) import_mpc(*l, root);
@@ -1205,9 +1209,15 @@ void ProjectStore::run(Request& r) {
         held = {};
         if (load.path.empty() || !r.serial) return;
         xpj::Document document;
-        if (!xpj::parse(mpc_file_text(load.bytes), document).empty()) return;
+        if (!xpj::parse(mpc_file_text(load.bytes), document).empty()) { // not opened after all: that load ends so
+            auto* l = new LoadedProject {load.path, "Could not read", {}, false, {}, {}, card_of(root)};
+            l->load = load.load;
+            if (!loaded.push(l)) delete l;
+            return;
+        }
         drop_mpc_samples(document, load.missing);
         auto* l = new LoadedProject {load.path, {}, mpc_file_bytes(xpj::write(document)), false, {}, {}, card_of(root)};
+        l->load = load.load;
         open_stock(l, false); // answered: opened as it is now
         return;
     }

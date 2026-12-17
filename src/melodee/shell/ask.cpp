@@ -150,7 +150,11 @@ bool ask_button(Context& c, SurfaceButton button) {
         ui.overview_way = -1;    // the Set Overview's way out not taken: it stays as it was
         if (ui.ask == UiState::Ask::InstallUpdate && c.updates) c.updates->decline();
         if (ui.ask == UiState::Ask::Rechop) c.chop_pending = nullptr; // the slices stay as they are
-        if (ui.ask == UiState::Ask::MissingSamples && c.store) { c.store->settle_missing(false); c.kit_from.clear(); } // ABORT: the open project stays
+        if (ui.ask == UiState::Ask::MissingSamples && c.store) { // ABORT: the open project stays, that load given up
+            c.store->settle_missing(false);
+            c.kit_from.clear();
+            c.load_ends(c.load_held, false);
+        }
         if (ui.ask == UiState::Ask::OverwriteMixdown) { // No: the name sheet again, as the stock app's
             ui.ask = UiState::Ask::None;
             stock_song_rename(c, ui.ask_name.data());

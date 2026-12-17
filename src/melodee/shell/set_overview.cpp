@@ -19,6 +19,9 @@ ProjectStore::View view_of(const Context& c) {
     return v;
 }
 int picked(const Context& c) { return c.ui.overview_pick; }
+// Play's project, its load not ended yet (Context::overview_load): on its way.
+bool on_its_way(const Context& c) { return c.overview_load > c.load_ended; }
+bool on_its_way(const Context& c, const std::string& path) { return on_its_way(c) && c.overview_load_path == path; }
 unsigned page_first(const Context& c) { return unsigned(c.ui.overview_page) * overview_pads; }
 std::string folder_of(const std::string& relative, const std::string& name) { return relative.empty() ? name : relative + "/" + name; }
 
@@ -45,9 +48,10 @@ void go(Context& c, Way way, const std::string& path, const std::string& name, i
     }
     if (c.store) {
         if (path.size() > 4 && !path.compare(path.size() - 4, 4, ".xpj")) c.notice(ui::Icon::Folder, "Opening " + notice_name(name)); // the MPC's own
-        c.store->load(path);
+        const uint32_t load = c.store->load(path);
+        if (way == Way::Play) { c.overview_load = load; c.overview_load_path = path; } // played once that load opens it
     }
-    if (way == Way::Play) { c.ui.overview_pick = int16_t(pad); c.ui.overview_play = true; return; } // the Overview stays
+    if (way == Way::Play) { c.ui.overview_pick = int16_t(pad); return; } // the Overview stays
     c.open(PageId::Stage);
 }
 
@@ -83,9 +87,9 @@ void overview_open(Context& c) {
     const auto v = view_of(c);
     c.ui.overview_asks = -1;
     c.ui.overview_pick = -1;
-    c.ui.overview_play = false; // a Play whose project never came in plays nothing now
+    const std::string& shown = on_its_way(c) ? c.overview_load_path : c.project_path; // Play's, on its way; or the open one
     for (const auto& e : v.entries) // a folder just gone into is listed later: the last one's pads are not its own
-        if (v.folder == c.project_folder && e.kind == ProjectEntry::Kind::Project && e.path == c.project_path) c.ui.overview_pick = int16_t(e.pad);
+        if (v.folder == c.project_folder && e.kind == ProjectEntry::Kind::Project && e.path == shown) c.ui.overview_pick = int16_t(e.pad);
     if (c.ui.overview_pick >= 0) c.ui.overview_page = uint16_t(unsigned(c.ui.overview_pick) / overview_pads);
     if (c.ui.page != PageId::Overview) c.open(PageId::Overview);
 }
@@ -93,7 +97,6 @@ void overview_open(Context& c) {
 void overview_pick(Context& c, unsigned pad) {
     c.ui.overview_pick = int16_t(page_first(c) + pad % overview_pads);
     c.ui.overview_asks = -1;
-    c.ui.overview_play = false;
     const auto v = view_of(c);
     const auto* e = overview_entry(v, c.ui.overview_pick);
     c.notice(ui::Icon::Folder, e ? notice_name(e->name) : std::string("Empty pad"));
@@ -113,7 +116,6 @@ void overview_wheel(Context& c, int delta) {
     c.ui.overview_pick = int16_t(next);
     c.ui.overview_page = uint16_t(unsigned(next) / overview_pads);
     c.ui.overview_asks = -1;
-    c.ui.overview_play = false; // another picked, as a pad picks it: Play's project, still on its way, not played
     if (const auto* e = overview_entry(v, next)) c.notice(ui::Icon::Folder, notice_name(e->name));
 }
 
@@ -137,11 +139,7 @@ void overview_enter(Context& c, int track) {
         overview_open(c);
         return;
     }
-    if (e && e->path != c.project_path && c.ui.overview_play) { // Play's, on its way (yes given): opened on Play, not played
-        c.ui.overview_play = false;
-        c.open(PageId::Stage);
-        return;
-    }
+    if (e && e->path != c.project_path && on_its_way(c, e->path)) { c.open(PageId::Stage); return; } // Play's, on its way: comes in on Play
     if (e && e->path != c.project_path && c.store) { leave(c, Way::Open, e, track); return; } // another project
     if (e || picked(c) < 0) { c.open(PageId::Stage); select(c, track); return; } // the open one, or nothing picked: Back
     leave(c, Way::New, nullptr, track); // an empty pad: a new project, on that pad from its first save
@@ -213,7 +211,7 @@ void overview_preview(Context& c) {
         if (c.host.playing()) c.stop(); else c.play();
         return;
     }
-    if (c.ui.overview_play) return; // on its way already (yes given): played once it is in, not asked about again
+    if (on_its_way(c, e->path)) return; // on its way already: played once it is in, not asked about again
     leave(c, Way::Play, e, -1);
 }
 
@@ -224,12 +222,16 @@ void overview_tick(Context& c) {
         ui.ask = UiState::Ask::None;
         c.load_asked.clear();
     }
-    if (!c.ui.overview_play || c.ui.loading) return;
+    if (!c.overview_load || on_its_way(c)) return; // nothing asked, or not ended yet
+    const bool opened = c.load_ended == c.overview_load && c.load_opened; // or failed, given up, or a later load came first
+    if (opened && ui.loading) return; // its samples first
+    const std::string path = std::move(c.overview_load_path);
+    c.overview_load = 0;
+    c.overview_load_path.clear();
+    if (!opened || ui.page != PageId::Overview) return; // the Overview left meanwhile: as any load
     const auto v = view_of(c);
     const auto* e = overview_entry(v, picked(c));
-    if (!e || e->path != c.project_path) return; // still on its way
-    c.ui.overview_play = false;
-    if (!c.host.playing()) c.play();
+    if (e && e->path == path && !c.host.playing()) c.play(); // still the one picked
 }
 
 bool overview_yes(Context& c, UiState::Ask kind, bool kit) {

@@ -822,6 +822,19 @@ public:
     std::shared_ptr<const StockEmptyPads> stock_empty;
     PadSound empty_pad(unsigned track, unsigned pad) const;
     std::string load_asked;    // the project a question opens, reverts to or deletes (UiState::Ask::LoadProject, LoadLoses, RevertProject, DeleteProject)
+    // The store's loads (ProjectStore::load's numbers) as they end here (Shell::lights takes them): the latest one ended,
+    // and whether it opened (the project open now, a copy of an MPC project included). One held for its missing samples
+    // (`load_held`) ends when its question is answered: RESOLVE opens it later, ABORT gives it up at once.
+    uint32_t load_ended = 0, load_held = 0;
+    bool load_opened = false;
+    void load_ends(uint32_t load, bool opened) {
+        if (load == 0 || load < load_ended) return; // not a load(), or one ended already by a later one
+        load_ended = load;
+        load_opened = opened;
+    }
+    // The Set Overview's Play (shell/set_overview.h): the load it waits for, to play what it opens (0 none), and its file.
+    uint32_t overview_load = 0;
+    std::string overview_load_path;
     bool save_internal = true; // stock_projects: the Save sheet's last place, Internal after a start, as the stock app's
     bool save_sample_internal = true; // stock_record: Save Sample's last place, Internal after a start
     bool mixdown_internal = true;     // stock_song: the song's mixdown's last place, Internal after a start

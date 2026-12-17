@@ -93,6 +93,8 @@ struct LoadedProject {
     // stock: what a sample put on one of its empty pads starts from (Context::empty_pad).
     std::shared_ptr<const StockEmptyPads> empty_pads = {};
     ui::Icon note_glyph = ui::Icon::None; // the note's glyph (a notice, shell/notice.h)
+    // Which load() this is the end of (its number), held ones answered included; 0 none (the start's, a new one).
+    uint32_t load = 0;
 };
 
 // A notice the store has for the shell (an export's outcome): its glyph and one to three words (shell/notice.h).
@@ -118,7 +120,9 @@ public:
     // another project is there (SAVE AS's REPLACE, issue 183): no sample of its own is taken for a copy.
     void save_collected(const std::string& path, std::vector<uint8_t> bytes, std::vector<uint8_t> linked, std::vector<CollectedSample> collect,
                         std::vector<std::pair<std::string, SampleChop>> chops, const std::string& from = "", bool replace = false);
-    void load(const std::string& path);
+    // Its number (loads_asked() just after it): the LoadedProject it ends in carries it (LoadedProject::load). Loads
+    // are served in turn, so one ended ends every one before it too.
+    uint32_t load(const std::string& path);
     void new_stock(); // stock_projects: the MPC's blank project, unsaved (shell/app_profile.h)
     // stock_projects: the open project as it is now (save_project's bytes) into the stock app's temp project
     // (/data/TempProjects), as the stock app's background save keeps it. Its own file is not touched. `serial`: the
@@ -235,7 +239,7 @@ private:
         std::vector<uint8_t> bytes;
         std::string from = {}; // Save: the project's file before (Save As), whose prints come along; ExportMpc3, ExportLive: its file
         int pad = -1;          // Duplicate, Pad: the Set Overview's pad (shell/set_overview.h)
-        uint32_t serial = 0;   // SaveTemp: the opening the bytes were made from; Settle: 1 RESOLVE, 0 ABORT
+        uint32_t serial = 0;   // SaveTemp: the opening the bytes were made from; Settle: 1 RESOLVE, 0 ABORT; Load: its number
         // Save (issue 90): the samples copied in first, the project naming the files where they are if they cannot
         // be, and slices for the copies (ProjectStore::save_collected).
         std::vector<CollectedSample> collect = {};
@@ -272,7 +276,7 @@ private:
     // The name a WAV file put on a pad takes in the open MPC project (core mpc_sample_name), the same at each save.
     std::string stock_sample_name(const std::string& path);
     // A Load whose samples were not all found (LoadedProject::missing), until settle_missing() answers.
-    struct HeldLoad { std::string path; std::vector<uint8_t> bytes; std::vector<std::string> missing; };
+    struct HeldLoad { std::string path; std::vector<uint8_t> bytes; std::vector<std::string> missing; uint32_t load = 0; };
     HeldLoad held;
     // Load of an .xpj: read, the temp project made from it, handed to the app; `ask`: held first while samples are missing.
     void open_stock(LoadedProject* l, bool ask = true);
