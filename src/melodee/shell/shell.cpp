@@ -179,6 +179,7 @@ void Shell::midi_output(MidiOutput& out, MidiIo::Clock::time_point at, uint32_t 
     fader_rest(context_); // a pitch bend the fader left, back to the middle once nothing holds it there
     context_.flush_motion(); // recorded Motion the audio thread has not had yet (roadmap P1)
     context_.take_arp_notes(); // and Note Repeat's notes under Seq Record
+    context_.live_tick(); // a note LIVE found, woken for
     midi_io.pump(context_, out, at);
 }
 
@@ -1574,7 +1575,7 @@ std::string Shell::padfx_summary() const {
 std::string Shell::input_summary() const {
     uint32_t r = record_bits.load(std::memory_order_relaxed);
     static const char* const renders[] {"idle", "cued", "running", "tail", "done", "cancelled", "failed"};
-    return " melodee_take=" + std::to_string(unsigned(host.recorder().state())) + " melodee_take_frames=" + std::to_string(host.recorder().frames())
+    return context_.live_play.summary() + " melodee_take=" + std::to_string(unsigned(host.recorder().state())) + " melodee_take_frames=" + std::to_string(host.recorder().frames())
          + " melodee_rec_pad=" + std::to_string((r >> 8) & 0xff) + " melodee_rec_cuts=" + std::to_string((r >> 16) & 0x1f)
          + " melodee_input=" + std::to_string(r & 0xf) + " melodee_input_engine=" + std::to_string(host.record_source())
          + " melodee_monitor=" + std::to_string((r >> 4) & 3) + " melodee_monitoring=" + std::to_string(int(host.monitoring()))

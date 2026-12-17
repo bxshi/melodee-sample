@@ -13,6 +13,7 @@
 #include "melodee/shell/pattern_name.h"
 #include "melodee/shell/sample_library.h"
 #include "melodee/shell/sample_memory.h"
+#include <chrono>
 #include <string>
 
 namespace melodee {
@@ -78,6 +79,7 @@ void Context::note_take_press() {
 }
 
 void Context::aim_notes(unsigned t, unsigned clip) {
+    live_off();
     note_take_drop(); // the last take's knobs and sound
     note_target.on = true;
     note_target.track = ui.note_track = uint8_t(t);
@@ -104,6 +106,56 @@ void Context::note_recall() {
     note_finding_at = now;
     note_job.start(host.recall(), recall_options(), ui.settings.input.notes);
     if (ui.page != PageId::Record) open(PageId::Record); // its knobs change the notes there
+}
+
+// LIVE. The input plays the track in hand, one note at a time, while Record is in view.
+void Context::live_toggle() {
+    if (ui.live) { live_off(); return; }
+    if (!note_take_track(track())) return;
+    if (ui.settings.input.source == InputSource::Track || ui.settings.input.source == InputSource::Resample) { notice(ui::Icon::Ban, "Pick an input"); return; }
+    if (!LivePlay::plays(ui.settings.input.notes.sound)) { notice(ui::Icon::Ban, "Guitar or Bass"); return; } // SOUND
+    if (note_busy() || host.recorder().state() != State::Idle) { notice(ui::Icon::Ban, "Busy"); return; }
+    if (ui.note_state == 3) note_take_drop(); // the take's clip stays as it is
+    ui.live = true;
+    live_track = ui.track;
+    live_as = ui.settings.input.notes; live_threshold = ui.settings.input.threshold;
+    ui.live_key = -1; ui.live_off = 0; ui.live_last.fill(-1);
+    live_play.start(host, live_as, live_threshold, live_wake);
+}
+void Context::live_off() {
+    if (!ui.live) return;
+    live_play.stop();
+    ui.live = false;
+    if (ui.live_key >= 0) { const unsigned shown = ui.track; ui.track = live_track; key(ui.live_key, 0, false); ui.track = uint8_t(shown); }
+    ui.live_key = -1;
+    if (ui.note_knobs == 2 && ui.note_state != 3) ui.note_knobs = 0;
+}
+void Context::live_tick() {
+    if (!ui.live) return;
+    const auto& in = ui.settings.input;
+    if (ui.page != PageId::Record || ui.track != live_track || !note_take_track(track()) || in.source == InputSource::Track || in.source == InputSource::Resample) { live_off(); return; }
+    if (!LivePlay::plays(in.notes.sound)) { live_off(); notice(ui::Icon::Ban, "Guitar or Bass"); return; }
+    if (in.threshold != live_threshold || in.notes.sound != live_as.sound || in.notes.sensitivity != live_as.sensitivity) { // heard another way
+        if (ui.live_key >= 0) key(ui.live_key, 0, false);
+        ui.live_key = -1;
+        live_as = in.notes; live_threshold = in.threshold;
+        live_play.start(host, live_as, live_threshold, live_wake);
+    }
+    LivePlay::Note n;
+    while (live_play.take(n)) {
+        if (ui.live_key >= 0) key(ui.live_key, 0, false);
+        ui.live_key = -1;
+        if (!n.out.velocity) continue;
+        ui.live_key = int8_t(std::clamp(n.out.key, 0, 127));
+        key(ui.live_key, n.out.velocity, true);
+        for (size_t k = ui.live_last.size() - 1; k > 0; --k) ui.live_last[k] = ui.live_last[k - 1];
+        ui.live_last[0] = ui.live_key;
+        const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+        const uint32_t us = uint32_t((ns - n.found_ns) / 1000);
+        live_play.sent_us = us;
+        live_play.sent_most_us = std::max<uint32_t>(live_play.sent_most_us, us);
+    }
+    ui.live_off = int8_t(std::clamp(live_play.cents(), -99.0f, 99.0f));
 }
 
 void Context::note_take_drop() {
@@ -142,7 +194,7 @@ void Context::note_take_tick() {
 
 void Context::note_knobs_step() {
     if (!note_take_track(track())) return;
-    ui.note_knobs = uint8_t(ui.note_state == 3 ? (ui.note_knobs + 2) % 3 : !ui.note_knobs);
+    ui.note_knobs = uint8_t(ui.note_state == 3 || ui.live ? (ui.note_knobs + 2) % 3 : !ui.note_knobs);
 }
 
 void Context::note_set(Binding::Kind kind, int value) {

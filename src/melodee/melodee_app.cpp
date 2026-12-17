@@ -114,6 +114,7 @@ MelodeeApp::MelodeeApp()
     if (melodee::stock_song()) host.use_stock_song_tail(melodee::stock_mixdown_tail); // the song's mixdown as the stock app's (shell/stock_song.h)
     // MIDI played by hand goes out as the audio thread emits it, not at the MIDI loop's next pass.
     host.set_hand_waker([](void* app) { static_cast<MelodeeApp*>(app)->session().wake_midi(); }, this);
+    shell.context().live_wake = [this] { session().wake_midi(); };
     // The card's settings now, not first on the service thread: the runtime opens the audio device with
     // audio_format() as it starts, and Settings' rate from that first open spares a reopen moments later
     // (the codec powered down and up again, its mute shut a second, and the USB-C gadget rebound twice).

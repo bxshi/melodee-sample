@@ -32,6 +32,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
   - **SHIFT** + **SAMPLE RECORD** (Audio Recall) does the same with the last phrase you played.
   - Chords in **Poly** are a draft: expect to correct some notes on Roll.
   - With **Guitar** and **Piano**, a network trained on that instrument finds the notes, on the MPC itself. It gets more chord notes right and takes about as long as the take. You can go on working meanwhile, and push the encoder to stop it.
+  - **LIVE**: **SHIFT** + **B3** on Record plays the track from a guitar or a bass as you play it, one note at a time. **SEQ RECORD** keeps the notes. It works with **SOUND** on **Guitar** or **Bass**.
 - **USB Ethernet.** A USB Ethernet adapter in a powered hub puts the MPC online, with **USB HOST** On.
   - Plug-ins and modules download without a computer.
   - Any device on the network can open **http://melodee.local** with the PIN the MPC shows: **Settings** > **SYSTEM** > **NETWORK**. **B3** (**NEW PIN**) signs every browser out.

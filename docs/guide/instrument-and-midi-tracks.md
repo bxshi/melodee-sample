@@ -654,3 +654,23 @@ input into notes, with the same settings. It reaches back as far as
 ---
 
 Previous: [Plug-ins](plug-ins.md) · [Contents](../GUIDE.md) · Next: [Audio tracks](audio-tracks.md)
+
+### Play the track live with a guitar or a bass
+
+With **LIVE** on, the guitar or bass at the input plays the track as you play it.
+
+1. On Record, press **SHIFT** + **B1** (**NOTES**) and set **SOUND** to
+   **Guitar** or **Bass**. **LIVE** works with these two.
+2. Press **SHIFT** + **B3** (**LIVE**) and play one note at a time, no chords.
+3. If soft notes do not play, lower **THRESHOLD**. If noise plays notes, raise it.
+
+The screen shows the note, how far off pitch it is, and the last eight notes.
+
+- With **SEQ RECORD** on, the notes go into the clip, as pads do.
+- **SENSITIVITY**: higher is quicker, with more wrong notes. Press **SHIFT** +
+  **B1** with **LIVE** on until it shows.
+- Low notes take longer to find than high ones, so a bass responds later than
+  a guitar.
+- A bent string plays the nearest notes. **PLAY** and **BENDS** do nothing here.
+- **SHIFT** + **B3** again ends it. So does leaving Record, starting a take or
+  selecting another track.

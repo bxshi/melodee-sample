@@ -20,6 +20,7 @@
 #include "melodee/shell/capture_ring.h"
 #include "melodee/shell/chain_notes.h"
 #include "melodee/shell/history.h"
+#include "melodee/shell/live_play.h"
 #include "melodee/shell/note_job.h"
 #include "melodee/shell/note_picture.h"
 #include "melodee/shell/note_preview.h"
@@ -1081,6 +1082,14 @@ public:
     bool note_busy() const { return ui.note_state == 1 || ui.note_state == 2; } // the last take's notes still to come
     void aim_notes(unsigned track, unsigned clip);        // where the next ones go: the target, whole bars from the first note
     RecallOptions recall_options() const;                 // what the Settings page has it keep
+    void live_toggle();                                   // LIVE (Shift + B3 on Record): the input plays the track
+    void live_off();
+    void live_tick();
+    LivePlay live_play;
+    uint8_t live_track = 0;
+    NoteTake live_as;                                     // what it runs with
+    int live_threshold = 0;
+    std::function<void()> live_wake;
     void note_take_tick();                                // often: a take that ended is heard, its notes become a clip
     void note_take_drop();                                // the take and its sound let go
     bool write_notes(const HeardNotes& heard);            // into the clip the take was made for; false: nothing written

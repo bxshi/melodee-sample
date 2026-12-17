@@ -141,6 +141,23 @@ void draw_sounds(Paint& p, const Snapshot& s, juce::Colour c) {
     input_meter(p, s, c, zone::pad, zone::picture_y + 86, zone::width - 2 * zone::pad);
 }
 
+// LIVE: the note heard, how far off it, the last ones, the input level under it.
+void draw_live(Paint& p, const Snapshot& s, juce::Colour c) {
+    const float x = zone::pad, w = zone::width - 2 * zone::pad, y = zone::picture_y;
+    const int key = s.ui.live_key;
+    p.text(key >= 0 ? juce::String(note_name(key)) : juce::String("-"), x, y + 4, w, 44, plain(key >= 0 ? c : colour::dim, 36, Weight::SemiBold), juce::Justification::centred);
+    const float mid = x + w / 2, wide = 100;
+    p.fill(mid - wide, y + 57, wide * 2, 2, colour::line);
+    p.fill(mid - 0.5f, y + 52, 1, 12, colour::mid);
+    if (key >= 0) p.fill(mid + std::clamp(float(s.ui.live_off) / 50, -1.0f, 1.0f) * wide - 2, y + 51, 4, 14, colour::text, 2);
+    const float step = w / float(s.ui.live_last.size());
+    for (size_t k = 0; k < s.ui.live_last.size(); ++k) { // the newest at the right
+        const int was = s.ui.live_last[s.ui.live_last.size() - 1 - k];
+        if (was >= 0) p.text(juce::String(note_name(was)), x + step * float(k), y + 70, step, 14, plain(k + 1 == s.ui.live_last.size() ? colour::text : colour::mid, type::small, Weight::Medium), juce::Justification::centred);
+    }
+    input_meter(p, s, c, x, y + 90, w);
+}
+
 // After a take: the clip's notes over the take they were heard in, the faint ones left out as outlines.
 void draw_notes(Paint& p, const NotePicture& n, juce::Colour c) {
     constexpr float x = 30, y = zone::picture_y + 4, w = zone::width - zone::pad - x, h = 112;
@@ -207,6 +224,7 @@ void draw(Paint& p, const Snapshot& s) {
     char label[4];
     if (taking && !notes) { pad_label(unsigned(s.ui.rec_pad), label); h.left.push_back(pill(Icon::Pads, juce::String(label), c)); }
     const bool takes_notes = note_take_track(s.track()), note_view = takes_notes && s.ui.note_knobs == 1;
+    if (s.ui.live) h.left.push_back(chip(Icon::Rec, "LIVE", colour::play));
     if (note_view) h.left.push_back(chip(Icon::Note, "NOTES", c));
     else if (notes) h.left.push_back(pill(Icon::Pattern, juce::String(pattern_name(s.ui.note_clip)), c)); // the clip they go into
     if (stock_record()) // the stock app's: the source in the header too (Melodee's: K1's SOURCE card and the picture say it)
@@ -228,18 +246,20 @@ void draw(Paint& p, const Snapshot& s) {
         SoftKeys shift = keys;
         shift.labels[1] = "KNOB FX";
         shift.lit = uint8_t((keys.lit & ~2) | (rec_fx_heard(in, s.project.knob_fx) ? 2 : 0));
-        if (takes_notes) { // Shift + B1 NOTES; B3 nothing yet
-            shift.labels[0] = "NOTES"; shift.labels[2] = "";
+        if (takes_notes) { // Shift + B1 NOTES, B3 LIVE
+            shift.labels[0] = "NOTES"; shift.labels[2] = "LIVE";
             shift.glyphs[2] = Icon::None;
-            shift.lit = uint8_t((shift.lit & ~1) | (note_view ? 1 : 0));
-            shift.leds[0] = colour::play;
+            shift.lit = uint8_t((shift.lit & ~5) | (note_view ? 1 : 0) | (s.ui.live ? 4 : 0));
+            shift.toggles |= 4;
+            shift.leds[0] = shift.leds[2] = colour::play;
         }
         keys = key_rows(s, std::move(keys), std::move(shift));
     }
     frame(p, s, keys, h);
     const bool sockets = sockets_shown(s, state, taking);
     if (notes && s.ui.note_state == 3 && s.note_picture && !(sockets && s.ui.turning == 0)) { draw_notes(p, *s.note_picture, c); return; }
-    if (note_view && !notes) draw_sounds(p, s, c);
+    if (s.ui.live && !note_view && !(sockets && s.ui.turning == 0 && s.ui.last_pot_page == PageId::Record && s.now - s.ui.turned_at < source_look_ms)) draw_live(p, s, c);
+    else if (note_view && !notes) draw_sounds(p, s, c);
     else if (sockets) input_sockets(p, s, c, zone::picture_y + 6, zone::picture_y + 86); // Input Config's picture, the legend below
     else draw_take(p, s, c, state, taking);
     if (takes_notes && s.ui.note_state < 2) { // the pads play the track: Push takes
@@ -281,7 +301,7 @@ void pad(Context& c, unsigned pad, uint8_t velocity, bool down) {
 void soft(Context& c, int key) {
     const bool held = c.ui.shift && note_take_track(c.track());
     if (key == 0 && held) { c.note_knobs_step(); return; }
-    if (key == 2 && held) return;
+    if (key == 2 && held) { c.live_toggle(); return; }
     if (key == 0) c.cycle_monitor();
     if (key == 1 && stock_record()) c.open(PageId::InputConfig);
     else if (key == 1 && c.ui.shift) c.toggle_rec_fx(); // R8-A: Input Config's B2

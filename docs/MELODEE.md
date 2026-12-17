@@ -2261,6 +2261,16 @@ the file holds, to the bit.
   50 ms): chords F 0.89 (without the network 0.68), single lines in Mono 0.91
   (0.84). Piano, 20 pieces of the Saarland Music Data in Poly: 0.96 (0.57 as
   Other); its notes' ends are no better than without.
+- **LIVE** (Shift + B3 on Record, the same tracks; SOUND on Guitar or Bass):
+  the input plays the track one note at a time. The engine copies the input,
+  before its effects and in mono, to a ring (`EngineHost::live_tap`); a thread
+  (`shell/live_play.h`) finds the notes with `live::LiveNotes`
+  (`core/src/melodee/engine/live_notes.h`) and the MIDI thread plays them as
+  keys, so Seq Record, the arp and MIDI out work as for a pad. Leaving Record,
+  a take, Audio Recall, another track, a source that is a track or Resample, or
+  another SOUND ends it and its note. On recordings not used for tuning (a note
+  up to 150 ms late counts): guitar F 0.85, typically 28 ms after the marked
+  start; bass 0.86, 57 ms. Voice got 0.64 and is left out.
 - **Audio Recall** (Shift + Sample Record): the source always fills a
   ring of Settings' Recall length (25 s, 1, 2 or 4 min; a longer one is made
   by the service thread at the device's rate, `RecallRing::make()`, taken by

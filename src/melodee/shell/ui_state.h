@@ -544,6 +544,10 @@ struct UiState {
     uint8_t note_state = 0, note_track = 0, note_clip = 0; // and the clip they go into
     bool note_recalled = false; // Audio Recall's, not a take: there is no take to draw while its notes are found
     uint8_t note_knobs = 0; // Record's K1 to K3 there: 0 the input's, 1 NOTES (Shift + B1), 2 after a take SENSITIVITY, PLAY, BENDS
+    // LIVE: the input plays the track; its key now (-1 none), cents off it, the last keys.
+    bool live = false;
+    int8_t live_key = -1, live_off = 0;
+    std::array<int8_t, 8> live_last {-1, -1, -1, -1, -1, -1, -1, -1};
     // Pads tapped during the take: each cuts it there and gets the part from there on.
     static constexpr unsigned rec_chop_capacity = 15;
     std::array<uint8_t, rec_chop_capacity> rec_chop_pad {};

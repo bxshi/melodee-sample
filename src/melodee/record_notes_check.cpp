@@ -105,6 +105,75 @@ double pluck(double t, double at, int key) {
 }
 double two(double t) { return pluck(t, 0.25, 45) * (t < 0.75) + pluck(t, 0.75, 52); } // A2, then E3 half a second on
 
+void onto(Rig& r, unsigned t) { r.look([&](Context& c) { c.select_track(t); c.open(PageId::Stage); c.open(PageId::Record); }); r.run(0.2); }
+// LIVE, at the pace it is played: the finder has a thread of its own.
+template <class Sound> void play(Rig& r, double seconds, Sound sound) {
+    const auto begun = std::chrono::steady_clock::now();
+    double at = 0;
+    while (at < seconds) {
+        for (unsigned f = 0; f < 128; ++f, at += 1.0 / dsp::sample_rate()) r.in[2 * f] = r.in[2 * f + 1] = int32_t(sound(at) * 2147483647.0);
+        r.host->render(r.out.data(), 128, 1, r.in.data());
+        r.now += 3;
+        r.shell->lights(r.lights, r.now);
+        std::this_thread::sleep_until(begun + std::chrono::duration<double>(at));
+    }
+}
+void played_live(Rig& r) {
+    r.look([](Context& c) { c.ui.settings.input.threshold = -30; c.ui.settings.input.notes = NoteTake {}; c.input_changed(); });
+    onto(r, 0);
+    r.press(SurfaceButton::TopRight, true);
+    r.check(r.ui().live && r.ui().page == PageId::Record, "SHIFT + B3 turns LIVE on");
+    std::vector<int> keys;
+    const int run[] {45, 52, 50, 50, 57};
+    bool none = true;
+    for (int k : run) { play(r, 0.3, [k](double t) { return pluck(t, 0.02, k) * (t < 0.26); }); none = none && r.ui().live_key < 0; }
+    for (int n = 4; n >= 0; --n) keys.push_back(r.ui().live_last[size_t(n)]);
+    std::string heard;
+    for (int k : keys) heard += std::to_string(k) + " ";
+    r.check(std::equal(keys.begin(), keys.end(), run), "five plucks, five notes, one of them twice: " + heard);
+    r.check(none, "each let go once it stops");
+    play(r, 0.2, [](double t) { return pluck(t, 0.02, 45); });
+    r.check(r.ui().live_key == 45, "a note sounds");
+    r.look([](Context& c) { c.open(PageId::Stage); });
+    play(r, 0.05, [](double) { return 0.0; });
+    r.check(!r.ui().live && r.ui().live_key < 0, "leaving Record ends LIVE and its note");
+    onto(r, 0);
+    r.press(SurfaceButton::TopRight, true); play(r, 0.05, [](double) { return 0.0; });
+    r.press(SurfaceButton::WheelPush); r.run(0.05);
+    r.check(!r.ui().live && r.take() != State::Idle, "a take ends LIVE");
+    r.press(SurfaceButton::WheelPush); r.run(0.05); r.press(SurfaceButton::WheelPush); r.settle();
+    r.press(SurfaceButton::TopRight, true);
+    r.look([](Context& c) { c.select_track(1); });
+    r.run(0.05);
+    r.check(!r.ui().live, "another track ends LIVE");
+    onto(r, 3); r.press(SurfaceButton::TopRight, true);
+    r.check(!r.ui().live, "none on a kit");
+    // Seq Record keeps what LIVE plays.
+    onto(r, 4);
+    r.look([](Context& c) { c.ui.settings.input.threshold = -30; c.input_changed(); });
+    r.press(SurfaceButton::TopRight, true);
+    r.press(SurfaceButton::SeqRecord); r.press(SurfaceButton::Play);
+    play(r, 0.9, [](double t) { return pluck(t, 0.3, 52) * (t < 0.8); });
+    r.press(SurfaceButton::Stop);
+    const auto kept = r.clip(4, r.picked(4));
+    r.check(kept.events.size() == 1 && kept.events[0].key == 52, "SEQ RECORD keeps the note LIVE plays: " + std::to_string(kept.events.size()));
+    r.look([](Context& c) { c.live_off(); });
+    // Guitar and Bass alone.
+    onto(r, 0);
+    r.look([](Context& c) { c.ui.settings.input.notes.sound = NoteSound::Voice; });
+    r.press(SurfaceButton::TopRight, true);
+    r.check(!r.ui().live, "none with SOUND on Voice");
+    r.look([](Context& c) { c.ui.settings.input.notes.sound = NoteSound::Bass; });
+    r.press(SurfaceButton::TopRight, true);
+    r.check(r.ui().live, "LIVE with SOUND on Bass");
+    play(r, 0.5, [](double t) { return pluck(t, 0.02, 28); });
+    r.check(r.ui().live_key == 28, "a bass's low E: " + std::to_string(int(r.ui().live_key)));
+    r.look([](Context& c) { c.ui.settings.input.notes.sound = NoteSound::Piano; });
+    r.run(0.05);
+    r.check(!r.ui().live && r.ui().live_key < 0, "SOUND turned to Piano ends LIVE and its note");
+    r.look([](Context& c) { c.ui.settings.input.notes = NoteTake {}; });
+}
+
 void pages(Rig& r) {
     for (unsigned t = 0; t < 3; ++t) {
         r.look([&](Context& c) { c.select_track(t); c.open(PageId::Stage); });
@@ -128,7 +197,6 @@ void pages(Rig& r) {
     app_profile().record_notes = true;
 }
 
-void onto(Rig& r, unsigned t) { r.look([&](Context& c) { c.select_track(t); c.open(PageId::Stage); c.open(PageId::Record); }); r.run(0.2); }
 
 void the_take(Rig& r) {
     onto(r, 0);
@@ -679,7 +747,7 @@ void network(Rig& r) {
 
 int record_notes_check() {
     unsigned failed = 0;
-    for (auto* part : {pages, the_take, refused, lengths, meanwhile, faint, knobs, bend_lanes, recall, the_pads, program, network}) { auto rig = std::make_unique<Rig>(); part(*rig); failed += rig->failed; }
+    for (auto* part : {played_live, pages, the_take, refused, lengths, meanwhile, faint, knobs, bend_lanes, recall, the_pads, program, network}) { auto rig = std::make_unique<Rig>(); part(*rig); failed += rig->failed; }
     std::printf(failed ? "RECORD_NOTES failed=%u\n" : "record notes ok\n", failed);
     return failed ? 1 : 0;
 }
