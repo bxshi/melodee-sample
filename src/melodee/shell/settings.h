@@ -47,7 +47,7 @@ struct Settings {
     bool full_features = true;
     uint8_t lessons_done = 0; // a bit a lesson finished (shell/lesson.h): its check on LEARN
     bool usage_log = false;   // Settings' doors, K2 USAGE LOG: what the hands do, kept in Melodee/Usage (shell/usage_log.h)
-    uint8_t pad_response = 1; // 0 soft, 1 medium, 2 hard, 3 full level (127, Shift + Pad 1)
+    uint8_t pad_response = 1; // 0 soft, 1 medium, 2 hard, 3 full level (127, Shift + Pad 1), 4 light; light is the list's first (choice())
     uint8_t response_before = 1; // what Shift + Pad 1 goes back to
     bool count_in = false;    // a bar before Seq Record records (phase 2)
     bool rec_quantize = true; // recorded notes onto the pattern's Q, as the MPC (Shift + Pad 10, or SEQ's Rec quantize row)
@@ -270,7 +270,7 @@ struct Settings {
         return names[row % Rows];
     }
     std::string value_text(unsigned row) const {
-        static const char* responses[] {"Soft", "Medium", "Hard", "Full level"};
+        static const char* responses[] {"Light", "Soft", "Medium", "Hard", "Full level"};
         static const char* lights[] {"Track colours", "White", "Off"};
         switch (row) {
         case Palette: return ui::palettes[palette % ui::palettes.size()].name;
@@ -278,7 +278,7 @@ struct Settings {
             int own = ui::palettes[palette % ui::palettes.size()].face;
             return ui::faces[own >= 0 ? unsigned(own) : font % ui::face_choices].name;
         }
-        case PadResponse: return responses[pad_response % 4];
+        case PadResponse: return responses[choice(PadResponse)];
         case PadPressure: return pressure ? "On" : "Off";
         case PadLights: return lights[pad_lights % 3];
         case PadColours: return pad_vivid ? "Vivid" : "Normal";
@@ -348,7 +348,7 @@ struct Settings {
         switch (row) {
         case Palette: palette = uint8_t(step_in(palette % ui::palettes.size(), unsigned(ui::palettes.size()), way)); break;
         case Font: font = uint8_t(step_in(font % ui::face_choices, ui::face_choices, way)); break;
-        case PadResponse: pad_response = uint8_t((pad_response + 4 + way) % 4); break;
+        case PadResponse: set_choice(row, unsigned(int(choice(row)) + 5 + way) % 5); break;
         case PadPressure: pressure = !pressure; break;
         case PadLights: pad_lights = uint8_t((pad_lights + 3 + way) % 3); break;
         case PadColours: pad_vivid = !pad_vivid; break;
@@ -417,7 +417,7 @@ struct Settings {
         switch (row) {
         case Palette: return unsigned(ui::palettes.size());
         case Font: return ui::face_choices;
-        case PadResponse: return 4;
+        case PadResponse: return 5;
         case PadLights: case CaptureQuantize: case SeqFollow: case ShelfOrder: return 3;
         case KnobTakeover: case KnobFxTakeover: case FaderTakeover: return unsigned(Takeover::Count);
         case CaptureBars: return unsigned(capture_lengths.size());
@@ -448,7 +448,7 @@ struct Settings {
         switch (row) {
         case Palette: return palette % ui::palettes.size();
         case Font: return font % ui::face_choices;
-        case PadResponse: return pad_response % 4u;
+        case PadResponse: return (pad_response + 1u) % 5;
         case PadPressure: return pressure;
         case PadLights: return pad_lights % 3u;
         case PadColours: return pad_vivid;
@@ -511,7 +511,7 @@ struct Settings {
         switch (row) {
         case Palette: palette = uint8_t(n); break;
         case Font: font = uint8_t(n); break;
-        case PadResponse: pad_response = uint8_t(n); break;
+        case PadResponse: pad_response = uint8_t((n + 4) % 5); break;
         case PadPressure: pressure = n; break;
         case PadLights: pad_lights = uint8_t(n); break;
         case PadColours: pad_vivid = n; break;
@@ -592,11 +592,15 @@ struct Settings {
         return Takeover((int(t) + count + (way < 0 ? -1 : 1)) % count);
     }
     // A pad's velocity through the response curve.
-    uint8_t velocity(uint8_t v) const {
-        if (pad_response == 3) return 127; // Full Level, as on the MPC
-        if (pad_response == 1 || v == 0) return v;
-        float x = v / 127.0f, curved = std::pow(x, pad_response == 0 ? 0.6f : 1.7f);
-        return uint8_t(std::clamp(int(curved * 127 + 0.5f), 1, 127));
+    uint8_t velocity(uint8_t v) const { return response_velocity(pad_response, v); }
+    // The same for a response given: the Move's audio thread has only that (move/direct_pads.cpp).
+    static uint8_t response_velocity(uint8_t response, uint8_t v) {
+        if (response == 3) return 127; // Full Level, as on the MPC
+        if (response == 1 || v == 0) return v;
+        const float x = v / 127.0f;
+        // Light starts at 24, so the faintest tap is heard (about -12 dB on a kit pad).
+        const float curved = response == 4 ? 24 + 103 * std::sqrt(x) : 127 * std::pow(x, response == 0 ? 0.6f : 1.7f);
+        return uint8_t(std::clamp(int(curved + 0.5f), 1, 127));
     }
 
     std::string text() const {
@@ -655,7 +659,7 @@ struct Settings {
             if (key == "features") { full_features = value != 0; features = true; }
             else if (key == "lessons") lessons_done = uint8_t(std::clamp(value, 0, 255));
             else if (key == "usage_log") usage_log = value != 0;
-            else if (key == "pad_response") pad_response = uint8_t(std::clamp(value, 0, 3));
+            else if (key == "pad_response") pad_response = uint8_t(std::clamp(value, 0, 4));
             else if (key == "pad_lights") pad_lights = uint8_t(std::clamp(value, 0, 2));
             else if (key == "pad_vivid") pad_vivid = value != 0;
             else if (key == "slice_fade") slice_fade = uint8_t(std::clamp(value, 0, int(slice_fades.size()) - 1));
@@ -704,7 +708,7 @@ struct Settings {
             else if (key == "click") click = uint8_t(std::clamp(value, 0, 2));
             else if (key == "click_sound") click_sound = uint8_t(value >= 0 && value < int(click_sound_count) ? value : 0);
             else if (key == "click_level") click_level = uint8_t(std::clamp(value, 0, 100));
-            else if (key == "response_before") response_before = uint8_t(std::clamp(value, 0, 2));
+            else if (key == "response_before") response_before = uint8_t(std::clamp(value, 0, 4)); // 3, never written: medium (toggle_full_level())
             else if (key == "input_source") input.source = InputSource(std::clamp(value, 0, int(InputSource::Count) - 1));
             else if (key == "monitor") input.monitor = Monitor(std::clamp(value, 0, int(Monitor::Count) - 1));
             else if (key == "monitor_before_mic") input.before_mic = int8_t(std::clamp(value, -1, int(Monitor::Count) - 1));

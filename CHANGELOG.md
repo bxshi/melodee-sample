@@ -6,6 +6,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 
 ### Added
 
+- **Light pad response.** **Pad response** in Settings' **PADS** has a fifth choice, **Light**, before **Soft**: gentle taps play louder and the faintest is still heard.
 - **Record to notes.** **SAMPLE RECORD** on a plug-in, keygroup or MIDI track records what you play or sing and writes it as notes into a clip of that track.
   - **SHIFT** + **B1** (**NOTES**) sets what plays (**Voice**, **Guitar**, **Bass**, **Piano** or **Other**), **Mono** or **Poly**, and what happens to bends.
   - After a take, **SENSITIVITY**, **PLAY** and **BENDS** change the clip it made.

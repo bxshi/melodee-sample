@@ -14,7 +14,6 @@
 #include "melodee/shell/pads_in_view.h"
 #include "melodee/shell/shell.h"
 #include <algorithm>
-#include <cmath>
 
 namespace melodee::move {
 
@@ -79,11 +78,8 @@ bool MoveLayer::hand(const MoveInput& in, EngineHost& host) {
     if (processed_ns.load(std::memory_order_acquire) < other_ns) return false;
     const uint32_t value = in.index < direct.size() ? direct[in.index].load(std::memory_order_relaxed) : 0;
     if (!(value & direct_valid) || !in.value) return false;
-    // The pad response, as Settings::velocity() has it (the shell applies it again to the same press).
-    const uint8_t response = direct_response.load(std::memory_order_relaxed);
-    int velocity = in.value;
-    if (response == 3) velocity = 127;
-    else if (response != 1) velocity = std::clamp(int(std::pow(in.value / 127.0f, response == 0 ? 0.6f : 1.7f) * 127 + 0.5f), 1, 127);
+    // The pad response (the shell applies it again to the same press).
+    const uint8_t velocity = Settings::response_velocity(direct_response.load(std::memory_order_relaxed), in.value);
     return host.hand_note((value >> 16) & 0xff, uint16_t(value & 0xffff), int16_t(velocity));
 }
 

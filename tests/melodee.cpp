@@ -1235,6 +1235,31 @@ void settings() {
     soft.pad_response = 0; hard.pad_response = 2; fixed.pad_response = 3;
     CHECK(soft.velocity(40) > 40 && hard.velocity(40) < 40 && medium.velocity(40) == 40 && fixed.velocity(7) == 127);
     CHECK(soft.velocity(127) == 127 && hard.velocity(127) == 127 && hard.velocity(1) >= 1);
+    // Light: louder than soft at every light hit, the faintest tap heard, harder never quieter, full at the top; 0 stays 0.
+    {
+        Settings light;
+        light.pad_response = 4;
+        CHECK(light.velocity(0) == 0 && light.velocity(1) >= 30 && light.velocity(127) == 127);
+        for (unsigned v = 1; v < 127; ++v)
+            CHECK(light.velocity(uint8_t(v)) >= soft.velocity(uint8_t(v)) && light.velocity(uint8_t(v + 1)) >= light.velocity(uint8_t(v)));
+        // First in the list though kept as 4, so the numbers in older files mean what they did.
+        Settings list;
+        CHECK(list.value_text(Settings::PadResponse) == "Medium" && list.choices(Settings::PadResponse) == 5);
+        const char* names[] {"Light", "Soft", "Medium", "Hard", "Full level"};
+        const uint8_t kept_as[] {4, 0, 1, 2, 3};
+        for (unsigned n = 0; n < 5; ++n) {
+            list.set_choice(Settings::PadResponse, n);
+            CHECK(list.pad_response == kept_as[n] && list.choice(Settings::PadResponse) == n && list.value_text(Settings::PadResponse) == names[n]);
+        }
+        list.step(Settings::PadResponse, 1); CHECK(list.pad_response == 4); // round to the first
+        list.step(Settings::PadResponse, -1); CHECK(list.full_level());
+        // Kept in the text, and gone back to after Full Level, across a restart too.
+        light.toggle_full_level();
+        Settings back; back.read(light.text());
+        CHECK(back.full_level());
+        back.toggle_full_level(); CHECK(back.pad_response == 4);
+        Settings again; again.read(back.text()); CHECK(again.pad_response == 4);
+    }
     // Rows step and wrap; the screen stays between 20 and 100.
     Settings c;
     c.step(Settings::Screen, 1); CHECK(c.screen == 100);
