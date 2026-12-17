@@ -161,7 +161,7 @@ int get_more_check(const std::string& work_folder, const std::string& archives) 
         if (m) for (const auto& line : module_lines(s, *m)) out += line.text + "\n";
         return out;
     };
-    auto notice = [&] { return with([](Context& c) { std::string n = c.ui.notice; n.erase(std::remove(n.begin(), n.end(), '\x1f'), n.end()); return n; }); };
+    auto said = [&] { return with([](Context& c) { std::string n = c.ui.notice; n.erase(std::remove(n.begin(), n.end(), '\x1f'), n.end()); return n; }); };
     // The picker's row named `name` in hand, then Push.
     auto pick_row = [&](const std::string& name) {
         if (!until([&](Context&) { const auto v = view(); return !v.looking && std::any_of(v.files.begin(), v.files.end(), [&](const PluginFile& f) { return f.name == name; }); }, 20))
@@ -273,7 +273,7 @@ int get_more_check(const std::string& work_folder, const std::string& archives) 
     check(until([&](Context&) { return fact_of("one") == "Queued"; }, 5), "One queued behind Fake (" + fact_of("one") + ")");
     check(until([&](Context&) { return state().working && state().job.id == "fake"; }, 2), "Fake still installing");
     check(installed("fake") && installed("one"), "both installed, one after the other");
-    check(until([&](Context&) { return notice().find("Installed") == 0; }, 5), "a notice when one is in (" + notice() + ")");
+    check(until([&](Context&) { return said().find("Installed") == 0; }, 5), "a notice when one is in (" + said() + ")");
     with([](Context& c) { c.stop(); return 0; });
     control("fake=good");
 
@@ -293,7 +293,7 @@ int get_more_check(const std::string& work_folder, const std::string& archives) 
     check(with([](Context& c) { return c.track().engine != EngineKind::Plugin; }), "nothing loaded by itself");
     // Another track taken in hand between LOAD and the rack's list: it loads on neither.
     with([](Context& c) { c.module_b3(); c.select_track(1); return 0; });
-    check(until([&](Context&) { return notice() == "Not loaded"; }, 5), "another track in hand: not loaded (" + notice() + ")");
+    check(until([&](Context&) { return said() == "Not loaded"; }, 5), "another track in hand: not loaded (" + said() + ")");
     check(with([](Context& c) { return c.project.tracks[0].engine != EngineKind::Plugin && c.project.tracks[1].engine != EngineKind::Plugin
                                        && c.ui.page == PageId::Modules; }), "on neither track, GET MORE still open");
     with([](Context& c) { c.select_track(0); return 0; });
@@ -312,7 +312,7 @@ int get_more_check(const std::string& work_folder, const std::string& archives) 
     check(get_more(UiState::PluginTarget::Effect, 0, 1), "GET MORE for the effect");
     check(cursor_to("One"), "One in hand");
     press(B::TopMiddle);
-    check(with([](Context& c) { return c.ui.ask == UiState::Ask::None; }) && notice() == "Needed by Two", "One needed by Two: refused (" + notice() + ")");
+    check(with([](Context& c) { return c.ui.ask == UiState::Ask::None; }) && said() == "Needed by Two", "One needed by Two: refused (" + said() + ")");
     check(lines_of("one").find("Two needs it: remove Two first.") != std::string::npos, "and says so, as the page (" + lines_of("one") + ")");
     leave();
     check(get_more(UiState::PluginTarget::NoteFx, 0, 0), "GET MORE for the MIDI FX slot");
@@ -364,13 +364,13 @@ int get_more_check(const std::string& work_folder, const std::string& archives) 
     check(fact_of("fake") == "Not installed" && lines_of("fake").find("Not installed: Fake.") != std::string::npos, "its row says it was not installed (" + lines_of("fake") + ")");
     check(module_catalog_words(state()).rfind("No SD card in the MPC", 0) == 0, "the page says a card is needed");
     press(B::TopRight);
-    check(notice() == "Needs a card" && state().queue.empty(), "INSTALL without a card: says so, nothing queued (" + notice() + ")");
+    check(said() == "Needs a card" && state().queue.empty(), "INSTALL without a card: says so, nothing queued (" + said() + ")");
     press(B::TopLeft); // to the picker: no card
     check(until([&](Context&) { const auto v = view(); return !v.looking && v.root.empty() && v.files.size() == 1 && v.files[0].more; }, 10),
           "no card: the picker's Get more row alone");
     check(view().files.size() == 1 && view().files[0].why == "Needs a card", "saying a card is needed");
     press(B::WheelPush);
-    check(page() == PageId::Plugins && notice() == "Needs a card", "Push on it: says so, stays");
+    check(page() == PageId::Plugins && said() == "Needs a card", "Push on it: says so, stays");
     control("fake=good");
     modules_at = schwung_root;
     manager->set_card(card.string());
@@ -420,14 +420,17 @@ int get_more_check(const std::string& work_folder, const std::string& archives) 
     use_tests_device();
     with([](Context& c) { c.open_plugin_picker(UiState::PluginTarget::Instrument); return 0; });
     check(until([&](Context&) { const auto v = view(); return !v.looking && v.home; }, 20), "the Move's picker");
-    check(listed().empty() || std::none_of(listed().begin(), listed().end(), [](const std::string& n) { return n == "Schwung"; }),
-          "no module: no Schwung folder (" + joined(listed()) + ")");
+    const auto without = listed(); // one copy: begin() and end() of two calls are two lists
+    check(std::none_of(without.begin(), without.end(), [](const std::string& n) { return n == "Schwung"; }),
+          "no module: no Schwung folder (" + joined(without) + ")");
     rack->set_card(card.string());
     modules_at = schwung_root;
     with([](Context& c) { c.plugins->browse(""); return 0; });
     check(until([&](Context&) { const auto v = view(); return !v.looking && v.home && !v.files.empty(); }, 20), "the card with modules");
     check(pick_row("Schwung") && until([&](Context&) { return !view().looking && view().name == "Schwung"; }, 10), "its Schwung folder");
-    check(std::none_of(view().files.begin(), view().files.end(), [](const PluginFile& f) { return f.more; }), "no Get more row (" + joined(listed()) + ")");
+    const auto with_modules = view();
+    check(std::none_of(with_modules.files.begin(), with_modules.files.end(), [](const PluginFile& f) { return f.more; }),
+          "no Get more row (" + joined(listed()) + ")");
 
     std::printf("GET_MORE %u of %u checks passed\n", passed, passed + failed);
     manager->stop();
