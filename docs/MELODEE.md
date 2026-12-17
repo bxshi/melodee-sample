@@ -3237,7 +3237,12 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
 - **In the pickers.** A `Schwung` folder at the top of `Melodee/Plugins`
   while a module is installed, with `Synths`, `Audio FX` and `MIDI FX` for
   each kind there is one of (`folders()` in `schwung/module_plugin.cpp`),
-  rows tagged SCHWUNG. A MIDI effect is listed in the MIDI FX list by
+  rows tagged SCHWUNG. Where Melodee installs modules itself
+  (`Device::on_card`: the MPC; its `PluginKind::more`) the folder is there
+  with none installed too, and ends with a Get more row (`PluginFile::more`,
+  the rack's `more_row()`), which opens GET MORE (below); with no card the
+  picker lists that row alone, saying "Needs a card". The Move has neither:
+  its own Schwung Manager installs. A MIDI effect is listed in the MIDI FX list by
   itself and refused elsewhere (MIDI FX only, `insert_why()`). Synths and
   audio effects open at 44.1 kHz, the rack converting as for Open MPC
   (`fixed_rate`); MIDI effects at the device's rate (`midi_fx.*`:
@@ -3255,9 +3260,35 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   than a module may be (1 GB), 507 no room on the card; each needs
   X-Melodee. Without a manager (melodee-move) every one is 404 and no menu
   has the tab (`bundled_reply()`).
+- **GET MORE** (`pages/modules_page.cpp`, `shell/module_jobs.cpp`,
+  `shell/module_list.*`, PageId::Modules): the manager on the MPC's own
+  screen, opened from the picker's Get more row for the picker's slot:
+  synths for an instrument, audio effects for an effect slot, MIDI effects
+  for a MIDI FX slot, in the catalog's order, installed ones included, then
+  those no slot here takes (Move only, kinds Melodee does not host). It
+  reads `Manager::state()`, a typed `ManagerState` (`schwung/manager_state.h`)
+  that `state_json()` is rendered from, so the screen and the page say the
+  same facts: every 250 ms on the MIDI thread while the page is open, a job
+  runs or a LOAD waits (`Context::modules_tick()`), the manager's lock held
+  only while it copies. Its words are the tab's (`module_list.cpp`: the
+  step and the bytes while downloading, "Installing" where the size is not
+  known; Queued, Removing next; Update, Install again, Installed, Move only,
+  Can't run here; the why lines, needs, Python and its sizes). B3 queues
+  `install()` (UPDATE, INSTALL AGAIN as the tab offers them) or, once
+  installed, LOAD: the rack lists the module's kind folder on its own
+  thread (`browse()`), and the row named by the module's folder is chosen
+  as Push in the picker would (`choose_plugin()`), into the slot the picker
+  was opened for. B2 asks (Ask::RemoveModule) and queues `remove()`;
+  refused, with a notice, while `needed_by` names an installed module. A
+  job's end is a notice, and the header's job pill says it on other pages.
+  Offline (`network` "offline" and no live catalog) the card's copy is
+  listed with its age; INSTALL shows the tab's steps to share the
+  computer's internet, TRY AGAIN refreshes; with no catalog the same steps
+  stand in for the list. Nothing there waits for the network or the card:
+  jobs are the manager's, listing the rack's.
 - **The manager** (`schwung/manager.*`), started where modules live on a
   card (`Device::on_card`): its own thread, one job at a time; the page
-  only queues and reads `state_json()`. `module-catalog.json`
+  and GET MORE only queue and read `state()` / `state_json()`. `module-catalog.json`
   (raw.githubusercontent.com) and `release-metadata.json` (Schwung's
   catalog site) are kept 5 minutes, the last good copy in
   `Melodee/Schwung/manager-cache/` with its age; lists take 15 s and 8 MB

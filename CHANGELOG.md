@@ -19,6 +19,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
   - **Quantum** holds the tail of the sound at its level, so a bass note, a chord or a cymbal sustains for as long as the pad plays. **END** sets where it is held.
 - **Schwung modules.** Synths, audio effects and MIDI effects made for [Schwung](https://github.com/charlesvestal/schwung) on Ableton Move play in Melodee.
   - Install, update and remove them on the web page's new **Modules** tab. Share your computer's internet with the MPC first: the tab shows how on macOS, Windows and Linux. **Install from a file** takes a module's archive without the internet.
+  - Or on the MPC itself: **Get more**, at the end of the plug-in picker's **Schwung** folder, lists the modules for the slot you opened the picker for. **B3** installs one while the song plays, its row showing how far it is, then loads it into that slot. **B2** removes one, once you confirm. Without the internet it lists the catalog it last read and says how to share your computer's internet.
   - They are in the plug-in picker's **Schwung** folder: synths as instruments, audio effects in effect chains, MIDI effects in the MIDI FX list.
   - Their own pages and **My Presets** work with the MPC's controls. The project keeps each module's settings.
   - Modules and everything they save are in `Melodee/Schwung` on the card.

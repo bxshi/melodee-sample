@@ -377,8 +377,9 @@ Screen makers: [Companion screens](../PLUGIN_COMPANIONS.md).
 
 [Schwung](https://github.com/charlesvestal/schwung) is a module system for
 Ableton Move. Its synths, audio effects and MIDI effects play in Melodee.
-Install them from the **Modules** tab of the web page, then pick them as
-you pick a plug-in.
+Install them on the MPC itself, from **Get more** in the plug-in picker, or
+from the **Modules** tab of the web page, then pick them as you pick a
+plug-in.
 
 ### Install a module
 
@@ -416,6 +417,43 @@ internet while it plays.
 (`.tar.gz` or `.tgz`) you downloaded on the computer: drop it on the page or
 click to choose it. The MPC needs no internet for it. The modules it needs
 do not come with it: install them too.
+
+### Install from the MPC
+
+The plug-in picker's **Schwung** folder ends with **Get more**, even before
+any module is installed. Push the encoder on it: the MPC lists Schwung's
+modules for the slot you opened the picker for. A track's instrument lists
+synths, an effect slot audio effects, a MIDI FX slot MIDI effects. Modules
+already installed are in the list too, and at its end the ones that cannot
+run in that slot, such as those that run only on the Move.
+
+- Turn the encoder to move through the list. Push it to read about the
+  module: what it does, who made it, its version, and what it needs (files
+  of your own, a Python of its own and its size, another module it installs
+  first). Turn the encoder to read more; push it again to go back.
+- **B3** (**INSTALL**) installs the module. Its row shows how far it is
+  (**Downloading 1.3 of 3.4 MB**, then **Installing**). The song plays on.
+  Install others meanwhile: they wait their turn (**Queued**). You can leave
+  the list too; the header says **Installing** until it is done.
+- Once a module is installed, the same key says **LOAD**: it loads the
+  module into the slot you opened the picker for. Nothing loads by itself.
+- **B3** says **UPDATE** for a module that has a newer version.
+- **B2** (**REMOVE**) removes an installed module from the card, once you
+  confirm. A module another installed module needs stays: the MPC says which
+  one, and you remove that one first. A project playing the module goes on
+  as after removing it on the web page.
+- **B1** (**BACK**) goes back to the picker.
+
+A module that runs only on the Move, or not on the MPC, is greyed out and
+says why when you open it. It has no install key.
+
+Without the internet the list is the catalog as the MPC last read it, and
+says how old it is. **INSTALL** then says how the MPC goes online: with the
+USB cable in, and your computer sharing its internet (below). **TRY AGAIN**
+asks again. With no catalog read yet, the list shows the same steps.
+
+Without a card, **Get more** says **Needs a card**: modules are kept on the
+card.
 
 ### Share your computer's internet
 
