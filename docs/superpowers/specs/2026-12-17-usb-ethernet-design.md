@@ -1,6 +1,6 @@
 # USB Ethernet on the MPC
 
-Status: proposed, waiting for approval.
+Status: approved by Kerem 2026-12-17, with a PIN on the web page and the page open to the whole network.
 
 ## Why
 
@@ -53,20 +53,28 @@ If the test shows connman does not take the adapter, 2 is the fallback.
   audio dropout count. No app code until it passes.
 - **State.** A small reader finds the Ethernet interface that is not the gadget and has a USB device behind it, and publishes
   None, No cable, Connecting, or Online with its address. It runs off the audio and MIDI threads.
-- **SYSTEM.** A row NETWORK under DEVICES: `No adapter`, `No cable`, `Connecting`, or the address.
+- **SYSTEM.** A row NETWORK under DEVICES: `No adapter`, `No cable`, `Connecting`, or the address. Eight rows of 18 px fill the
+  picture today, so the nine become 16 px. Push opens the NETWORK page: the address, `melodee.local`, the PIN in large
+  digits, and B3 NEW PIN.
 - **Fetches.** The manager's network hook says yes while the adapter is online; otherwise it asks the computer's lease as now.
   No name servers are set for an adapter: the system's resolver is used.
-- **Web page on the network.** Minus / Plus on the NETWORK row: page Off or On, Off at every start. While On, the page answers
-  addresses in the adapter's own network. There is no password: anyone on that network can then use the page, so it is not on
-  by default, and the row shows that it is on. The USB-C rule is unchanged.
+- **Web page on the network.** Open to every device on the network whenever the adapter is online; no switch. Kerem:
+  "make the page available to the entire network since pin code auth will be available".
+- **PIN.** Six random digits, made at each start of Melodee and by NEW PIN, kept in memory only. Entering it signs that browser
+  in with a random session cookie until Melodee stops or NEW PIN. Five wrong PINs, from anyone, stop new sign-ins for 60
+  seconds; browsers signed in carry on. While the port is a USB host, or an adapter is online, every request but the MPC's own
+  needs it, whatever its address. The computer on the USB-C cable needs no PIN, as now.
+- **Screen Mirror** (firmware 1.4, port 8090) answers any network today. It gets the same rule and takes the same cookie.
+- **melodee.local** is answered on one interface only, the first. It must be the one with a cable.
+- **Limit.** The page is plain HTTP: someone able to read the network's traffic can read the PIN and the cookie.
 - **Adapters named `usb*`.** Where the test or a report shows one, networkd is told to leave that interface alone. Not built
   before it is seen.
 
 ## Tests
 
-Host tests for the state reader over a made-up `/sys` tree, the fetch hook's choice, and the page's access rule (USB-C range,
-adapter's network, others; page Off and On). On the MPC: plug, unplug, no cable, USB HOST Off again, one module installed.
+Host tests for the state reader over a made-up `/sys` tree, the fetch hook's choice, the PIN (wrong, locked, renewed) and every
+route refused without it. On the MPC: plug, unplug, no cable, USB HOST Off again, sign in from a phone, one module installed.
 
-## Open
+## Needed
 
-Kerem: whether the web page may open to the network this way. An adapter and a powered hub are needed for the test.
+An adapter and a powered hub for the test on the MPC.
