@@ -15,6 +15,11 @@ Pages:
     /catalog/module-catalog.json, /catalog/release-metadata.json   a catalog of six modules made for the tests
     /raw/<owner>/<repo>/<branch>/release.json                       a repository's release.json, or 404 where it has none
     /github/<owner>/<repo>/releases/latest/download/<asset>         a redirect to the asset's archive on `secure`
+    /github/astral-sh/python-build-standalone/releases/download/<tag>/<file>
+                                                                    the Python release (python.h): a redirect to the
+                                                                    archives' file of that name, else their python.tar.gz,
+                                                                    on `secure` (the control's python=: good, other,
+                                                                    cut, slow)
     /files/<archive>                                                an archive the test made, whole
     /cut/<archive>                                                  its length said, half of it sent, the connection cut
     /slow/<archive>                                                 sent 16 KB at a time, 20 times a second
@@ -27,7 +32,7 @@ Pages:
 
 and the test's own: /count?path=<path> (how often it was asked), /log (each page asked, in order, as "<server>
 <path>"), /agents (each User-Agent seen), /headers (each header's name seen), /control?<module>=<release> (what
-release.json says of a module: good, cut, slow, unsized, pause, http), /clear (the log emptied). Nothing here reaches the internet.
+release.json says of a module: good, cut, slow, unsized, pause, http; webstream=: its version, 1 or 2), /clear (the log emptied). Nothing here reaches the internet.
 
 With `page` (the web page's tests, tests/test_web_server.py), the catalog also holds Schwung's own cut to eleven
 (tests/schwung/catalog/, its taxonomy and release dates too, none installable here) and modules whose text is HTML, as
@@ -40,7 +45,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 # Archives the asset names lead to (the test's make_archives()).
 ASSETS = {"fake-module.tar.gz": "good-2.tar.gz", "pair-module.tar.gz": "two.tar.gz", "flat-module.tar.gz": "flat.tar.gz"}
@@ -67,6 +72,7 @@ def catalog(page=False):
             module("flat", "audio_fx", "test/flat", "flat-module.tar.gz"),
             module("samplerobot", "tool", "test/robot", "robot-module.tar.gz"),
             module("future", "audio_fx", "test/future", "future-module.tar.gz", min_host_version="9.0.0"),
+            module("webstream", "sound_generator", "test/webstream", "webstream-module.tar.gz"),  # comes with Python
         ],
     }
     if page:
@@ -164,6 +170,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send(404)
             self.send_response(302)
             self.send_header("Location", f"{site.secure}/files/{archive}")
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
+        if path.startswith("/github/astral-sh/python-build-standalone/releases/download/"):
+            file = site.python(unquote(path.rsplit("/", 1)[1]))
+            if not file:
+                return self.send(404)
+            self.send_response(302)
+            self.send_header("Location", file if file.startswith("http") else f"{site.secure}/{file}")
             self.send_header("Content-Length", "0")
             return self.end_headers()
         if path == "/redirect":
@@ -325,10 +339,26 @@ class CatalogServer:
                    "pause": f"{self.plain}/pause/good-2.tar.gz",
                    "http": f"http://localhost:{self.servers[0].server_address[1]}/files/good-2.tar.gz"}[fake]
             return {"version": "3.0.0" if fake in ("slow", "unsized") else "2.0.0", "download_url": url}
+        if repository == "test/webstream/main":
+            with self.lock:
+                version = self.control.get("webstream", "1")
+            return {"version": {"1": "0.5.1", "2": "0.6.0"}[version],
+                    "download_url": f"{self.plain}/files/webstream-{version}.tar.gz"}
         if repository == "test/pair/main":  # the multi-module shape: one repository, two catalog entries
             return {"modules": {"one": {"version": "1.0.0", "download_url": f"{self.plain}/files/one.tar.gz"},
                                 "two": {"version": "2.0.0", "download_url": f"{self.plain}/files/two-only.tar.gz"}}}
         return None
+
+    def python(self, name):
+        """Where the Python release `name` leads (a path on `secure`, or an address), as the control says; None: none."""
+        if not name.startswith("cpython-3.13.18+20261215-aarch64"):
+            return None
+        with self.lock:
+            kind = self.control.get("python", "good")
+        if kind == "good" and (self.archives / name).is_file():  # the release itself (tools/schwung_check.py)
+            return f"files/{name}"
+        return {"good": "files/python.tar.gz", "other": "files/python-other.tar.gz", "cut": "cut/python.tar.gz",
+                "slow": "slow/python.tar.gz"}[kind]
 
     def environment(self):
         """What the manager's tests are given: Schwung's addresses here, the CA, plain http from here and from the

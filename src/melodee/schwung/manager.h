@@ -5,6 +5,7 @@
 #include "melodee/schwung/archive.h"
 #include "melodee/schwung/catalog.h"
 #include "melodee/schwung/installer.h"
+#include "melodee/schwung/python.h"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -39,10 +40,17 @@
 // none. A catalog that cannot be fetched is the last good copy (in memory, else the card's), with its age. Install
 // fetches what a module needs first (install_order()); release.json names the download and the version, and without one
 // the repository's latest release asset is taken, with module.json's own version.
+//
+// A module of python.h's table (Webstream) gets a Python of its own with it, one job: its archive, then the Python
+// release file (python.h, from GitHub's releases, ManagerSources::python) fetched the same way into manager-cache/, its
+// length and sum checked (another is refused, saying so), added to the module's unpacked folder before it is marked
+// (installer.h `add`), and both removed from manager-cache/ after; one installed from a file fetches it as it
+// installs. The job's progress counts both downloads.
 namespace schwung {
 
 struct ManagerSources {
     std::string catalog, metadata, raw, github; // module-catalog.json, release-metadata.json, raw files, releases
+    PythonRelease python = python_release();    // below `github`: pinned (the tests' own stand-in, its own sum)
 };
 // Schwung Manager's own addresses (v1.10.0), each replaced by $MELODEE_SCHWUNG_CATALOG, $MELODEE_SCHWUNG_METADATA,
 // $MELODEE_SCHWUNG_RAW or $MELODEE_SCHWUNG_GITHUB where set (the tests' servers; plain http from one only where
@@ -61,6 +69,9 @@ struct ManagerLimits {
     std::function<bool(int top)> mounted;
     // The bytes free where the file `file` (opened) is; unset: fstatvfs().
     std::function<uint64_t(int file)> room;
+    // Where a module's Python is prepared, in RAM (python.h add_python()); empty: $MELODEE_SCHWUNG_RUN, else
+    // mpc_device.h run_folder.
+    std::string ram;
 };
 
 class Manager {
@@ -102,6 +113,9 @@ public:
     bool install(const std::string& id);
     bool remove(const std::string& id);
     bool update_all();
+    // An installed module's setting typed on the page (installer.h Setting): its secrets/<key>.txt written, or deleted
+    // where `value` is empty. The value is never shown again: not in the state's job, queue or last.
+    bool set_setting(const std::string& id, const std::string& key, const std::string& value);
     bool install_file(const std::string& path); // an uploaded archive, deleted afterwards (not queued: the caller's;
                                                 // dropped or cleared by stop(): deleted too)
     // A module's archive sent from the web page, on the page's thread (web/schwung_routes.h): `length` bytes, read by
@@ -129,15 +143,18 @@ public:
     //
     // catalog.at: when the copy held was fetched (the card's copy: its file's time), seconds since 1970, 0 none; age: how
     // old it is by the MPC's clock, seconds (null none). network.state: unknown, online, offline, certificate or
-    // no_library. card: the card's Schwung folder, "" none. job: null, or {do, id, step, done, total} (step: catalog,
-    // release, download, install, remove; done and total in bytes while downloading, total 0 until known). queue: [{do,
+    // no_library. card: the card's Schwung folder, "" none. job: null, or {do, id, step, done, total} (do: refresh,
+    // install, remove, update_all, install_file, setting; step: catalog, release, download, install, remove, setting;
+    // done and total in bytes while downloading, total 0 until known). queue: [{do,
     // id}]. last: null, or the last job's {do, id, ok, why} (ok with a why: installed, part of the old version held).
     // upload: the most bytes an upload may be, and why one would be refused now before it is read ("" none), for the
     // page to say so before it sends one.
     // taxonomy: the catalog's. modules: each of the catalog's, and each installed one it does not list, with its fields
     // (id, name, description, author, type, subcategory, repo, branch, asset, min_host, requires, tags, needs, latest,
     // published, in_catalog) and installed, installed_version, update, support (yes, move_only, not_working), why_not,
-    // needed_by.
+    // needed_by; python: null, or what comes with it, {fetch, card} (bytes fetched, about what it takes on the card);
+    // again: "", or why an installed one is to be installed again (its Python is not there); settings: an installed
+    // one's [{key, label, help, url, set}] (installer.h Setting: whether one is kept, never what).
     std::string state_json();
     bool take_changed();         // modules installed or removed since: plug-ins look again
     bool busy_with_card() const; // a job is using the card, or the card has not been let go yet
@@ -147,10 +164,11 @@ public:
 
 private:
     struct Job {
-        enum class Kind { Refresh, Install, Remove, UpdateAll, File } kind = Kind::Refresh;
+        enum class Kind { Refresh, Install, Remove, UpdateAll, File, Setting } kind = Kind::Refresh;
         std::string id; // the module, or the file
         bool forced = true; // a refresh asked for (not one state_json() queued)
-        std::string label;  // a file's, as the page shows it: an upload's name as it was sent (shown_name())
+        std::string label;  // a file's, as the page shows it: an upload's name as it was sent (shown_name()); a setting's key
+        std::string value;  // a setting's
         const std::string& shown() const { return kind == Kind::File ? label : id; }
     };
     using Clock = std::chrono::steady_clock;
@@ -198,7 +216,15 @@ private:
     void look_at_card();                    // ...and kept for the state
     bool install_with_needs(const std::string& id, std::string& why);
     bool install_module(const CatalogModule& module, std::string& why);
+    // A download into the card's manager-cache/`name`, as `id`'s job: `base` bytes of the job's progress before it,
+    // `more` to come after it. `fetched`: its bytes.
+    bool download(const std::string& id, const std::string& url, const char* name, uint64_t base, uint64_t more,
+                  uint64_t& fetched, std::string& why);
+    bool fetch_python(const std::string& id, uint64_t base, std::string& why); // the release, checked
+    // What install_archive() adds to a module (its Python where it gets one); `fetched`: the release is in the cache.
+    AddToModule python_adder(bool& fetched);
     bool remove_one(const std::string& id, std::string& why);
+    bool save_setting(const Job& job, std::string& why);
     bool update_every(std::string& why);
     bool install_upload(const Job& job, std::string& id, std::string& why);
     std::string name_of(const std::string& id, const std::vector<Installed>& here = {}) const;

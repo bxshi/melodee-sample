@@ -506,6 +506,42 @@ Big synths made for the Move, such as Helm, Vial and Surge XT, can use most
 of the MPC's power: if the sound breaks up, play fewer notes or
 [freeze the track](tracks.md#freeze-a-track).
 
+### Webstream
+
+Webstream searches YouTube, SoundCloud, archive.org and Freesound, digs
+crates on Discogs, and plays what it finds. It needs Python for every
+search and every play, and the MPC has none, so Webstream comes with a
+Python of its own: installing it installs that Python too, into its folder
+on the card. Its **Details** say what comes with it: about 26 MB more to
+download, and about 41 MB on the card. Updating Webstream gets that Python
+again; removing Webstream removes it. Melodee prepares it once, as it
+installs, so the install takes a little longer than the download.
+
+A Webstream installed by an earlier Melodee, or copied onto the card, has
+no Python: it loads, but cannot search or play. Its row says so: click
+**Install again**.
+
+Webstream needs the computer's internet (see
+[Share your computer's internet](#share-your-computers-internet)) while it
+searches and plays: it reaches the sites it searches, and, as it installs,
+GitHub, where its Python comes from. Installed from a file too, it fetches
+its Python, so share the internet first.
+
+Two of its sources need a key of your own, free, typed in the module's
+settings: on the **Modules** tab, click **Details** on Webstream's row and
+type it under **Settings**, then click **Save**. Melodee keeps it on the
+card, in Webstream's `secrets` folder, and does not show it again; **Clear**
+deletes it. Updating Webstream keeps it.
+
+- **Crate Dig** needs a Discogs token: without one, Discogs refuses its
+  searches. Webstream's own help calls it optional, but on the MPC it is
+  not. Make one on discogs.com, signed in: **Settings**, **Developers**,
+  **Generate new token**. Type it under **Discogs Token**.
+- **Freesound** needs an API key. Apply for one, signed in to freesound.org,
+  at freesound.org/apiv2/apply, then type it under **FreeSound API Key**.
+
+YouTube, SoundCloud and archive.org need no key.
+
 ### Where modules keep their files
 
 Modules, and everything they save, are on the card in `Melodee/Schwung`,
@@ -533,11 +569,8 @@ User Library find it in `Melodee/Schwung/UserData/UserLibrary`.
 - **Can't run here**: a few modules show this on their row, with the
   reason, for example one that crashes Melodee, needs a part of the Move the
   MPC does not have, or needs a newer Schwung than Melodee carries. The tab
-  does not install them. Structor, StreamRTSP, AirPlay and Webstream are
-  among them. The MPC has no Avahi, which AirPlay needs, and no Python, which
-  Webstream needs for every search and every play. So YouTube, SoundCloud,
-  archive.org, Freesound and crate digging in Webstream do not work on the
-  MPC. Radio Garden does; it needs the computer's internet.
+  does not install them. Structor, StreamRTSP and AirPlay are among them.
+  The MPC has no Avahi, which AirPlay needs.
 
 ### When a module does not load
 

@@ -40,6 +40,21 @@ Reply queue(schwung::Manager& manager, bool lent, bool needs_card, const std::fu
     return queued(what);
 }
 
+// A setting typed on the page: the body its value (a key or a token, never in the address), 1 KB at the most.
+Reply setting(schwung::Manager& manager, bool lent, const std::string& id, const std::string& key, const Request& request,
+              const Body& body) {
+    if (!manager.knows(id, true)) return refused(400, "No module of the catalog or the card is called that");
+    if (key.empty()) return refused(400, "Which setting?");
+    if (request.length > 1024) return refused(413, "That is too long for a key or a token");
+    std::string value(size_t(request.length), '\0');
+    for (size_t at = 0; at < value.size();) {
+        const long got = body(&value[at], value.size() - at);
+        if (got <= 0) return refused(400, "The setting stopped before the end");
+        at += size_t(got);
+    }
+    return queue(manager, lent, true, [&] { return manager.set_setting(id, key, value); }, id);
+}
+
 Reply upload(schwung::Manager& manager, bool lent, const Request& request, const Body& body) {
     // A module's archive by its name, as Schwung Manager takes one (.tar.gz, .tgz), whatever else the name holds: the
     // card's file is named by the manager, the name sent only shown.
@@ -103,7 +118,8 @@ bool modules_request(schwung::Manager* manager, bool card_lent, const Request& r
     } else if (path == "/schwung/remove") {
         out = m.knows(id, true) ? queue(m, card_lent, true, [&] { return m.remove(id); }, id)
                                 : refused(400, "No module of the catalog or the card is called that");
-    } else if (path == "/schwung/upload") out = upload(m, card_lent, request, body);
+    } else if (path == "/schwung/setting") out = setting(m, card_lent, id, query_of(request, "key"), request, body);
+    else if (path == "/schwung/upload") out = upload(m, card_lent, request, body);
     return true;
 }
 

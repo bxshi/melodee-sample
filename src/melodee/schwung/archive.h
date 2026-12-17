@@ -3,6 +3,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 
 // A module's .tar.gz, unpacked by Melodee itself (no tar is run) into a folder of the card: exFAT, so no links, no
@@ -14,6 +15,9 @@ namespace schwung {
 struct UnpackLimits {
     uint64_t free_bytes = 0;                   // free on the card; 0: measured where `into` is
     const std::atomic<bool>* stop = nullptr;   // set: unpacking ends ("stopped") and `into` is left for the caller
+    // Set: only the entries it keeps, by their name in the archive, are unpacked; the others are passed over unread
+    // (a module's Python, python.h: the parts of its release it uses).
+    std::function<bool(const std::string& name)> keep;
 };
 // The space an archive leaves free on the card at the least.
 constexpr uint64_t unpack_reserve = 64ull << 20;

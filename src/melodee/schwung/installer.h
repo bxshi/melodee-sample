@@ -3,6 +3,7 @@
 #pragma once
 #include "melodee/schwung/catalog.h"
 #include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -17,7 +18,7 @@
 // (config.json, secrets/, and every file the new version does not ship: banks, ROMs, MIDI files) moved into it and the
 // rest of the old one removed. After the two renames of the swap, install_archive() leaves the rest to
 // finish_interrupted(), which does it the same way after a cut: one path, proved once. MELODEE_SCHWUNG_CUT=<step> (the
-// tests) ends the process at a step, as a pulled card or a power cut would: unpacked, kept, versioned, marked, aside,
+// tests) ends the process at a step, as a pulled card or a power cut would: unpacked, added, kept, versioned, marked, aside,
 // placed, listed, carrying, carried, dropping, finishing, taken (a removal); removing:<n> once the n-th entry of what
 // it removes is gone (removing:<n>:reverse takes each folder's entries last name first).
 //
@@ -45,7 +46,24 @@
 // followed through a link. A module's top may not ship a name starting ".melodee-": the archive is refused.
 namespace schwung {
 
-struct Installed { std::string id, name, version, type, folder, installed_at; std::vector<std::string> needs; };
+// What a module's settings-schema.json asks the user for, as Schwung Manager shows it: each item of type "password" (an
+// API key, a token), typed on the page and kept in <folder>/secrets/<key>.txt, which the module reads; never shown
+// again. Other types are not offered.
+struct Setting {
+    std::string key, label, help, url; // url: an https:// page where one is made (help_url), else empty
+    bool set = false;                  // its file is there, and not empty
+};
+struct Installed {
+    std::string id, name, version, type, folder, installed_at;
+    std::vector<std::string> needs;
+    bool lacks_python = false; // one that gets a Python of its own (python.h) without it: installed by an earlier Melodee
+    std::vector<Setting> settings;
+};
+std::vector<Setting> settings_of(const std::string& folder);
+// <folder>/secrets/<key>.txt written whole (mode 0600), or deleted where `value` is empty, for a key settings_of()
+// lists; refused (with why) for any other key, or a value over 1 KB or with a line break or control character in it.
+// Spaces at its ends are not kept.
+bool set_secret(const std::string& folder, const std::string& key, const std::string& value, std::string& why);
 // Each module in the kind folders (one with a module.json naming its id), by id; `folder` its path. What only the
 // catalog knows (`needs`, `installed_at`) is empty until from_catalog().
 std::vector<Installed> installed_in(const std::string& modules_root);
@@ -64,8 +82,14 @@ std::vector<std::string> needing(const std::string& id, const std::vector<Instal
 // is the MPC's own storage. Refused where the folder for the id holds another module's module.json, where another
 // name is the same one on the card (case), where the module ships a name the installer keeps, or where a change of
 // the id is held or not finished. True with `why` set: installed, and part of the old version held or not finished.
+// `add`, where given: what is added to the module once it is unpacked and checked, before anything of the user's is
+// kept in it and before it is marked (a module's Python: manager.h), given its id and its unpacked folder; false with
+// `why` refuses the install (`stop` set: left as a stopped unpack is), so the module and what is added come together
+// or not at all.
+using AddToModule = std::function<bool(const std::string& id, const std::string& folder, std::string& why)>;
 bool install_archive(const std::string& archive, const std::string& modules_root, const std::string& id, const std::string& version,
-                     std::string& installed_id, std::string& why, const std::atomic<bool>* stop = nullptr);
+                     std::string& installed_id, std::string& why, const std::atomic<bool>* stop = nullptr,
+                     const AddToModule& add = {});
 bool remove_module(const std::string& modules_root, const std::string& id, std::string& why); // refused as install is
 // At a card's arrival, and before each install and removal: an unplaced version removed (or put in place where it is
 // marked whole and no version of it is left), an old version put back when the new one is not in place or settled with

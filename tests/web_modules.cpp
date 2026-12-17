@@ -252,7 +252,12 @@ void test_with_manager(const fs::path& archives, const fs::path& work) {
     schwung::ManagerLimits limits;
     limits.mounted = [](int) { return true; }; // the card is a folder here
     limits.room = [&](int) { return room.load(); };
-    schwung::Manager manager(schwung::schwung_sources(), limits);
+    limits.ram = (work / "ram").string(); // where a Python is prepared (python.h)
+    fs::create_directories(limits.ram);
+    auto sources = schwung::schwung_sources();
+    sources.python.sha256 = read(archives / "python.sha256"); // the stand-in's (tests/test_schwung_manager.py make_python())
+    sources.python.size = fs::file_size(archives / "python.tar.gz");
+    schwung::Manager manager(sources, limits);
     manager.start();
     manager.set_card(card.string());
     Page page;
@@ -311,6 +316,24 @@ void test_with_manager(const fs::path& archives, const fs::path& work) {
     CHECK(bool(last_of(port, "update_all", "")["ok"]));
     CHECK(ask(port, "POST", "/schwung/refresh").status == 202);
     CHECK(settled(port));
+
+    // A setting typed on the page: the body its value, never in the address nor in the state afterwards.
+    CHECK(ask(port, "POST", "/schwung/install?id=webstream").status == 202);
+    last = last_of(port, "install", "webstream");
+    CHECK(bool(last["ok"]));
+    if (!bool(last["ok"])) std::cerr << "webstream: " << text(last["why"]) << "\n";
+    const auto token_file = card / "Melodee/Schwung/modules/sound_generators/webstream/secrets/discogs_token.txt";
+    CHECK(ask(port, "POST", "/schwung/setting?id=webstream&key=discogs_token", "tok-42").status == 202);
+    last = last_of(port, "setting", "webstream");
+    CHECK(bool(last["ok"]) && read(token_file) == "tok-42\n");
+    got = ask(port, "GET", "/schwung/state");
+    CHECK(got.body.find("tok-42") == std::string::npos && got.body.find("\"discogs_token\"") != std::string::npos);
+    CHECK(ask(port, "POST", "/schwung/setting?id=webstream&key=discogs_token", std::string(1025, 'a')).status == 413);
+    for (const char* target : {"/schwung/setting?id=nope&key=discogs_token", "/schwung/setting?id=webstream", "/schwung/setting?id=&key=k"})
+        CHECK(ask(port, "POST", target, "x").status == 400);
+    CHECK(ask(port, "POST", "/schwung/setting?id=webstream&key=discogs_token", "").status == 202
+          && bool(last_of(port, "setting", "webstream")["ok"]) && !fs::exists(token_file));
+    CHECK(ask(port, "POST", "/schwung/remove?id=webstream").status == 202 && bool(last_of(port, "remove", "webstream")["ok"]));
 
     // The queue full: 409, saying so.
     control("fake=slow");

@@ -3270,11 +3270,43 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   1.10.0, the Schwung whose code Melodee carries; `not_working` lists
   modules found not to work on the MPC, with the reason the tab shows:
   structor (it crashes Melodee), streamrtsp (its phone must be on the
-  device's own network), airplay (it needs the Move's AirPlay helper and
-  Avahi, which the MPC lacks) and webstream (it needs Python for every
-  search and every play, which the MPC lacks). `tools/schwung_check.py` runs the catalog's
+  device's own network) and airplay (it needs the Move's AirPlay helper and
+  Avahi, which the MPC lacks). `tools/schwung_check.py` runs the catalog's
   modules in the build image. An upload goes to `manager-cache/upload-<n>.tar.gz` and installs
-  alone, without what it needs.
+  alone, without what it needs. A module's settings (its
+  `settings-schema.json`'s password items: keys, tokens) are typed on the
+  tab and written by a job of their own into its `secrets/<key>.txt` (mode
+  0600 where modes are kept), as Schwung Manager does; the state says
+  whether one is kept, never what.
+- **A Python of its own** (`schwung/python.*`). Webstream (`needs_python()`)
+  runs Python for every search and every play; the MPC has none. Its
+  install fetches python-build-standalone's cpython 3.13.18 (release
+  20261215, aarch64-unknown-linux-gnu, install_only_stripped, 27,388,148
+  bytes, SHA-256 pinned in `python.cpp`) from GitHub through the same
+  client and limits, after the module, as one job with one progress; a
+  wrong size or sum is refused. An upload of the module fetches it too. The
+  installer's hook (`install_archive()`'s `add`) puts it into the
+  unpacked module before the swap, so module and Python come in together
+  or not at all, and go out together. In RAM (`$MELODEE_SCHWUNG_RUN`,
+  `python-<pid>-<n>`, removed after), the release is unpacked without
+  tests, tkinter, idlelib, turtledemo, ensurepip, pip, headers and
+  libpython, and its own python3.13 (posix_spawn, SCHED_IDLE, `-I -S -B`)
+  precompiles the standard library into `lib/python313.zip` (unchecked
+  hash .pyc, stored) and the module's `bin/yt-dlp` zipapp into a new one
+  whose start line is `#!/bin/sh` and `exec "${0%/*}/python3"` (0.5.1's
+  says `#!/usr/bin/env python3`, which would find the system's). A
+  `sitecustomize.py` in the zip spaces the lines the daemon writes to the
+  plug-in 4 ms apart (0.5.1's reader takes one line per read). On the card:
+  `bin/python3`, `lib/python313.zip`, `lib/python3.13/lib-dynload/` (60
+  shared objects) and `lib/python.melodee`, written last, which
+  `has_python()` reads; about 41 MB with yt-dlp's precompiled copy. The
+  card is noexec: `mpc_device.cpp` stages python3, the shared objects and
+  yt-dlp to RAM with the module's other programs, and the module's own
+  `PATH` (its `bin` first) finds that python3. In the build image the
+  whole Python step takes about 2 s; yt-dlp starts in 90 ms against 355 ms
+  as shipped. A Webstream without its Python (an earlier Melodee's) loads
+  as before and its row offers **Install again**. Fetched, not shipped:
+  nothing of it is in Melodee's build or packages (`THIRD_PARTY.md`).
 - **The installer** (`schwung/installer.*`, `archive.*`): a new version is
   unpacked beside the old one (`modules/.installing`), checked and swapped
   in whole, keeping `config.json`, `secrets/` and every file the new
@@ -3382,8 +3414,9 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   would.
 - **Not covered.** As for every plug-in, a module's values take no undo
   and no Motion. Schwung's My Presets names a preset on Schwung's own
-  keyboard (encoder, push, B1 cancels), not Melodee's naming screen. The
-  MPC has no Python: Webstream, which needs it, is listed as not working.
+  keyboard (encoder, push, B1 cancels), not Melodee's naming screen.
+  Webstream's own Python is not yet tried on the MPC (only in the build
+  image, through `tools/schwung_check.py`).
 - **On the MPC** (2026-12-17): a four-note chord takes about 80 % of the
   audio time in Helm, 60 % in Vial, 37 % in Surge XT. A module removed
   while a project uses it plays on until the project is closed; opened

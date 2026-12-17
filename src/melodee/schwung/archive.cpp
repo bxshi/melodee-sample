@@ -599,6 +599,10 @@ bool Unpacker::run() {
         long_link.clear();
         last = name;
         if (stopping()) return stop();
+        if (limits.keep && !limits.keep(name)) { // passed over: its data unread, nothing made
+            if (!in.skip((size + block - 1) / block * block)) return fail_stream();
+            continue;
+        }
 
         std::vector<std::string> parts;
         if (!parts_of(name, parts, name)) return false;

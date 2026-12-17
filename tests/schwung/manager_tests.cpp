@@ -19,6 +19,7 @@
 #include "melodee/schwung/installer.h"
 #include "melodee/schwung/manager.h"
 #include "melodee/schwung/module_host.h"
+#include "melodee/schwung/python.h"
 #include "melodee/shell/update.h"
 #include <juce_core/juce_core.h>
 #include <dlfcn.h>
@@ -280,7 +281,7 @@ void test_support() {
     CHECK(schwung::support_of(module, why) == schwung::Support::MoveOnly);
     // Found not to work on the MPC (tools/schwung_check.py): marked, with why; any other, as its kind.
     module.min_host.clear();
-    for (const char* id : {"structor", "streamrtsp", "airplay", "webstream"}) {
+    for (const char* id : {"structor", "streamrtsp", "airplay"}) {
         module.id = id;
         module.type = std::string(id) == "structor" ? "audio_fx" : "sound_generator";
         CHECK(schwung::support_of(module, why) == schwung::Support::NotWorking);
@@ -290,10 +291,9 @@ void test_support() {
     module.id = "airplay";
     CHECK(schwung::support_of(module, why) == schwung::Support::NotWorking
           && why == "it needs the AirPlay helper the Move has (Avahi), which the MPC doesn't have");
-    // Webstream: its searches and plays all go through a Python program (Task 8C, item 7), and the MPC has no Python.
+    // Webstream: its searches and plays all go through a Python program, which comes with it (python.h).
     module.id = "webstream";
-    CHECK(schwung::support_of(module, why) == schwung::Support::NotWorking
-          && why == "it needs Python for every search and every play, which the MPC doesn't have");
+    CHECK(schwung::support_of(module, why) == schwung::Support::Yes && why.empty());
     module.id = "cloudseed";
     module.type = "audio_fx";
     CHECK(schwung::support_of(module, why) == schwung::Support::Yes);
@@ -2245,6 +2245,435 @@ void test_limits_and_room() {
 
 } // namespace
 
+// ---------------------------------------------------------------- a module's Python (python.h)
+
+// What the stand-in release's sum is (the test's hashlib), and a manager that fetches it from the stand-in.
+schwung::PythonRelease stand_in_python() {
+    schwung::PythonRelease release = schwung::python_release();
+    release.sha256 = read(archive("python.sha256"));
+    release.size = fs::file_size(archive("python.tar.gz"));
+    return release;
+}
+schwung::ManagerLimits python_limits() {
+    auto limits = test_limits();
+    limits.ram = work + "/ram";
+    return limits;
+}
+bool ram_clean() {
+    std::error_code error;
+    return !fs::exists(work + "/ram", error) || fs::is_empty(work + "/ram", error);
+}
+// The names a zip holds (the standard library's: no start line before it).
+std::vector<std::string> zip_names(const fs::path& zip) {
+    std::vector<std::string> out;
+    juce::ZipFile file(juce::File(zip.string()));
+    for (int n = 0; n < file.getNumEntries(); ++n) out.push_back(file.getEntry(n)->filename.toStdString());
+    return out;
+}
+bool has(const std::vector<std::string>& names, const std::string& name) { return std::find(names.begin(), names.end(), name) != names.end(); }
+// What running `program` prints (stdout and stderr), and its exit.
+std::string run_out(const std::string& command, int& code) {
+    std::string out;
+    FILE* pipe = ::popen((command + " 2>&1").c_str(), "r");
+    char buffer[512];
+    while (pipe && std::fgets(buffer, sizeof buffer, pipe)) out += buffer;
+    code = pipe ? ::pclose(pipe) : -1;
+    return out;
+}
+// A Webstream with its Python, as the installer leaves it: what it holds, and what runs.
+void check_python_in(const fs::path& folder) {
+    CHECK(schwung::has_python(folder.string()));
+    CHECK(read(folder / "bin/python3").rfind("#!/bin/sh\n", 0) == 0); // the stand-in's python3.13
+    CHECK(fs::is_regular_file(folder / "lib/python3.13/lib-dynload/math.cpython-313-aarch64-linux-gnu.so")
+          && fs::is_regular_file(folder / "lib/python3.13/lib-dynload/_ssl.cpython-313-aarch64-linux-gnu.so"));
+    CHECK(!fs::exists(folder / "lib/python3.13/lib-dynload/_tkinter.cpython-313-aarch64-linux-gnu.so")
+          && !fs::exists(folder / "lib/python3.13/lib-dynload/_testcapi.cpython-313-aarch64-linux-gnu.so"));
+    CHECK(!fs::exists(folder / "lib/libpython3.13.so.1.0") && !fs::exists(folder / "lib/libtcl9.0.so") && !fs::exists(folder / "include")
+          && !fs::exists(folder / "bin/pip3") && !fs::exists(folder / "lib/python3.13/test") && !fs::exists(folder / "lib/python3.13/os.py"));
+    // Few files: the binary, the zip, the shared objects kept, the name that says it is there.
+    size_t files = 0;
+    std::error_code listed;
+    for (fs::recursive_directory_iterator it(folder / "lib", listed), end; !listed && it != end; it.increment(listed)) files += it->is_regular_file();
+    CHECK(files == 4);
+    const auto names = zip_names(folder / "lib/python313.zip");
+    CHECK(has(names, "os.pyc") && has(names, "encodings/__init__.pyc") && has(names, "sitecustomize.pyc") && has(names, "LICENSE.txt"));
+    CHECK(has(names, "broken.py") && !has(names, "os.py")); // what does not compile stays its source
+    for (const char* dropped : {"test/test_os.pyc", "tkinter/__init__.pyc", "idlelib/idle.pyc", "ensurepip/__init__.pyc",
+                                "site-packages/pip/__init__.pyc", "__pycache__/os.cpython-313.pyc", "lib-dynload/math.cpython-313-aarch64-linux-gnu.so"})
+        CHECK(!has(names, dropped));
+    // yt-dlp: a start line that runs the Python beside it, then its zip precompiled; run as a program it runs.
+    const auto program = read(folder / "bin/yt-dlp");
+    CHECK(program.rfind("#!/bin/sh\nexec \"${0%/*}/python3\" \"$0\" \"$@\"\nexit 1\n", 0) == 0);
+    CHECK(program.find("__main__.pyc") != std::string::npos && program.find("yt_dlp/__init__.pyc") != std::string::npos
+          && program.find("yt_dlp/data.txt") != std::string::npos);
+    std::error_code error; // exFAT has no modes: its files run as they are
+    fs::permissions(folder / "bin/yt-dlp", fs::perms::owner_all, error);
+    fs::permissions(folder / "bin/python3", fs::perms::owner_all, error);
+    int code = 0;
+    const auto said = run_out("env PATH=/usr/local/bin:/usr/bin:/bin " + (folder / "bin/yt-dlp").string(), code);
+    CHECK(code == 0 && said == "fake yt-dlp kept as it is\n");
+    if (said != "fake yt-dlp kept as it is\n") std::cerr << "yt-dlp said: " << said << "\n";
+}
+
+void test_python() {
+    // SHA-256, by FIPS 180-2's examples and the stand-in release's own sum.
+    CHECK(schwung::sha256_hex("abc", 3) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    CHECK(schwung::sha256_hex("", 0) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    const std::string two_blocks = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    CHECK(schwung::sha256_hex(two_blocks.data(), two_blocks.size()) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    const std::string million(1000000, 'a');
+    CHECK(schwung::sha256_hex(million.data(), million.size()) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+    std::string why;
+    const int fd = ::open(archive("python.tar.gz").c_str(), O_RDONLY);
+    CHECK(schwung::sha256_of(fd, why) == read(archive("python.sha256")));
+    ::close(fd);
+    // The pinned release, and which modules get one.
+    const auto pinned = schwung::python_release();
+    CHECK(pinned.sha256 == "6ba18019c976442543df14609e3c8d32943a85dff417900cea3fc9290a61748d" && pinned.size == 27388148);
+    CHECK(pinned.path == "astral-sh/python-build-standalone/releases/download/20261215/"
+                         "cpython-3.13.18%2B20261215-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz");
+    CHECK(schwung::needs_python("webstream") && !schwung::needs_python("fake") && !schwung::needs_python("radiogarden"));
+
+    // The installer with the Python added: placed with it, or not at all.
+    const std::string ram = work + "/ram";
+    const auto adder = [&](const std::atomic<bool>* stop) {
+        return [&, stop](const std::string& id, const std::string& folder, std::string& reason) {
+            return !schwung::needs_python(id) || schwung::add_python(archive("python.tar.gz"), folder, ram, stop, reason);
+        };
+    };
+    {
+        const std::string root = work + "/python-install/modules";
+        const fs::path folder = fs::path(root) / "sound_generators/webstream";
+        std::string id;
+        const auto start = std::chrono::steady_clock::now();
+        CHECK(schwung::install_archive(archive("webstream-1.tar.gz"), root, "", "", id, why, nullptr, adder(nullptr)));
+        std::cout << "python: added in " << seconds_since(start) << " s (stand-in)\n";
+        CHECK(id == "webstream" && why.empty() && ram_clean() && !fs::exists(fs::path(root) / ".installing"));
+        check_python_in(folder);
+        const auto installed = schwung::installed_in(root);
+        CHECK(installed.size() == 1 && installed[0].id == "webstream" && !installed[0].lacks_python);
+        // Its settings (settings-schema.json's password items, a link only to an https page): typed on the page, kept in
+        // its secrets/ folder, never shown; a text item not offered.
+        CHECK(installed.size() == 1 && installed[0].settings.size() == 2);
+        if (installed.size() == 1 && installed[0].settings.size() == 2) {
+            const auto& token = installed[0].settings[0];
+            const auto& key = installed[0].settings[1];
+            CHECK(token.key == "discogs_token" && token.label == "Discogs Token" && token.help == "Optional. Raises the rate limit."
+                  && token.url == "https://www.discogs.com/settings/developers" && !token.set);
+            CHECK(key.key == "freesound_api_key" && key.url.empty() && !key.set);
+        }
+        const auto secret = folder / "secrets/discogs_token.txt";
+        CHECK(schwung::set_secret(folder.string(), "discogs_token", "  abc123  ", why) && read(secret) == "abc123\n");
+        CHECK((fs::status(secret).permissions() & fs::perms::all) == (fs::perms::owner_read | fs::perms::owner_write));
+        CHECK(schwung::settings_of(folder.string()).at(0).set && !schwung::settings_of(folder.string()).at(1).set);
+        CHECK(!schwung::set_secret(folder.string(), "region", "eu", why) && !fs::exists(folder / "secrets/region.txt"));
+        CHECK_SAYS(why, "the module asks for no setting called 'region'");
+        CHECK(!schwung::set_secret(folder.string(), "../module", "x", why) && !schwung::set_secret(folder.string(), "", "x", why));
+        CHECK(!schwung::set_secret(folder.string(), "discogs_token", "abc\ndef", why) && read(secret) == "abc123\n");
+        CHECK(!schwung::set_secret(folder.string(), "discogs_token", std::string(1025, 'a'), why) && read(secret) == "abc123\n");
+        // Updated: the new one with its own; nothing of the old Python carried beside it; what was typed kept.
+        CHECK(schwung::install_archive(archive("webstream-2.tar.gz"), root, "webstream", "0.6.0", id, why, nullptr, adder(nullptr)));
+        CHECK(read(folder / "dsp.so") == "dsp 2" && version_of(folder) == "0.6.0" && ram_clean());
+        check_python_in(folder);
+        CHECK(read(secret) == "abc123\n");
+        CHECK(schwung::set_secret(folder.string(), "discogs_token", "", why) && !fs::exists(secret)
+              && !schwung::settings_of(folder.string()).at(0).set);
+        CHECK(schwung::set_secret(folder.string(), "discogs_token", "", why)); // cleared again: nothing to do
+        // Without it (installed by an earlier Melodee): as it was, said so. (An install over one with its Python would
+        // carry it into the new version, as every file the new one does not ship is carried.)
+        CHECK(schwung::remove_module(root, "webstream", why));
+        CHECK(schwung::install_archive(archive("webstream-1.tar.gz"), root, "webstream", "0.5.1", id, why));
+        CHECK(!schwung::has_python(folder.string()) && !fs::exists(folder / "bin/python3") && !fs::exists(folder / "lib"));
+        const auto bare = schwung::installed_in(root);
+        CHECK(bare.size() == 1 && bare[0].lacks_python);
+        // Removed: its Python with it.
+        CHECK(schwung::remove_module(root, "webstream", why) && !fs::exists(folder) && schwung::installed_in(root).empty());
+        fs::remove_all(work + "/python-install");
+    }
+    // Its Python could not be prepared: refused, saying why; nothing of it anywhere.
+    {
+        const std::string root = work + "/python-fails/modules";
+        std::string id;
+        setenv("MELODEE_TEST_PYTHON_FAIL", "1", 1);
+        CHECK(!schwung::install_archive(archive("webstream-1.tar.gz"), root, "webstream", "0.5.1", id, why, nullptr, adder(nullptr)));
+        unsetenv("MELODEE_TEST_PYTHON_FAIL");
+        CHECK_SAYS(why, "its Python could not be prepared: SyntaxError: what it was given");
+        CHECK(schwung::installed_in(root).empty() && !fs::exists(fs::path(root) / ".installing/unpack") && ram_clean());
+        fs::remove_all(work + "/python-fails");
+    }
+    // Stopped while it precompiles (the card going): its program ended at once, the RAM given back, the unpacked
+    // folder left for the next arrival, which clears it.
+    {
+        const std::string root = work + "/python-stop/modules";
+        std::string id;
+        std::atomic<bool> stop {false};
+        setenv("MELODEE_TEST_PYTHON_SLOW", "20", 1);
+        std::thread stopper([&] {
+            wait_until([&] { return fs::exists(fs::path(ram)) && !fs::is_empty(fs::path(ram)); }, 10);
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            stop = true;
+        });
+        const auto start = std::chrono::steady_clock::now();
+        const bool done = schwung::install_archive(archive("webstream-1.tar.gz"), root, "webstream", "0.5.1", id, why, &stop, adder(&stop));
+        stopper.join();
+        unsetenv("MELODEE_TEST_PYTHON_SLOW");
+        CHECK(!done && why == "stopped" && seconds_since(start) < 5 && ram_clean());
+        CHECK(fs::exists(fs::path(root) / ".installing/unpack") && schwung::installed_in(root).empty());
+        schwung::finish_interrupted(root);
+        CHECK(!fs::exists(fs::path(root) / ".installing") && schwung::installed_in(root).empty());
+        fs::remove_all(work + "/python-stop");
+    }
+    // Cut once it is added, before it is marked: nothing of the new one at the next arrival (the old one as it was).
+    for (const bool first : {true, false}) {
+        const std::string root = work + "/python-cut/modules";
+        const fs::path folder = fs::path(root) / "sound_generators/webstream";
+        std::string id;
+        if (!first) CHECK(schwung::install_archive(archive("webstream-1.tar.gz"), root, "webstream", "0.5.1", id, why));
+        const pid_t child = fork();
+        if (child == 0) {
+            setenv("MELODEE_SCHWUNG_CUT", "added", 1);
+            _exit(schwung::install_archive(archive("webstream-2.tar.gz"), root, "webstream", "0.6.0", id, why, nullptr, adder(nullptr)) ? 0 : 1);
+        }
+        int status = 0;
+        waitpid(child, &status, 0);
+        CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 75);
+        schwung::finish_interrupted(root);
+        CHECK(!fs::exists(fs::path(root) / ".installing") && schwung::installed_in(root).size() == (first ? 0u : 1u));
+        if (!first) CHECK(read(folder / "dsp.so") == "dsp 1" && !fs::exists(folder / "bin/python3"));
+        fs::remove_all(work + "/python-cut");
+        fs::remove_all(ram); // what the cut child left in RAM (a restart empties /run)
+    }
+}
+
+void test_python_manager() {
+    get(plain_site + "/clear");
+    control("python=good");
+    control("webstream=1");
+    const fs::path card = fresh_card("python-card"), root = card / "Melodee/Schwung/modules";
+    const fs::path cache = card / "Melodee/Schwung/manager-cache", folder = root / "sound_generators/webstream";
+    auto sources = sources_at(plain_site);
+    sources.python = stand_in_python();
+    const auto module_size = int64_t(fs::file_size(archive("webstream-1.tar.gz"))), python_size = int64_t(sources.python.size);
+    std::atomic<bool> python_room_short {false};
+    auto limits = python_limits();
+    limits.room = [&](int file) -> uint64_t {
+        char link[64], path[PATH_MAX];
+        std::snprintf(link, sizeof link, "/proc/self/fd/%d", file);
+        const auto length = ::readlink(link, path, sizeof path - 1);
+        const std::string name(path, length > 0 ? size_t(length) : 0);
+        if (python_room_short && name.find("python.tar.gz") != std::string::npos) return 1 << 20;
+        return 8ull << 30;
+    };
+    schwung::Manager manager(sources, limits);
+    ViewLog view;
+    const fs::path away = fs::path(work) / "python-card-away";
+    fs::remove_all(away);
+    view.attach(manager, {card, away});
+    manager.start();
+    CHECK(manager.running());
+    if (!manager.running()) return;
+    manager.set_card(card.string());
+    CHECK(manager.refresh());
+    CHECK(wait_until([&] { return !module_in(state_of(manager), "webstream").isVoid() && state_of(manager)["job"].isVoid(); }));
+    // On the page: it installs here, with what comes with it.
+    auto module = module_in(state_of(manager), "webstream");
+    CHECK(text(module["support"]) == "yes" && text(module["why_not"]).empty() && text(module["again"]).empty());
+    CHECK(juce::int64(module["python"]["fetch"]) == python_size && juce::int64(module["python"]["card"]) == int64_t(schwung::python_on_card));
+    CHECK(module_in(state_of(manager), "fake")["python"].isVoid());
+
+    // Installed: one job, the module then its Python, one progress for both; nothing else fetched; the cache emptied.
+    get(plain_site + "/clear");
+    control("python=slow");
+    CHECK(manager.install("webstream"));
+    CHECK(wait_until([&] { const auto job = state_of(manager)["job"]; return text(job["step"]) == "download" && juce::int64(job["done"]) > module_size + (64 << 10); }));
+    auto job = state_of(manager)["job"];
+    CHECK(text(job["do"]) == "install" && text(job["id"]) == "webstream" && juce::int64(job["total"]) == module_size + python_size);
+    auto last = last_of(manager, "install", "webstream");
+    CHECK(bool(last["ok"]) && text(last["why"]).empty());
+    check_python_in(folder);
+    CHECK(!fs::exists(cache / "download.tar.gz") && !fs::exists(cache / "python.tar.gz") && !fs::exists(root / ".installing") && ram_clean());
+    const auto log = server_log();
+    const int at_module = logged_at(log, "plain /files/webstream-1.tar.gz");
+    const int at_python = logged_at(log, "plain /github/astral-sh/python-build-standalone/releases/download/20261215/"
+                                         "cpython-3.13.18%2B20261215-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz");
+    CHECK(at_module >= 0 && at_python > at_module && logged_at(log, "secure /slow/python.tar.gz", at_python) > at_python);
+    for (const auto& line : log)
+        CHECK(line.find("webstream") != std::string::npos || line.find("python") != std::string::npos || line.find("release.json") != std::string::npos);
+    module = module_in(state_of(manager), "webstream");
+    CHECK(bool(module["installed"]) && text(module["again"]).empty());
+
+    // Its settings on the page: what it asks for, whether one is kept, never what; typed, saved in its secrets/.
+    const auto setting_of = [&](const char* key) {
+        const auto settings = module_in(state_of(manager), "webstream")["settings"]; // held while it is looked through
+        if (auto* each = settings.getArray())
+            for (const auto& item : *each)
+                if (text(item["key"]) == key) return item;
+        return juce::var();
+    };
+    CHECK(module["settings"].size() == 2 && text(setting_of("discogs_token")["label"]) == "Discogs Token"
+          && text(setting_of("discogs_token")["url"]) == "https://www.discogs.com/settings/developers"
+          && !bool(setting_of("discogs_token")["set"]) && module_in(state_of(manager), "fake")["settings"].size() == 0);
+    CHECK(manager.set_setting("webstream", "discogs_token", " secret-token-1 "));
+    last = last_of(manager, "setting", "webstream");
+    CHECK(bool(last["ok"]) && text(last["why"]) == "Discogs Token saved" && read(folder / "secrets/discogs_token.txt") == "secret-token-1\n");
+    CHECK(bool(setting_of("discogs_token")["set"]) && !bool(setting_of("freesound_api_key")["set"]));
+    CHECK(manager.state_json().find("secret-token-1") == std::string::npos);
+    CHECK(manager.set_setting("webstream", "region", "eu"));
+    last = last_of(manager, "setting", "webstream");
+    CHECK(!bool(last["ok"]));
+    CHECK_SAYS(text(last["why"]), "asks for no setting called 'region'");
+    CHECK(manager.set_setting("fake", "discogs_token", "x"));
+    last = last_of(manager, "setting", "fake");
+    CHECK(!bool(last["ok"]) && !fs::exists(root / "sound_generators/fake/secrets"));
+    CHECK(!manager.set_setting("../x", "discogs_token", "x"));
+
+    // Updated: its new version, a Python with it.
+    control("python=good");
+    control("webstream=2");
+    CHECK(manager.install("webstream"));
+    last = last_of(manager, "install", "webstream");
+    CHECK(bool(last["ok"]) && read(folder / "dsp.so") == "dsp 2");
+    check_python_in(folder);
+    CHECK(read(folder / "secrets/discogs_token.txt") == "secret-token-1\n" && bool(setting_of("discogs_token")["set"]));
+    CHECK(manager.set_setting("webstream", "discogs_token", ""));
+    last = last_of(manager, "setting", "webstream");
+    CHECK(bool(last["ok"]) && text(last["why"]) == "Discogs Token cleared" && !fs::exists(folder / "secrets/discogs_token.txt")
+          && !bool(setting_of("discogs_token")["set"]));
+
+    // A wrong sum, a cut download, too little room: refused, saying so; the installed one as it was, nothing left.
+    for (const char* kind : {"other", "cut", "room"}) {
+        control(std::string("python=") + (std::string(kind) == "room" ? "good" : kind));
+        python_room_short = std::string(kind) == "room";
+        CHECK(manager.install("webstream"));
+        last = last_of(manager, "install", "webstream");
+        python_room_short = false;
+        CHECK(!bool(last["ok"]));
+        CHECK_SAYS(text(last["why"]), std::string(kind) == "other" ? "its Python's download is not the release Melodee knows"
+                                      : std::string(kind) == "cut" ? "its Python: its download failed" : "its Python: not enough room on the card");
+        CHECK(read(folder / "dsp.so") == "dsp 2" && schwung::has_python(folder.string()));
+        CHECK(!fs::exists(cache / "download.tar.gz") && !fs::exists(cache / "python.tar.gz") && !fs::exists(root / ".installing") && ram_clean());
+    }
+    control("python=good");
+
+    // Removed: its Python with it.
+    CHECK(manager.remove("webstream"));
+    last = last_of(manager, "remove", "webstream");
+    CHECK(bool(last["ok"]) && !fs::exists(folder));
+
+    // From a file: its Python fetched as it installs.
+    const fs::path sent = fs::path(work) / "webstream-sent.tar.gz";
+    fs::copy_file(archive("webstream-1.tar.gz"), sent, fs::copy_options::overwrite_existing);
+    CHECK(manager.install_file(sent.string()));
+    CHECK(wait_until([&] { const auto s = state_of(manager); return s["job"].isVoid() && text(s["last"]["do"]) == "install_file"; }));
+    last = state_of(manager)["last"];
+    CHECK(bool(last["ok"]) && text(last["id"]) == "webstream" && read(folder / "dsp.so") == "dsp 1");
+    check_python_in(folder);
+    CHECK(!fs::exists(sent) && !fs::exists(cache / "python.tar.gz") && ram_clean());
+
+    // One without its Python (an earlier Melodee's): the page offers to install it again, saying why; then it has it.
+    std::string id, why;
+    CHECK(schwung::remove_module(root.string(), "webstream", why));
+    CHECK(schwung::install_archive(archive("webstream-1.tar.gz"), root.string(), "webstream", "0.5.1", id, why));
+    CHECK(manager.refresh());
+    CHECK(wait_until([&] { return !text(module_in(state_of(manager), "webstream")["again"]).empty(); }));
+    CHECK_SAYS(text(module_in(state_of(manager), "webstream")["again"]), "Its Python is not on the card");
+    control("webstream=1");
+    CHECK(manager.install("webstream"));
+    last = last_of(manager, "install", "webstream");
+    CHECK(bool(last["ok"]));
+    check_python_in(folder);
+    CHECK(manager.refresh());
+    CHECK(wait_until([&] { return state_of(manager)["job"].isVoid() && text(module_in(state_of(manager), "webstream")["again"]).empty(); }));
+
+    // The card pulled while its Python comes, then while it is precompiled: nothing of the new one written where the
+    // card was, the one installed as it was when the card is back, nothing left in the cache or in RAM.
+    for (const bool compiling : {false, true}) {
+        control(compiling ? "python=good" : "python=slow");
+        control("webstream=2");
+        if (compiling) setenv("MELODEE_TEST_PYTHON_SLOW", "20", 1);
+        CHECK(manager.install("webstream"));
+        if (compiling) CHECK(wait_until([&] { return fs::exists(work + "/ram") && !fs::is_empty(work + "/ram"); }, 20));
+        else CHECK(wait_until([&] { const auto j = state_of(manager)["job"]; return text(j["step"]) == "download" && juce::int64(j["done"]) > juce::int64(fs::file_size(archive("webstream-2.tar.gz"))) + (64 << 10); }));
+        fs::rename(card, away);
+        fs::create_directory(card);
+        manager.set_card("");
+        CHECK(wait_until([&] { return !manager.busy_with_card(); }, 5));
+        unsetenv("MELODEE_TEST_PYTHON_SLOW");
+        last = last_of(manager, "install", "webstream");
+        CHECK(!bool(last["ok"]));
+        CHECK_SAYS(text(last["why"]), "card");
+        CHECK(fs::is_empty(card) && ram_clean());
+        fs::remove(card);
+        fs::rename(away, card);
+        manager.set_card(card.string());
+        CHECK(wait_until([&] { return !text(state_of(manager)["card"]).empty() && !manager.busy_with_card(); }));
+        CHECK(!fs::exists(root / ".installing") && !fs::exists(cache / "python.tar.gz") && !fs::exists(cache / "download.tar.gz"));
+        CHECK(read(folder / "dsp.so") == "dsp 1");
+        check_python_in(folder);
+    }
+    manager.stop();
+    control("python=good");
+    control("webstream=1");
+    fs::remove_all(card);
+}
+
+// The real Python release added to a real module archive (tools: not run by the tests): how long, and what is left on
+// the card. Its python3 and yt-dlp are run as the module runs them.
+static int measure_python(const std::string& release, const std::string& module, const std::string& at) {
+    const std::string root = at + "/modules", ram = at + "/ram";
+    fs::create_directories(root);
+    fs::create_directories(ram);
+    int fd = ::open(release.c_str(), O_RDONLY | O_CLOEXEC);
+    std::string id, why;
+    const auto summed = std::chrono::steady_clock::now();
+    const std::string sum = schwung::sha256_of(fd, why);
+    ::close(fd);
+    std::cout << "sha256 " << sum << (sum == schwung::python_release().sha256 ? " (the pinned one)" : " (NOT the pinned one)") << " in "
+              << std::chrono::duration<double>(std::chrono::steady_clock::now() - summed).count() << " s\n";
+    double added = 0;
+    const auto add = [&](const std::string&, const std::string& folder, std::string& reason) {
+        const auto began = std::chrono::steady_clock::now();
+        const bool ok = schwung::add_python(release, folder, ram, nullptr, reason);
+        added = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        return ok;
+    };
+    const auto began = std::chrono::steady_clock::now();
+    const bool ok = schwung::install_archive(module, root, "", "", id, why, nullptr, add);
+    std::cout << "install " << (ok ? "ok" : "failed: " + why) << " in "
+              << std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() << " s, of it the Python " << added
+              << " s\n";
+    if (!ok) return 1;
+    const fs::path folder = fs::path(root) / "sound_generators" / id;
+    uintmax_t files = 0, bytes = 0, python = 0, python_files = 0;
+    std::error_code e;
+    for (fs::recursive_directory_iterator it(folder, e), end; !e && it != end; it.increment(e)) {
+        if (!it->is_regular_file()) continue;
+        const auto size = it->file_size();
+        const std::string name = fs::relative(it->path(), folder).string();
+        ++files, bytes += size;
+        if (name == "bin/python3" || name == "bin/yt-dlp" || name.rfind("lib/", 0) == 0) {
+            ++python_files, python += size;
+            if (name.rfind("lib/python3.13/lib-dynload/", 0) != 0) std::cout << "  " << name << " " << size << "\n";
+        }
+    }
+    uintmax_t so = 0, so_bytes = 0;
+    for (fs::directory_iterator it(folder / "lib/python3.13/lib-dynload", e), end; !e && it != end; it.increment(e))
+        ++so, so_bytes += it->file_size();
+    std::cout << "  lib/python3.13/lib-dynload: " << so << " files, " << so_bytes << " bytes\n"
+              << "the module: " << files << " files, " << bytes << " bytes; its Python (with yt-dlp): " << python_files << " files, "
+              << python << " bytes\n"
+              << "left in RAM: " << (fs::is_empty(ram, e) ? "nothing" : "SOMETHING") << "\n";
+    for (const std::string& line : {"\"" + (folder / "bin/python3").string() + "\" -c 'import sys, ssl, json, http.client, sqlite3, "
+                                    "subprocess; print(sys.version.split()[0], sys.prefix, ssl.OPENSSL_VERSION)'",
+                                    "\"" + (folder / "bin/yt-dlp").string() + "\" --version"}) {
+        const auto ran = std::chrono::steady_clock::now();
+        int code = 0;
+        std::cout << "run: " << run_out(line, code) << " (exit " << code << ", " << std::chrono::duration<double>(std::chrono::steady_clock::now() - ran).count()
+                  << " s)\n";
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if ((argc == 3 || argc == 4) && std::string(argv[1]) == "--fetch") {
         const std::atomic<bool> never {false};
@@ -2257,8 +2686,9 @@ int main(int argc, char** argv) {
                   << result.why << "\n";
         return 0;
     }
+    if (argc == 5 && std::string(argv[1]) == "--measure-python") return measure_python(argv[2], argv[3], argv[4]);
     if (argc != 4) {
-        std::cerr << "usage: manager_tests CATALOG ARCHIVES WORK | --fetch URL [SERVERS]\n";
+        std::cerr << "usage: manager_tests CATALOG ARCHIVES WORK | --fetch URL [SERVERS] | --measure-python RELEASE MODULE WORK\n";
         return 2;
     }
     catalog_folder = argv[1];
@@ -2278,6 +2708,7 @@ int main(int argc, char** argv) {
     test_strays();
     test_cut_removing();
     test_catalog_limits();
+    test_python();
     const char* plain = std::getenv("MELODEE_TEST_PLAIN");
     const char* secure = std::getenv("MELODEE_TEST_SECURE");
     const char* wrong = std::getenv("MELODEE_TEST_WRONG");
@@ -2295,6 +2726,7 @@ int main(int argc, char** argv) {
         test_manager_jobs();
         test_card_comes_and_goes();
         test_limits_and_room();
+        test_python_manager();
     } else {
         std::cout << "schwung-manager: no stand-in server given: fetching and the manager not checked\n";
     }

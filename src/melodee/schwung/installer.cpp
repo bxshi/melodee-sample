@@ -4,9 +4,11 @@
 // Copyright (c) 2025-2026 Charles Vestal, MIT License (licenses/Schwung-LICENSE.txt).
 #include "melodee/schwung/installer.h"
 #include "melodee/schwung/archive.h"
+#include "melodee/schwung/python.h"
 #include "melodee/shell/whole_file.h"
 #include <juce_core/juce_core.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <algorithm>
 #include <cctype>
@@ -741,11 +743,93 @@ std::vector<Installed> installed_in(const std::string& modules_root) {
             module.version = text(manifest, "version");
             module.type = type_of(manifest);
             module.folder = folder.string();
+            module.lacks_python = needs_python(module.id) && !has_python(module.folder);
+            module.settings = settings_of(module.folder);
             out.push_back(std::move(module));
         }
     }
     std::sort(out.begin(), out.end(), [](const Installed& a, const Installed& b) { return a.id < b.id; });
     return out;
+}
+
+// A key a file is named by: letters, digits, '_' and '-', 64 at the most.
+static bool secret_key(const std::string& key) {
+    if (key.empty() || key.size() > 64) return false;
+    for (unsigned char c : key)
+        if (!std::isalnum(c) && c != '_' && c != '-') return false;
+    return true;
+}
+
+std::vector<Setting> settings_of(const std::string& folder) {
+    std::vector<Setting> out;
+    std::string schema;
+    if (!read_text(fs::path(folder) / "settings-schema.json", schema)) return out;
+    const auto items = field(parse(schema), "items");
+    if (!items.isArray()) return out;
+    for (const auto& item : *items.getArray()) {
+        Setting setting;
+        setting.key = text(item, "key");
+        if (text(item, "type") != "password" || !secret_key(setting.key) || out.size() >= 16) continue;
+        setting.label = shown(text(item, "label"), 60);
+        if (setting.label.empty()) setting.label = setting.key;
+        setting.help = shown(text(item, "help"), 400);
+        const auto url = text(item, "help_url");
+        if (url.rfind("https://", 0) == 0 && url.size() <= 300) setting.url = shown(url, 300);
+        std::error_code error;
+        const auto file = fs::path(folder) / "secrets" / (setting.key + ".txt");
+        setting.set = fs::is_regular_file(fs::symlink_status(file, error)) && fs::file_size(file, error) > 0 && !error;
+        out.push_back(std::move(setting));
+    }
+    return out;
+}
+
+bool set_secret(const std::string& folder, const std::string& key, const std::string& typed, std::string& why) {
+    const auto from = typed.find_first_not_of(' '), to = typed.find_last_not_of(' ');
+    const std::string value = from == std::string::npos ? std::string() : typed.substr(from, to - from + 1);
+    bool asked = false;
+    for (const auto& setting : settings_of(folder)) asked = asked || setting.key == key;
+    if (!asked) {
+        why = "the module asks for no setting called '" + shown(key, 64) + "'";
+        return false;
+    }
+    if (value.size() > 1024) {
+        why = "that is too long for a key or a token";
+        return false;
+    }
+    for (unsigned char c : value)
+        if (c < 0x20 || c == 0x7f) {
+            why = "a key or a token is one line of text";
+            return false;
+        }
+    const auto secrets = fs::path(folder) / "secrets";
+    const auto file = (secrets / (key + ".txt")).string();
+    if (!is_folder(folder)) {
+        why = "the module is no longer on the card";
+        return false;
+    }
+    if (value.empty()) {
+        if (::unlink(file.c_str()) != 0 && errno != ENOENT) {
+            why = "the card cannot be written: " + std::string(std::strerror(errno));
+            return false;
+        }
+        return true;
+    }
+    if (::mkdir(secrets.c_str(), 0700) != 0 && !(errno == EEXIST && is_folder(secrets))) {
+        why = "the card cannot be written: " + std::string(std::strerror(errno));
+        return false;
+    }
+    std::error_code error;
+    if (is_there(file) && !fs::is_regular_file(fs::symlink_status(file, error))) {
+        why = "secrets/" + key + ".txt is not a file";
+        return false;
+    }
+    const std::string line = value + "\n";
+    if (!melodee::write_whole(file, line.data(), line.size(), true)) {
+        why = "the card cannot be written: secrets/" + key + ".txt";
+        return false;
+    }
+    fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write, error); // exFAT keeps no modes; elsewhere 0600
+    return true;
 }
 
 void from_catalog(const Catalog& catalog, std::vector<Installed>& installed) {
@@ -814,7 +898,7 @@ std::vector<std::string> needing(const std::string& id, const std::vector<Instal
     return out;
 }
 bool install_archive(const std::string& archive, const std::string& modules_root, const std::string& id, const std::string& version,
-                     std::string& installed_id, std::string& why, const std::atomic<bool>* stop) {
+                     std::string& installed_id, std::string& why, const std::atomic<bool>* stop, const AddToModule& add) {
     installed_id.clear();
     why.clear();
     if (!id.empty() && !valid_id(id)) {
@@ -888,6 +972,18 @@ bool install_archive(const std::string& archive, const std::string& modules_root
     }
     if (waits(module_id)) return false; // after: a marker it ships is not taken for one of an install left unfinished
     const fs::path live = root / folder_of(as_listed.type) / module_id;
+    // What comes with it (its Python), in its folder before it is marked: placed with it or not at all.
+    if (add) {
+        std::string reason;
+        if (!add(module_id, chosen->folder.string(), reason)) {
+            if (stop && stop->load()) { // the card may be going: left for finish_interrupted()
+                why = "stopped";
+                return false;
+            }
+            return refuse(reason);
+        }
+        cut("added");
+    }
 
     // 3. The user's files: what the update cannot take the place of, and what it must not overwrite.
     std::vector<fs::path> old;

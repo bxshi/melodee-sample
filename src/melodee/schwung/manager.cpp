@@ -4,6 +4,7 @@
 // are) and installModuleWithDeps(): Copyright (c) 2025-2026 Charles Vestal, MIT License (licenses/Schwung-LICENSE.txt).
 #include "melodee/schwung/manager.h"
 #include "melodee/schwung/archive.h"
+#include "melodee/schwung/mpc_device.h"
 #include <juce_core/juce_core.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -43,6 +44,7 @@ constexpr const char* cache_folder = "manager-cache";
 constexpr const char* catalog_copy = "catalog.json";
 constexpr const char* metadata_copy = "release-metadata.json";
 constexpr const char* download_file = "download.tar.gz";
+constexpr const char* python_file = "python.tar.gz"; // a module's Python release (python.h), while it installs
 constexpr const char* upload_prefix = "upload-"; // upload-<n>.tar.gz: each upload's own file (the name sent only shown)
 
 constexpr auto failed_again = std::chrono::minutes(1); // a catalog that would not come: asked again after
@@ -50,13 +52,14 @@ constexpr auto look_again = std::chrono::seconds(3);   // the view given the car
 constexpr uint64_t room_step = 256u << 10;             // a download's room looked at again after this much more
 constexpr uint64_t unknown_room = std::numeric_limits<uint64_t>::max();
 
-enum Kind { refresh_job, install_job, remove_job, update_job, file_job };
+enum Kind { refresh_job, install_job, remove_job, update_job, file_job, setting_job };
 const char* kind_name(int kind) {
     switch (kind) {
     case install_job: return "install";
     case remove_job: return "remove";
     case update_job: return "update_all";
     case file_job: return "install_file";
+    case setting_job: return "setting";
     default: return "refresh";
     }
 }
@@ -328,12 +331,15 @@ void Manager::change_card(const std::string& top) {
 bool Manager::queue(Job job) {
     std::lock_guard<std::mutex> held(lock);
     if (!started || stopping) return false;
-    for (const auto& queued : jobs)
-        if (queued.kind == job.kind && queued.id == job.id) return true;
+    for (auto& queued : jobs)
+        if (queued.kind == job.kind && queued.id == job.id && (job.kind != Job::Kind::Setting || queued.label == job.label)) {
+            queued.value = job.value; // a setting typed again before it was saved: the last one
+            return true;
+        }
     const bool needs_card = job.kind != Job::Kind::Refresh;
     std::string refused;
     if (needs_card && wanted.empty()) refused = "no card: put one in (modules are kept on it)";
-    else if ((job.kind == Job::Kind::Install || job.kind == Job::Kind::Remove) && !valid_id(job.id))
+    else if (job.kind != Job::Kind::Refresh && job.kind != Job::Kind::UpdateAll && job.kind != Job::Kind::File && !valid_id(job.id))
         refused = "'" + shown(job.id) + "' is not a module's id";
     if (!refused.empty()) {
         last = {int(job.kind), job.shown(), refused, false};
@@ -346,11 +352,14 @@ bool Manager::queue(Job job) {
     return true;
 }
 
-bool Manager::refresh() { return queue({Job::Kind::Refresh, "", true, ""}); }
-bool Manager::install(const std::string& id) { return queue({Job::Kind::Install, id, true, ""}); }
-bool Manager::remove(const std::string& id) { return queue({Job::Kind::Remove, id, true, ""}); }
-bool Manager::update_all() { return queue({Job::Kind::UpdateAll, "", true, ""}); }
-bool Manager::install_file(const std::string& path) { return queue({Job::Kind::File, path, true, shown_name(fs::path(path).filename().string())}); }
+bool Manager::refresh() { return queue({Job::Kind::Refresh, "", true, "", ""}); }
+bool Manager::install(const std::string& id) { return queue({Job::Kind::Install, id, true, "", ""}); }
+bool Manager::remove(const std::string& id) { return queue({Job::Kind::Remove, id, true, "", ""}); }
+bool Manager::update_all() { return queue({Job::Kind::UpdateAll, "", true, "", ""}); }
+bool Manager::set_setting(const std::string& id, const std::string& key, const std::string& value) {
+    return queue({Job::Kind::Setting, id, true, key, value});
+}
+bool Manager::install_file(const std::string& path) { return queue({Job::Kind::File, path, true, shown_name(fs::path(path).filename().string()), ""}); }
 
 bool Manager::take_changed() { return changed.exchange(false); }
 
@@ -523,7 +532,8 @@ void Manager::follow_card(std::unique_lock<std::mutex>& held) {
             finish_interrupted(schwung + "/modules");
             const int cache = open_cache(false, why);
             if (cache >= 0) { // what a cut left of the manager's own (uploads too), then its copies
-                for (const std::string& name : {std::string(download_file), std::string(catalog_copy) + ".part", std::string(metadata_copy) + ".part"})
+                for (const std::string& name : {std::string(download_file), std::string(python_file), std::string(catalog_copy) + ".part",
+                                                std::string(metadata_copy) + ".part"})
                     ::unlinkat(cache, name.c_str(), 0);
                 clear_uploads(cache);
                 load_copies(cache);
@@ -558,6 +568,7 @@ void Manager::work(const Job& job) {
     case Job::Kind::Remove: ok = remove_one(job.id, why); break;
     case Job::Kind::UpdateAll: ok = update_every(why); break;
     case Job::Kind::File: ok = install_upload(job, id, why); break;
+    case Job::Kind::Setting: ok = save_setting(job, why); break;
     default: break;
     }
     if (!ok && halt) why = stopped_why();
@@ -714,6 +725,7 @@ void Manager::remove_download() {
     const int cache = open_cache(false, why);
     if (cache < 0) return;
     ::unlinkat(cache, download_file, 0);
+    ::unlinkat(cache, python_file, 0);
     ::close(cache);
 }
 
@@ -913,9 +925,36 @@ bool Manager::install_module(const CatalogModule& module, std::string& why) {
         return false;
     }
 
-    // The archive, onto the card: each try into a file opened there for it (a card that goes takes it along), closed
-    // before the network is asked; ended where what comes would leave the card less room than an unpack needs
-    // (archive.h unpack_reserve), by the length the server says and, every so often, by what has come.
+    // The archive, then (for a module of python.h's table) its Python, onto the card; one progress for both.
+    const bool python = needs_python(module.id);
+    uint64_t fetched = 0;
+    if (!download(module.id, release.url, download_file, 0, python ? sources.python.size : 0, fetched, why)) return false;
+    bool have_python = false;
+    if (python) {
+        if (!fetch_python(module.id, fetched, why)) {
+            if (!halt) remove_download();
+            return false;
+        }
+        have_python = true;
+    }
+
+    // Unpacked beside the old version and swapped in (installer.h): stopped while it unpacks, the card is left for
+    // finish_interrupted(); a swap begun is finished.
+    step(module.id, "install");
+    std::string top, schwung, installed_id;
+    if (!card_mounted(top, schwung, why)) return false;
+    const bool ok = install_archive(schwung + "/" + cache_folder + "/" + download_file, schwung + "/modules", module.id,
+                                    release.version, installed_id, why, &halt, python_adder(have_python));
+    if (!halt) remove_download();
+    if (!ok && halt) why = stopped_why();
+    return ok;
+}
+
+bool Manager::download(const std::string& id, const std::string& url, const char* name, uint64_t base, uint64_t more,
+                       uint64_t& fetched, std::string& why) {
+    // Onto the card: each try into a file opened there for it (a card that goes takes it along), closed before the
+    // network is asked; ended where what comes would leave the card less room than an unpack needs (archive.h
+    // unpack_reserve), by the length the server says and, every so often, by what has come.
     int cache = -1, file = -1, write_error = 0;
     uint64_t done = 0, checked = 0, needed = 0, free_bytes = unknown_room;
     bool short_of_room = false;
@@ -923,7 +962,7 @@ bool Manager::install_module(const CatalogModule& module, std::string& why) {
     into.open = [&](std::string& open_why) {
         cache = open_cache(true, open_why);
         if (cache < 0) return false;
-        file = ::openat(cache, download_file, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
+        file = ::openat(cache, name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
         if (file < 0) {
             open_why = std::string("the card cannot be written: ") + std::strerror(errno);
             ::close(cache);
@@ -934,7 +973,7 @@ bool Manager::install_module(const CatalogModule& module, std::string& why) {
         write_error = 0;
         short_of_room = false;
         free_bytes = room_at(file);
-        step(module.id, "download");
+        step(id, "download", base, base + more);
         return true;
     };
     into.take = [&](const char* data, size_t n) {
@@ -949,25 +988,25 @@ bool Manager::install_module(const CatalogModule& module, std::string& why) {
             }
         }
         std::lock_guard<std::mutex> held(lock);
-        doing.done = done;
+        doing.done = base + done;
         return true;
     };
     into.size = [&](uint64_t total) {
         if (free_bytes != unknown_room && total + limits.reserve > free_bytes) needed = total + limits.reserve;
         std::lock_guard<std::mutex> held(lock);
-        doing.total = total;
+        doing.total = base + total + more;
     };
     into.close = [&](const FetchResult& result) {
         ::close(file);
         file = -1;
         // Not whole: not kept, but where it was stopped (the card may be going: left, cleared when it comes back,
         // removed when it is lent).
-        if (result.error != FetchError::None && !halt) ::unlinkat(cache, download_file, 0);
+        if (result.error != FetchError::None && !halt) ::unlinkat(cache, name, 0);
         ::close(cache);
         cache = -1;
     };
-    step(module.id, "download");
-    const auto got = get(release.url, limits.module_most_seconds, limits.module_idle_seconds, limits.most_module, into);
+    step(id, "download", base, base + more);
+    const auto got = get(url, limits.module_most_seconds, limits.module_idle_seconds, limits.most_module, into);
     if (got.error != FetchError::None) {
         if (got.error == FetchError::Stopped || halt) {
             why = stopped_why();
@@ -981,17 +1020,61 @@ bool Manager::install_module(const CatalogModule& module, std::string& why) {
                                                 : "its download failed: " + got.why;
         return false;
     }
+    fetched = done;
+    return true;
+}
 
-    // Unpacked beside the old version and swapped in (installer.h): stopped while it unpacks, the card is left for
-    // finish_interrupted(); a swap begun is finished.
-    step(module.id, "install");
-    std::string top, schwung, installed_id;
-    if (!card_mounted(top, schwung, why)) return false;
-    const bool ok = install_archive(schwung + "/" + cache_folder + "/" + download_file, schwung + "/modules", module.id,
-                                    release.version, installed_id, why, &halt);
-    if (!halt) remove_download();
-    if (!ok && halt) why = stopped_why();
-    return ok;
+bool Manager::fetch_python(const std::string& id, uint64_t base, std::string& why) {
+    const std::string url = sources.github + "/" + sources.python.path;
+    uint64_t fetched = 0;
+    if (!download(id, url, python_file, base, 0, fetched, why)) {
+        if (!halt) why = "its Python: " + why;
+        return false;
+    }
+    // The release Melodee was made with, or nothing: its length and its sum.
+    std::string sum, reason;
+    const int cache = open_cache(false, reason);
+    const int file = cache < 0 ? -1 : ::openat(cache, python_file, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (file >= 0) {
+        sum = sha256_of(file, reason);
+        ::close(file);
+    } else if (cache >= 0) {
+        reason = std::string("it cannot be read: ") + std::strerror(errno);
+    }
+    if (cache >= 0) ::close(cache);
+    if (halt) {
+        why = stopped_why();
+        return false;
+    }
+    if (sum.empty()) {
+        why = "its Python: " + reason;
+        remove_download();
+        return false;
+    }
+    if (fetched != sources.python.size || sum != sources.python.sha256) {
+        why = "its Python's download is not the release Melodee knows (" + std::to_string(fetched) + " bytes, SHA-256 " + sum
+            + "; expected " + std::to_string(sources.python.size) + " bytes, " + sources.python.sha256 + "): refused";
+        remove_download();
+        return false;
+    }
+    return true;
+}
+
+AddToModule Manager::python_adder(bool& fetched) {
+    return [this, &fetched](const std::string& id, const std::string& folder, std::string& why) {
+        if (!needs_python(id)) return true;
+        if (!fetched && !fetch_python(id, 0, why)) return false; // a file sent: fetched now
+        fetched = true;
+        step(id, "install");
+        std::string top, schwung;
+        if (!card_mounted(top, schwung, why)) return false;
+        std::string ram = limits.ram;
+        if (ram.empty()) {
+            const char* given = std::getenv("MELODEE_SCHWUNG_RUN");
+            ram = given && *given ? given : run_folder;
+        }
+        return add_python(schwung + "/" + cache_folder + "/" + python_file, folder, ram, &halt, why);
+    };
 }
 
 bool Manager::remove_one(const std::string& id, std::string& why) {
@@ -1009,6 +1092,23 @@ bool Manager::remove_one(const std::string& id, std::string& why) {
     step(id, "remove");
     if (!card_mounted(top, schwung, why)) return false;
     return remove_module(schwung + "/modules", id, why);
+}
+
+bool Manager::save_setting(const Job& job, std::string& why) {
+    std::string top, schwung;
+    if (!card_mounted(top, schwung, why)) return false;
+    for (const auto& module : installed_now())
+        if (module.id == job.id) {
+            step(job.id, "setting");
+            if (!card_mounted(top, schwung, why)) return false;
+            if (!set_secret(module.folder, job.label, job.value, why)) return false;
+            why = job.value.find_first_not_of(' ') == std::string::npos ? "cleared" : "saved";
+            for (const auto& setting : module.settings)
+                if (setting.key == job.label) why = setting.label + " " + why;
+            return true;
+        }
+    why = name_of(job.id) + " is not installed";
+    return false;
 }
 
 bool Manager::update_every(std::string& why) {
@@ -1040,11 +1140,13 @@ bool Manager::install_upload(const Job& job, std::string& id, std::string& why) 
         std::lock_guard<std::mutex> held(lock);
         top = current;
     }
-    bool ok = false;
+    bool ok = false, have_python = false;
     if (card_ready(why) && card_mounted(top, schwung, why)) {
         step(id, "install");
-        ok = install_archive(path, schwung + "/modules", "", "", installed_id, why, &halt);
+        ok = install_archive(path, schwung + "/modules", "", "", installed_id, why, &halt, python_adder(have_python));
         if (ok) id = installed_id;
+        if (!ok && halt) why = stopped_why();
+        if (have_python && !halt) remove_download();
     }
     delete_upload({path, top});
     return ok;
@@ -1159,7 +1261,7 @@ Manager::Upload Manager::upload(const std::string& sent, uint64_t length, const 
         } else if (!(why = upload_refused()).empty()) {
             result = Upload::Busy;
         } else {
-            jobs.push_back({Job::Kind::File, folder + "/" + cache_folder + "/" + file_name, true, label});
+            jobs.push_back({Job::Kind::File, folder + "/" + cache_folder + "/" + file_name, true, label, ""});
             wake.notify_all();
             keep = true;
         }
@@ -1172,7 +1274,7 @@ Manager::Upload Manager::upload(const std::string& sent, uint64_t length, const 
 std::string Manager::state_json() {
     std::lock_guard<std::mutex> held(lock);
     if (started && !stopping && due() && !refreshing() && jobs.size() < most_jobs) {
-        jobs.push_back({Job::Kind::Refresh, "", false, ""});
+        jobs.push_back({Job::Kind::Refresh, "", false, "", ""});
         wake.notify_all();
     }
     auto* root = new juce::DynamicObject();
@@ -1257,6 +1359,28 @@ std::string Manager::state_json() {
         one->setProperty("support", support_name(support_of(m, why_not)));
         one->setProperty("why_not", str(why_not));
         one->setProperty("needed_by", strs(needing(m.id, installed)));
+        if (needs_python(m.id)) {
+            auto* python = new juce::DynamicObject();
+            python->setProperty("fetch", juce::int64(sources.python.size));
+            python->setProperty("card", juce::int64(python_on_card));
+            one->setProperty("python", juce::var(python));
+        } else {
+            one->setProperty("python", juce::var());
+        }
+        one->setProperty("again", here && here->lacks_python ? "Its Python is not on the card (installed by an earlier "
+                          "Melodee, or copied there): install it again, and it comes with it, for searches and plays" : "");
+        juce::Array<juce::var> settings; // what it asks for, never what was typed
+        if (here)
+            for (const auto& setting : here->settings) {
+                auto* item = new juce::DynamicObject();
+                item->setProperty("key", str(setting.key));
+                item->setProperty("label", str(setting.label));
+                item->setProperty("help", str(setting.help));
+                item->setProperty("url", str(setting.url));
+                item->setProperty("set", setting.set);
+                settings.add(juce::var(item));
+            }
+        one->setProperty("settings", settings);
         modules.add(juce::var(one));
     };
     const auto installed_as = [&](const std::string& id) -> const Installed* {

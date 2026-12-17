@@ -18,7 +18,9 @@ there it is skipped. Run it in the build image with:
         python3 -m unittest tests.test_schwung_manager -v"""
 import ctypes
 import gzip
+import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import platform
@@ -37,7 +39,8 @@ sys.path.insert(0, str(ROOT / "tests/schwung"))
 from catalog_server import CatalogServer  # noqa: E402
 
 OBJ = ROOT / "build/obj"
-OBJECTS = [f"melodee/schwung/{n}.o" for n in ("catalog", "archive", "installer", "module_host", "module_fork", "device", "manager")] \
+OBJECTS = [f"melodee/schwung/{n}.o" for n in ("catalog", "archive", "installer", "module_host", "module_fork", "device", "manager",
+                                                "python")] \
     + ["melodee/net/https.o", "melodee/shell/update.o", "juce_core.o", "juce_core_CompilationTime.o", "juce_core_zlib.o"]
 INCLUDES = ["src", "base/src", "build/deps/JUCE/modules"]
 DEFINES = ["-DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1", "-DJUCE_STANDALONE_APPLICATION=1", "-DJUCE_USE_CURL=0",
@@ -230,6 +233,68 @@ def make_archives(folder):
     archive(folder, "two-only.tar.gz", [("two/module.json", manifest("two", "midi_fx", "2.0.0")), ("two/dsp.so", b"two")])
     archive(folder, "slow.tar.gz", [module, ("fake/dsp.so", b"dsp slow"),
                                     ("fake/noise.bin", random.Random(5).randbytes(2 << 20))])
+    make_python(folder)
+
+
+def zipapp(main):
+    """A zipapp as yt-dlp ships: its own start line (env python3, which the MPC has not) before the zip."""
+    import zipfile
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as z:
+        z.writestr("__main__.py", main)
+        z.writestr("yt_dlp/__init__.py", "NAME = 'fake yt-dlp'\n")
+        z.writestr("yt_dlp/data.txt", "kept as it is\n")
+    return b"#!/usr/bin/env python3\n" + data.getvalue()
+
+
+# Webstream's settings-schema.json as 0.5.1 has it (two password items), with a text item, which is not offered.
+SETTINGS = json.dumps({"id": "webstream", "label": "Webstream", "items": [
+    {"key": "discogs_token", "label": "Discogs Token", "type": "password", "help": "Optional. Raises the rate limit.",
+     "help_url": "https://www.discogs.com/settings/developers"},
+    {"key": "freesound_api_key", "label": "FreeSound API Key", "type": "password", "help": "Required for FreeSound.",
+     "help_url": "http://freesound.org/apiv2/apply/"},
+    {"key": "region", "label": "Region", "type": "text"}]}).encode()
+
+
+def make_python(folder):
+    """Webstream as the manager installs it with a Python of its own (python.h), from the stand-in: two versions, and
+    a stand-in for the Python release, laid out as python-build-standalone's (python/bin, python/lib/python3.13), its
+    python3.13 the image's own python3 (so what it precompiles runs here), with what is not kept beside what is; its
+    sum in python.sha256, for manager_tests.cpp. python-other.tar.gz: another file, which is refused."""
+    for n, version in (("1", "0.5.1"), ("2", "0.6.0")):
+        archive(folder, f"webstream-{n}.tar.gz", [
+            ("webstream/module.json", manifest("webstream", "sound_generator", version)), ("webstream/dsp.so", b"dsp " + n.encode()),
+            ("webstream/bin/yt_dlp_daemon.py", b"print('daemon')\n"), ("webstream/settings-schema.json", SETTINGS),
+            ("webstream/bin/yt-dlp", zipapp("import yt_dlp, pkgutil\nprint(yt_dlp.NAME, pkgutil.get_data('yt_dlp', 'data.txt').decode().strip())\n")),
+        ])
+    script = (b'#!/bin/sh\n[ -n "$MELODEE_TEST_PYTHON_SLOW" ] && sleep "$MELODEE_TEST_PYTHON_SLOW"\n'
+              b'[ -n "$MELODEE_TEST_PYTHON_FAIL" ] && { echo "SyntaxError: what it was given"; exit 1; }\nexec python3 "$@"\n')
+    with tarfile.open(folder / "python.tar.gz", "w:gz") as tar:
+        for name, data, kind, link, mode in [
+            ("python/bin/python3.13", script, tarfile.REGTYPE, "", 0o755), ("python/bin/python3", b"", tarfile.SYMTYPE, "python3.13", 0o777),
+            ("python/bin/pip3", b"#!/bin/sh\n", tarfile.REGTYPE, "", 0o755), ("python/include/python3.13/Python.h", b"/* */", tarfile.REGTYPE, "", 0o644),
+            ("python/lib/libpython3.13.so.1.0", b"\x7fELF not kept", tarfile.REGTYPE, "", 0o755),
+            ("python/lib/libtcl9.0.so", random.Random(7).randbytes(2 << 20), tarfile.REGTYPE, "", 0o755),  # passed over
+            ("python/lib/python3.13/os.py", b"SEP = '/'\n", tarfile.REGTYPE, "", 0o644),
+            ("python/lib/python3.13/encodings/__init__.py", b"", tarfile.REGTYPE, "", 0o644),
+            ("python/lib/python3.13/broken.py", b"def (:\n", tarfile.REGTYPE, "", 0o644),  # kept as its source
+            ("python/lib/python3.13/LICENSE.txt", b"PSF", tarfile.REGTYPE, "", 0o644),
+            ("python/lib/python3.13/lib-dynload/math.cpython-313-aarch64-linux-gnu.so", b"\x7fELF math", tarfile.REGTYPE, "", 0o755),
+            ("python/lib/python3.13/lib-dynload/_ssl.cpython-313-aarch64-linux-gnu.so", b"\x7fELF ssl", tarfile.REGTYPE, "", 0o755),
+            ("python/lib/python3.13/lib-dynload/_tkinter.cpython-313-aarch64-linux-gnu.so", b"\x7fELF tk", tarfile.REGTYPE, "", 0o755),
+            ("python/lib/python3.13/lib-dynload/_testcapi.cpython-313-aarch64-linux-gnu.so", b"\x7fELF test", tarfile.REGTYPE, "", 0o755),
+            ("python/lib/python3.13/test/test_os.py", b"", tarfile.REGTYPE, "", 0o644),
+            ("python/lib/python3.13/tkinter/__init__.py", b"", tarfile.REGTYPE, "", 0o644),
+            ("python/lib/python3.13/idlelib/idle.py", b"", tarfile.REGTYPE, "", 0o644),
+            ("python/lib/python3.13/ensurepip/__init__.py", b"", tarfile.REGTYPE, "", 0o644),
+            ("python/lib/python3.13/site-packages/pip/__init__.py", b"", tarfile.REGTYPE, "", 0o644),
+            ("python/lib/python3.13/__pycache__/os.cpython-313.pyc", b"", tarfile.REGTYPE, "", 0o644),
+        ]:
+            entry(tar, name, data, kind, link, mode)
+    (folder / "python.sha256").write_text(hashlib.sha256((folder / "python.tar.gz").read_bytes()).hexdigest())
+    other = bytearray((folder / "python.tar.gz").read_bytes())
+    other[-5] ^= 0xFF  # its CRC: as long, another file
+    (folder / "python-other.tar.gz").write_bytes(bytes(other))
 
 
 def runnable():

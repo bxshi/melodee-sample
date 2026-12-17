@@ -8,7 +8,7 @@ does it on the MPC, with a table of what came of it.
                                    [--work DIR] [--limit SECONDS]
 
 Modules come from a folder of archives named <id>-<version>.tar.gz (--archives; build/schwung-survey/archives, the
-survey's, by default), served by the stand-in catalog (tests/schwung/catalog_server.py) as Schwung's catalog
+survey's, by default; Webstream's Python release file beside them, python.h, which the manager fetches with it), served by the stand-in catalog (tests/schwung/catalog_server.py) as Schwung's catalog
 (--catalog: Schwung's module-catalog.json, the survey's copy by default), each module's release.json naming its archive
 there. Each module runs in a container of its own (melodee-builder, --rm), which models the MPC as far as modules go:
 /data a mount of its own holding UserData, the card a mount under /media (noexec, nosymfollow where the kernel has it),
@@ -55,7 +55,8 @@ NETWORK = {"airplay", "radiogarden", "streamrtsp", "webstream"}
 INTERNET = {
     "airplay": "waits for an AirPlay sender: none sent",
     "streamrtsp": "waits for a phone's RTSP stream on the MPC's own network: none sent, nothing scanned",
-    "webstream": "Crate Dig needs the user's Discogs token: none given; a search an earlier one (seeded), none typed",
+    "webstream": "its own Python, installed with it (the Python release file among the archives, else not installed); "
+                 "Crate Dig needs the user's Discogs token: none given; a search an earlier one (seeded), none typed",
 }
 # Modules that play the user's samples or the MPC's input, which the catalog's "requires" does not name: silent here,
 # none being given (and none looked for).
@@ -71,7 +72,7 @@ OWN = {
     "mrdrums": "a sample the user picks for each pad (UserLibrary)",
 }
 # Modules driven through their pages after the walk, as a person would (the helper's drive()): Radio Garden's [Random]
-# station; Webstream's first earlier search (archive.org's: no text to type, no account).
+# station; Webstream's first earlier search (archive.org's: no text to type, no account), then its first result.
 # What a person would have on the card before (Schwung's folder there): Webstream's earlier searches, so that a
 # search is reached without typing.
 SEEDS = {
@@ -80,7 +81,7 @@ SEEDS = {
 }
 DRIVES = {
     "radiogarden": "push,push,push,wait:25000",
-    "webstream": "push,push,wheel:2,push,push,wait:45000",
+    "webstream": "push,push,wheel:2,push,push,wait:15000,wheel:4,push,wait:40000",
 }
 FIRST = ["braids", "303", "cloudseed", "dexed"]
 
@@ -91,7 +92,7 @@ def build(out):
     """The helper, linked with make's objects as tests/test_schwung_host.py links its tests, and the manager's."""
     sys.path.insert(0, str(ROOT / "tests"))
     import test_schwung_host as host
-    manager = [f"melodee/schwung/{n}.o" for n in ("catalog", "archive", "installer", "manager")] \
+    manager = [f"melodee/schwung/{n}.o" for n in ("catalog", "archive", "installer", "manager", "python")] \
         + ["melodee/net/https.o", "melodee/shell/update.o", "schwung_pack.o"]
     objects = [str(host.OBJ / o) for o in host.OBJECTS + manager + host.GRAPHICS]
     missing = [o for o in objects if not Path(o).is_file()]
@@ -519,7 +520,10 @@ def cells(r):
     if r["network"]:
         note = (note + "; " if note else "") + "on the MPC needs the computer's internet shared"
     if started:
-        note = (note + "; " if note else "") + "started: " + ", ".join(Path(s).name for s in started)[:120]
+        # A Python's: the module's own (run from its copy in RAM) or another (the image's, which the MPC has not).
+        names = [Path(s).name + ((" (its own)" if "/stage/" in s else " (NOT its own)")
+                                 if Path(s).name.startswith("python") and "/" in s else "") for s in started]
+        note = (note + "; " if note else "") + "started: " + ", ".join(names)[:160]
     return [r["id"], r["kind"].replace("sound_generators", "synth").replace("audio_fx", "audio fx").replace("midi_fx", "midi fx"),
             installed, loaded, sound, drawn, mpc, timing, fault, running, outside, internet, note]
 

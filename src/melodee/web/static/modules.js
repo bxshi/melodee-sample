@@ -70,6 +70,7 @@
       case "download": return "Downloading " + name;
       case "install": return (job.do === "update_all" ? "Updating " : "Installing ") + name;
       case "remove": return "Removing " + name;
+      case "setting": return "Saving a setting of " + name;
       default: return job.do === "refresh" ? "Checking the catalog" : job.do === "update_all" ? "Updating modules" : "Getting ready";
     }
   }
@@ -77,7 +78,7 @@
   function queued(job) {
     const name = job.do === "install_file" ? job.id : nameOf(job.id);
     return {install: "install " + name, remove: "remove " + name, install_file: "install " + name,
-            update_all: "update all", refresh: "check the catalog"}[job.do] || job.do;
+            update_all: "update all", refresh: "check the catalog", setting: "save a setting of " + name}[job.do] || job.do;
   }
   function lastWords(last) {
     const name = nameOf(last.id); // an installed file's: the module it was
@@ -85,10 +86,12 @@
     if (last.ok) {
       const done = {install: "Installed " + name + ".", install_file: "Installed " + name + " from the file.",
                     remove: "Removed " + name + ".", update_all: "Modules updated."}[last.do];
+      if (last.do === "setting") return [name + ": " + why + ".", "ok"]; // "Discogs Token saved"
       return done ? [done + (why ? " " + why : ""), why ? "notice" : "ok"] : null;
     }
     const not = {install: "Not installed: " + name + ".", install_file: "Not installed: " + last.id + ".",
-                 remove: "Not removed: " + name + ".", update_all: "Not everything was updated."}[last.do];
+                 remove: "Not removed: " + name + ".", update_all: "Not everything was updated.",
+                 setting: "Not saved: " + name + "."}[last.do];
     return not ? [not + (why ? " " + why : ""), "bad"] : null;
   }
 
@@ -123,10 +126,10 @@
   }
 
   // `then(ok)` once the MPC has answered, before the state is asked again.
-  async function post(path, then) {
+  async function post(path, then, body = "") {
     let ok = false;
     try {
-      const r = await fetch(path, {method: "POST", headers: {"X-Melodee": "1"}, body: ""});
+      const r = await fetch(path, {method: "POST", headers: {"X-Melodee": "1"}, body});
       ok = r.ok;
       if (!r.ok) {
         let why = "The MPC refused it";
@@ -413,14 +416,15 @@
     const moveWhy = String(m.why_not || "").replace(/^\s*move only\s*[:.,-]?\s*/i, ""); // the catalog's reason says it too
     put(why, m.support === "move_only" ? "Runs only on Ableton Move" + (moveWhy ? ": " + moveWhy.trim().replace(/[^.!?]$/, "$&.") : ".")
       : m.support === "not_working" ? sentence(m.why_not)
+      : m.installed && m.again ? sentence(m.again)
       : needers.length ? needers.join(", ") + (needers.length > 1 ? " need it: remove them first." : " needs it: remove " + needers[0] + " first.")
       : !m.installed && first.length ? "Installs " + first.join(", ") + " first." : "");
     why.hidden = !why.textContent;
 
     const go = li.querySelector(".go"), rm = li.querySelector(".rm");
     const can = hasCard() && !job && !waiting;
-    go.textContent = m.update ? "Update" : "Install";
-    go.hidden = !m.in_catalog || m.support !== "yes" || (m.installed && !m.update);
+    go.textContent = m.update ? "Update" : m.installed && m.again ? "Install again" : "Install";
+    go.hidden = !m.in_catalog || m.support !== "yes" || (m.installed && !m.update && !m.again);
     go.setAttribute("aria-disabled", String(!can));
     rm.hidden = !m.installed;
     rm.setAttribute("aria-disabled", String(!can || needers.length > 0));
@@ -443,9 +447,12 @@
       const facts = [["Kind", kind ? kind.name + (sub ? ", " + sub : "") : m.type],
         ["Version", m.installed ? m.installed_version + (m.update ? " installed, " + m.latest + " out" : " installed") : m.latest],
         ["Released", m.published ? m.published.slice(0, 10) : ""], ["Needs Schwung", m.min_host ? m.min_host + " or newer" : ""],
-        ["Installs first", (m.needs || []).map(nameOf).join(", ")], ["Tags", (m.tags || []).join(", ")], ["Author", m.author]];
+        ["Installs first", (m.needs || []).map(nameOf).join(", ")],
+        ["Comes with", m.python ? "Python 3.13 of its own: " + mb(m.python.fetch) + " MB more to download, about " + mb(m.python.card) + " MB on the card" : ""],
+        ["Tags", (m.tags || []).join(", ")], ["Author", m.author]];
       const repo = REPO.test(m.repo || "") ? m.repo : "";
-      rebuild(more, JSON.stringify([facts, repo]), () => {
+      const settings = m.installed && Array.isArray(m.settings) ? m.settings : [];
+      rebuild(more, JSON.stringify([facts, repo, settings]), () => {
         const dl = make("dl");
         for (const [term, value] of facts) fact(dl, term, value);
         more.append(dl);
@@ -456,8 +463,58 @@
           a.rel = "noopener noreferrer";
           more.append(a);
         }
+        if (settings.length) more.append(settingsOf(m, settings));
       });
     }
+  }
+
+  // What the module asks for (its settings-schema.json's keys and tokens): typed here, kept on the card in its
+  // secrets/ folder, never shown again; Clear deletes one.
+  let fields = 0;
+  function settingsOf(m, settings) {
+    const box = make("div", "mod-settings");
+    box.append(make("h3", "", "Settings"));
+    for (const s of settings) {
+      const path = "/schwung/setting?id=" + encodeURIComponent(m.id) + "&key=" + encodeURIComponent(s.key);
+      const form = make("form", "setting");
+      const input = make("input");
+      input.type = "password";
+      input.id = "setting-" + ++fields;
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.placeholder = s.set ? "Saved: type a new one to change it" : "Not set";
+      const label = make("label", "", s.label || s.key);
+      label.htmlFor = input.id;
+      const save = make("button", "small", "Save");
+      save.type = "submit";
+      form.append(label, input, save);
+      if (s.set) {
+        const clear = make("button", "quiet small", "Clear");
+        clear.type = "button";
+        clear.addEventListener("click", () => post(path, null, ""));
+        form.append(clear);
+      }
+      form.addEventListener("submit", e => {
+        e.preventDefault();
+        const value = input.value.trim();
+        if (!value) return input.focus();
+        input.value = "";
+        post(path, null, value);
+      });
+      box.append(form);
+      if (s.help || s.url) {
+        const help = make("p", "mod-note", s.help ? s.help + " " : "");
+        if (s.url) {
+          const a = make("a", "", "Get one");
+          a.href = s.url;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          help.append(a);
+        }
+        box.append(help);
+      }
+    }
+    return box;
   }
 
   function group(title, tone, list, cls) {

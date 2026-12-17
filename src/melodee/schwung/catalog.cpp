@@ -17,7 +17,7 @@ namespace {
 // Modules found not to work in Melodee on the MPC (tools/schwung_check.py), with why, as a musician is told it. Read
 // only where Melodee installs modules itself (Device::on_card, the MPC's): on the Move, Schwung Manager does, and a
 // module here installs and plays as Schwung's own host plays it.
-constexpr std::array<std::pair<const char*, const char*>, 4> not_working {{
+constexpr std::array<std::pair<const char*, const char*>, 3> not_working {{
     // Its effect writes past its own memory a moment after sound goes through it, also in a host of its own.
     {"structor", "it crashes Melodee a moment after sound goes through it"},
     // rtsp://<the device's own network>.<suffix>: on the MPC that network is the cable to the computer.
@@ -26,9 +26,7 @@ constexpr std::array<std::pair<const char*, const char*>, 4> not_working {{
     // Its shairport-sync announces it through Avahi (avahi-daemon, libavahi-common and -client), which the Move runs and
     // the MPC has none of: it cannot start there.
     {"airplay", "it needs the AirPlay helper the Move has (Avahi), which the MPC doesn't have"},
-    // Its dsp.so runs every search and every play through bin/yt_dlp_daemon.py (`exec python3`), and its fallback is
-    // yt-dlp, a Python program too. Its entry in module_fork.cpp's table stays: a copy already on the card still runs.
-    {"webstream", "it needs Python for every search and every play, which the MPC doesn't have"},
+    // (Webstream, which needs Python for every search and every play, gets a Python of its own: python.h.)
 }};
 
 // What one module's entry keeps at the most: a catalog of 8 MB could otherwise fill memory with one module's tags.

@@ -266,7 +266,8 @@ struct Watch {
                 const bool fresh = !seen.count(pid);
                 auto& kept = seen[pid];
                 const long born = fresh ? ms : kept.born_ms;
-                if (kept.exe.empty() || p.exe != kept.exe || kept.name != p.name) kept = p; // the program it became after exec
+                // The program it became after exec; not what a zombie shows (no exe, no command line).
+                if (fresh || (!p.exe.empty() && (kept.exe.empty() || p.exe != kept.exe || kept.name != p.name))) kept = p;
                 kept.born_ms = born;
                 kept.state = p.state;
                 if (!p.waits.empty()) kept.waits = p.waits;

@@ -163,6 +163,21 @@ melodee-move, which gives it the Ableton Move as its device.
   shipped or linked: the option numbers and codes Melodee uses are declared
   from its public `curl.h`.
 
+- Webstream's Python (`src/melodee/schwung/python.*`): installing
+  Webstream fetches, on the MPC, python-build-standalone's cpython 3.13.18
+  build (https://github.com/astral-sh/python-build-standalone, release
+  20261215, checked against a pinned SHA-256) into the module's folder on
+  the card. Fetched, not shipped: nothing of it is in Melodee's source,
+  build or packages, and nothing of it is linked. CPython is under the PSF
+  License Agreement; its `LICENSE.txt`, which also lists the licences of
+  what CPython includes, stays with it on the card (in
+  `lib/python313.zip`). python-build-standalone's build scripts are under
+  the Mozilla Public License 2.0; its builds include third-party libraries
+  under their own licences (OpenSSL under Apache 2.0, SQLite in the public
+  domain, zlib, bzip2, xz, libffi, ncurses and others). The
+  `sitecustomize.py` and the precompile script Melodee writes there are
+  Melodee's own.
+
 melodee-move's packages carry Schwung's, QuickJS's and oled-font-5x7's
 licences too (`licenses/Schwung-LICENSE.txt`, `licenses/QuickJS-LICENSE.txt`,
 `licenses/oled-font-5x7-LICENSE.txt`).
