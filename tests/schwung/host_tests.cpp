@@ -38,6 +38,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <dlfcn.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <set>
@@ -1891,34 +1892,86 @@ void test_module_fork() {
     // A copy of it as another module, forking on a thread that plays modules (a source's, the audio thread's): shared,
     // and what it did said a moment later by another thread (tests/test_schwung_host.py reads stderr for each line).
     namespace fs = std::filesystem;
-    const fs::path other = "build/test-fork-modules/sound_generators/fake-audio";
-    fs::remove_all(other.parent_path().parent_path());
-    fs::create_directories(other);
-    fs::copy_file(info.dsp, other / "dsp.so");
-    {
+    const fs::path modules = "build/test-fork-modules";
+    fs::remove_all(modules);
+    // A module `id` made of the library `dsp` and the stand-in's module.json, loaded; its fork on a thread that plays
+    // modules, or on this one: what the child gave back.
+    auto module_of = [&](const std::string& id, const fs::path& dsp) -> std::unique_ptr<schwung::LoadedModule> {
+        const fs::path folder = modules / "sound_generators" / id;
+        fs::create_directories(folder);
+        fs::copy_file(dsp, folder / "dsp.so");
         std::ifstream in("build/test-modules/sound_generators/fake/module.json");
         std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         const auto at = json.find("\"id\": \"fake\"");
         CHECK(at != std::string::npos);
-        if (at != std::string::npos) json.replace(at, 12, "\"id\": \"fake-audio\"");
-        std::ofstream(other / "module.json") << json;
-    }
-    auto copies = schwung::scan_modules("build/test-fork-modules");
-    CHECK(copies.size() == 1 && copies[0].id == "fake-audio");
-    if (copies.size() != 1) return;
-    std::string error;
-    auto copy = schwung::LoadedModule::load(copies[0], error);
-    CHECK(copy && error.empty());
+        if (at != std::string::npos) json.replace(at, 12, "\"id\": \"" + id + "\"");
+        std::ofstream(folder / "module.json") << json;
+        for (const auto& found : schwung::scan_modules(modules.string()))
+            if (found.id == id) {
+                std::string error;
+                auto loaded = schwung::LoadedModule::load(found, error);
+                CHECK(loaded && error.empty());
+                return loaded;
+            }
+        CHECK(!"scanned");
+        return nullptr;
+    };
+    auto forked = [](schwung::LoadedModule& module, bool audio) {
+        std::string answer;
+        std::thread([&] {
+            if (audio) schwung::module_audio_thread();
+            module.set_now("fork", "exec");
+            answer = module.get_now("fork");
+        }).join();
+        return answer;
+    };
+    auto said = [] { // what forks on threads that play modules did: said by now
+        for (int n = 0; n < 400 && schwung::fork_notes_due(); ++n) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return schwung::fork_notes_due() == 0;
+    };
+    auto copy = module_of("fake-audio", info.dsp);
     if (!copy) return;
-    std::string answer;
+    CHECK(forked(*copy, true) == "7 1" && schwung::shared_forks() == before + 4);
+    CHECK(said());
+
+    // More libraries of modules never read opened than Melodee once kept a record of (copies of a small library that
+    // forks, as a long run tries every module and each update of one), then a read one: its forks still shared, and
+    // said; the last never-read one's plain fork said by its module's name; one Melodee did not open as a module's,
+    // forking on a thread that plays modules: plain, said by its file.
+    const fs::path many = fs::absolute("build/test-fork-many");
+    fs::remove_all(many);
+    fs::create_directories(many);
+    auto forks_in = [&](const std::string& name) -> void* { // a copy opened: its fake_forks()
+        const fs::path lib = many / (name + ".so");
+        fs::copy_file("build/test-builds/libforks.so", lib);
+        void* handle = dlopen(lib.c_str(), RTLD_NOW | RTLD_LOCAL);
+        return handle ? dlsym(handle, "fake_forks") : nullptr;
+    };
+    auto fork_of = [](void* forks) { return reinterpret_cast<int (*)()>(forks)(); }; // its child's exit status
+    void* last = nullptr;
+    unsigned recorded = 0;
+    for (int n = 0; n < 300; ++n) {
+        const std::string name = "unread-" + std::to_string(n);
+        last = forks_in(name);
+        if (!last) continue;
+        schwung::trust_forks(last, (many / (name + ".so")).string(), name);
+        ++recorded;
+    }
+    CHECK(recorded == 300);
+    auto late = module_of("fake-late", info.dsp); // the stand-in's content: read
+    if (!late || !last) return;
+    CHECK(forked(*late, false) == "7 1" && schwung::shared_forks() == before + 5);
+    CHECK(fork_of(last) == 7 && schwung::shared_forks() == before + 5);
+    void* stray = forks_in("stray");
+    CHECK(stray);
+    if (!stray) return;
+    int ended = 0;
     std::thread([&] {
         schwung::module_audio_thread();
-        copy->set_now("fork", "exec");
-        answer = copy->get_now("fork");
+        ended = fork_of(stray);
     }).join();
-    CHECK(answer == "7 1" && schwung::shared_forks() == before + 4);
-    for (int n = 0; n < 400 && schwung::fork_notes_due(); ++n) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    CHECK(schwung::fork_notes_due() == 0);
+    CHECK(ended == 7 && schwung::shared_forks() == before + 5);
+    CHECK(said());
 }
 
 // The input the app hears, on the page a module reads (module_input_heard(), as MelodeeApp::render() hands it once a

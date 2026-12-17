@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import tempfile
 import unittest
@@ -59,6 +60,16 @@ def stand_ins(folder):
     # The synth again, naming a library of its own in lib/ (as a module linked against one: its loader finds it there).
     subprocess.run([cc, *MODULE_FLAGS, "-Wl,-soname,libextra.so", "-x", "c", "-", "-o", str(builds / "libextra.so")],
                    input=b"int fake_extra(void) { return 1; }\n", check=True)
+    # A library that forks (its child ends with 7), for the forks of libraries Melodee keeps a record of, and not.
+    subprocess.run([cc, *MODULE_FLAGS, "-x", "c", "-", "-o", str(builds / "libforks.so")], input=(
+        b"#include <sys/wait.h>\n#include <unistd.h>\n"
+        b"int fake_forks(void) {\n"
+        b"    const pid_t pid = fork();\n"
+        b"    if (pid == 0) _exit(7);\n"
+        b"    int status = 0;\n"
+        b"    if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) return -1;\n"
+        b"    return WEXITSTATUS(status);\n"
+        b"}\n"), check=True)
     subprocess.run([cc, *MODULE_FLAGS, str(tests / "fake_module/dsp.c"), "-L" + str(builds), "-Wl,--no-as-needed", "-lextra",
                     "-Wl,-rpath,$ORIGIN/lib", "-o", str(builds / "dsp-needs.so")], check=True)
     for name in ("module.json", "page.js"):
@@ -104,10 +115,17 @@ class SchwungHostTests(unittest.TestCase):
             self.assertNotIn("skipped", result.stderr)  # the pages and the font were tried, not passed over
             # What modules' forks were, once a library (src/melodee/schwung/module_fork.h): the stand-in's not read,
             # then read; its copy's, forked on a thread that plays modules, said by another a moment later.
+            # Past 300 libraries never read: a read one's still shared and said, the 300th's plain one said; one
+            # Melodee keeps no record of named by its file.
             for line in ("schwung: fake forks with the C library's fork: its library is not one Melodee read",
                          "schwung: fake forks shared: its library is one Melodee read",
-                         "schwung: fake-audio forks shared: its library is one Melodee read"):
+                         "schwung: fake-audio forks shared: its library is one Melodee read",
+                         "schwung: fake-late forks shared: its library is one Melodee read",
+                         "schwung: unread-299 forks with the C library's fork: its library is not one Melodee read"):
                 self.assertEqual(result.stderr.count(line + "\n"), 1, line)
+            strays = re.findall(r"^schwung: \S*/test-fork-many/stray\.so forks with the C library's fork: (.*)$",
+                                result.stderr, re.M)
+            self.assertEqual(strays, ["Melodee keeps no record of its library"])
 
     @unittest.skipUnless((ROOT / "build/melodee").is_file(), "needs make's build/melodee")
     def test_mpc_controls(self):

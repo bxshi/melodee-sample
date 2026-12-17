@@ -24,6 +24,8 @@ namespace schwung {
 // those read. Once a library, on stderr: its first shared fork, and its first fork that was the C library's, with why
 // (its library not read; its thread's stack not known, or too deep to keep). Never from a thread that plays modules
 // (plays_modules()): what a fork there did is said a moment later from a thread of this file's own; never in a child.
+// Each library opened is kept a record of, read or not, for as long as Melodee runs (a library is never closed); one
+// that forks with no record (not a module's own, or one whose record could not be made) is said by its file.
 void trust_forks(const void* inside, const std::string& file, const std::string& name);
 // The tests': `file`'s content counts as read.
 void forks_read(const std::string& file);

@@ -7,7 +7,6 @@
 #include <signal.h>
 #include <sys/syscall.h>
 #include <unistd.h>
-#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cerrno>
@@ -19,6 +18,7 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <new>
 #include <thread>
 #include <vector>
 
@@ -40,63 +40,96 @@ constexpr std::array<Read, 2> read_libraries {{
 std::mutex read_lock;
 std::vector<Read> read_more; // the tests' (forks_read())
 
-// Why a fork was not shared, as said once a module's library (on stderr).
-enum class Plain : uint8_t { Shared, NotRead, NoStack, Deep, NoRoom };
+// Why a fork was not shared, as said once a library (on stderr).
+enum class Plain : uint8_t { Shared, NotRead, NoStack, Deep, NoRoom, NoRecord };
 const char* why_plain(Plain why) {
     switch (why) {
     case Plain::NotRead: return "its library is not one Melodee read";
     case Plain::NoStack: return "the stack of the thread it forks on is not known";
     case Plain::Deep: return "it forks more than 1 MB down its thread's stack";
     case Plain::NoRoom: return "no memory to keep its thread's stack";
+    case Plain::NoRecord: return "Melodee keeps no record of its library";
     case Plain::Shared: break;
     }
     return "";
 }
 
-// Each module's library opened (trust_forks()): where it is loaded, as dladdr() gives it, its module's name, whether its
-// forks are shared, and what was said of them: its first shared fork, its first plain one and why. Read on any thread
-// without a lock; `base` is set last.
+// A library that forks: where it is loaded, as dladdr() gives it, what it is called, whether its forks are shared, and
+// what was said of them: its first shared fork, its first plain one and why. Read on any thread without a lock.
 struct Library {
     std::atomic<const void*> base {nullptr};
-    std::array<char, 64> name {};
+    std::atomic<bool> claimed {false};      // a stray's place, taken
+    std::array<char, 64> name {};           // a module's library: its module's name
+    const char* file = nullptr;             // a stray: its file, as dladdr() gives it (the library is never closed)
     std::atomic<bool> shared {false};
     std::atomic<uint8_t> said {0}, due {0}; // a bit each: said_shared, said_plain
     std::atomic<Plain> why {Plain::Shared};
+    Library* next = nullptr;                // the one recorded before it
+    const char* called() const { return file ? file : name.data(); }
 };
 constexpr uint8_t said_shared = 1, said_plain = 2;
-std::array<Library, 32> libraries;
-std::atomic<unsigned> library_count {0};
+
+// Each module's library opened (trust_forks()), made on the thread that opens it and kept, as the library is: the newest
+// first, each published whole. Read ones and others alike, and as many as are opened: one each time a library is
+// loaded (a module tried, a new build of one), none when the one at the same place is opened again (loaded already).
+std::atomic<Library*> recorded {nullptr};
+// Libraries that fork and have no record (not a module's that Melodee opened, or one whose record could not be made),
+// named by their file: a place each, taken by its first fork, on whichever thread. Past 64 such, their forks unsaid.
+std::array<Library, 64> strays;
 std::atomic<unsigned> shared_count {0};
 std::atomic<unsigned> notes_due {0};
 
+// Where Melodee's own code is loaded, found as it starts.
+const char here = 0;
+const void* const melodee_base = [] {
+    Dl_info self {};
+    return dladdr(&here, &self) ? self.dli_fbase : nullptr;
+}();
+
 Library* library_at(const void* base) {
-    const unsigned count = std::min<unsigned>(library_count.load(std::memory_order_acquire), unsigned(libraries.size()));
-    for (unsigned n = 0; n < count; ++n)
-        if (libraries[n].base.load(std::memory_order_acquire) == base) return &libraries[n];
+    for (Library* l = recorded.load(std::memory_order_acquire); l; l = l->next)
+        if (l->base.load(std::memory_order_relaxed) == base) return l;
+    return nullptr;
+}
+
+// The stray loaded at `base`, its place taken if it has none; null once every place is taken. Allocates nothing, locks
+// nothing. Its file is set before `base`, so a thread that finds it by `base` finds its name; two threads taking a
+// place for the same library at once may take two (its line said twice, never not at all).
+Library* stray_at(const void* base, const char* file) {
+    for (auto& s : strays) {
+        if (s.base.load(std::memory_order_acquire) == base) return &s;
+        bool free = false;
+        if (!s.claimed.compare_exchange_strong(free, true, std::memory_order_acq_rel)) continue;
+        s.file = file;
+        s.base.store(base, std::memory_order_release);
+        return &s;
+    }
     return nullptr;
 }
 
 void say(const Library& library, uint8_t what) {
     const int errno_was = errno;
     if (what == said_shared)
-        std::fprintf(stderr, "schwung: %s forks shared: its library is one Melodee read\n", library.name.data());
+        std::fprintf(stderr, "schwung: %s forks shared: its library is one Melodee read\n", library.called());
     else
-        std::fprintf(stderr, "schwung: %s forks with the C library's fork: %s\n", library.name.data(),
+        std::fprintf(stderr, "schwung: %s forks with the C library's fork: %s\n", library.called(),
                      why_plain(library.why.load(std::memory_order_relaxed)));
     errno = errno_was;
 }
 
 // What forks on an audio thread did, said by a thread of its own a moment later (started with the first library).
 void say_due() {
-    const unsigned count = std::min<unsigned>(library_count.load(std::memory_order_acquire), unsigned(libraries.size()));
-    for (unsigned n = 0; n < count; ++n) {
-        const uint8_t due = libraries[n].due.exchange(0, std::memory_order_acq_rel);
+    auto due_of = [](Library& library) {
+        const uint8_t due = library.due.exchange(0, std::memory_order_acq_rel);
         for (const uint8_t what : {said_shared, said_plain})
             if (due & what) {
-                say(libraries[n], what);
+                say(library, what);
                 notes_due.fetch_sub(1, std::memory_order_acq_rel);
             }
-    }
+    };
+    for (Library* l = recorded.load(std::memory_order_acquire); l; l = l->next) due_of(*l);
+    for (auto& s : strays)
+        if (s.base.load(std::memory_order_acquire)) due_of(s);
 }
 
 // Once a library's first shared fork, once its first plain one: said at once, or, on a thread that plays modules
@@ -303,12 +336,12 @@ void trust_forks(const void* inside, const std::string& file, const std::string&
     std::lock_guard<std::mutex> held(read_lock);
     Library* library = library_at(info.dli_fbase);
     if (!library) {
-        const unsigned at = library_count.load(std::memory_order_relaxed);
-        if (at >= libraries.size()) return; // more libraries than Melodee keeps: their forks plain, unsaid
-        library = &libraries[at];
+        library = new (std::nothrow) Library; // kept, as the library is (never closed)
+        if (!library) return;                 // its forks plain, said as a stray's
         std::snprintf(library->name.data(), library->name.size(), "%s", name.c_str());
-        library->base.store(info.dli_fbase, std::memory_order_release);
-        library_count.store(at + 1, std::memory_order_release);
+        library->base.store(info.dli_fbase, std::memory_order_relaxed);
+        library->next = recorded.load(std::memory_order_relaxed);
+        recorded.store(library, std::memory_order_release);
         static std::once_flag started;
         std::call_once(started, [] { // what forks on audio threads did, said from here
             std::thread([] {
@@ -340,10 +373,14 @@ unsigned fork_notes_due() { return notes_due.load(std::memory_order_acquire); }
 extern "C" pid_t melodee_module_fork(void) {
     Dl_info info {};
     const void* caller = __builtin_extract_return_addr(__builtin_return_address(0));
-    Library* library = dladdr(caller, &info) && info.dli_fbase ? library_at(info.dli_fbase) : nullptr;
-    if (!library) return libc_fork(); // not a module's library: the C library's, unsaid
-    if (library->shared.load(std::memory_order_acquire)) return fork_for(library);
-    note(*library, said_plain, Plain::NotRead);
+    if (!dladdr(caller, &info) || !info.dli_fbase) return libc_fork();
+    if (info.dli_fbase == melodee_base) return libc_fork(); // Melodee's own forks: the C library's, unsaid
+    if (Library* library = library_at(info.dli_fbase)) {
+        if (library->shared.load(std::memory_order_acquire)) return fork_for(library);
+        note(*library, said_plain, Plain::NotRead);
+    } else if (Library* stray = stray_at(info.dli_fbase, info.dli_fname)) {
+        note(*stray, said_plain, Plain::NoRecord);
+    }
     return libc_fork();
 }
 
