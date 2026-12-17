@@ -166,7 +166,8 @@ bool is_library(const fs::path& file, const Library& library) {
 
 // The record of an install: a first line, the plug-in's id, each file it put there as a path below the folder, then the
 // SHA-256 of all of that, so one that is not whole is never taken for one. The files in the kept folders are not in
-// it: those are the user's, whoever put them there.
+// it: those are the user's, whoever put them there. One naming no file is what a removal leaves beside the user's
+// files: no plug-in is there, and the next install takes the folder over.
 constexpr const char* record_head = "Melodee plug-in files 1";
 struct Record {
     bool whole = false;
@@ -637,7 +638,7 @@ Placed placed(const std::string& card_path, const Entry& entry) {
     for (const auto& folder : places(card, entry)) {
         if (!is_folder(folder)) continue;
         const auto library = folder / library_below(entry);
-        const bool recorded = read_record(folder, entry.id).whole;
+        const bool recorded = !read_record(folder, entry.id).files.empty(); // one naming none: what a removal left
         if (is_library(library, entry.library)) return {OnCard::Same, folder.string(), recorded};
         const auto is = what_is(library);
         if (recorded || is == Is::File || is == Is::Unknown) return {OnCard::Other, folder.string(), recorded};
@@ -664,21 +665,21 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
     finish_interrupted(card_path);
     if (why = unfinished(card, entry); !why.empty()) return false;
 
-    // 1. Where it goes: where a copy is, else where a removal left what is kept, else the list's folder.
+    // 1. Where it goes: where a copy is, else where a removal left the user's files, else the list's folder.
     const auto found = placed(card_path, entry);
-    const auto holds_kept = [&](const fs::path& folder) { // no plug-in there, and nothing but what is kept
+    const auto left_over = [&](const fs::path& folder) { // no plug-in there: a removal's record, or nothing but what is kept
         std::vector<std::string> other;
-        return is_folder(folder) && others(folder, {}, entry.keep, {}, other) && other.empty();
+        return is_folder(folder) && (read_record(folder, entry.id).whole || (others(folder, {}, entry.keep, {}, other) && other.empty()));
     };
     const auto all = places(card, entry);
     fs::path live = found.state == OnCard::Absent ? all.front() : fs::path(found.folder);
-    if (found.state == OnCard::Absent && is_gone(live) && holds_kept(all.back())) live = all.back();
+    if (found.state == OnCard::Absent && is_gone(live) && left_over(all.back())) live = all.back();
     const auto named = live.lexically_relative(card.plugins).generic_string();
     if (!is_gone(live) && !is_folder(live)) {
         why = "Melodee/Plugins/" + named + " is not a folder";
         return false;
     }
-    if (found.state == OnCard::Absent && !is_gone(live) && !holds_kept(live)) {
+    if (found.state == OnCard::Absent && !is_gone(live) && !left_over(live)) {
         std::vector<std::string> other;
         const bool known = others(live, {}, entry.keep, {}, other);
         why = "Melodee/Plugins/" + named + (known && !other.empty() ? " holds " + other[0] + ", which is not the plug-in's. Move it away first" : " cannot be read");
@@ -831,7 +832,7 @@ bool remove_plugin(const std::string& card_path, const Entry& entry, std::string
         for (const auto& path : leaves)
             if (!keep_one(live, part.fresh, path, nullptr, why)) return refuse(why);
         cut("kept");
-        if (!mark(part.fresh, note.token)) return refuse("the card cannot be written");
+        if (!write_record(part.fresh, entry.id, {}) || !mark(part.fresh, note.token)) return refuse("the card cannot be written");
     }
     std::string panel_why;
     if (!begin_change(card, note, why, panel_why)) {

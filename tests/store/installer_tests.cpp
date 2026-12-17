@@ -67,6 +67,12 @@ Tree tree(const fs::path& folder) {
     return out;
 }
 
+// The same without the records, each checked to be there by what names its folder: `recorded`, below the folder.
+Tree but_record(Tree all, const std::string& recorded) {
+    CHECK(all.erase(recorded + "/.melodee-files") == 1);
+    return all;
+}
+
 // A card, its Melodee folder there as Melodee's own files make it.
 struct Card {
     fs::path top, plugins, screens, hidden;
@@ -257,7 +263,7 @@ void test_remove_keeps() {
     fs::remove(card.plugins / "Good/Modules/factory.mmod");
     write(card.plugins / "Good/SysEx/mine.syx", "my sysex");
     CHECK(store::remove_plugin(card.path(), entry("one"), why));
-    CHECK((tree(card.plugins) == Tree {{"Good/", ""}, {"Good/SysEx/", ""}, {"Good/SysEx/mine.syx", "my sysex"}}));
+    CHECK((but_record(tree(card.plugins), "Good") == Tree {{"Good/", ""}, {"Good/SysEx/", ""}, {"Good/SysEx/mine.syx", "my sysex"}}));
     CHECK(store::placed(card.path(), entry("one")).state == store::OnCard::Absent);
     CHECK(!store::remove_plugin(card.path(), entry("one"), why));
     // A new install takes them over.
@@ -309,7 +315,37 @@ void test_user_files() {
         CHECK(is_version(card.plugins / "Good", "one") && read(preset(card)) == "my preset" && clean(card));
         // Its removal leaves them where they are, and what is empty then goes.
         CHECK(store::remove_plugin(card.path(), none_kept, why) && why.empty());
-        CHECK((tree(card.plugins) == Tree {{"Good/", ""}, {"Good/Presets/", ""}, {"Good/Presets/mine.preset", "my preset"}}));
+        CHECK((but_record(tree(card.plugins), "Good") == Tree {{"Good/", ""}, {"Good/Presets/", ""}, {"Good/Presets/mine.preset", "my preset"}}));
+        // No plug-in there, and the next install takes the folder over with what is in it.
+        CHECK(store::placed(card.path(), none_kept).state == store::OnCard::Absent);
+        CHECK(!store::remove_plugin(card.path(), none_kept, why));
+        write(card.plugins / "Good/later.txt", "added since");
+        CHECK(install(card, none_kept_two, "two", why) && why.empty());
+        const auto found = store::placed(card.path(), none_kept_two);
+        CHECK(found.state == store::OnCard::Same && found.recorded && is_version(card.plugins / "Good", "two"));
+        CHECK(read(preset(card)) == "my preset" && read(card.plugins / "Good/later.txt") == "added since" && clean(card));
+        // With nothing of the user's: no folder.
+        fs::remove_all(card.plugins / "Good/Presets");
+        fs::remove(card.plugins / "Good/later.txt");
+        CHECK(store::remove_plugin(card.path(), none_kept_two, why) && tree(card.plugins).empty());
+    }
+    for (const std::string step : {"unpacked", "kept", "noted", "panel-aside", "aside", "placed", "panel", "dropped", "unmarked"}) {
+        Card card("installed again beside a preset, cut at " + step);
+        const auto folder = card.plugins / "Good";
+        CHECK(install(card, none_kept, "one", why));
+        write(preset(card), "my preset");
+        const auto remove = [&] { store::remove_plugin(card.path(), none_kept, why); };
+        if (step != "unpacked") CHECK(cut(step, remove)); // a removal unpacks nothing
+        store::finish_interrupted(card.path());
+        CHECK(read(preset(card)) == "my preset" && clean(card));
+        if (store::placed(card.path(), none_kept).state != store::OnCard::Absent) remove();
+        CHECK(store::placed(card.path(), none_kept).state == store::OnCard::Absent && read(preset(card)) == "my preset");
+        CHECK(cut(step, [&] { install(card, none_kept_two, "two", why); }));
+        store::finish_interrupted(card.path());
+        CHECK(read(preset(card)) == "my preset" && clean(card));
+        if (store::placed(card.path(), none_kept_two).state == store::OnCard::Absent) CHECK(install(card, none_kept_two, "two", why));
+        const auto found = store::placed(card.path(), none_kept_two);
+        CHECK(found.state == store::OnCard::Same && found.recorded && is_version(folder, "two") && read(preset(card)) == "my preset");
     }
     for (const bool damaged : {false, true}) {
         Card card(damaged ? "a damaged record" : "no record");
@@ -329,7 +365,7 @@ void test_user_files() {
         CHECK(store::placed(card.path(), entry("two")).recorded && clean(card));
         CHECK(store::remove_plugin(card.path(), entry("two"), why));
         CHECK(user_files_kept(card.plugins / "Good") && read(card.plugins / "Good/only-one.txt") == "one");
-        CHECK(!fs::exists(card.plugins / "Good/lib/good.so") && !fs::exists(record));
+        CHECK(!fs::exists(card.plugins / "Good/lib/good.so") && fs::exists(record));
         fs::remove_all(card.plugins / "Good");
         by_hand(); // its removal: all but the kept folders
         CHECK(store::remove_plugin(card.path(), entry("one"), why));

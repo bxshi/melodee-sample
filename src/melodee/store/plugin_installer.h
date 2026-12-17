@@ -24,6 +24,8 @@
 // Which files are the plug-in's: an install writes .melodee-files into its folder, before the folder is moved into place:
 // the id and the files it put there, sealed with their SHA-256 (a damaged one counts as none). Files in entry.keep's
 // folders are not in it: they are the user's. Every other file there is taken for the user's own, and stays.
+// A removal that leaves files of the user's leaves a record naming none: no plug-in is there, and the next install takes
+// the folder over with all that is in it.
 //
 // exFAT keeps no journal: a power cut inside a rename can leave a folder under both names, sharing what it holds
 // (removing one damages the other), or under neither. So a file .melodee-change, holding the note's token, is in the
@@ -47,12 +49,13 @@ struct Placed {
 // The plug-in's copy on the card: at entry.folder, else directly in Plugins under its last name (copied there by
 // hand). A folder is the plug-in's only where it has a whole record of this id, or a file at entry.library.path's place
 // below it. Same: that file has the entry's size and SHA-256 (read only where the size is right). Other: it has not, or
-// cannot be read. Absent: no such folder (what remove_plugin() leaves is none, nor is one of others' plug-ins).
+// cannot be read. Absent: no such folder; what remove_plugin() leaves (a record naming no file) is none, nor is a
+// folder of others' plug-ins.
 Placed placed(const std::string& card, const Entry& entry);
 
 // Installs or updates the plug-in from `zip`, whose SHA-256 the caller has checked. An update goes where placed()
-// finds the copy; a new install at entry.folder, taking over the entry.keep folders a removal left there (other files
-// it left refuse it, below). The zip's layout is plugin_files.h unzip_plugins()'s: one top folder, else a folder
+// finds the copy; a new install at entry.folder, taking over the folder a removal left there, every file in it
+// carried as an update's are. The zip's layout is plugin_files.h unzip_plugins()'s: one top folder, else a folder
 // named for the zip (the release's name, as in entry.url), a Mac's extras left out; it must come to the last name of
 // entry.folder. From the copy there into the new one are copied each entry.keep folder, whole, in place of what the
 // zip has of it, and every other file the zip does not ship, but those the old copy's record names: without a record
