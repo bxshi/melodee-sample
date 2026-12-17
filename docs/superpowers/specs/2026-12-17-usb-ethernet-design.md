@@ -20,6 +20,17 @@ On the MPC (firmware 1.3.0.12, 2026-12-17, read only, no adapter attached):
   (those with a locally made hardware address), so such an adapter would get this set-up instead of asking for an address.
 - SSH listens on 192.168.155.1 only.
 
+Measured there the same day, an adapter with a Realtek chip (`r8152`) and its cable in a powered hub:
+
+- connman took it with nothing set: online 2 seconds after the kernel named it, with an IPv4 and an IPv6 address, the default
+  route and its resolver. `github.com` was found and a page fetched over HTTPS. No audio dropouts.
+- The interface is `enu1u2` (the hub's port), networkd leaves it unmanaged. No `usb*` name was seen.
+- It worked with no `rtl_nic` files. The kernel's messages were not kept, so whether it asked for one is not known.
+- Pulled out, the interface is gone from `/sys/class/net` within the script's 2 seconds.
+- The first try restarted the MPC: a bug in the 1.3 kernel that any listing of the network's interfaces can set off while the
+  port is a host. The gadget's `usb0` is now taken out before the switch and made again after it
+  (`gadget_take_network_out()` in `base/src/drivers/usb_gadget.h`).
+
 In Melodee:
 
 - `UsbLease::need()` answers no without a computer's lease, so a module fetch that failed is not tried again.
