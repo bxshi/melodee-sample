@@ -8,8 +8,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <cerrno>
+#include <chrono>
+#include <csignal>
 #include <cmath>
 #include <cstdlib>
+#include <thread>
 #include <unordered_set>
 #include <utility>
 
@@ -194,6 +197,9 @@ void read_panels(const juce::var& value, decltype(List::panels)& out) {
     out = std::move(panels);
 }
 
+// A name as exFAT compares it: without regard to case.
+std::string folded(const std::string& name) { return juce::String::fromUTF8(name.data(), int(name.size())).toLowerCase().toStdString(); }
+
 // A folder made for one check, and gone after it, whatever happened.
 class PrivateFolder {
 public:
@@ -213,7 +219,7 @@ public:
     std::string file(const char* name) const { return path_ + "/" + name; }
     // `data` as a new file, mode 0600; false if any of it did not reach the file.
     bool write(const char* name, const std::string& data) const {
-        const int fd = open(file(name).c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+        const int fd = open(file(name).c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
         if (fd < 0) return false;
         size_t done = 0;
         bool ok = true;
@@ -246,11 +252,21 @@ bool read_list(const std::string& json, List& out, std::string& why) {
     if (!entries) { why = "the list names no plug-ins"; return false; }
     out.serial = int64_t(serial);
     read_panels(field(list, "panels"), out.panels);
-    std::unordered_set<std::string> ids; // the first entry of an id is the one kept
+    std::unordered_set<std::string> ids, panels; // the first entry of an id is the one kept
+    std::vector<std::string> folders;             // folded: exFAT does not tell "A" from "a"
     for (const auto& item : *entries) {
         if (out.entries.size() >= most_entries) break;
         Entry entry;
         if (!read_entry(item, entry) || !ids.insert(entry.id).second) continue;
+        // An install replaces a whole folder, so no two entries may share one, or hold one inside another.
+        const auto folder = folded(entry.folder);
+        bool shared = false;
+        for (const auto& other : folders)
+            shared = shared || other == folder || other.compare(0, folder.size() + 1, folder + "/") == 0 ||
+                     folder.compare(0, other.size() + 1, other + "/") == 0;
+        if (shared) continue;
+        folders.push_back(folder);
+        if (!entry.panel.empty() && !panels.insert(folded(entry.panel)).second) entry.panel.clear();
         out.entries.push_back(std::move(entry));
     }
     return true;
@@ -274,10 +290,19 @@ bool signature_ok(const std::string& json, const std::string& signature, const c
     const bool started = ready && posix_spawnp(&pid, program.c_str(), &actions, nullptr, const_cast<char* const*>(args), environ) == 0;
     posix_spawn_file_actions_destroy(&actions);
     if (!started) return false;
+    // Waits up to signature_timeout_ms; a program still running then is killed and reaped.
     int status = 0;
-    while (waitpid(pid, &status, 0) < 0)
-        if (errno != EINTR) return false;
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(signature_timeout_ms);
+    for (;;) {
+        const pid_t done = waitpid(pid, &status, WNOHANG);
+        if (done == pid) return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        if (done < 0 && errno != EINTR) return false;
+        if (std::chrono::steady_clock::now() >= deadline) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    kill(pid, SIGKILL);
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    return false;
 }
 
 } // namespace store

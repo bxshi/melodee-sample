@@ -9,6 +9,7 @@
 // RUN is an empty folder to run openssl in: nothing may be left in it.
 #include "melodee/shell/update.h"
 #include "melodee/store/list.h"
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -68,6 +69,13 @@ std::string entry_json(const std::string& id, const Changes& changes = {}) {
         {"library", "{\"path\": \"Vendor - VST - Name/x.so\", \"size\": 5, \"sha256\": \"" + std::string(64, 'b') + "\"}"},
         {"panel", "\"\""},
     };
+    // Entries are told apart by folder, so each is given its own unless a test says where it is.
+    bool placed = false;
+    for (const auto& change : changes) placed = placed || change.first == "folder" || change.first == "library";
+    if (!placed) {
+        fields[12].second = "\"Folder " + id + "\"";
+        fields[15].second = "{\"path\": \"Folder " + id + "/x.so\", \"size\": 5, \"sha256\": \"" + std::string(64, 'b') + "\"}";
+    }
     for (const auto& [name, value] : changes)
         for (auto& field : fields)
             if (field.first == name) field.second = value;
@@ -390,6 +398,33 @@ void hostile_bytes(const std::string& json) {
     }
 }
 
+void shared_folders() {
+    const auto lib = [](const std::string& folder) {
+        return "{\"path\": \"" + folder + "/x.so\", \"size\": 5, \"sha256\": \"" + std::string(64, 'b') + "\"}";
+    };
+    const auto at = [&](const std::string& id, const std::string& folder, const std::string& panel = "") {
+        return entry_json(id, {{"folder", quoted(folder)}, {"library", lib(folder)}, {"panel", quoted(panel)}});
+    };
+    const auto ids = [](const store::List& list) {
+        std::string out;
+        for (const auto& e : list.entries) out += e.id + " ";
+        return out;
+    };
+    CHECK_EQ(ids(read_ok(list_json({at("a", "F"), at("b", "F")}))), std::string("a "));
+    CHECK_EQ(ids(read_ok(list_json({at("a", "Folder"), at("b", "fOLDER")}))), std::string("a "));
+    CHECK_EQ(ids(read_ok(list_json({at("a", "F"), at("b", "F/Inner")}))), std::string("a "));
+    CHECK_EQ(ids(read_ok(list_json({at("a", "F/Inner"), at("b", "F")}))), std::string("a "));
+    CHECK_EQ(ids(read_ok(list_json({at("a", "F"), at("b", "F/Inner"), at("c", "G")}))), std::string("a c "));
+    // Beside each other, or a name that only starts the same, they stay.
+    CHECK_EQ(ids(read_ok(list_json({at("a", "G/A"), at("b", "G/B"), at("c", "G/A2"), at("d", "G2")}))), std::string("a b c d "));
+    // The same panel twice: the later entry stays, with none.
+    const auto panels = read_ok(list_json({at("a", "A", "P"), at("b", "B", "p"), at("c", "C", "Q")}));
+    CHECK_EQ(panels.entries.size(), size_t(3));
+    CHECK_EQ(panels.entries[0].panel, std::string("P"));
+    CHECK_EQ(panels.entries[1].panel, std::string());
+    CHECK_EQ(panels.entries[2].panel, std::string("Q"));
+}
+
 bool empty_folder(const std::string& folder) { return fs::is_empty(folder); }
 
 void signatures(const fs::path& fixtures, const std::string& run) {
@@ -433,9 +468,24 @@ void signatures(const fs::path& fixtures, const std::string& run) {
     CHECK(!store::signature_ok(message, signature, key.c_str(), run + "/missing"));
     CHECK(!store::signature_ok(message, signature, key.c_str(), ""));
     CHECK(empty_folder(run));
-    // No openssl: false, never true.
     const char* program = std::getenv("MELODEE_OPENSSL");
     const std::string saved_program = program ? program : "", saved_path = std::getenv("PATH") ? std::getenv("PATH") : "";
+    // A program that never ends: killed at the limit, false, nothing left.
+    {
+        const std::string sleeper = run + "/../sleeper.sh";
+        std::ofstream(sleeper) << "#!/bin/sh\nsleep 30\n";
+        fs::permissions(sleeper, fs::perms::owner_all);
+        setenv("MELODEE_OPENSSL", sleeper.c_str(), 1);
+        store::signature_timeout_ms = 300;
+        const auto start = std::chrono::steady_clock::now();
+        CHECK(!store::signature_ok(message, signature, key.c_str(), run));
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
+        store::signature_timeout_ms = 10000;
+        CHECK(empty_folder(run));
+        fs::remove(sleeper);
+        if (program) setenv("MELODEE_OPENSSL", saved_program.c_str(), 1); else unsetenv("MELODEE_OPENSSL");
+    }
+    // No openssl: false, never true.
     setenv("MELODEE_OPENSSL", (run + "/none").c_str(), 1);
     CHECK(!store::signature_ok(message, signature, key.c_str(), run));
     CHECK(empty_folder(run));
@@ -468,6 +518,7 @@ int main(int argc, char** argv) {
     ids_and_fields();
     urls_and_hashes();
     paths();
+    shared_folders();
     panels();
     hostile_bytes(slurp(fixtures / "plugins.json"));
     signatures(fixtures, run);

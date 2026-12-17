@@ -40,7 +40,8 @@ struct List {
 
 // False with `why` when `json` is no list of a format Melodee reads: not JSON, no `entries`, no `serial`, or a
 // `format` newer than 1 ("Update Melodee to see this list"). Hostile input of any shape is safe. Otherwise true, and
-// `out` holds the entries that passed: ids unique and made of lower-case letters, digits and dashes (the first of an
+// `out` holds the entries that passed (an entry whose folder is one an earlier entry's is, or is inside or around it, in
+// any letter case, is left out; a panel an earlier entry names is cleared): ids unique and made of lower-case letters, digits and dashes (the first of an
 // id is kept), a url on https://github.com/, 64-digit hashes, folder and library.path under Melodee/Plugins and
 // keep under folder, with no absolute path, "..", or name the card's exFAT cannot hold in them.
 bool read_list(const std::string& json, List& out, std::string& why);
@@ -49,7 +50,8 @@ bool read_list(const std::string& json, List& out, std::string& why);
 // `openssl pkeyutl -verify -pubin -rawin`, as base/install/sd-update.sh does: it writes the three to a new folder
 // (mode 0700) in `run_folder`, which must exist, and removes it afterwards. $MELODEE_OPENSSL, where set, names the
 // program instead of "openssl" (the tests'). False for anything but a clean pass: a bad or empty signature, no
-// openssl, no room to write.
+// openssl, no room to write, or a program that has not ended after signature_timeout_ms (it is killed).
+inline int signature_timeout_ms = 10000; // a test shortens it
 bool signature_ok(const std::string& json, const std::string& signature, const char* key_pem, const std::string& run_folder);
 
 } // namespace store
