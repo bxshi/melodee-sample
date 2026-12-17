@@ -46,6 +46,14 @@ PageId seq_editor_page(const UiState& ui) {
     return seq_home(ui); // Sequences last (kept 4), or nothing yet: home, Patterns while Sequences is Off
 }
 
+bool in_seq_mode(const UiState& ui) {
+    for (unsigned n = ui.back_depth + 1u; n-- > 0;) {
+        const int group = page_group(n == ui.back_depth ? ui.page : ui.back_stack[n]);
+        if (group == 1 || group == 2 || group == 4) return group == 2; // Stage or a pad's pages, or the SEQ hub
+    }
+    return false;
+}
+
 void remember_editor(UiState& ui, PageId page) {
     if (!seq_editor(page)) return;
     ui.seq_editor[ui.track % track_count] = uint8_t(page == PageId::Patterns ? 1 : page == PageId::Roll ? 2 : page == PageId::Motion ? 3 : 4);

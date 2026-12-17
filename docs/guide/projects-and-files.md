@@ -85,7 +85,9 @@ To save only when you choose, turn **Autosave** off: on the Project page,
 press **SHIFT** + **B2** (**AUTOSAVE**). With **SHIFT** held, the key's
 light is lit while Autosave is on. The setting is the same for every project.
 A project opens on the track and the scene that were selected when it was last
-saved. Selecting another track is not a change that Autosave saves.
+saved. It also opens in the mode you saved it in: **SAMPLE**, or **SEQ** (on
+Scenes, or Clips with **Scenes** off). Selecting another track or mode is not
+a change that Autosave saves.
 
 With Autosave off:
 

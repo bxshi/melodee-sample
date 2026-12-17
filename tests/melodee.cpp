@@ -2816,6 +2816,17 @@ void button_remap() {
         to(PageId::Mixer); to(PageId::Rack); to(PageId::Bus);
         CHECK(back_target(m) == PageId::Patterns);
     }
+    { // Issue 201: the mode a project is saved in, SEQ or SAMPLE: the page open, or the one under the Project page.
+        UiState m;
+        auto to = [&](PageId page) { push_back_stack(m, page); m.page = page; };
+        CHECK(!in_seq_mode(m));
+        for (PageId page : {PageId::Patterns, PageId::Scenes, PageId::Roll, PageId::Motion, PageId::ModPage, PageId::StepEdit}) { m.page = page; CHECK(in_seq_mode(m)); }
+        to(PageId::Project); CHECK(in_seq_mode(m));        // saved from the Project page
+        to(PageId::SettingsPage); CHECK(in_seq_mode(m));
+        m = UiState {}; to(PageId::Project); CHECK(!in_seq_mode(m));
+        m = UiState {}; to(PageId::Patterns); to(PageId::PadMix); CHECK(!in_seq_mode(m)); // the last of the two
+        to(PageId::Mixer); CHECK(!in_seq_mode(m));
+    }
     // Seq, the SEQUENCE hub (docs/HUBS_PLAN.md): a tap opens the hub's page last open on the track (Patterns until
     // another is), per track; inside the hub home, Patterns; Step Edit goes back to the page under it.
     {
@@ -15405,9 +15416,14 @@ void pad_colours() {
         auto clips = std::make_unique<PatternBank>();
         auto file = save_project(*saved, *clips);
         CHECK(read_selected_track(file) == 0); // a file without it
-        write_selected_track(file, 9);
-        CHECK(read_selected_track(file) == 9 && load_project(file, *again, *clips).empty());
-        file.pop_back(); CHECK(read_selected_track(file) == 0 && read_selected_track({}) == 0); // cut short
+        CHECK(!read_seq_mode(file));
+        auto seq = file; write_selected_track(seq, 9, true); // issue 201: and whether SEQ was open
+        CHECK(read_selected_track(seq) == 9 && read_seq_mode(seq) && load_project(seq, *again, *clips).empty());
+        write_selected_track(file, 9, false);
+        CHECK(read_selected_track(file) == 9 && !read_seq_mode(file) && load_project(file, *again, *clips).empty());
+        auto before = file; before.pop_back(); before[before.size() - 5] = 1; // a file of 0.18: the track alone
+        CHECK(read_selected_track(before) == 9 && !read_seq_mode(before));
+        file.pop_back(); CHECK(read_selected_track(file) == 0 && read_selected_track({}) == 0 && !read_seq_mode({})); // cut short
     }
     CHECK(pad_light::track(0, pad_light::full).rgb.g == 29 && pad_light::track(2, pad_light::full).rgb.g == 127);
 

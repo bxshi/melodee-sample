@@ -23,6 +23,9 @@ PageId seq_home(const UiState& ui);
 bool seq_editor(PageId page); // Sequences, Patterns, Roll or Motion
 // The selected track's hub page: the one last open on it, else Sequences.
 PageId seq_editor_page(const UiState& ui);
+// Issue 201: whether SEQ is open rather than SAMPLE: the page in view, or the last of the two under it (a project is
+// saved from the Project page).
+bool in_seq_mode(const UiState& ui);
 // An editor opened: remembered for the selected track.
 void remember_editor(UiState& ui, PageId page);
 // A tap of Seq from ui.page (the SEQ hub, docs/HUBS_PLAN.md): the hub's page last open (Sequences, Patterns,

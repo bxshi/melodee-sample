@@ -34,6 +34,8 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 
 ### Changed
 
+- **A project opens in SEQ or SAMPLE**, whichever it was saved in (issue 201). A project saved before this opens in SAMPLE.
+- **Roll shows where the cursor is** on its ruler at every zoom, as bar, beat and step (issue 198).
 - **Type names without T9.** Pad 8 (**T9**) on the Name sheet switches T9 off. Tap a key again to go through its letters, as on a phone; letters typed this way are never changed to a word.
 - **The PRINT sheet on a plug-in or keygroup track is on Record's B3.** Before, **SAMPLE RECORD** opened it at once.
 
@@ -45,6 +47,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 - **FOLLOW** set to Next, Previous or Any no longer skips an empty clip that has a follow action of its own: the clip stays silent for as long as its **AFTER** says. Putting the follow action on all tracks includes the empty clips that the scene keeps (issue 190).
 - The pad of the scene that plays blinks when you launch it again, until it restarts (issue 195).
 - Roll's header shows how many notes are selected, and **SELECT**, **COPY** and **LOOP** (issue 198).
+- Roll's rows have a line between them, and the groups of four pads on a kit can be told apart, in every palette (issue 198).
 
 ## 0.18.1 (2026-12-17)
 

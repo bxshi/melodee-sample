@@ -300,7 +300,8 @@ Roll is a piano roll. On a kit, each row is a pad.
 - Turn the encoder to walk through the notes of a step, low to high, then
   on to the next step. **−** / **+** walk the chord in the step, then move
   the cursor's pitch a semitone.
-- The note under the cursor is white and named in the header.
+- The note under the cursor is white and named in the header. The ruler shows
+  the cursor's place in the track's colour: bar, beat and step (**3.4.2**).
 - To write notes with the pads, stop and press **SEQ RECORD** (its light
   flashes). A pad then writes a note at the cursor, one step long. Press
   **SEQ RECORD** again when you are done. **PLAY** while it flashes starts a

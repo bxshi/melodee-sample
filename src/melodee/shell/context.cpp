@@ -123,7 +123,7 @@ uint32_t Context::save_project_to(const std::string& path, bool replace) {
     const std::string from = project_path.empty() ? audio_staging_from : project_path;
     auto bytes = melodee::save_project(project, patterns, &states, &prints);
     write_jams(bytes, jams); // jam capture: the jams kept (a JAMS section)
-    write_selected_track(bytes, ui.track); // issue 187: it opens on this track again
+    write_selected_track(bytes, ui.track, in_seq_mode(ui)); // issues 187, 201: it opens on this track and mode again
     uint32_t number = 0;
     if (app_profile().stock_projects) number = store->save(path, bytes, from);
     else { // issue 90: the file names the project's own copies of its samples (shell/project_samples.h), made first
@@ -145,7 +145,7 @@ uint32_t Context::save_project_to(const std::string& path, bool replace) {
         give_back(project, left);
         name_copies(project, plan, true); // the open project plays on from the files it has
         write_jams(collected, jams);
-        write_selected_track(collected, ui.track);
+        write_selected_track(collected, ui.track, in_seq_mode(ui));
         number = store->save_collected(path, std::move(collected), std::move(bytes), std::move(plan), std::move(chops), from, replace);
     }
     if (new_pad >= 0) store->claim_pad(path, new_pad); // once the file is there (refused: claimed at the next first save)

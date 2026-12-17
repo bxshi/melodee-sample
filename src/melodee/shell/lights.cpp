@@ -23,6 +23,7 @@
 #include "melodee/shell/project_samples.h"
 #include "melodee/shell/sampler_map.h"
 #include "melodee/shell/ask.h"
+#include "melodee/shell/page_stack.h"
 #include "melodee/shell/pad_tuner.h"
 #include "melodee/shell/bindings.h"
 #include "melodee/shell/button_jobs.h"
@@ -318,6 +319,7 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
                     opened = true;
                     context_.switch_to(*project, *bank, loaded->path, &plugin_states, &prints);
                     if (!loaded->stock) context_.select_track(read_selected_track(loaded->bytes)); // issue 187: the one it was saved on
+                    open_seq_ = !loaded->stock && read_seq_mode(loaded->bytes); // issue 201: and the mode, once the settings are read, below
                     context_.temp_serial = loaded->serial; // its background saves go to its temp project only
                     context_.stock_empty = loaded->empty_pads; // what a sample loaded onto an empty pad starts from
                     read_jams(loaded->bytes, context_.jams); // jam capture: its jams (a JAMS section)
@@ -399,6 +401,12 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
             main_volume_from_settings();
             if (ui_.settings.usage_log) context_.usage.start(now, (long long)std::time(nullptr), melodee_version(), ui_.settings.full_features);
         }
+    }
+    // Issue 201: a project saved in SEQ opens there. At start its settings come after it, and they say which page that is
+    // (Settings > SEQ > Scenes). Not over a page opened meanwhile, nor over the Set Overview it came in under.
+    if (open_seq_ && settings_loaded) {
+        open_seq_ = false;
+        if (ui_.page == PageId::Stage) context_.open(seq_home(ui_));
     }
     // The backlight stays as the stock app left it until Screen asks for less (and then follows it).
     if (ui_.settings.screen != 100 || screen_wanted.load(std::memory_order_relaxed)) screen_wanted.store(ui_.settings.screen, std::memory_order_relaxed);

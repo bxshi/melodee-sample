@@ -118,18 +118,24 @@ void draw(Paint& p, const Snapshot& s) {
     // The ruler: a label over each step where a step has room for one (bar.beat.step), else over each beat
     // (bar.beat), else over each bar (its number), each a label's room from the last.
     const uint32_t each = column >= label_room ? q : float(beat) / float(q) * column >= label_room ? beat : bar;
+    // The cursor's own place over it, whatever the zoom (issue 198); the ruler's labels keep clear of it.
+    const float cursor_label = std::min(x_of(at_tick), zone::width - label_room - 8);
+    p.text(where(s, at_tick), cursor_label + 2, zone::picture_y, label_room + 6, 13, plain(c, type::small, Weight::SemiBold));
     float last_label = -100;
     for (unsigned k = 0; k < columns; ++k) {
         uint32_t tick = (first + k) * q;
         if (tick % each || gutter + k * column < last_label + label_room) continue;
+        if (std::abs(gutter + k * column - cursor_label) < label_room + 4) continue;
         last_label = gutter + k * column;
         juce::String label = each == bar ? juce::String(tick / bar + 1) : juce::String(roll_position(tick, bar, beat, each == q ? q : beat));
         p.text(label, last_label + 2, zone::picture_y, label_room + 6, 13, plain(colour::mid, type::small, Weight::SemiBold));
     }
+    // Between the rows: a line the panel's 16-bit colour still shows in every palette, as the two shades are (issue 198).
+    p.fill(0, top, zone::width, height, colour::dim.withAlpha(0.75f));
     for (unsigned r = 0; r < rows; ++r) {
         int key = top_key - int(r);
         bool shade = kit ? (key - int(sampler_first_note)) / 4 % 2 != 0 : key + named_by >= 0 && black(key + named_by); // a kit: pads in fours
-        p.fill(0, top + r * row_h, zone::width, row_h - 0.5f, shade ? colour::quiet : colour::panel);
+        p.fill(0, top + r * row_h, zone::width, row_h - 0.5f, shade ? colour::quiet : colour::surf);
     }
     // The rows' names, each a label's height clear of the others, so thin rows name fewer: first the cursor's pad and
     // the root and C, then the rest. A kit: the pads' numbers in their bank; a synth: names on C, F, G and A.

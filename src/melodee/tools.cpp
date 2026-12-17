@@ -74,6 +74,7 @@
 #include "melodee/shell/pad_bank.h"
 #include "melodee/shell/sample_library.h"
 #include "melodee/shell/packs.h"
+#include "melodee/shell/page_stack.h"
 #include "melodee/ui/covers.h"
 #include "melodee/shell/seq_layer.h"
 #include "melodee/shell/step_lane.h"
@@ -3930,6 +3931,10 @@ const Preview previews[] {
          roll_bass(shell, s, 30, 55);
          s.ui.roll_top = 63;
      }},
+    {"rollwhole", [](Shell& shell, Snapshot& s) { // the whole clip in view, the cursor on its last step: its place in full at the edge (issue 198)
+         roll_bass(shell, s, 63, 57);
+         s.ui.roll_span[s.ui.track % track_count] = roll_all;
+     }},
     // Roadmap P1 (drums and sequencer): these rewrite the shell's patterns too.
     {"rollratchet", [](Shell& shell, Snapshot& s) { // Roll's TRIG row (B2 again): the note in focus a ratchet of four, ramped down
          roll_bass(shell, s, 24, 57);
@@ -6612,6 +6617,22 @@ unsigned project_file_jobs() {
         b.with([&](Context& c) { c.store->load(b.at("Mine")); });
         b.settle();
         check(b.path() == b.at("Mine") && b.with([](Context& c) { return c.ui.track; }) == 5, "opened: the track it was saved on");
+    }
+    { // Issue 201: opened in the mode it was saved in, SEQ (on Scenes, or Clips with Scenes Off) or SAMPLE.
+        Bench b(platform, root);
+        auto page = [&] { return b.with([](Context& c) { return c.ui.page; }); };
+        auto opened = [&](const char* name) { b.with([&](Context& c) { c.store->load(b.at(name)); }); b.settle(); return page(); };
+        for (bool scenes : {true, false}) {
+            b.with([&](Context& c) { c.ui.settings.sequences = scenes; c.open(PageId::Roll); c.open(PageId::Project); c.save_project(); });
+            b.settle();
+            check(opened("Other") == PageId::Stage, "saved in SAMPLE: opened on Stage");
+            check(opened("Mine") == (scenes ? PageId::Scenes : PageId::Patterns), "saved in SEQ, from the Project page: opened in SEQ");
+            check(b.with([](Context& c) { return back_target(c.ui) == PageId::Stage && !c.dirty; }), "and Back goes to Stage, nothing changed");
+        }
+        b.with([](Context& c) { c.open(PageId::Stage); c.save_project(); });
+        b.settle();
+        opened("Other");
+        check(opened("Mine") == PageId::Stage, "saved in SAMPLE again: opened on Stage");
     }
     { // Saved under a name that is taken: on the card, by a save still waiting for it, and by a rename still waiting.
         Bench b(platform, root);
