@@ -17,13 +17,14 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 - **USB Ethernet.** A USB Ethernet adapter in a powered hub puts the MPC online, with **USB HOST** On.
   - Schwung modules download without a computer.
   - Any device on the network can open **http://melodee.local** with the PIN the MPC shows: **Settings** > **SYSTEM** > **NETWORK**. **B3** (**NEW PIN**) signs every browser out.
+- **An iPhone's internet.** An iPhone in a powered hub puts the MPC online through its Personal Hotspot, with **USB HOST** On. Tap **Trust** on the phone the first time. It uses the phone's mobile data.
 - **Two more loops for kit pads.** **LOOP** now goes through On, Ping-pong, Quantum and Off.
   - **Ping-pong** plays to the end, back to the loop point and up again (issue 167).
   - **Quantum** holds the tail of the sound at its level, so a bass note, a chord or a cymbal sustains for as long as the pad plays. **END** sets where it is held.
 - **Get more plug-ins.** Melodee installs plug-ins from Ellic Studio's signed list: the Melodee synths, MPC Plaits, Neural Amp Modeler and GreasyCratez's effects with their panels.
   - On the MPC: **Get more**, at the end of the plug-in picker's main list. **B3** installs, updates and loads, **B2** removes.
   - In the browser: the **Get more** tab of **http://melodee.local**. It holds Schwung's modules too.
-  - It needs a card and the internet, through your computer or a USB Ethernet adapter. Files you added to a plug-in's folder stay when it is updated.
+  - It needs a card and the internet, through your computer, a USB Ethernet adapter or an iPhone. Files you added to a plug-in's folder stay when it is updated.
   - A plug-in that a track uses opens again after its update, with its settings. The track is silent for a moment.
 - **Schwung modules.** Synths, audio effects and MIDI effects made for [Schwung](https://github.com/charlesvestal/schwung) on Ableton Move play in Melodee.
   - Install, update and remove them on the web page's new **Get more** tab, under **Schwung**. Share your computer's internet with the MPC first: the page shows how on macOS, Windows and Linux. **Install from a file** takes a module's archive without the internet.

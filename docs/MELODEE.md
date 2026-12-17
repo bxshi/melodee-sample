@@ -27,7 +27,7 @@ sample-base runtime in the `base/` submodule. Layering follows
 | `plugin/` | Plug-ins (below, "Plug-ins"): the rack that loads them on its own thread, JUCE's headless VST3 and LV2 hosts, Melodee's own CLAP host (`clap_instance.*`) and VST2 host with its 32-bit bridge (`bridge32/`), the GUI-library stubs and bridge runtime carried in the binary. Only `plugin_runner.h` reaches the engine host. |
 | `schwung/` | Schwung's modules (below, "Schwung modules"): the module host, shared with melodee-move; on the MPC, its device (`mpc_device.*`), the view, the catalog's manager and installer. |
 | `store/` | Ellic Studio's plug-in list (below, "Ellic Studio's plug-in list"): the list and its signature, the store's thread, the installer on the card. |
-| `net/` | The internet a computer shares over the cable (`usb_lease.*`) and HTTPS through the MPC's libcurl (`https.*`), for the manager. |
+| `net/` | The internet: a computer's over the cable (`usb_lease.*`), a USB Ethernet adapter's (`adapter.*`), an iPhone's (`iphone_tether.*`); and HTTPS through the MPC's libcurl (`https.*`), for the manager. |
 | `ui/` | The design system: tokens, the Rubik typeface, the components every page is built from. |
 | `pages/` | One file per page: what it draws from a snapshot and what its pads, pots, wheel and soft keys do. |
 | `shell/` | The control grammar and everything around the pages: printed buttons and their Shift jobs, Shift + pad (`shift_pad_jobs`), Pad Bank, mute mode, Note Repeat, the Seq layer (`seq_layer`), undo, the fader, takeover, lights, MIDI in and out, the card (`project_store`, `sample_library`, `card_access`), audio input and renders, and the snapshot handed to the screen. |
@@ -3408,6 +3408,34 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   2 s (`find_adapter()`: an Ethernet interface under a USB device, never the
   gadget's). Online, the manager fetches with no lease. SYSTEM's NETWORK row
   and the NETWORK page (PageId::Network) show it.
+- **An iPhone's internet** (`net/iphone_tether.*`), while the port is a USB
+  host and an Apple phone (05ac:12xx) is on it. The kernel has no driver for
+  its tethering, so two programs do the work: `usbmuxd` (libimobiledevice's)
+  pairs with the phone, and `iphone-link` (`tools/iphone/iphone_link.cpp`)
+  joins its tethering interface to a TAP interface, `iphone0`, which connman
+  configures. From there it is an adapter like the other
+  (`find_adapter()`), with the same rules for the PIN, melodee.local and
+  Screen Mirror; with both as far, the Ethernet adapter comes first.
+  - The programs are in the card folder's `iphone/`
+    (`autorun/melodee/iphone/`), or beside the app in RAM after `device.py
+    start`, and are run from copies in `/run/melodee-iphone` (0700). Without
+    them an iPhone is ignored.
+  - `IphoneTether`'s own thread starts both when a phone comes, and ends them
+    when it leaves, the port turns back or Melodee ends (a crash too:
+    PR_SET_PDEATHSIG). One that fails is started again after 5 s, then 10,
+    up to a minute.
+  - `iphone-link` writes its state to a pipe, a word a line
+    (`net/phone_state.h`): starting, trust, hotspot-off, connecting, online.
+    Paired means that the phone sent something on the tethering interface
+    (what Linux's ipheth goes by), or that usbmuxd holds a pairing record for
+    it; a record with 5 s of silence counts as waiting for Trust.
+  - Pairing records hold keys. They are in `/data/melodee-iphone` (0700, the
+    MPC's internal storage), never on the card. usbmuxd's output goes to
+    `/dev/null`, since it names the phone's serial; Melodee's log has the
+    state words only. Delete the folder to forget every phone. Uninstalling
+    leaves it.
+  - A prototype of both programs was tried on firmware 1.3 with iOS 27.
+    Firmware 1.4 has not been tried.
 - **A computer left with no address** (`UsbLease::relink()`). A Mac that
   stops sharing can keep no address on the cable: IPConfiguration still
   holds the lease it had from the MPC's server before sharing began and

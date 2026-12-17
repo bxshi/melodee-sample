@@ -95,8 +95,9 @@ list is signed, and Melodee checks the signature and each download before it
 installs anything.
 
 It needs a card in the MPC and the internet, either through the computer (see
-[Share your computer's internet](#share-your-computers-internet)) or through
-[a USB Ethernet adapter](projects-and-files.md#a-usb-ethernet-adapter).
+[Share your computer's internet](#share-your-computers-internet)), through
+[a USB Ethernet adapter](projects-and-files.md#a-usb-ethernet-adapter) or
+through [an iPhone](projects-and-files.md#an-iphones-internet).
 
 **On the MPC**, open the plug-in picker for an instrument or an effect slot.
 The main list ends with **Get more**. Push the encoder on it: the MPC lists

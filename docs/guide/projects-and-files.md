@@ -440,6 +440,30 @@ While USB HOST is On, USB audio, MIDI and file sharing to a computer are
 off. Tried with a Realtek adapter (the `r8152` driver) on
 firmware 1.3.
 
+### An iPhone's internet
+
+An iPhone that shares its internet over USB (**Personal Hotspot**) puts the
+MPC online without a router or a computer. Downloads use the phone's mobile
+data.
+
+1. Put a powered USB hub in the MPC's USB-C port and the iPhone in the hub,
+   with its own cable. An iPhone straight in the MPC does not work: the port
+   gives no power.
+2. In **Settings** > **SYSTEM**, set **USB HOST** to **On**.
+3. On the iPhone, open **Settings** > **Personal Hotspot** and turn on
+   **Allow Others to Join**.
+4. When **NETWORK** shows **Tap Trust on the iPhone**, unlock the phone, tap
+   **Trust** and type its passcode. The MPC remembers it: the next time the
+   phone connects on its own.
+5. Wait until **NETWORK** shows an address.
+
+**Turn on Personal Hotspot** means that step 3 is missing. If you tapped
+**Don't Trust**, unplug the phone and plug it in again.
+
+The web page asks for the **PIN** here too, as with a USB Ethernet adapter.
+With both in the hub, Melodee shows the adapter's address. What the MPC
+remembers of the phone stays on its internal storage, never on the card.
+
 ## Update Melodee
 
 1. Download the new release zip (`Melodee-MPC-Sample-<version>.zip`).
