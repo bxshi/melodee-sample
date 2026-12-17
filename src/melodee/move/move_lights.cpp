@@ -25,7 +25,6 @@ namespace {
 
 // A track's colour (the one it shows, issue 69) at `level` of itself.
 MoveRgb track_colour(unsigned t, float level = 1.0f) { return MoveRgb::of(ui::track_shades[ui::track_slot(t)][0], level); }
-MoveRgb loop_colour(unsigned l, float level = 1.0f) { return MoveRgb::of(ui::loop_shades[l % 4][0], level); }
 bool blink(uint32_t now, uint32_t ms) { return (now / ms) % 2 == 0; }
 
 // Whether `control` used now (pressed, or tapped) has a job that is done here.
