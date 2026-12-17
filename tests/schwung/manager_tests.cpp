@@ -251,7 +251,7 @@ void test_support() {
     CHECK(schwung::support_of(module, why) == schwung::Support::MoveOnly);
     // Found not to work on the MPC (tools/schwung_check.py): marked, with why; any other, as its kind.
     module.min_host.clear();
-    for (const char* id : {"structor", "streamrtsp", "airplay"}) {
+    for (const char* id : {"structor", "streamrtsp", "airplay", "webstream"}) {
         module.id = id;
         module.type = std::string(id) == "structor" ? "audio_fx" : "sound_generator";
         CHECK(schwung::support_of(module, why) == schwung::Support::NotWorking);
@@ -261,6 +261,10 @@ void test_support() {
     module.id = "airplay";
     CHECK(schwung::support_of(module, why) == schwung::Support::NotWorking
           && why == "it needs the AirPlay helper the Move has (Avahi), which the MPC doesn't have");
+    // Webstream: its searches and plays all go through a Python program (Task 8C, item 7), and the MPC has no Python.
+    module.id = "webstream";
+    CHECK(schwung::support_of(module, why) == schwung::Support::NotWorking
+          && why == "it needs Python for every search and every play, which the MPC doesn't have");
     module.id = "cloudseed";
     module.type = "audio_fx";
     CHECK(schwung::support_of(module, why) == schwung::Support::Yes);
