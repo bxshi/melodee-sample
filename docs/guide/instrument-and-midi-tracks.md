@@ -651,10 +651,6 @@ track. If you edit the clip yourself, the knobs let go of it.
 input into notes, with the same settings. It reaches back as far as
 **Recall length** in Settings, 60 seconds at most.
 
----
-
-Previous: [Plug-ins](plug-ins.md) · [Contents](../GUIDE.md) · Next: [Audio tracks](audio-tracks.md)
-
 ### Play the track live with a guitar or a bass
 
 With **LIVE** on, the guitar or bass at the input plays the track as you play it.
@@ -674,3 +670,7 @@ The screen shows the note, how far off pitch it is, and the last eight notes.
 - A bent string plays the nearest notes. **PLAY** and **BENDS** do nothing here.
 - **SHIFT** + **B3** again ends it. So does leaving Record, starting a take or
   selecting another track.
+
+---
+
+Previous: [Plug-ins](plug-ins.md) · [Contents](../GUIDE.md) · Next: [Audio tracks](audio-tracks.md)
