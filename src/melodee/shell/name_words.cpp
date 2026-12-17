@@ -13,6 +13,8 @@ void Context::name_words() {
     auto& book = typer.book;
     const std::string kept = ui.settings.name_words.data();
     if (kept != name_words_read) { book.learn(kept); name_words_read = kept; }
+    if (ui.settings.name_abc != typer.abc_kept) typer.abc = typer.abc_kept = ui.settings.name_abc; // settings read since
+    ui.name.abc = typer.abc;
     auto use = [&](const char* text, size_t room) { book.use({text, strnlen(text, room)}); };
     use(project.name, sizeof(project.name));
     for (const auto& t : project.tracks) if (t.used()) use(t.name, sizeof(t.name));
@@ -31,7 +33,8 @@ void Context::keep_name_words(const std::string& name) {
     typer.book.learn(name);
     auto& kept = ui.settings.name_words;
     std::string all = kept_words(kept.data(), name, kept.size() - 1);
-    if (all == kept.data()) return;
+    if (all == kept.data() && ui.settings.name_abc == typer.abc) return;
+    ui.settings.name_abc = typer.abc_kept = typer.abc;
     kept.fill(0);
     all.copy(kept.data(), kept.size() - 1);
     name_words_read = all;

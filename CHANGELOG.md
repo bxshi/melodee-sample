@@ -31,6 +31,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 
 ### Changed
 
+- **Type names without T9.** Pad 8 (**T9**) on the Name sheet switches T9 off. Tap a key again to go through its letters, as on a phone; letters typed this way are never changed to a word.
 - **The PRINT sheet on a plug-in or keygroup track is on Record's B3.** Before, **SAMPLE RECORD** opened it at once.
 
 ### Fixed

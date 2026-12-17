@@ -2762,8 +2762,12 @@ while following.
   guessed from the two before it (LetterWise; both tables in
   `shell/t9_data.h`, made by `tools/gen_t9.py`). Pads 3 and 1 walk the
   readings, next and before (in FIND, the projects found); a key held 0.5 s
-  is its digit, Delete held repeats, then takes whole words; pads 4 and 8
-  have no job. The open word, or the guessed letter, is underlined with its
+  is its digit, Delete held repeats, then takes whole words; pad 4
+  has no job. Pad 8 (T9) switches T9 off (`NameEntry::abc`; not in FIND): a
+  key tapped again within 0.8 s changes its character to the key's next one,
+  pad 3 ends that at once, else pads 1 and 3 move the cursor, and no word list
+  is read. The mode is kept for the next name, and in `name_abc=` once a name
+  is saved. The open word, or the guessed letter, is underlined with its
   place at the right. FIND matches by key (`find_in`), not by word. Its
   narrow keys show the letters alone; a
   thin gauge under the name shows how much of its room it takes; the wheel

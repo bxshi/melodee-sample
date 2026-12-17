@@ -13,7 +13,8 @@
 // The pads are a phone's keypad, 1 2 3 along the top (pads 13-15), 0 under
 // the 8 (pad 2); 1 has the signs, 0 the space. One tap is one character:
 // shell/t9.h reads the taps as words. Pads 1 and 3 the reading before and
-// the next one, pad 16 deletes, pad 12 switches to digits alone.
+// the next one, pad 16 deletes, pad 12 switches to digits alone. Pad 8
+// switches T9 off: ABC, where a key tapped again goes through its letters.
 // Only characters a card takes in a file name are offered.
 namespace melodee {
 
@@ -41,7 +42,7 @@ struct NameEntry {
     // by opening and confirming it (plugin/plugin_screen.h screen_name_most).
     static constexpr const char* plugin_charset =
         " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.()&'/,:;!?\"#$%*+<=>@[\\]^`{|}~";
-    static constexpr unsigned before_pad = 0, next_pad = 2, digits_pad = 11, delete_pad = 15;
+    static constexpr unsigned before_pad = 0, next_pad = 2, mode_pad = 7, digits_pad = 11, delete_pad = 15;
     static constexpr uint8_t by_pad = 0x1f, by_picked = 0x40; // in `by`
     // What each pad types, its digit last; "" for a pad that types nothing.
     static constexpr const char* keys[16] {"", " 0", "", "", "PQRS7", "TUV8", "WXYZ9", "", "GHI4", "JKL5", "MNO6", "", "-_.&'()1", "ABC2", "DEF3", ""};
@@ -60,6 +61,9 @@ struct NameEntry {
     bool held_typed = false;
     uint32_t held_at = 0, held_next = 0;
     bool digits = false;     // pad 12: the digits alone
+    bool abc = false;        // pad 8: T9 off, a key tapped again changes its character to the key's next one
+    int8_t tapping = -1;     // ABC: the pad whose next tap changes the character before the cursor
+    uint32_t tapped_at = 0;
     int8_t last_pad = -1;    // the pad just tapped
     uint32_t last_at = 0;
     uint8_t suggestion = 0;  // K1's place in the ready names
@@ -105,7 +109,7 @@ struct NameEntry {
         std::memset(by, 0, sizeof(by));
         cursor = length; last_pad = -1; shut();
     }
-    void shut() { readings = words = choices = reading = 0; word = picked = false; } // the word at the cursor, changed another way
+    void shut() { readings = words = choices = reading = 0; word = picked = false; tapping = -1; } // the word at the cursor, changed another way
     static bool allowed(char c) { return c && std::strchr(charset, c) != nullptr; }
     const char* chars() const { return target == NameTarget::Plugin ? plugin_charset : charset; } // what this name may hold
     unsigned chars_size() const { return unsigned(std::strlen(chars())); }
@@ -147,7 +151,9 @@ struct NameEntry {
         for (unsigned pad = 0; pad < 16; ++pad) if (*keys[pad] && std::strchr(keys[pad], upper(c))) return pad;
         return 16;
     }
-    static bool pad_used(unsigned pad) { return pad < 16 && (*keys[pad] || pad == before_pad || pad == next_pad || pad == digits_pad || pad == delete_pad); }
+    static bool pad_used(unsigned pad) { return pad < 16 && (*keys[pad] || pad == before_pad || pad == next_pad || pad == mode_pad || pad == digits_pad || pad == delete_pad); }
+    bool multitap() const { return abc && target != NameTarget::ProjectFind; } // FIND matches by key: one tap a letter
+    bool pad_on(unsigned pad) const { return pad_used(pad) && (pad != mode_pad || target != NameTarget::ProjectFind); }
     // Where the open word starts: the letters typed by keys up to the cursor, or a sign or space alone. The cursor: none.
     unsigned open_from() const {
         unsigned from = cursor;

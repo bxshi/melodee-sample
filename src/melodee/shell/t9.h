@@ -11,6 +11,8 @@
 // those letters on those keys (tools/t9_words.txt, the names in use, the words picked before); where none has, each
 // letter is guessed from the two before it (LetterWise: MacKenzie et al., UIST 2001). Another reading is one tap away
 // (pads 1 and 3), so any name can be typed, in the list or not.
+// With T9 off (pad 8: ABC) no tap is read as a word: a key tapped again within multitap_ms changes its character to the
+// key's next one. Pad 3 ends that at once; otherwise pads 1 and 3 move the cursor.
 namespace melodee {
 
 class WordBook {
@@ -37,9 +39,10 @@ std::string kept_words(const std::string& kept, std::string_view name, size_t ro
 // What the pads do to a NameEntry. The readings are kept here: the sheet's state is plain bytes and has their number.
 class NameTyper {
 public:
-    static constexpr uint32_t hold_ms = 500, repeat_ms = 110, word_ms = 1500, word_repeat_ms = 320;
+    static constexpr uint32_t hold_ms = 500, repeat_ms = 110, word_ms = 1500, word_repeat_ms = 320, multitap_ms = 800;
     static constexpr size_t most_readings = 12, most_longer = 8;
     WordBook book;
+    bool abc = false, abc_kept = false; // the mode used last, for the next name; as Settings::name_abc had it
     std::vector<std::string> choices; // the open word's readings, then longer words that start like it (K1)
 
     void press(NameEntry& e, unsigned pad, uint32_t now);
@@ -54,7 +57,8 @@ public:
 private:
     void read(NameEntry& e, bool first);         // the open word's readings; `first`: show the first one
     void show(NameEntry& e, const std::string& word);
-    void reopen(NameEntry& e) { read(e, false); }
+    void reopen(NameEntry& e);
+    void press_abc(NameEntry& e, unsigned pad, uint32_t now);
 };
 
 } // namespace melodee

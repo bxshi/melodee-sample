@@ -3,6 +3,7 @@
 #include "melodee/shell/t9.h"
 #include "melodee/shell/t9_data.h"
 #include <algorithm>
+#include <cstring>
 
 namespace melodee {
 namespace {
@@ -148,8 +149,20 @@ void NameTyper::read(NameEntry& e, bool first) {
 
 void NameTyper::press(NameEntry& e, unsigned pad, uint32_t now) {
     e.held = int8_t(pad); e.held_at = now; e.held_typed = false; e.held_next = now + hold_ms;
-    if (pad == NameEntry::digits_pad) { e.digits = !e.digits; e.held = -1; return; }
+    if (pad == NameEntry::digits_pad) { e.digits = !e.digits; e.held = e.tapping = -1; return; }
+    if (pad == NameEntry::mode_pad) {
+        e.held = -1;
+        if (!e.pad_on(pad)) return;
+        e.abc = abc = !e.abc; e.digits = false;
+        reopen(e);
+        return;
+    }
     if (pad == NameEntry::delete_pad) { erase(e); return; }
+    if (e.multitap() && (pad == NameEntry::before_pad || pad == NameEntry::next_pad)) {
+        const bool ends = pad == NameEntry::next_pad && e.tapping >= 0 && now - e.tapped_at < multitap_ms;
+        if (ends) e.tapping = -1; else move(e, pad == NameEntry::next_pad ? 1 : -1);
+        return;
+    }
     if (pad == NameEntry::before_pad || pad == NameEntry::next_pad) { next(e, pad == NameEntry::next_pad ? 1 : -1); return; }
     if (pad >= 16 || !*NameEntry::keys[pad]) return;
     if (e.digits) {
@@ -157,6 +170,7 @@ void NameTyper::press(NameEntry& e, unsigned pad, uint32_t now) {
         e.last_pad = int8_t(pad); e.last_at = now;
         return;
     }
+    if (e.multitap()) { press_abc(e, pad, now); return; }
     // What was picked for the word so far stays; a digit in it ends it.
     for (unsigned k = e.open_from(); k < e.cursor; ++k) {
         if (!NameEntry::letter(e.text[k])) for (unsigned b = e.open_from(); b <= k; ++b) e.by[b] = 0;
@@ -171,7 +185,25 @@ void NameTyper::press(NameEntry& e, unsigned pad, uint32_t now) {
     read(e, true);
 }
 
+// ABC: a new character, or the one before the cursor changed to the key's next.
+void NameTyper::press_abc(NameEntry& e, unsigned pad, uint32_t now) {
+    const char* key = NameEntry::keys[pad];
+    if (e.tapping == int(pad) && e.cursor && now - e.tapped_at < multitap_ms) {
+        char& c = e.text[e.cursor - 1];
+        const char* at = std::strchr(key, NameEntry::upper(c));
+        c = e.cased(at && at[1] ? at[1] : *key, e.cursor - 1u);
+    } else if (!e.insert(e.cased(*key, e.cursor))) return;
+    choices.clear();
+    e.tapping = int8_t(pad); e.tapped_at = now;
+    e.held_typed = true; e.last_pad = int8_t(pad); e.last_at = now;
+}
+
+void NameTyper::reopen(NameEntry& e) {
+    if (e.multitap()) { choices.clear(); e.shut(); } else read(e, false);
+}
+
 void NameTyper::tick(NameEntry& e, uint32_t now) {
+    if (e.tapping >= 0 && now - e.tapped_at >= multitap_ms) e.tapping = -1;
     if (!e.open() || e.held < 0 || int32_t(now - e.held_next) < 0) return;
     const unsigned pad = unsigned(e.held);
     if (pad == NameEntry::delete_pad) {
@@ -185,7 +217,7 @@ void NameTyper::tick(NameEntry& e, uint32_t now) {
     e.erase();
     e.insert(NameEntry::pad_digit(pad));
     e.last_pad = int8_t(pad); e.last_at = now;
-    read(e, false);
+    reopen(e);
 }
 
 void NameTyper::next(NameEntry& e, int way) {
@@ -212,7 +244,8 @@ void NameTyper::erase_word(NameEntry& e) {
 void NameTyper::next_case(NameEntry& e) {
     if (e.caps_only) return;
     e.letter_case = LetterCase((unsigned(e.letter_case) + 1) % 3);
-    for (unsigned k = e.open_from(); k < e.cursor; ++k) e.text[k] = e.cased(NameEntry::upper(e.text[k]), k);
+    const unsigned from = !e.multitap() ? e.open_from() : e.tapping >= 0 && e.cursor ? e.cursor - 1u : e.cursor;
+    for (unsigned k = from; k < e.cursor; ++k) e.text[k] = e.cased(NameEntry::upper(e.text[k]), k);
 }
 
 } // namespace melodee

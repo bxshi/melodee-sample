@@ -850,8 +850,8 @@ Look key_erase_look(const PadScene& s, const Heard& snd, const std::array<bool, 
 }
 Look name_look(const PadScene& s, unsigned pad) {
     const auto& n = s.ui.name;
-    if (!NameEntry::pad_used(pad)) return {};
-    Look base = pad == NameEntry::delete_pad ? red(dim) : pad == NameEntry::digits_pad && n.digits ? white(full) : white(dim);
+    if (!n.pad_on(pad)) return {};
+    Look base = pad == NameEntry::delete_pad ? red(dim) : (pad == NameEntry::digits_pad && n.digits) || (pad == NameEntry::mode_pad && !n.abc) ? white(full) : white(dim);
     if (n.last_pad == int(pad) && s.now - n.last_at < NameEntry::lit_ms) // just typed
         base = blend(base, white(full), 1 - float(s.now - n.last_at) / NameEntry::lit_ms);
     return base;

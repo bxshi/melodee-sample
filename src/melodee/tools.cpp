@@ -2989,6 +2989,13 @@ const Preview previews[] {
          s.name_choices = typer.choices;
          for (auto& w : s.name_choices) for (size_t n = 1; n < w.size(); ++n) w[n] = NameEntry::lower_of(w[n]);
      }},
+    {"nameabc", [](Shell&, Snapshot& s) { // T9 off: the 2 tapped twice, its B still open to a third
+         s.ui.page = PageId::Project; s.playing = true;
+         preview_projects(s);
+         s.ui.name.start(NameTarget::ProjectSave, "Wu", sizeof(s.project.name) - 1, false);
+         NameTyper typer;
+         for (unsigned pad : {NameEntry::mode_pad, 13u, 13u}) typer.press(s.ui.name, pad, s.now);
+     }},
     {"projectfindnone", [](Shell&, Snapshot& s) {
          s.ui.page = PageId::Project; s.ui.project_list = true; s.ui.project_cursor = 3;
          preview_projects(s);

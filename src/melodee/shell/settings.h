@@ -60,6 +60,7 @@ struct Settings {
     uint8_t stems_make = 0;   // STEMS' K1 MAKE: which stems land, and which of them mixed (shell/stems.h StemsMake; issue 144)
     bool preview = false;     // the sample browser's B3 PREVIEW: each file plays as the cursor lands on it
     std::array<char, 512> name_words {}; // the words of names typed and kept, the last one last, spaces between: first on the Name sheet's keys (shell/t9.h)
+    bool name_abc = false;    // the Name sheet's pad 8 as last used: T9 off (kept with the next name saved)
     uint8_t project_sort = 0; // the Project list's K2 SORT: 0 newest first, 1 by name; kept through loads and restarts (issue 152)
     uint8_t preview_level = 100; // and how loud: the fader while Samples is in view, 0..127, 100 as the file is (+6 dB at 127)
     // The main volume's place, 0..127 (surface/controls.h's square taper; 106 about the 0.7 a first start has): kept
@@ -632,6 +633,7 @@ struct Settings {
         for (const auto& k : usb_dev_kept) // usb_device=OUT,LEVEL,GAIN,NAME (the name last: it may hold commas)
             if (k.name[0]) out << "usb_device=" << int(k.out) << ',' << int(k.level) << ',' << int(k.gain) << ',' << k.name.data() << '\n';
         if (name_words[0]) out << "name_words=" << name_words.data() << '\n';
+        if (name_abc) out << "name_abc=1\n";
         write_midi_config(out, midi);
         for (unsigned e = 0; e < engines; ++e) {
             if (favourites[e].none()) continue;
@@ -699,6 +701,7 @@ struct Settings {
             else if (key == "stems_make") stems_make = uint8_t(std::clamp(value, 0, 4)); // StemsMake
             else if (key == "preview") preview = value != 0;
             else if (key == "name_words") { name_words.fill(0); line.copy(name_words.data(), name_words.size() - 1, eq + 1); }
+            else if (key == "name_abc") name_abc = value != 0;
             else if (key == "project_sort") project_sort = uint8_t(std::clamp(value, 0, 1));
             else if (key == "preview_level") preview_level = uint8_t(std::clamp(value, 0, 127));
             else if (key == "main_volume") main_volume = uint8_t(std::clamp(value, 0, 127));

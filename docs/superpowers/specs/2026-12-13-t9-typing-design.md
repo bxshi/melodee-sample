@@ -9,12 +9,15 @@ no wait between two letters of one key and no setting to switch it on or off.
 |---|---|---|---|
 | 13: 1 `-_.&'()` | 14: 2 ABC | 15: 3 DEF | 16: Delete |
 | 9: 4 GHI | 10: 5 JKL | 11: 6 MNO | 12: 123 |
-| 5: 7 PQRS | 6: 8 TUV | 7: 9 WXYZ | 8: none |
+| 5: 7 PQRS | 6: 8 TUV | 7: 9 WXYZ | 8: T9 |
 | 1: reading before | 2: 0, space | 3: next reading | 4: none |
 
 ## Rules
 
-- One tap is one character. No timeout anywhere.
+- With T9 on, one tap is one character, with no timeout.
+- Kerem, 2026-12-17: as on phones before smartphones, T9 must not get in the
+  way of typing by hand. Pad 8 switches T9 off: repeated taps go through a
+  key's letters, with 0.8 s or pad 3 between two on one key.
 - The open word is read as a whole: words kept and in use, then the built-in
   list. Where none fits, the last letter is guessed from the two before it
   and pad 3 walks its key, the digit last. So every name can be typed.

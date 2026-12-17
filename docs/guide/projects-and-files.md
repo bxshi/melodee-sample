@@ -203,6 +203,12 @@ marker, scene or track.
   `'` `(` `)`: tap it, then pad 3 for the next sign.
 - Hold a key for its digit. Pad 12 (**123**) switches to digits, one for each
   tap. Press it again (**ABC**) for letters.
+- Pad 8 (**T9**) switches T9 off and on. It is bright while T9 is on. With T9
+  off, tap a key again to change its letter: **2** is A, **2** **2** is B,
+  **2** **2** **2** is C, then 2. For two letters on the same key, wait a
+  moment or press pad 3 between them. At other times pads 1 and 3 move the
+  cursor. Letters typed this way are never changed to a word. FIND has no
+  **T9** pad.
 - Pad 16 deletes a letter. Hold it to delete more, then whole words. Delete
   back to a word to change it with pads 1 and 3.
 - While a word is underlined, **K1** (**WORD**) chooses from the same words,

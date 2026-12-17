@@ -4,7 +4,8 @@
 // keypad (shell/name_entry.h), one tap a letter: the taps are read as words,
 // the open one underlined with its place among the readings (shell/t9.h), and
 // where no word fits the last letter alone, bright on its key. Pads 1 and 3
-// walk the readings, a key held types its digit. The wheel moves the
+// walk the readings, a key held types its digit. Pad 8 is T9, bright while
+// on; off, a key tapped again changes its letter. The wheel moves the
 // cursor, Shift + wheel or K2 turns the character under it, Erase deletes
 // (with Shift, everything), K1 fills in a ready name; a thin gauge under the
 // name is how much of its room it takes. B1 cancels, B2 is Aa, B3 SAVE or
@@ -89,6 +90,10 @@ void draw_name_sheet(Paint& p, const Snapshot& s) {
         if (e.reading < e.readings && cx < fx + fw - 56)
             p.text(juce::String(e.reading + 1) + "/" + juce::String(e.readings), fx + fw - 48, fy, 40, fh, plain(colour::sec, type::body, Weight::Medium), juce::Justification::centredRight);
     }
+    if (e.tapping >= 0 && e.cursor) { // ABC: the character the same key still changes
+        const float from = tx + p.width(text.substring(0, e.cursor - 1), style);
+        p.fill(from, fy + fh - 4, cx - from, 2, accent, 1);
+    }
     p.fill(fx, fy + fh + 3, fw, 2, colour::line, 1);
     p.fill(fx, fy + fh + 3, fw * e.length / std::max<float>(1, e.limit), 2, colour::sec, 1);
 
@@ -101,7 +106,7 @@ void draw_name_sheet(Paint& p, const Snapshot& s) {
     const bool fresh = e.last_pad >= 0 && s.now - e.last_at < NameEntry::lit_ms;
     const PadGrid grid {zone::pad, top, key_w, ch, gx, gy};
     for (unsigned n = 0; n < 16; ++n) {
-        if (!NameEntry::pad_used(n)) continue;
+        if (!e.pad_on(n)) continue;
         const PadCell at = grid.at(n);
         const float x = at.x, y = at.y, mid = y + ch / 2, cw = n % 4 == 3 ? side : key_w;
         const bool lit = fresh && e.last_pad == int(n);
@@ -111,9 +116,14 @@ void draw_name_sheet(Paint& p, const Snapshot& s) {
             p.text(e.digits ? "ABC" : "123", x, y, cw, ch, plain(colour::sec, find ? type::small : type::body, Weight::SemiBold), juce::Justification::centred);
             continue;
         }
+        if (n == NameEntry::mode_pad) {
+            p.text("T9", x, y, cw, ch, plain(e.abc ? colour::mid : colour::text, type::body, Weight::SemiBold), juce::Justification::centred);
+            continue;
+        }
         if (n == NameEntry::delete_pad) { icon(p, Icon::ArrowLeft, x + cw / 2 - 7, mid - 7, 14, colour::sec, 1.6f); continue; }
         if (n == NameEntry::before_pad || n == NameEntry::next_pad) { // bright while there is another reading, or in FIND another name
-            const bool more = find ? s.ui.find.count > 1 : e.readings > 1;
+            const bool more = find ? s.ui.find.count > 1
+                            : e.abc ? (n == NameEntry::before_pad ? e.cursor > 0 : e.cursor < e.length || e.tapping >= 0) : e.readings > 1;
             icon(p, n == NameEntry::next_pad ? Icon::ChevronRight : Icon::ChevronLeft, x + cw / 2 - 7, mid - 7, 14, more ? colour::text : colour::mid, 1.6f);
             continue;
         }
@@ -124,7 +134,7 @@ void draw_name_sheet(Paint& p, const Snapshot& s) {
         const juce::String all = juce::String(NameEntry::keys[n]).dropLastCharacters(1); // the digit last
         if (all == " ") { icon(p, Icon::SpaceBar, lx + lw / 2 - 9, mid - 9, 18, ink, 1.5f); continue; }
         // One letter is the one typed: a guess, or a sign; a word's are all bright.
-        const char typed = lit && e.readings > 1 && !e.word && e.cursor ? NameEntry::upper(e.text[e.cursor - 1]) : char(0);
+        const char typed = lit && (e.tapping >= 0 || (e.readings > 1 && !e.word)) && e.cursor ? NameEntry::upper(e.text[e.cursor - 1]) : char(0);
         auto style_of = [&](juce::juce_wchar c) {
             const bool on = !typed || c == juce::juce_wchar(typed);
             return plain(on ? ink : faint, find ? type::small : all.length() > 5 ? type::body : type::list, on ? Weight::SemiBold : Weight::Medium);

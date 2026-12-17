@@ -1376,7 +1376,7 @@ void typing() {
         CHECK(is(std::string(2, NameEntry::pad_digit(key.pad)).c_str()));
     }
     for (const char* c = NameEntry::charset; *c; ++c) CHECK(reached.find(*c) != std::string::npos);
-    begin("Kick"); tap(3); tap(7); CHECK(is("Kick")); // no job there
+    begin("Kick"); tap(3); CHECK(is("Kick")); // no job there
     // Any name can be typed, in no list: at each letter the right one is a few readings away, and what was picked stays.
     for (const char* name : {"WUBBY", "SKANKY", "YAGMUR", "QXZJ", "AAA", "BOOMBAP", "FEED"}) {
         begin(); e.letter_case = LetterCase::Capitals;
@@ -1425,12 +1425,45 @@ void typing() {
     begin("Kck"); e.move(-2); type("I"); CHECK(e.length == 4 && !e.word && e.text[0] == 'K' && e.text[2] == 'c');
     // A character changed another way closes the word.
     begin(); type("DRUM"); e.set_char(1); CHECK(!e.readings && !e.choices); tap(NameEntry::next_pad); CHECK(is("DruA"));
+    // Pad 8: ABC, as a phone without T9. A key tapped again goes through its letters, then its digit, and round.
+    begin(); tap(NameEntry::mode_pad); CHECK(e.abc && typer.abc && is(""));
+    for (const char* want : {"A", "B", "C", "2", "A"}) { tap(13); CHECK(is(want) && !e.choices); }
+    auto wait = [&] { now += NameTyper::multitap_ms; typer.tick(e, now); };
+    auto multitap = [&](std::string_view word) {
+        for (char c : word) {
+            const unsigned pad = NameEntry::pad_of(c);
+            if (e.tapping == int(pad)) wait();
+            for (const char* k = NameEntry::keys[pad]; *k; ++k) { tap(pad); if (*k == c) break; }
+        }
+    };
+    for (const char* name : {"WUBBY", "SKANKY", "QXZJ", "AAA", "DRUM", "FEED 22"}) {
+        begin(); e.abc = true; e.letter_case = LetterCase::Capitals; multitap(name); CHECK(is(name));
+    }
+    begin("", 11, true); e.abc = true; multitap("ESTN"); CHECK(is("ESTN")); // not read as DRUM
+    begin(); e.abc = true; tap(13); now += NameTyper::multitap_ms; tap(13); CHECK(is("Aa")); // the wait counts without a tick
+    begin(); e.abc = true; tap(13); tap(NameEntry::next_pad); tap(13); CHECK(is("Aa"));      // pad 3 ends it
+    tap(NameEntry::before_pad); CHECK(e.cursor == 1 && is("Aa"));                            // then the pads move the cursor
+    tap(NameEntry::next_pad); CHECK(e.cursor == 2);
+    begin("", 2); e.abc = true; tap(13); tap(14); tap(14); CHECK(is("Ae")); tap(13); CHECK(is("Ae")); // full: the last one still turns
+    begin(); e.abc = true; tap(13); tap(13); typer.next_case(e); CHECK(is("B")); typer.next_case(e); CHECK(is("b"));
+    begin(); e.abc = true; typer.press(e, 13, now); typer.tick(e, now + NameTyper::hold_ms); now += 600; CHECK(is("2"));
+    tap(13); CHECK(is("2a")); // held: its digit, then a new character
+    tap(NameEntry::delete_pad); tap(13); CHECK(is("2a"));
+    // Between the two in a name: what ABC typed stays as it is.
+    begin(); type("DRUM"); tap(1); tap(NameEntry::mode_pad); multitap("WUB"); tap(NameEntry::mode_pad); CHECK(!e.abc && is("Drum Wub"));
+    tap(1); type("KICK"); CHECK(is("Drum Wub Kick"));
+    tap(NameEntry::mode_pad); tap(NameEntry::delete_pad); CHECK(is("Drum Wub Kic") && !e.choices);
+    tap(NameEntry::digits_pad); tap(13); CHECK(is("Drum Wub Kic2")); tap(13); CHECK(is("Drum Wub Kic22"));
+    e.start(NameTarget::ProjectFind, "", 31, true); e.abc = true; tap(13); tap(13); CHECK(e.length == 2 && e.by[0]); // FIND by key, as before
+    tap(NameEntry::mode_pad); CHECK(e.abc && !e.pad_on(NameEntry::mode_pad));
+    typer.abc = false;
     // The words kept: the last last, once each, the oldest gone when there is no room.
     CHECK(kept_words("", "Dusty Drum 2", 99) == "DUSTY DRUM" && kept_words("DUSTY DRUM KICK", "dusty a", 99) == "DRUM KICK DUSTY");
     CHECK(kept_words("AAAA BBBB", "CCCC", 9) == "BBBB CCCC" && kept_words("", "12 a", 9).empty());
     Settings set, back;
     std::string("DUSTY DRUM").copy(set.name_words.data(), set.name_words.size() - 1);
-    back.read(set.text()); CHECK(std::string(back.name_words.data()) == "DUSTY DRUM");
+    back.read(set.text()); CHECK(std::string(back.name_words.data()) == "DUSTY DRUM" && !back.name_abc);
+    set.name_abc = true; back.read(set.text()); CHECK(back.name_abc);
 }
 
 void names() {
@@ -10581,7 +10614,10 @@ void pad_lights() {
     // The Name sheet: keys white, delete red, the one just typed bright for the retap window; a pad with no key dark.
     ui.name.start(NameTarget::ProjectSave, "", 12, false); ui.name.last_pad = 6; ui.name.last_at = 900; light({}, 1000);
     CHECK(is(1, Hue::White, 2) && is(11, Hue::White, 2) && is(15, Hue::Red, 2) && is(6, Hue::White, 4));
-    CHECK(is(0, Hue::White, 2) && is(2, Hue::White, 2) && !looks[3].lit() && !looks[7].lit());
+    CHECK(is(0, Hue::White, 2) && is(2, Hue::White, 2) && !looks[3].lit() && is(7, Hue::White, 4)); // pad 8: T9, on
+    ui.name.abc = true; light({}, 1000); CHECK(is(7, Hue::White, 2));
+    ui.name.target = NameTarget::ProjectFind; light({}, 1000); CHECK(!looks[7].lit()); // FIND has no T9 to switch
+    ui.name.target = NameTarget::ProjectSave;
     ui.name.digits = true; light({}, 1000); CHECK(is(11, Hue::White, 4));
     ui.name = NameEntry {};
     // A question: what it is about flashes red, the rest dark; Exit: every pad dark.
