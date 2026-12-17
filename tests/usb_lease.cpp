@@ -3,9 +3,9 @@
 // The lease on the MPC's USB-C network (src/melodee/net/usb_lease.h), for tests/test_usb_lease.py:
 //
 //   usb_lease --checks       what an offer, a program's path and a name server list may be (plain C++)
-//   usb_lease IFACE RUN UDHCPC IP EVERY_MS VERIFY_MS
-//                            a UsbLease on IFACE (UDHCPC and IP each a comma-separated list of where to look), driven
-//                            by lines on stdin:
+//   usb_lease IFACE RUN UDHCPC IP EVERY_MS VERIFY_MS ROUTER_MS
+//                            a UsbLease on IFACE (UDHCPC and IP each a comma-separated list of where to look; its
+//                            router looked at every ROUTER_MS while a lease is held), driven by lines on stdin:
 //
 //     start | start noraw | stop | need MS | need MS stop | state | names | peer A.B.C.D | serve PORT | mdns | quit
 //
@@ -152,8 +152,8 @@ int run_checks() {
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--checks") return run_checks();
-    if (argc != 7) {
-        std::cerr << "usage: usb_lease --checks | IFACE RUN UDHCPC IP EVERY_MS VERIFY_MS\n";
+    if (argc != 8) {
+        std::cerr << "usage: usb_lease --checks | IFACE RUN UDHCPC IP EVERY_MS VERIFY_MS ROUTER_MS\n";
         return 2;
     }
     LeaseSetup setup;
@@ -162,6 +162,7 @@ int main(int argc, char** argv) {
     setup.ip = list_of(argv[4]);
     setup.every_ms = unsigned(std::atoi(argv[5]));
     setup.verify_ms = unsigned(std::atoi(argv[6]));
+    setup.router_ms = unsigned(std::atoi(argv[7]));
     const int marker = ::open((setup.run + ".marker").c_str(), O_RDWR | O_CREAT, 0600); // inherited by any child not closing it
     if (marker < 0) {
         std::perror("marker");

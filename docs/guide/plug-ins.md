@@ -466,7 +466,7 @@ asks at once.
   open.
 - A Mac can be left without an address on the cable when you turn sharing
   off. Melodee then turns the MPC's USB network off and on once, within
-  about a minute, as unplugging the cable would. If melodee.local still
+  about half a minute, as unplugging the cable would. If melodee.local still
   does not open, see
   [Troubleshooting](exit-and-troubleshooting.md#troubleshooting).
 - While your computer shares, the web page answers that computer alone.

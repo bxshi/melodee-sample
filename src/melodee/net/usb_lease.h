@@ -45,15 +45,15 @@
 // a check of about two): 34 s and a REQUEST answered, about 35 s at the most. One that does not share is sent no
 // DHCP once it answers, and none while it does.
 //
-// While a lease is held its router (the computer itself) is asked every 30 seconds, and at once when need() asks or
-// when someone in the MPC's range was refused (below): three ARP requests a second apart, the first answer ends it.
-// A look unanswered has the next come five seconds after it began; three unanswered in a row (one, for need() or a
-// refusal) end the lease, about 13 s after the first, 45 s after the computer went at the most, and it looks again at
-// once. A computer asleep (USB keeps its carrier) loses its lease so, and has it again as above once awake. need() is
-// told yes only when the router answered or a lease came: where whether it answers cannot be told, the lease is kept
-// and need() told no. Its address and route are looked at every two seconds and put back where something took them
-// away (systemd-networkd drops foreign ones when it configures the link again). A cable that goes takes the lease with
-// it.
+// While a lease is held its router (the computer itself) is asked every 10 seconds (router_ms; nothing else asks
+// more often than every_ms, 30 s), and at once when need() asks or when someone in the MPC's range was refused
+// (below): three ARP requests a second apart, the first answer ends it. A look unanswered has the next come five
+// seconds after it began; three unanswered in a row (one, for need() or a refusal) end the lease, about 13 s after the
+// first and 23 s after the computer went at the most, and it looks again at once. A computer asleep (USB keeps its
+// carrier) loses its lease so, and has it again as above once awake. need() is told yes only when the router answered
+// or a lease came: where whether it answers cannot be told, the lease is kept and need() told no. Its address and
+// route are looked at every two seconds and put back where something took them away (systemd-networkd drops foreign
+// ones when it configures the link again). A cable that goes takes the lease with it.
 //
 // A Mac that stops sharing may be left with no address on the cable at all: macOS's IPConfiguration still holds the
 // lease it had from the MPC's server before sharing began, the address is gone from the interface, and it asks again
@@ -62,17 +62,32 @@
 // that change itself: the interface down, its NCM function tells the computer "disconnected", and up, "connected"
 // (f_ncm.c ncm_close()/ncm_open() through u_ether.c eth_stop()/eth_open(), in the 6.12 and 6.18 kernels of firmware
 // 1.3 and 1.4); the USB audio, MIDI and card functions on the cable are not touched. So the first look after a lease
-// ended for its router, the cable still in, where no one answers in the MPC's range, turns the link off for five
-// seconds and on again (`ip link set usb0 down`, `up`), once: never while a lease is held or someone answers in the
-// range, and never again until another lease has ended so. A computer asleep then has its link turned off and on once
-// while it sleeps, which it does not see. Nothing else changes on the MPC: its address stays (the kernel keeps an
-// interface's IPv4 addresses while it is down and puts their routes back as it comes up), and systemd-networkd sees
-// the carrier go and come back, as a cable pulled and put back gives it, on which it configures the link again, its
-// DHCP server with it (its version on the MPC unknown here: checked on the MPC); the SMB server's socket on the interface goes and comes with it (ksmbd's netdev events), sshd's listening
-// socket is not closed, and melodee.local's responder joins its group again (web/mdns.cpp). run/down says the link is
-// off while it is: stop() turns it on before it returns, and where Melodee was killed meanwhile, the next start does.
-// The computer is answered at 192.168.155.1 once the lease has ended, a second of ARP, the five seconds and its own
-// DHCP: within about 55 s of sharing turned off, 35 s on average.
+// ended for its router (its silence, or need()'s look; once need()'s ask is over), the cable still in, where no one
+// answers in the MPC's range, turns the link off for five seconds and on again (`ip link set usb0 down`, `up`), once:
+// never while a lease is held or someone answers in the range, never again until another lease has ended so, and never
+// for a lease udhcpc ended (a NAK, a lease it could not keep), the cable, or stop(). A refusal's end finds the one
+// refused answering in the range. A computer asleep has its link turned off and on once while it sleeps, which it does
+// not see. "The link goes down" is logged once `ip link set usb0 down` took; where it did not, that is logged, nothing
+// waits and nothing changes. Nothing else changes on the MPC: its address stays (the kernel keeps an interface's IPv4
+// addresses while it is down and puts their routes back as it comes up), and systemd-networkd sees the carrier go and
+// come back, as a cable pulled and put back gives it, on which it configures the link again, its DHCP server with it
+// (its version on the MPC unknown here: checked on the MPC); the SMB server's socket on the interface goes and comes
+// with it (ksmbd's netdev events), sshd's listening socket is not closed, and melodee.local's responder joins its group
+// again (web/mdns.cpp).
+//
+// The link is never left off. run/down says it is off while it is: stop() turns it on before it returns. Just before it
+// goes off, a guard starts that outlives Melodee: /bin/sh with nothing of Melodee's open (its input and output
+// /dev/null), in a session of its own, without PR_SET_PDEATHSIG, that sleeps a second longer than the pause and runs
+// `ip link set usb0 up`; at SIGTERM it runs it at once and ends (systemd stopping the unit, which it does when
+// Melodee's process ends, sends SIGTERM to every process left in it), so it never holds the stop up. Melodee kills it
+// and its sleep as soon as the link is on. So Melodee killed or crashed in the five seconds leaves the link on again
+// within six. Where both are killed (SIGKILL to the whole unit), the next start turns the link on (run/down), and says
+// so only where it was off; turning on a link that is on changes nothing.
+//
+// Sharing turned off to the computer answered at 192.168.155.1: the router's next look (within 10 s, 5 s on average),
+// three looks unanswered (13 s), a second of ARP in the range, the five seconds, and the computer's own DHCP (about two
+// seconds from BusyBox's udhcpd; the Mac's with systemd-networkd's server is measured on the MPC): about 26 s on
+// average, 34 s at the most.
 //
 // Who may ask Melodee (may_ask()): loopback; the lease's router, the computer as it is on its own network; and in the
 // MPC's own range, anyone while no lease is held (a device the computer bridges into it as well). While a lease is
@@ -113,11 +128,12 @@ struct LeaseSetup {
     // Where BusyBox's udhcpc and ip are looked for, in turn (firmware 1.3 has both in /usr/sbin): absolute paths alone.
     std::vector<std::string> udhcpc = {"/usr/sbin/udhcpc", "/sbin/udhcpc", "/bin/udhcpc"};
     std::vector<std::string> ip = {"/usr/sbin/ip", "/sbin/ip", "/bin/ip"};
-    unsigned every_ms = 30000;            // a look: for a computer in the MPC's range, or at the lease's router
+    unsigned every_ms = 30000;            // while no lease is held: a look for a computer in the MPC's range, an ask
+    unsigned router_ms = 10000;           // a look at the lease's router while one is held
     unsigned arp_ms = 1000;               // an ARP request's wait for its answer: one a look in the range, three at the
                                           // router
     unsigned verify_ms = 2000;            // a lease held: its address and route looked at
-    unsigned again_ms = 5000;             // a look its router did not answer: the next, from its start (every_ms where
+    unsigned again_ms = 5000;             // a look its router did not answer: the next, from its start (router_ms where
                                           // that is sooner)
     unsigned down_ms = 5000;              // the link off, once a lease ended and no one answers (above): longer than
                                           // the 4 s older macOS waited before it took a link as gone
@@ -174,6 +190,7 @@ private:
     bool write_script(std::string& why);
     void relink();                   // the link off for setup.down_ms and on again, run/down saying so meanwhile
     bool raise_link();               // the link on, run/down taken away once it is: false where it would not come up
+    void end_guard();                // the guard ended (killed) and waited for
     bool link_up() const;            // the interface up (IFF_UP)
 
     const std::string interface, label;
@@ -202,6 +219,7 @@ private:
     unsigned misses = 0;               // the router's looks unanswered in a row
     bool relink_due = false;           // a lease ended for its router: the next look in the MPC's range decides
     bool lowered = false;              // the link is off by Melodee's doing (run/down), to be turned on
+    pid_t guard = -1;                  // the shell that turns it on should Melodee end meanwhile (relink()), -1 none
     std::string refusal_said, start_said, arp_said, raise_said; // what was logged last of each
     bool usable = false;               // the script is written, its folder is ours, and udhcpc and ip are there
 };

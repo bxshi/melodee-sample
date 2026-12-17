@@ -3317,27 +3317,36 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   lease: a second address on `usb0` (label `usb0:melodee`) and a default
   route (metric 2048, protocol 77), for this run only, taken away when
   the lease ends or Melodee stops; 192.168.155.1 and its DHCP server stay.
-  The lease's router is looked at every 30 s, and 5 s after the start of a
-  look it did not answer; three looks unanswered end the lease, about 13 s
-  after the first. melodee.local answers each computer with the address in
+  The lease's router is looked at every 10 s while it is held, and 5 s
+  after the start of a look it did not answer; three looks unanswered end
+  the lease, about 13 s after the first and 23 s after the computer went
+  at the most. melodee.local answers each computer with the address in
   its own range (`web/mdns.cpp` `address_for()`).
 - **A computer left with no address** (`UsbLease::relink()`). A Mac that
   stops sharing can keep no address on the cable: IPConfiguration still
   holds the lease it had from the MPC's server before sharing began and
   asks again only when the interface's link changes, as on a replug. So
-  the first look after a lease ended for its router, where no one answers
-  ARP in 192.168.155.0/28 either, takes `usb0` down for 5 s and up again,
-  once (never while a lease is held or someone answers in the range, and
-  not again until another lease has ended so). f_ncm tells the computer
+  the first look after a lease ended for its router (its silence, or the
+  look `need()` asked for), where no one answers ARP in 192.168.155.0/28
+  either, takes `usb0` down for 5 s and up again, once (never while a
+  lease is held or someone answers in the range, not again until another
+  lease has ended so, and never for a NAK, a lease udhcpc could not keep,
+  the cable or `stop()`). f_ncm tells the computer
   "disconnected" and "connected" on that (`ncm_close()`/`ncm_open()`); the
   USB audio, MIDI and card functions are untouched. The kernel keeps
   192.168.155.1/28 while the link is down; systemd-networkd sees the
   carrier go and come as on a replug (its DHCP server with it), ksmbd's
   socket on `usb0` goes and comes, and the mDNS responder joins its group
   again. `/run/melodee-net/down` names the link while it is down: `stop()`
-  brings it up first, and a start after Melodee was killed meanwhile
-  brings it up. Logged as "the link goes down for 5 s and up again".
-  Within about 55 s of sharing turned off, 35 s on average; not yet
+  brings it up first. Just before it goes down a guard starts, `/bin/sh`
+  as `melodee-relink` in a session of its own, with nothing of Melodee's
+  open and no PR_SET_PDEATHSIG: it sleeps 6 s and runs `ip link set usb0
+  up`, at once on SIGTERM (systemd stopping the unit when Melodee's process
+  ends), and Melodee kills it once the link is up. Both killed, the next
+  start brings it up. Logged as "the link goes down for 5 s and up again"
+  once the down took; a down that fails is logged as such, with no pause.
+  Within about 34 s of sharing turned off, 26 s on average (half of the
+  10 s, 13 s of looks, 1 s of ARP, 5 s down, about 2 s of DHCP); not yet
   checked with a Mac. Unplugging the cable is the fallback.
 - **Who the page answers** (`WebApp::only_from()`, `UsbLease::may_ask()`):
   loopback, the lease's router, and in 192.168.155.0/28 anyone while no

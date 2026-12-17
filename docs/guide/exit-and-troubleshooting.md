@@ -66,7 +66,7 @@ module, see [When a module does not load](plug-ins.md#when-a-module-does-not-loa
 The Mac can be left without an address on the cable. When nothing on the
 cable answers the MPC after sharing stops, Melodee turns the MPC's USB
 network off for five seconds and on again, once, as unplugging the cable
-would. This comes within about a minute of turning sharing off, with
+would. This comes within about half a minute of turning sharing off, with
 nothing to press. If melodee.local still does not open after that, unplug
 the USB-C cable, wait a few seconds and plug it back in.
 

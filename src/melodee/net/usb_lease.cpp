@@ -36,6 +36,8 @@ namespace {
 
 constexpr const char *script_name = "udhcpc.sh", *event_name = "event", *held_name = "held", *pid_name = "udhcpc.pid",
                       *log_name = "udhcpc.log", *down_name = "down";
+// The guard's name ($0 of its shell, so `ps` shows whose it is): it turns the link on should Melodee end while it is off.
+constexpr const char* guard_name = "melodee-relink";
 // The route's marks, by which the kernel deletes it and nothing else: a protocol no routing daemon uses
 // (linux/rtnetlink.h names 0-18, 42, 99 and 186-192) and a metric below any default route a system would add.
 constexpr const char* route_protocol = "77";
@@ -114,6 +116,7 @@ struct Launch {
     int in = -1, out = -1;
     pid_t melodee = 0;
     int last_fd = 0;
+    bool outlives = false; // the guard (UsbLease::relink()): no PR_SET_PDEATHSIG, a session of its own
     volatile int failed = 0;
 };
 
@@ -125,8 +128,14 @@ int launched(void* given) {
     plain.sa_handler = SIG_DFL;
     for (int n = 1; n < NSIG; ++n) ::sigaction(n, &plain, nullptr);
     // It ends with Melodee, a kill too (the parent is the lease's thread, which outlives it); one started as Melodee
-    // went is ended here.
-    if (::prctl(PR_SET_PDEATHSIG, SIGTERM) != 0 || ::getppid() != l.melodee) {
+    // went is ended here. The guard alone outlives it, in a session of its own, so nothing sent to Melodee's process
+    // group reaches it.
+    if (l.outlives) {
+        if (::setsid() < 0) {
+            l.failed = errno;
+            ::_exit(127);
+        }
+    } else if (::prctl(PR_SET_PDEATHSIG, SIGTERM) != 0 || ::getppid() != l.melodee) {
         l.failed = ESRCH;
         ::_exit(127);
     }
@@ -148,10 +157,11 @@ int launched(void* given) {
 }
 
 // `words` (the program's path first) started with nothing of Melodee's but its output, `out` (/dev/null where -1);
-// -1 with errno where it did not start.
-pid_t launch(const std::vector<std::string>& words, int out) {
+// -1 with errno where it did not start. `outlives`: it is not ended with Melodee (the guard alone).
+pid_t launch(const std::vector<std::string>& words, int out, bool outlives = false) {
     Launch l;
     l.words = words;
+    l.outlives = outlives;
     for (auto& word : l.words) l.argv.push_back(word.data());
     l.argv.push_back(nullptr);
     static char path[] = "PATH=/usr/sbin:/usr/bin:/sbin:/bin"; // the script's mv
@@ -534,6 +544,7 @@ void UsbLease::run() {
         pause(250);
     }
     if (lowered) raise_link(); // one that would not come up: tried once more, else the next start does (run/down)
+    end_guard();
     end_child();
     drop();
     if (folder)
@@ -544,6 +555,8 @@ void UsbLease::run() {
 void UsbLease::look() {
     const auto at = Clock::now();
     const auto every = std::chrono::milliseconds(setup.every_ms);
+    // The guard, where it ended by itself (the link would not come up, and it tried too): waited for.
+    if (guard > 0 && ::waitpid(guard, nullptr, WNOHANG) == guard) guard = -1;
     // The link it turned off, where it would not come up again (or an earlier run's): tried again.
     if (lowered && at >= next_raise) {
         next_raise = at + raise_gap;
@@ -605,8 +618,8 @@ void UsbLease::look() {
                 }
             }
         }
-        // Its router, the computer itself: asked every look, at once for need(), and at once (every two seconds at the
-        // most) for a refusal in the MPC's range, which may be the computer that stopped sharing. Three looks
+        // Its router, the computer itself: asked every router_ms, at once for need(), and at once (every two seconds
+        // at the most) for a refusal in the MPC's range, which may be the computer that stopped sharing. Three looks
         // unanswered in a row (one for need(), whose fetch failed already, or for a refusal) end the lease; one that
         // cannot tell keeps it, and tells need() no.
         bool for_need = false, doubt = false;
@@ -620,7 +633,7 @@ void UsbLease::look() {
             next_doubt = at + doubt_gap;
         }
         if (have && (for_need || doubt || at >= next_router)) {
-            next_router = at + every;
+            next_router = at + std::chrono::milliseconds(setup.router_ms);
             Hardware heard {};
             const int answer = arp_answers({{offer.router, offer.address}}, 3, &heard);
             if (answer > 0) {
@@ -640,7 +653,7 @@ void UsbLease::look() {
                     for_need = false;
                 }
             } else if (answer == 0) { // looked at again sooner: three in a row end it
-                next_router = at + std::chrono::milliseconds(std::min(setup.every_ms, setup.again_ms));
+                next_router = at + std::chrono::milliseconds(std::min(setup.router_ms, setup.again_ms));
             }
             if (for_need) answer_need(answer > 0); // it answered: need() has its yes; it cannot tell: no
         }
@@ -656,7 +669,7 @@ void UsbLease::look() {
         asked = wanted;
     }
     if (asked) {
-        next_look = at + every;
+        if (!relink_due) next_look = at + every; // else the look that decides comes as soon as this ask is over
         return ask(true);
     }
     if (at < next_look) return;
@@ -854,7 +867,7 @@ void UsbLease::take_event(const std::string& text) {
     misses = 0;
     relink_due = false;
     // Its router looked at again a look from now, or at once where it did not answer just now.
-    next_router = router_heard_now ? Clock::now() + std::chrono::milliseconds(setup.every_ms) : Clock::now();
+    next_router = router_heard_now ? Clock::now() + std::chrono::milliseconds(setup.router_ms) : Clock::now();
     publish(LeaseState::Held, &offer);
     // need() has its answer, however the lease came (its own ask, or a look's while it waited); the child renews it
     // from now on and answers nothing more when it ends.
@@ -967,12 +980,35 @@ void UsbLease::relink() {
         std::lock_guard<std::mutex> held(lock);
         if (stopping) return;
     }
+    const char* why = "the lease ended and no one answers in the MPC's range";
     // Written first: whatever happens next, the link is turned on again (here, at stop(), or at the next start).
-    if (!write_file(setup.run + "/" + down_name, interface + "\n")) return;
+    if (!write_file(setup.run + "/" + down_name, interface + "\n")) {
+        std::fprintf(stderr, "melodee: %s: %s, but run/down could not be written: the link is left as it is\n", interface.c_str(), why);
+        return;
+    }
+    // The guard, started before the link goes off: should Melodee end meanwhile (a crash, SIGKILL) it turns the link
+    // on once the pause is over, and at SIGTERM (systemd stopping the unit sends it to every process left) at once.
+    // /bin/sh, as udhcpc's script, with nothing of Melodee's open; ended here as soon as the link is on again.
+    const std::string script = "trap : TERM; sleep " + std::to_string((setup.down_ms + 999) / 1000 + 1) + "; exec \"$1\" link set \"$2\" up";
+    guard = launch({"/bin/sh", "-c", script, guard_name, ip_at, interface}, -1, true);
+    if (guard < 0) {
+        const int error = errno;
+        ::unlink((setup.run + "/" + down_name).c_str());
+        std::fprintf(stderr, "melodee: %s: %s, but what would turn the link on should Melodee end meanwhile did not start (%s):"
+                             " the link is left as it is\n", interface.c_str(), why, std::strerror(error));
+        return;
+    }
+    const int status = run_ip(ip_at, {"link", "set", interface, "down"});
+    if (link_up()) { // it would not go down: no pause, and nothing more said than that
+        end_guard();
+        ::unlink((setup.run + "/" + down_name).c_str());
+        std::fprintf(stderr, "melodee: %s: %s, but the link would not go down (%s %s): left as it is\n", interface.c_str(), why,
+                     ip_at.c_str(), status < 0 ? "did not finish" : ("ended with " + std::to_string(status)).c_str());
+        return;
+    }
     lowered = true;
-    std::fprintf(stderr, "melodee: %s: the lease ended and no one answers in the MPC's range: the link goes down for %u s and up"
-                         " again, so the computer asks for an address\n", interface.c_str(), (setup.down_ms + 999) / 1000);
-    run_ip(ip_at, {"link", "set", interface, "down"});
+    std::fprintf(stderr, "melodee: %s: %s: the link goes down for %u s and up again, so the computer asks for an address\n",
+                 interface.c_str(), why, (setup.down_ms + 999) / 1000);
     pause(setup.down_ms); // cut short by stop(): the link comes up all the same
     next_raise = Clock::now() + raise_gap;
     raise_link();
@@ -987,7 +1023,15 @@ bool UsbLease::raise_link() {
     raise_said.clear();
     lowered = false;
     ::unlink((setup.run + "/" + down_name).c_str());
+    end_guard();
     return true;
+}
+
+void UsbLease::end_guard() {
+    if (guard <= 0) return;
+    ::kill(-guard, SIGKILL); // its shell and the sleep it started: its session's process group
+    ::waitpid(guard, nullptr, 0);
+    guard = -1;
 }
 
 std::vector<Range> UsbLease::own_on_interface() const {
@@ -1014,7 +1058,8 @@ std::vector<Range> UsbLease::kept_now() const {
 
 void UsbLease::clean_up_earlier() {
     // The link an earlier run turned off and was ended before it turned it on (run/down names it): on again.
-    if (read_file(setup.run + "/" + down_name, 64) == interface + "\n") {
+    // Said only where it was off: the guard of that run may have turned it on already.
+    if (read_file(setup.run + "/" + down_name, 64) == interface + "\n" && !link_up()) {
         lowered = true;
         if (raise_link()) std::fprintf(stderr, "melodee: %s: an earlier run left the link down: up again\n", interface.c_str());
     } else {
