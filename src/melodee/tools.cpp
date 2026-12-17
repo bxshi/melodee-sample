@@ -8124,7 +8124,9 @@ struct OverviewBench : ProjectFileBench {
         send(in);
     }
     void wheel(int delta) { MoveInput in; in.kind = MoveInput::Kind::Wheel; in.delta = delta; send(in); }
-    void overview() { now += 400; key(M::Shift, true); step(0, true); step(0, false); key(M::Shift, false); settle_all(); } // Shift + Step 1
+    void overview_keys() { now += 400; key(M::Shift, true); step(0, true); step(0, false); key(M::Shift, false); } // Shift + Step 1, nothing caught up
+    void overview() { overview_keys(); settle_all(); } // Shift + Step 1
+    uint32_t waits_for() { return with([](Context& c) { return c.overview_load; }); } // the load the Overview's Play waits for, 0 none
     bool playing() { for (int n = 0; n < 4; ++n) host->render(out.data(), EngineHost::block, 1.0f); return host->playing(); }
     void settle_all() { for (int n = 0; n < 4; ++n) { settle(); playing(); } } // the card, the shell and the engine caught up
     void yes() { wheel(1); press(M::WheelPush); settle_all(); } // the wheel onto the verb, its push
@@ -8418,18 +8420,51 @@ unsigned overview_unsaved() {
         b.settle_all();
         check(b.path() == other && b.ui().page == PageId::Stage && !b.playing(), "Back before Other is in: Other open on Play, not playing");
     }
-    { // Round 2: leaving the Overview before a Play load is in: it comes in as any load, not played, and the Overview
-      // opened again plays nothing.
-        OverviewBench b(platform, root, false, false);
-        b.overview();
-        b.tap_pad(b.pad_of(other));
-        b.press(M::Play);
-        b.overview(); // Shift + Step 1 again: closed (the load lands meanwhile)
-        b.settle_all();
-        check(b.path() == other && b.ui().page != PageId::Overview && !b.playing(), "left before Other is in: Other open, not playing");
-        b.overview();
-        b.settle_all();
-        check(b.ui().page == PageId::Overview && !b.playing(), "the Overview again: nothing plays");
+    { // Round 2, held in round 4: the Overview left before Play's project is in (Shift + Step 1, or Back on its pad), or
+      // once it is in but its samples still load (Back): the wait for it ends there, its samples still loading. It comes
+      // in as any load, not played, and the Overview opened again while the Loading sheet shows plays nothing once they
+      // are in. The audio thread parks for a load, as on the device, so the Loading sheet stays until a block is rendered
+      // or 250 ms pass with none: the shell ticks (settle()) with no block rendered (playing()) until the Overview is open
+      // again.
+      // Autosave on: Mine's changes written first, Other's load asked for only then.
+        enum class Left { Closed, Back, Loading };
+        for (const Left left : {Left::Closed, Left::Back, Left::Loading})
+            for (const bool autosave : {false, true}) {
+                const std::string what = std::string(left == Left::Closed ? "left before Other is in (Shift + Step 1)"
+                                                     : left == Left::Back ? "left before Other is in (Back on its pad)"
+                                                                          : "left once Other is in, its samples loading (Back)")
+                    + (autosave ? ", Autosave on" : "");
+                OverviewBench b(platform, root, autosave, autosave);
+                b.host->set_parking(true);
+                b.overview();
+                b.tap_pad(b.pad_of(other));
+                b.press(M::Play);
+                if (autosave) {
+                    check(b.waits_for() == 0 && b.path() == mine, what + ": Mine saved first, Other not asked for yet");
+                    b.settle(); // written: Other asked for
+                    check(b.tempo(mine) == 140 && b.waits_for() != 0 && b.path() == mine, what + ": Mine's changes written, then Other asked for");
+                }
+                if (left == Left::Closed) b.overview_keys();
+                else if (left == Left::Back) { b.now += 600; b.press(M::Back); }
+                else {
+                    b.settle(); // in, under the Overview
+                    const auto u = b.ui();
+                    check(b.path() == other && u.loading && u.page == PageId::Overview && b.waits_for() != 0, what + ": in under the Overview, its samples loading, still waited for");
+                    b.press(M::Back); // at once: its samples still loading
+                }
+                check(b.ui().page != PageId::Overview, what + ": the Overview closed");
+                b.settle(); // in (or a tick of it in) with the Overview closed
+                const auto in = b.ui();
+                check(b.path() == other && in.loading && in.page != PageId::Overview, what + ": Other open, the Overview closed, its samples loading");
+                check(b.waits_for() == 0, what + ": in with the Overview closed: the wait for it ended");
+                b.overview_keys(); // Shift + Step 1 while the Loading sheet shows
+                const auto again = b.ui();
+                check(again.loading && again.page == PageId::Overview && again.overview_pick == b.pad_of(other),
+                      what + ": the Overview again while its samples load, Other's pad picked");
+                b.settle_all();
+                b.settle_all();
+                check(!b.ui().loading && b.ui().page == PageId::Overview && b.path() == other && !b.playing(), what + ": its samples in: nothing plays");
+            }
     }
     { // Round 2: a load that fails leaves nothing to play: the open project does not play unasked later.
         OverviewBench b(platform, root, false, false);
@@ -8559,8 +8594,10 @@ unsigned overview_unsaved() {
         check(b.path() == other && b.ui().page == PageId::Overview && b.playing(), "a load failed before Play's: Other plays once in");
     }
     { // Round 3: the Overview closed and opened again before Play's project is in: its pad picked again, and it plays
-      // once it is in, the Overview staying. Play on it then: the open one, stopped.
+      // once it is in, the Overview staying. Play on it then: the open one, stopped. Round 4: its samples held loading
+      // (the audio thread parks for a load), it is still waited for while they load.
         OverviewBench b(platform, root, false, false);
+        b.host->set_parking(true);
         auto shift_step = [&] { b.now += 400; b.key(M::Shift, true); b.step(0, true); b.step(0, false); b.key(M::Shift, false); };
         b.overview();
         b.tap_pad(b.pad_of(other));
@@ -8569,6 +8606,9 @@ unsigned overview_unsaved() {
         check(b.ui().page != PageId::Overview && b.path() == mine, "Shift + Step 1 before Other is in: the Overview closed");
         shift_step();
         check(b.ui().page == PageId::Overview && b.ui().overview_pick == b.pad_of(other), "opened again before Other is in: Other's pad picked");
+        b.settle(); // in, under the Overview
+        check(b.path() == other && b.ui().loading && b.ui().page == PageId::Overview && b.waits_for() != 0,
+              "opened again before Other is in: in, its samples loading, still waited for");
         b.settle_all();
         b.settle_all();
         check(b.path() == other && b.ui().page == PageId::Overview && b.playing(), "opened again before Other is in: Other plays once in");
@@ -8974,6 +9014,43 @@ unsigned failed_saves() {
             b.yes();
             b.settle_all();
             check(b.path() == other && b.ui().page == PageId::Overview && b.playing() && bytes(mine) == file, "the Set Overview's Play refused" + how + ", yes: Other plays there, Mine's file as it was");
+        }
+        { // Task 8E round 4: Play's save refused asks for no load, so nothing is waited for: nothing plays, the Overview
+          // closed (its question closed as No) and opened again. Asked again, its yes asks for Other's load from then,
+          // waited for as any: in with the Overview closed, the Overview opened again while its samples load (the audio
+          // thread parked, no block rendered) plays nothing.
+            card.room();
+            OverviewBench b(platform, root, true, true);
+            b.host->set_parking(true);
+            const auto file = bytes(mine);
+            card.refuse();
+            b.overview();
+            b.tap_pad(b.pad_of(other));
+            b.press(M::Play);
+            b.settle_all();
+            check(b.ui().ask == Ask::LoadLoses && b.waits_for() == 0 && !b.playing(), "the Set Overview's Play refused" + how + ": asked, no load waited for");
+            b.overview(); // closed: its question closed as No
+            b.overview(); // opened again
+            check(b.ui().ask == Ask::None && b.ui().page == PageId::Overview && b.waits_for() == 0 && !b.playing(),
+                  "the Set Overview's Play refused" + how + ", the Overview closed and opened again: nothing waited for, nothing playing");
+            check(b.path() == mine && b.dirty() && b.tempo_now() == 140 && bytes(mine) == file,
+                  "the Set Overview's Play refused" + how + ", the Overview closed and opened again: Mine open, its changes in hand, its file as it was");
+            b.tap_pad(b.pad_of(other));
+            b.press(M::Play);
+            b.settle_all();
+            check(b.ui().ask == Ask::LoadLoses && b.waits_for() == 0, "the Set Overview's Play refused again" + how + ": asked again");
+            b.wheel(1); b.press(M::WheelPush); // LOAD: Other asked for, not in yet
+            check(b.waits_for() != 0 && b.path() == mine, "the Set Overview's Play refused" + how + ", yes: Other asked for");
+            b.overview_keys(); // Shift + Step 1: closed before it is in
+            b.settle();
+            check(b.path() == other && b.ui().loading && b.ui().page != PageId::Overview && b.waits_for() == 0,
+                  "the Set Overview's Play refused" + how + ", yes, closed before Other is in: in, its samples loading, the wait ended");
+            b.overview_keys(); // opened again while the Loading sheet shows
+            check(b.ui().loading && b.ui().page == PageId::Overview, "the Set Overview's Play refused" + how + ", yes: the Overview again while Other's samples load");
+            b.settle_all();
+            b.settle_all();
+            check(!b.ui().loading && b.path() == other && !b.playing() && bytes(mine) == file,
+                  "the Set Overview's Play refused" + how + ", yes: Other's samples in, nothing plays, Mine's file as it was");
         }
         { // Its empty pad: refused, asked; yes makes the new project for that pad.
             card.room();

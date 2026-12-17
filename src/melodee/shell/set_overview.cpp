@@ -224,11 +224,15 @@ void overview_tick(Context& c) {
     }
     if (!c.overview_load || on_its_way(c)) return; // nothing asked, or not ended yet
     const bool opened = c.load_ended == c.overview_load && c.load_opened; // or failed, given up, or a later load came first
-    if (opened && ui.loading) return; // its samples first
+    // Played only if it came in under the Overview (Context::switch_to kept it) and that is still open once its samples
+    // are in. In with the Overview closed, or closed while its samples load: the wait ends at once, before its samples
+    // are looked at (the Shell::lights call that took the load runs this too), so the Overview opened again plays nothing.
+    const bool here = opened && ui.page == PageId::Overview;
+    if (here && ui.loading) return; // its samples first
     const std::string path = std::move(c.overview_load_path);
     c.overview_load = 0;
     c.overview_load_path.clear();
-    if (!opened || ui.page != PageId::Overview) return; // the Overview left meanwhile: as any load
+    if (!here) return; // as any load
     const auto v = view_of(c);
     const auto* e = overview_entry(v, picked(c));
     if (e && e->path == path && !c.host.playing()) c.play(); // still the one picked

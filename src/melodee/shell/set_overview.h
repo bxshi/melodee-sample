@@ -37,7 +37,7 @@ void overview_delete(Context& c, unsigned pad);             // asks; the same pa
 void overview_confirm(Context& c);                          // the push while Delete asks: deleted
 void overview_volume(Context& c, int delta);
 void overview_preview(Context& c);
-void overview_tick(Context& c);                             // a project Play opened, played once it is in
+void overview_tick(Context& c);                             // a project Play opened, played once in if it came in here
 // The yes (`kit`: KIT) of a question one of the above asked (shell/ask.cpp): the way out it asked about, gone on with.
 // False when the question was not the Overview's.
 bool overview_yes(Context& c, UiState::Ask kind, bool kit = false);
