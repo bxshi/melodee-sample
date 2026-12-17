@@ -597,6 +597,8 @@ and writes it as notes into a clip of the track.
 5. Push the encoder or press **STOP** to end it. With a **REC LENGTH** it ends
    by itself.
 
+![A take on a plug-in track](../images/screens/record_notes_take.png)
+
 The notes go into the selected clip if it is empty, else into the next empty
 one. They are not quantized. One **UNDO** takes them out again. A take can be
 60 seconds long, and its sound is not kept.

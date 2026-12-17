@@ -104,6 +104,8 @@ The main list ends with **Get more**. Push the encoder on it: the MPC lists
 the plug-ins for that slot. GreasyCratez's effects are in the
 **GreasyCratez** folder.
 
+![Get more, with a download in progress](../images/screens/getmore.png)
+
 - Turn the encoder to move through the list. Push it to read about the
   plug-in; push it again to go back.
 - **B3** (**INSTALL**) installs the plug-in while the song plays. Its row

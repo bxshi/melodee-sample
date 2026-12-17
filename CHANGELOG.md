@@ -2,25 +2,10 @@
 
 Changes in Melodee for the Akai MPC Sample. Install and update steps, and the notes of earlier versions, are on the [releases page](https://github.com/keremimo/melodee-sample/releases).
 
-## Unreleased
+## 1.0.0 (2026-12-17)
 
 ### Added
 
-- **Light pad response.** **Pad response** in Settings' **PADS** has a fifth choice, **Light**, before **Soft**: gentle taps play louder and the faintest is still heard.
-- **Record to notes.** **SAMPLE RECORD** on a plug-in, keygroup or MIDI track records what you play or sing and writes it as notes into a clip of that track.
-  - **SHIFT** + **B1** (**NOTES**) sets what plays (**Voice**, **Guitar**, **Bass**, **Piano** or **Other**), **Mono** or **Poly**, and what happens to bends.
-  - After a take, **SENSITIVITY**, **PLAY** and **BENDS** change the clip it made.
-  - **BENDS**: **Off**, **Steps** (each semitone a bend holds is its own note) or **Bend** (one note, with the bend in the clip's pitch bend lane).
-  - **SHIFT** + **SAMPLE RECORD** (Audio Recall) does the same with the last phrase you played.
-  - Chords in **Poly** are a draft: expect to correct some notes on Roll.
-  - With **Guitar** and **Piano**, a network trained on that instrument finds the notes, on the MPC itself. It gets more chord notes right and takes about as long as the take. You can go on working meanwhile, and push the encoder to stop it.
-- **USB Ethernet.** A USB Ethernet adapter in a powered hub puts the MPC online, with **USB HOST** On.
-  - Schwung modules download without a computer.
-  - Any device on the network can open **http://melodee.local** with the PIN the MPC shows: **Settings** > **SYSTEM** > **NETWORK**. **B3** (**NEW PIN**) signs every browser out.
-- **An iPhone's internet.** An iPhone in a powered hub puts the MPC online through its Personal Hotspot, with **USB HOST** On. Tap **Trust** on the phone the first time. It uses the phone's mobile data.
-- **Two more loops for kit pads.** **LOOP** now goes through On, Ping-pong, Quantum and Off.
-  - **Ping-pong** plays to the end, back to the loop point and up again (issue 167).
-  - **Quantum** holds the tail of the sound at its level, so a bass note, a chord or a cymbal sustains for as long as the pad plays. **END** sets where it is held.
 - **Get more plug-ins.** Melodee installs plug-ins from Ellic Studio's signed list: the Melodee synths, MPC Plaits, Neural Amp Modeler and GreasyCratez's effects with their panels.
   - On the MPC: **Get more**, at the end of the plug-in picker's main list. **B3** installs, updates and loads, **B2** removes.
   - In the browser: the **Get more** tab of **http://melodee.local**. It holds Schwung's modules too.
@@ -40,6 +25,21 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
   - The plug-in picker opens where you last left it for instruments, effects and MIDI FX, each with its own folder. After a restart it starts at the top.
   - A module that starts a program of its own, such as Radio Garden, no longer makes the sound drop out.
   - A Mac can be left without an address on the cable when it stops sharing its internet. When nothing on the cable answers the MPC after sharing stops, Melodee turns the MPC's USB network off for five seconds and on again, once, as unplugging the cable would, within about half a minute and with nothing to press. If melodee.local still does not open, unplug the USB-C cable and plug it back in.
+- **Record to notes.** **SAMPLE RECORD** on a plug-in, keygroup or MIDI track records what you play or sing and writes it as notes into a clip of that track.
+  - **SHIFT** + **B1** (**NOTES**) sets what plays (**Voice**, **Guitar**, **Bass**, **Piano** or **Other**), **Mono** or **Poly**, and what happens to bends.
+  - After a take, **SENSITIVITY**, **PLAY** and **BENDS** change the clip it made.
+  - **BENDS**: **Off**, **Steps** (each semitone a bend holds is its own note) or **Bend** (one note, with the bend in the clip's pitch bend lane).
+  - **SHIFT** + **SAMPLE RECORD** (Audio Recall) does the same with the last phrase you played.
+  - Chords in **Poly** are a draft: expect to correct some notes on Roll.
+  - With **Guitar** and **Piano**, a network trained on that instrument finds the notes, on the MPC itself. It gets more chord notes right and takes about as long as the take. You can go on working meanwhile, and push the encoder to stop it.
+- **USB Ethernet.** A USB Ethernet adapter in a powered hub puts the MPC online, with **USB HOST** On.
+  - Plug-ins and modules download without a computer.
+  - Any device on the network can open **http://melodee.local** with the PIN the MPC shows: **Settings** > **SYSTEM** > **NETWORK**. **B3** (**NEW PIN**) signs every browser out.
+- **An iPhone's internet.** An iPhone in a powered hub puts the MPC online through its Personal Hotspot, with **USB HOST** On. Tap **Trust** on the phone the first time. It uses the phone's mobile data.
+- **Two more loops for kit pads.** **LOOP** now goes through On, Ping-pong, Quantum and Off.
+  - **Ping-pong** plays to the end, back to the loop point and up again (issue 167).
+  - **Quantum** holds the tail of the sound at its level, so a bass note, a chord or a cymbal sustains for as long as the pad plays. **END** sets where it is held.
+- **Light pad response.** **Pad response** in Settings' **PADS** has a fifth choice, **Light**, before **Soft**: gentle taps play louder and the faintest is still heard.
 
 ### Changed
 

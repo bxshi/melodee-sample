@@ -429,6 +429,8 @@ computer, phone or tablet on the network can open the web page.
 5. Open **http://melodee.local** or **http://** and that address on a
    device on the same network, and type the PIN.
 
+![NETWORK: the address and the PIN](../images/screens/network.png)
+
 The browser stays signed in until the MPC restarts or you press **B3
 NEW PIN**. The PIN is another one at each start. After five wrong PINs no
 one can sign in for a minute.
