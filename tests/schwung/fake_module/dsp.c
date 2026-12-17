@@ -36,7 +36,11 @@
  * for that many blocks of its own rendering, as a stream that is late to
  * sound (Radio Garden connecting). In a folder whose name ends in "-slow",
  * setting its preset holds the caller up for a second, as a module whose call
- * does not return at once.
+ * does not return at once, and so does a note of velocity 1 (the thread that
+ * plays it). While the file FAKE_PAGE_STALL names is there, the next read of
+ * a value other than its state removes it and takes a second and a half, as
+ * a page that waits on the network (Radio Garden's). A state set with
+ * "size":N is read back N bytes long (one over Schwung's 64 KB).
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -97,6 +101,7 @@ typedef struct {
     int pipe_error;
     long rendered; /* blocks rendered */
     int slow;      /* its folder's name ends in "-slow" */
+    int state_size; /* its state read back this long, 0 as it is */
     char dir[256];
 } fake_t;
 
@@ -179,6 +184,7 @@ static void on_midi(void *instance, const uint8_t *msg, int len, int source) {
         const uint8_t packet[4] = {(uint8_t)(kind >> 4), msg[0], msg[1], msg[2]};
         host->midi_send_external(packet, 4);
     }
+    if (kind == 0x90 && msg[2] == 1 && fake->slow) usleep(1000 * 1000); /* the thread that plays it held up */
     if (kind == 0x90 && msg[2]) { fake->note = msg[1]; fake->velocity = msg[2]; fake->pressure = 0; }
     else if ((kind == 0x80 || kind == 0x90) && msg[1] == fake->note) fake->note = -1;
     else if (kind == 0xa0 && msg[1] == fake->note) fake->pressure = msg[2];
@@ -220,6 +226,7 @@ static void set_param(void *instance, const char *key, const char *val) {
         if ((at = strstr(val, "\"level\":"))) fake->level = (float)atof(at + 8);
         if ((at = strstr(val, "\"wave\":"))) fake->wave = atoi(at + 7);
         if ((at = strstr(val, "\"table\":"))) fake->table = atoi(at + 8);
+        fake->state_size = (at = strstr(val, "\"size\":")) ? atoi(at + 7) : 0;
     }
 }
 
@@ -227,6 +234,8 @@ typedef int (*move_info_fn)(void *out, size_t cap);
 
 static int get_param(void *instance, const char *key, char *buf, int buf_len) {
     fake_t *fake = instance;
+    const char *stall = getenv("FAKE_PAGE_STALL");
+    if (stall && strcmp(key, "state") && unlink(stall) == 0) usleep(1500 * 1000); /* once a file put there */
     if (!strcmp(key, "level")) return snprintf(buf, (size_t)buf_len, "%g", fake->level);
     if (!strcmp(key, "attack")) return snprintf(buf, (size_t)buf_len, "%g", fake->attack);
     if (!strcmp(key, "wave")) return snprintf(buf, (size_t)buf_len, "%d", fake->wave);
@@ -246,8 +255,13 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
             text[n++] = *c;
         }
         text[n] = 0;
-        return snprintf(buf, (size_t)buf_len, "{\"level\":%g,\"wave\":%d,\"table\":%d,\"searched\":\"%s\",\"sets\":%d}", fake->level, fake->wave,
-                        fake->table, text, fake->searched_sets);
+        const int length = snprintf(buf, (size_t)buf_len, "{\"level\":%g,\"wave\":%d,\"table\":%d,\"searched\":\"%s\",\"sets\":%d}",
+                                    fake->level, fake->wave, fake->table, text, fake->searched_sets);
+        if (fake->state_size <= length) return length;
+        /* As long as asked: what fits, padded, and its whole length, as snprintf() says it */
+        for (int at = length; at < buf_len - 1 && at < fake->state_size; ++at) buf[at] = ' ';
+        if (buf_len > 0) buf[fake->state_size < buf_len ? fake->state_size : buf_len - 1] = 0;
+        return fake->state_size;
     }
     if (!strcmp(key, "table_list")) return snprintf(buf, (size_t)buf_len, "[{\"index\":0,\"label\":\"Sine\"},{\"index\":1,\"label\":\"Saw\"},{\"index\":2,\"label\":\"Organ\"}]");
     if (!strcmp(key, "preset_count")) return snprintf(buf, (size_t)buf_len, "10");

@@ -2513,14 +2513,17 @@ void test_old_effect_tables() {
 }
 
 // The stand-in synth in a folder of its own whose name ends in -slow (tests/schwung/fake_module/dsp.c: a preset set
-// takes it a second), with its own id.
+// takes it a second), with its own id and name, and its page.
 std::string slow_synth(const std::string& id) {
     const std::string dir = "build/test-modules-slow/sound_generators/" + id;
     std::filesystem::create_directories(dir);
-    std::filesystem::copy_file("build/test-modules/sound_generators/fake/dsp.so", dir + "/dsp.so", std::filesystem::copy_options::overwrite_existing);
+    for (const char* name : {"dsp.so", "page.js"})
+        std::filesystem::copy_file(std::string("build/test-modules/sound_generators/fake/") + name, dir + "/" + name,
+                                   std::filesystem::copy_options::overwrite_existing);
     std::ifstream in("build/test-modules/sound_generators/fake/module.json");
     std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (auto at = json.find("\"id\": \"fake\""); at != std::string::npos) json.replace(at, 12, "\"id\": \"" + id + "\"");
+    for (const std::string was : {"\"id\": \"fake\"", "\"name\": \"Fake Synth\""})
+        if (auto at = json.find(was); at != std::string::npos) json.replace(at, was.size(), was.substr(0, was.find(':')) + ": \"" + id + "\"");
     std::ofstream(dir + "/module.json") << json;
     return dir;
 }
@@ -2593,6 +2596,92 @@ void test_kept_notes_bound() {
     plugin.reset();
 }
 
+// Issues 3 and 8 of the final review: a module's state read (a save, an autosave, a freeze, a copy) while another
+// thread holds the module: its pages starting, waiting a second and a half on a value they asked it for (the file
+// FAKE_PAGE_STALL names, tests/schwung/fake_module/dsp.c), then a preset set that takes it a second. The read waits
+// 200 ms at most, then gives the last state kept for it (the one it was opened with counts), and the log says so once
+// for the module, not at each read (tests/test_schwung_host.py counts the line). Its state over Schwung's 64 KB: the
+// one kept before, said once too.
+void test_state_held() {
+    using Clock = std::chrono::steady_clock;
+    const auto* kind = melodee::plugin_kind("SCHWUNG");
+    CHECK(kind != nullptr && !schwung::SchwungPages::shared_folder().empty());
+    if (!kind || schwung::SchwungPages::shared_folder().empty()) return;
+    melodee::PluginFile file;
+    file.path = slow_synth("held-slow");
+    CHECK(kind->describe(file.path, file) && file.instrument == 1);
+    std::string why;
+    auto plugin = kind->open(file, 44100.0, 128, why);
+    CHECK(plugin && why.empty());
+    auto* screen = dynamic_cast<melodee::ScreenSource*>(plugin.get());
+    CHECK(screen && screen->hasScreen());
+    if (!plugin || !screen) { std::cerr << "held module: " << why << '\n'; return; }
+    plugin->prepareToPlay(44100.0, 128);
+    auto state_of = [&](double& took) {
+        const auto from = Clock::now();
+        juce::MemoryBlock block;
+        plugin->getStateInformation(block);
+        took = std::chrono::duration<double>(Clock::now() - from).count();
+        return block.toString().toStdString();
+    };
+    double took = 0;
+    const std::string opened = state_of(took); // a project's, opened with it
+    plugin->setStateInformation(opened.data(), int(opened.size()));
+
+    // Its pages start, and wait on the module.
+    const std::string flag = std::filesystem::absolute("build/test-page-stall").string();
+    setenv("FAKE_PAGE_STALL", flag.c_str(), 1);
+    std::ofstream(flag).put('\n');
+    double longest = 0;
+    std::thread page([&] { // the rack's screen thread
+        std::vector<uint32_t> pixels(128 * 64, 0);
+        sample_screen_frame frame {};
+        frame.pixels = pixels.data();
+        frame.width = 128;
+        frame.height = 64;
+        frame.stride = 128;
+        frame.area = SAMPLE_SCREEN_PAGE;
+        frame.redraw_all = 1;
+        for (int n = 0; n < 100; ++n) {
+            bool changed = false;
+            const auto from = Clock::now();
+            screen->screenDraw(frame, changed);
+            longest = std::max(longest, std::chrono::duration<double>(Clock::now() - from).count());
+            frame.redraw_all = 0;
+            if (!std::filesystem::exists(flag)) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    });
+    for (int n = 0; n < 500 && std::filesystem::exists(flag); ++n) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(!std::filesystem::exists(flag)); // asked: the module waits now, held by the page
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    const std::string held = state_of(took);
+    page.join();
+    unsetenv("FAKE_PAGE_STALL");
+    CHECK(longest > 1.2); // the page did hold it
+    CHECK(took < 0.35);
+    CHECK(held == opened);
+    if (took >= 0.35 || held != opened) std::cerr << "state read while its page waits: " << took << " s, " << held.size() << " bytes\n";
+
+    // A preset set that takes a second: the same, not said again.
+    std::thread program([&] { plugin->setCurrentProgram(5); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    const std::string again = state_of(took);
+    program.join();
+    CHECK(took < 0.35 && again == opened);
+    // Let go: its state as it is now, kept from here.
+    const std::string now = state_of(took);
+    CHECK(now != opened && has(now, "\"preset\": 5"));
+
+    // A state over 64 KB: the one before it, said once.
+    const std::string large = R"({"state": "{\"level\":0.5,\"size\":70000}"})";
+    plugin->setStateInformation(large.data(), int(large.size()));
+    const std::string kept = state_of(took);
+    CHECK(has(kept, R"(\"level\":0.5,\"size\":70000)"));
+    CHECK(state_of(took) == kept);
+    plugin.reset();
+}
+
 int main(int argc, char** argv) {
     code_folder = argc > 1 ? std::filesystem::absolute(argv[1]).string() : std::string();
     // A build without Schwung's code for the MPC linked in (this one, as the Brick's and melodee-move's): use_mpc(),
@@ -2611,6 +2700,7 @@ int main(int argc, char** argv) {
     test_sound_clock();
     test_module_input();
     test_kept_notes_bound();
+    test_state_held();
     test_module_fork();
     test_module_pages_shown();
     test_schwung_display();

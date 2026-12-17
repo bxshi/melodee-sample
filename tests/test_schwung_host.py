@@ -123,6 +123,10 @@ class SchwungHostTests(unittest.TestCase):
                          "schwung: fake-late forks shared: its library is one Melodee read",
                          "schwung: unread-299 forks with the C library's fork: its library is not one Melodee read"):
                 self.assertEqual(result.stderr.count(line + "\n"), 1, line)
+            # A module's state that could not be read (held, or over Schwung's 64 KB): said once for it, not at each read.
+            for line in ("melodee: held-slow's state was not read in time: the last kept is saved",
+                         "melodee: held-slow's state is over 64 KB: the last kept is saved"):
+                self.assertEqual(result.stderr.count(line + "\n"), 1, line)
             strays = re.findall(r"^schwung: \S*/test-fork-many/stray\.so forks with the C library's fork: (.*)$",
                                 result.stderr, re.M)
             self.assertEqual(strays, ["Melodee keeps no record of its library"])

@@ -31,10 +31,15 @@ public:
     // in its place among the others; a second such waits for the first to be set, 100 ms at most (false then).
     bool set(LoadedModule& module, const std::string& key, const std::string& value);
     // Any thread but the audio thread: each key's answer, by the next block (`wait` at most for each block's worth),
-    // or asked here while no block runs. An answer missing (no answer in time): nullopt; "" the module said nothing.
-    std::vector<std::optional<std::string>> get(LoadedModule& module, const std::vector<std::string>& keys, std::chrono::milliseconds wait);
-    std::optional<std::string> get(LoadedModule& module, const std::string& key, std::chrono::milliseconds wait) {
-        return get(module, std::vector<std::string> {key}, wait)[0];
+    // or asked here while no block runs. An answer missing (no answer in time): nullopt; "" the module said nothing,
+    // or its answer was too long to take (over 64 KB, Schwung's own limit): then `too_long`, where given, says so.
+    std::vector<std::optional<std::string>> get(LoadedModule& module, const std::vector<std::string>& keys, std::chrono::milliseconds wait,
+                                                 std::vector<bool>* too_long = nullptr);
+    std::optional<std::string> get(LoadedModule& module, const std::string& key, std::chrono::milliseconds wait, bool* too_long = nullptr) {
+        std::vector<bool> longer;
+        auto answer = get(module, std::vector<std::string> {key}, wait, too_long ? &longer : nullptr)[0];
+        if (too_long) *too_long = !longer.empty() && longer[0];
+        return answer;
     }
     bool pending() const; // a value or a read waits for the audio thread (its next block should run)
 
@@ -56,7 +61,8 @@ private:
     std::atomic<int> long_state {0}; // 0 free, 1 queued (the audio thread's until set)
     std::vector<char> long_value = std::vector<char>(long_size);
     // The read: 0 none, 1 asked, 2 being answered, 3 answered. The keys asked, "\n" between; the answers, each as
-    // its length (4 bytes, ~0u none) and its bytes.
+    // its length (4 bytes; ~0u none, too_long_answer one that did not fit) and its bytes.
+    static constexpr uint32_t too_long_answer = ~1u;
     std::atomic<int> read_state {0};
     std::vector<char> read_keys = std::vector<char>(reads_a_block * key_size);
     size_t read_keys_length = 0;

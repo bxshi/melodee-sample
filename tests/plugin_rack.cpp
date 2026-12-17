@@ -922,6 +922,55 @@ void schwung_kept_notes(const std::string& builds) {
     dsp::device_rate = rate_was;
 }
 
+// Issue 3: every plug-in's state read at once (a save, an autosave) while two Schwung synths are held, each by another
+// thread (stand-ins in folders named -slow, tests/schwung/fake_module/dsp.c): the first by a preset set on the rack's
+// thread while it slept, the second by the thread that plays them, held up a second by a note of velocity 1 in its
+// block. The whole read takes 200 ms or so, not each one's wait in turn, and each gives the last state kept for it.
+void schwung_states_held(const std::string& builds) {
+    namespace fs = std::filesystem;
+    using Clock = std::chrono::steady_clock;
+    const float rate_was = dsp::device_rate;
+    dsp::device_rate = 44100;
+    const fs::path card = fs::path(builds) / "held card";
+    fs::remove_all(card);
+    const auto first = module_on(builds, card, "sound_generators", "one-slow", "dsp.so", "dsp.so", fake_json(builds, "one-slow"));
+    const auto second = module_on(builds, card, "sound_generators", "two-slow", "dsp.so", "dsp.so", fake_json(builds, "two-slow"));
+    schwung::set_card(card.string());
+    {
+        ModuleTrack t(card.string(), first);
+        std::snprintf(t.project->plugins[1].path, sizeof(t.project->plugins[1].path), "%s", second.c_str());
+        load_sound(t.project->tracks[1], EngineKind::Plugin, 0);
+        t.project->tracks[1].plugin = 1;
+        t.host->load(*t.project, *t.bank);
+        CHECK(t.open(2));
+        t.render(300); // both asleep
+        const auto before = t.rack->states();
+        CHECK(!before[0].empty() && !before[1].empty());
+        std::this_thread::sleep_for(std::chrono::milliseconds(100)); // no block lately: the preset set goes to it directly
+        t.rack->select_program(0, 5);
+        std::atomic<bool> done {false};
+        t.host->send({Command::Type::NoteOn, 1, 0, 60, 1});
+        std::thread audio([&] { while (!done) t.render(1, nullptr, true); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(200)); // both held now, for a second
+        const auto from = Clock::now();
+        const auto held = t.rack->states();
+        const double took = std::chrono::duration<double>(Clock::now() - from).count();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+        done = true;
+        audio.join();
+        CHECK(took < 0.45);
+        CHECK(held[0] == before[0] && held[1] == before[1]);
+        if (took >= 0.45 || held[0] != before[0] || held[1] != before[1])
+            std::fprintf(stderr, "states, two modules held: %.2f s, first as kept %d, second %d\n", took, int(held[0] == before[0]),
+                         int(held[1] == before[1]));
+        t.host->send({Command::Type::NoteOff, 1, 0, 60, 0});
+        t.render(20);
+    }
+    schwung::set_card("");
+    fs::remove_all(card);
+    dsp::device_rate = rate_was;
+}
+
 // A clip of four bars on the first track, a note each 1/8 rising, played as the song.
 void clip_of_notes(Project& project, PatternBank& bank) {
     auto& pattern = bank.at[0][0];
@@ -1160,6 +1209,7 @@ int main(int argc, char** argv) {
     schwung_late_source(builds);
     schwung_echo(builds);
     schwung_kept_notes(builds);
+    schwung_states_held(builds);
     schwung_midi_fx(builds);
     if (failures) return 1;
     std::puts("rack ok");

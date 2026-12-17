@@ -54,7 +54,7 @@ void ModuleCalls::answer(LoadedModule& module) {
         int n = call ? call(module.instance, key, scratch.data(), int(scratch.size())) : -1;
         const bool fits = n >= 0 && size_t(n) < scratch.size() && written + 4 + size_t(n) <= read_answer.size();
         if (written + 4 > read_answer.size()) break;
-        put_length(read_answer.data() + written, fits ? uint32_t(n) : ~0u);
+        put_length(read_answer.data() + written, fits ? uint32_t(n) : n >= 0 ? too_long_answer : ~0u);
         written += 4;
         if (fits) {
             std::memcpy(read_answer.data() + written, scratch.data(), size_t(n));
@@ -115,9 +115,10 @@ bool ModuleCalls::set(LoadedModule& module, const std::string& key, const std::s
 }
 
 std::vector<std::optional<std::string>> ModuleCalls::get(LoadedModule& module, const std::vector<std::string>& keys,
-                                                         std::chrono::milliseconds wait) {
+                                                         std::chrono::milliseconds wait, std::vector<bool>* too_long) {
     std::vector<std::optional<std::string>> out;
     out.reserve(keys.size());
+    if (too_long) too_long->assign(keys.size(), false);
     std::lock_guard<std::mutex> one(producers);
     for (size_t first = 0; first < keys.size(); first += reads_a_block) {
         const size_t count = std::min<size_t>(reads_a_block, keys.size() - first);
@@ -151,7 +152,11 @@ std::vector<std::optional<std::string>> ModuleCalls::get(LoadedModule& module, c
             if (!answered || at + 4 > read_answer_length) { out.emplace_back(std::nullopt); continue; }
             const uint32_t length = length_at(read_answer.data() + at);
             at += 4;
-            if (length == ~0u) { out.emplace_back(std::string()); continue; }
+            if (length == ~0u || length == too_long_answer) {
+                if (too_long && length == too_long_answer) (*too_long)[first + n] = true;
+                out.emplace_back(std::string());
+                continue;
+            }
             out.emplace_back(std::string(read_answer.data() + at, length));
             at += length;
         }

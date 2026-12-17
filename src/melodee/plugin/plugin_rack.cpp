@@ -17,6 +17,7 @@
 #include "melodee/plugin/plugin_runner.h"
 #include "melodee/plugin/plugin_support.h"
 #include "melodee/plugin/rate_bridge.h"
+#include "melodee/plugin/timed_state.h"
 #include "melodee/plugin/nam.h"
 #include "melodee/plugin/vst2_bridge_instance.h"
 #include "melodee/plugin/vst2_instance.h"
@@ -48,6 +49,16 @@ namespace fs = std::filesystem;
 
 namespace {
 constexpr int bridge_block_ms = 40; // a 32-bit plug-in that has not answered by then counts as crashed
+constexpr std::chrono::milliseconds state_wait {200}; // a state read (all of a project's at once) waits this long at most
+
+// A plug-in's state into `out`, any call into it given up at `until` where it can be asked so (plugin/timed_state.h: a
+// Schwung module's, the last it kept past that); any other as JUCE reads it.
+void read_state(juce::AudioPluginInstance& instance, std::vector<uint8_t>& out, std::chrono::steady_clock::time_point until) {
+    juce::MemoryBlock block;
+    if (auto* timed = dynamic_cast<TimedState*>(&instance)) timed->stateBy(block, until, true);
+    else instance.getStateInformation(block);
+    out.assign(static_cast<const uint8_t*>(block.getData()), static_cast<const uint8_t*>(block.getData()) + block.getSize());
+}
 
 // JUCE's message thread, for VST3 plug-ins: made and torn down on it.
 class MessageThread {
@@ -825,6 +836,7 @@ bool PluginRack::idle(unsigned entry) const {
 
 void PluginRack::sync(const Project& project, uint32_t asleep, uint32_t senders) {
     double rate = dsp::sample_rate();
+    const auto state_by = std::chrono::steady_clock::now() + state_wait; // a rate change reads them all: by one time
     std::vector<Job> wanted;
     bool moved = false;
     {
@@ -848,12 +860,9 @@ void PluginRack::sync(const Project& project, uint32_t asleep, uint32_t senders)
             case PluginStep::Keep: case PluginStep::Changed: break;
             case PluginStep::Sleep: wanted.push_back({Job::Kind::Sleep, e, entry.generation, {}, 0}); break;
             case PluginStep::Unload: wanted.push_back({Job::Kind::Unload, e, entry.generation, {}, 0}); break;
-            case PluginStep::Rerate: { // keep what it is now through the reload
-                juce::MemoryBlock block;
-                entry.live->instance->getStateInformation(block);
-                entry.state.assign(static_cast<const uint8_t*>(block.getData()), static_cast<const uint8_t*>(block.getData()) + block.getSize());
+            case PluginStep::Rerate: // keep what it is now through the reload
+                read_state(*entry.live->instance, entry.state, state_by);
                 [[fallthrough]];
-            }
             case PluginStep::Load: wanted.push_back({Job::Kind::Load, e, entry.generation, want, rate, id, {}, note_fx}); break;
             }
         }
@@ -871,19 +880,26 @@ void PluginRack::set_states(PluginStates states) {
     }
 }
 
+// Under the rack's lock, which the shell waits on: by one time for them all (plugin/timed_state.h), those another
+// thread holds last, so that one held does not use up the time of those that are not.
 PluginStates PluginRack::states() const {
     PluginStates out;
     std::lock_guard<std::mutex> held(lock);
+    const auto until = std::chrono::steady_clock::now() + state_wait;
+    std::array<bool, max_plugins> later {};
     for (unsigned e = 0; e < max_plugins; ++e) {
         const auto& entry = entries[e];
-        if (entry.live && entry.status == PluginStatus::Ready) {
+        if (!entry.live || entry.status != PluginStatus::Ready) { out[e] = entry.state; continue; }
+        if (auto* timed = dynamic_cast<TimedState*>(entry.live->instance.get())) {
             juce::MemoryBlock block;
-            entry.live->instance->getStateInformation(block);
+            if (!timed->stateBy(block, until, false)) { later[e] = true; continue; }
             out[e].assign(static_cast<const uint8_t*>(block.getData()), static_cast<const uint8_t*>(block.getData()) + block.getSize());
         } else {
-            out[e] = entry.state;
+            read_state(*entry.live->instance, out[e], until);
         }
     }
+    for (unsigned e = 0; e < max_plugins; ++e)
+        if (later[e]) read_state(*entries[e].live->instance, out[e], until);
     return out;
 }
 
@@ -892,11 +908,7 @@ void PluginRack::clone(unsigned entry, unsigned copy) {
     std::lock_guard<std::mutex> held(lock);
     auto& from = entries[entry];
     std::vector<uint8_t> state = from.state;
-    if (from.live && from.status == PluginStatus::Ready) {
-        juce::MemoryBlock block;
-        from.live->instance->getStateInformation(block);
-        state.assign(static_cast<const uint8_t*>(block.getData()), static_cast<const uint8_t*>(block.getData()) + block.getSize());
-    }
+    if (from.live && from.status == PluginStatus::Ready) read_state(*from.live->instance, state, std::chrono::steady_clock::now() + state_wait);
     entries[copy].state = std::move(state);
 }
 
@@ -941,9 +953,7 @@ void PluginRack::keep_state(Entry& e) {
     if (!e.live || e.status != PluginStatus::Ready) return;
     auto* bridged = dynamic_cast<Vst2BridgeInstance*>(e.live->instance.get());
     if (bridged && bridged->bridgeDied()) return; // a working one keeps what it is now; a dead bridge has nothing to say
-    juce::MemoryBlock block;
-    e.live->instance->getStateInformation(block);
-    e.state.assign(static_cast<const uint8_t*>(block.getData()), static_cast<const uint8_t*>(block.getData()) + block.getSize());
+    read_state(*e.live->instance, e.state, std::chrono::steady_clock::now() + state_wait);
 }
 
 void PluginRack::reload(unsigned entry) {
@@ -1008,9 +1018,9 @@ std::vector<uint8_t> PluginRack::state(unsigned entry) const {
     std::lock_guard<std::mutex> held(lock);
     const auto& e = entries[entry];
     if (!e.live || e.status != PluginStatus::Ready) return e.state;
-    juce::MemoryBlock block;
-    e.live->instance->getStateInformation(block);
-    return {static_cast<const uint8_t*>(block.getData()), static_cast<const uint8_t*>(block.getData()) + block.getSize()};
+    std::vector<uint8_t> out;
+    read_state(*e.live->instance, out, std::chrono::steady_clock::now() + state_wait);
+    return out;
 }
 
 bool PluginRack::holds(unsigned entry) const {
@@ -2145,9 +2155,7 @@ void PluginRack::sleep(unsigned entry, uint32_t generation) {
         old = e.live;
         e.live = nullptr;
         if (old) {
-            juce::MemoryBlock block;
-            old->instance->getStateInformation(block);
-            e.state.assign(static_cast<const uint8_t*>(block.getData()), static_cast<const uint8_t*>(block.getData()) + block.getSize());
+            read_state(*old->instance, e.state, std::chrono::steady_clock::now() + state_wait);
             retiring.push_back(old);
         }
     }

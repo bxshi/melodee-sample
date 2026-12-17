@@ -47,11 +47,13 @@
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/plugin_kinds.h"
 #include "melodee/plugin/screen_source.h"
+#include "melodee/plugin/timed_state.h"
 #include <juce_audio_processors_headless/juce_audio_processors_headless.h>
 #include <juce_graphics/juce_graphics.h>
 #include <sample_screen.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -127,8 +129,10 @@ bool find_module(const std::string& path, schwung::ModuleInfo& out, std::string&
 // ---------------------------------------------------------------- the module as a plug-in
 
 // One module as a juce::AudioPluginInstance, so the rack's PluginHandle plays it as any plug-in, and as a
-// ScreenSource, so its pages are its own screen; a MIDI effect a NoteSender, so a MIDI FX slot takes its notes.
-class SchwungModule final : public juce::AudioPluginInstance, public melodee::ScreenSource, public melodee::NoteSender {
+// ScreenSource, so its pages are its own screen; a MIDI effect a NoteSender, so a MIDI FX slot takes its notes; its
+// state read by a time (TimedState), so a save never waits on its pages.
+class SchwungModule final : public juce::AudioPluginInstance, public melodee::ScreenSource, public melodee::NoteSender,
+                            public melodee::TimedState {
 public:
     // `rate`: a MIDI effect's, the device's (its tick() is told it).
     SchwungModule(std::unique_ptr<schwung::LoadedModule> loaded, bool is_instrument, double rate = 44100.0)
@@ -158,7 +162,7 @@ public:
     ~SchwungModule() override {
         stopping.store(true, std::memory_order_relaxed);
         if (ahead.joinable()) ahead.join(); // a source's thread, before anything it calls goes
-        std::lock_guard<std::mutex> held(busy);
+        std::lock_guard<std::timed_mutex> held(busy);
         pages.reset(); // its QuickJS before the module it reads
     }
 
@@ -195,23 +199,23 @@ public:
     // module names only the preset it is on), remembered and kept with the project, the others by their number.
     // Picked: set on its next block, then its name and every value read back.
     int getNumPrograms() override {
-        std::lock_guard<std::mutex> held(busy);
+        std::lock_guard<std::timed_mutex> held(busy);
         return module->preset_param.empty() ? 1 : std::max(1, preset_count());
     }
     int getCurrentProgram() override {
-        std::lock_guard<std::mutex> held(busy);
+        std::lock_guard<std::timed_mutex> held(busy);
         return module->preset_param.empty() ? 0 : std::max(0, module->preset);
     }
     void setCurrentProgram(int program) override {
         if (module->preset_param.empty() || program < 0) return;
-        std::lock_guard<std::mutex> held(busy);
+        std::lock_guard<std::timed_mutex> held(busy);
         calls.set(*module, module->preset_param, std::to_string(program));
         module->preset = program;
         if (Parameter* own = hosted(module->preset_param)) own->mirror(std::to_string(program)); // kept as it, answered or not
         read_back();
     }
     const juce::String getProgramName(int program) override {
-        std::lock_guard<std::mutex> held(busy);
+        std::lock_guard<std::timed_mutex> held(busy);
         if (module->preset_param.empty()) return {};
         if (program == module->preset && !module->preset_name.empty()) return juce::String::fromUTF8(module->preset_name.c_str());
         if (auto known = preset_names.find(program); known != preset_names.end()) return juce::String::fromUTF8(known->second.c_str());
@@ -221,21 +225,48 @@ public:
 
     // ------------------------------------------------ what the project keeps
     // JSON: every value as set_param() takes it, its preset, its whole state where it serves one (a user preset's
-    // kind), its drawn pages' state and the user preset record (Schwung's My Presets).
-    void getStateInformation(juce::MemoryBlock& out) override {
-        std::lock_guard<std::mutex> held(busy);
+    // kind), its drawn pages' state and the user preset record (Schwung's My Presets). Read for a save, an autosave,
+    // a freeze or a copy: 200 ms at most (stateBy()).
+    void getStateInformation(juce::MemoryBlock& out) override { stateBy(out, Clock::now() + std::chrono::milliseconds(200), true); }
+    // The rack's, all of a project's by one time (plugin/timed_state.h): another thread holding the module (its pages
+    // waiting on the network, a preset being set) is waited for until `until`, then the last whole state it gave or was
+    // given is given again (the one it was opened with counts; its values alone where there is none). Its own state
+    // (its "state") not answered by then, or over Schwung's 64 KB, is likewise the last it gave or was given. Each said
+    // once in the log, by the module: never more often, whoever reads it (never the audio thread).
+    bool stateBy(juce::MemoryBlock& out, Clock::time_point until, bool wait) override {
+        std::unique_lock<std::timed_mutex> held(busy, std::defer_lock);
+        if (!(wait ? held.try_lock_until(until) : held.try_lock())) {
+            if (!wait) return false;
+            std::string text;
+            {
+                std::lock_guard<std::mutex> kept(kept_lock);
+                text = last_kept;
+            }
+            const bool none = text.empty();
+            if (none) text = values_only();
+            say(said_late, "was not read in time", none ? "its values alone are saved" : "the last kept is saved");
+            out.replaceAll(text.data(), text.size());
+            return true;
+        }
         // A preset picked since (on its card, set in its block; or on its pages, a state loaded, not yet drawn): every
         // value read back first, so the values kept are those it plays with that preset, and the preset kept is that one.
-        if ((preset_sent.exchange(false, std::memory_order_acq_rel) || stale) && !read_back()) preset_sent.store(true, std::memory_order_release);
+        if ((preset_sent.exchange(false, std::memory_order_acq_rel) || stale) && !read_back(left_of(until, std::chrono::milliseconds(100))))
+            preset_sent.store(true, std::memory_order_release);
         auto* kept = new juce::DynamicObject();
         auto* values = new juce::DynamicObject();
         for (auto* p : getParameters())
             if (auto* own = dynamic_cast<Parameter*>(p)) values->setProperty(juce::Identifier(module->params[own->index].key), juce::String(own->text_now()));
         kept->setProperty("values", juce::var(values));
         if (!module->preset_param.empty()) kept->setProperty("preset", module->preset);
-        if (instrument)
-            if (auto state = calls.get(*module, "state", std::chrono::milliseconds(200)); state && !state->empty())
-                kept->setProperty("state", juce::String::fromUTF8(state->c_str()));
+        if (instrument) {
+            bool too_long = false;
+            const auto state = calls.get(*module, "state", left_of(until), &too_long);
+            const char* then = known_state.empty() ? "saved without it" : "the last kept is saved";
+            if (state && !state->empty()) known_state = *state;
+            else if (too_long) say(said_large, "is over 64 KB", then);
+            else if (!state) say(said_late, "was not read in time", then);
+            if (!known_state.empty()) kept->setProperty("state", juce::String::fromUTF8(known_state.c_str()));
+        }
         if (pages) { kept_pages = pages->page_states(); kept_record = pages->preset_record(); }
         if (!kept_pages.empty()) kept->setProperty("pages", juce::String::fromUTF8(kept_pages.c_str()));
         if (!kept_record.empty()) kept->setProperty("record", juce::String::fromUTF8(kept_record.c_str()));
@@ -245,7 +276,12 @@ public:
             kept->setProperty("names", juce::var(names));
         }
         const auto text = juce::JSON::toString(juce::var(kept), true).toStdString();
+        {
+            std::lock_guard<std::mutex> held_kept(kept_lock);
+            last_kept = text;
+        }
         out.replaceAll(text.data(), text.size());
+        return true;
     }
     // Back as kept: its preset first (it sets every value), its state, its selectors, then each value, the preset
     // among them not set again (it would undo those after it). The preset among the values is the one it played: a
@@ -254,8 +290,12 @@ public:
     // and the newer preset over them, then its state, as the module played them, and what it then has is read back.
     // Its pages start again with their kept state on the next draw. Lines of key=value (the first cut's) are taken too.
     void setStateInformation(const void* data, int size) override {
-        std::lock_guard<std::mutex> held(busy);
+        std::lock_guard<std::timed_mutex> held(busy);
         const std::string text(static_cast<const char*>(data), size_t(std::max(size, 0)));
+        if (!text.empty()) {
+            std::lock_guard<std::mutex> held_kept(kept_lock);
+            last_kept = text;
+        }
         std::vector<std::pair<std::string, std::string>> values;
         juce::var kept;
         int preset = -1;                  // the preset kept
@@ -267,6 +307,7 @@ public:
                 for (const auto& v : object->getProperties()) values.emplace_back(v.name.toString().toStdString(), v.value.toString().toStdString());
             kept_pages = kept["pages"].toString().toStdString();
             kept_record = kept["record"].toString().toStdString();
+            if (state) known_state = *state; // kept: what it was given, until it gives another
             if (auto* names = kept["names"].getDynamicObject())
                 for (const auto& n : names->getProperties())
                     if (const int at = n.name.toString().getIntValue(); at >= 0) preset_names[at] = n.value.toString().toStdString();
@@ -411,7 +452,7 @@ public:
     // A frame: Schwung's ticks since the last, then its screen, all of it. Shown anew (another page was in view
     // since), Schwung's pages start over, as its host makes a new controller on every entry.
     bool screenDraw(const sample_screen_frame& frame, bool& changed) override {
-        std::unique_lock<std::mutex> held(busy, std::try_to_lock);
+        std::unique_lock<std::timed_mutex> held(busy, std::try_to_lock);
         if (!held.owns_lock()) return false;
         shift.store(frame.shift != 0, std::memory_order_relaxed);
         if (frame.redraw_all) entered = false;
@@ -456,7 +497,7 @@ public:
     // the drawn page's own; Pot a pot over the set in hand,
     // its knob touched while it moves (let go a second after: let_go_knobs()) and turned by its detents.
     bool screenEvent(const melodee::ScreenInput& in, bool& used) override {
-        std::unique_lock<std::mutex> held(busy, std::try_to_lock);
+        std::unique_lock<std::timed_mutex> held(busy, std::try_to_lock);
         if (!held.owns_lock()) return false;
         shift.store(in.shift, std::memory_order_relaxed);
         used = false;
@@ -540,7 +581,7 @@ public:
     }
     // The name its pages asked for (ScreenAction::Kind::Name), typed on the device's naming screen or cancelled.
     bool screenText(const std::string& text, bool cancelled) override {
-        std::unique_lock<std::mutex> held(busy, std::try_to_lock);
+        std::unique_lock<std::timed_mutex> held(busy, std::try_to_lock);
         if (!held.owns_lock()) return false;
         if (!pages) return true; // started over since: nothing waits for it
         pages->text_entered(text, cancelled);
@@ -613,7 +654,7 @@ public:
     // count: on the Move, onto its MIDI port).
     unsigned frames_drawn = 0, inputs_taken = 0;
     std::string report() {
-        std::lock_guard<std::mutex> held(busy);
+        std::lock_guard<std::timed_mutex> held(busy);
         const auto answers = calls.get(*module, std::vector<std::string> {"bpm", "clock"}, std::chrono::milliseconds(100));
         auto shown = [](const std::optional<std::string>& a) { return a && !a->empty() ? *a : std::string("-"); };
         return "bpm=" + shown(answers[0]) + ",clock=" + shown(answers[1]) + ",midi_out=" + std::to_string(schwung::device().midi_sent()) +
@@ -922,6 +963,25 @@ private:
         if (instrument) return BusesProperties().withOutput("Out", juce::AudioChannelSet::stereo());
         return BusesProperties().withInput("In", juce::AudioChannelSet::stereo()).withOutput("Out", juce::AudioChannelSet::stereo());
     }
+    // What is left of the time to `until`, `most` at most.
+    static std::chrono::milliseconds left_of(Clock::time_point until, std::chrono::milliseconds most = std::chrono::milliseconds(200)) {
+        return std::clamp(std::chrono::duration_cast<std::chrono::milliseconds>(until - Clock::now()), std::chrono::milliseconds(0), most);
+    }
+    // Its values as the project keeps them, from what its parameters hold (no call into it): its state where it cannot
+    // be asked and none was ever kept.
+    std::string values_only() {
+        auto* kept = new juce::DynamicObject();
+        auto* values = new juce::DynamicObject();
+        for (auto* p : getParameters())
+            if (auto* own = dynamic_cast<Parameter*>(p)) values->setProperty(juce::Identifier(module->params[own->index].key), juce::String(own->text_now()));
+        kept->setProperty("values", juce::var(values));
+        return juce::JSON::toString(juce::var(kept), true).toStdString();
+    }
+    // A state not read whole, said once for the module and the reason (`said`), whatever reads it.
+    void say(std::atomic<bool>& said, const char* what, const char* then) {
+        if (!said.exchange(true, std::memory_order_relaxed))
+            std::fprintf(stderr, "melodee: %s's state %s: %s\n", module->info().id.c_str(), what, then);
+    }
     Parameter* hosted(const std::string& key) {
         for (auto* p : getParameters())
             if (auto* own = dynamic_cast<Parameter*>(p); own && module->params[own->index].key == key) return own;
@@ -934,13 +994,13 @@ private:
         return module->preset_count;
     }
     // Every value, its preset and the preset's name, as the module now has them (after a preset, a state): asked of
-    // it, shown and kept. Under `busy`. False: not every one answered in time.
-    bool read_back() {
+    // it, shown and kept. Under `busy`. False: not every one answered in time (`wait` for each block's worth).
+    bool read_back(std::chrono::milliseconds wait = std::chrono::milliseconds(100)) {
         stale = false;
         std::vector<std::string> keys;
         for (const auto& p : module->params) keys.push_back(p.key);
         if (!module->preset_name_param.empty()) keys.push_back(module->preset_name_param);
-        const auto answers = calls.get(*module, keys, std::chrono::milliseconds(100));
+        const auto answers = calls.get(*module, keys, wait);
         bool all = answers.size() == keys.size();
         for (size_t n = 0; n < keys.size() && n < answers.size(); ++n) {
             all = all && answers[n];
@@ -1051,8 +1111,13 @@ private:
     std::atomic<bool> outside_set {false}; // set_values() set one since its pages' last frame
     int preset_index = -1;                 // its preset's parameter (module->params), -1 none
     std::atomic<bool> preset_sent {false}; // its preset set from its card in a block: its values to read back
-    // The screen thread's (and the rack's, for presets and state): one at a time.
-    std::mutex busy;
+    // The screen thread's (and the rack's, for presets and state): one at a time. A state read waits for it a while at
+    // most (stateBy()).
+    std::timed_mutex busy;
+    std::string known_state;              // its own state (its "state"), as last read or given (under `busy`)
+    std::mutex kept_lock;                 // last_kept, read while another thread holds `busy`
+    std::string last_kept;                // the whole state last given (stateBy()) or given to it (setStateInformation())
+    std::atomic<bool> said_late {false}, said_large {false}; // a state not read in time, or over 64 KB: said once
     std::unique_ptr<schwung::SchwungPages> pages;
     bool pages_failed = false, entered = false, stale = false, left_seen = false;
     std::atomic<bool> left {false};
