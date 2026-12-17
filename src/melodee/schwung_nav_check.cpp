@@ -20,20 +20,27 @@
 #include "melodee/plugin/plugin_users.h"
 #include "melodee/schwung/module_plugin.h"
 #include "melodee/schwung/mpc_device.h"
+#include "melodee/model/project_file.h"
+#include "melodee/shell/app_profile.h"
 #include "melodee/shell/note_fx_jobs.h"
 #include "melodee/shell/note_fx_view.h"
+#include "melodee/shell/project_store.h"
 #include "melodee/shell/screen_view.h"
 #include "melodee/shell/shell.h"
 #include "melodee/shell/stage_map.h"
 #include "melodee/shell/track_colours.h"
 #include "melodee/ui/paint.h"
+#include "drivers/platform.h"
 #include "runtime/screen.h"
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <thread>
@@ -597,6 +604,95 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
         check(until([&] { return deep() && set() == 0 && cell(0) == "Level"; }), "Minus: its set 1 again");
         for (int n = 0; n < 4 && deep(); ++n) press(B::TopLeft);
         check(until([&] { return !deep(); }), "B1 out of it");
+    }
+
+    // Extra round, a save while a synth is held (tests/schwung/fake_module/dsp.c: a page that waits on the network,
+    // a second and a half): SAVE writes the project with that synth's values as they are now, a value turned on its
+    // card included, says a plug-in was busy and leaves the project changed (leaving it asks); once it is let go, SAVE
+    // writes it whole and the project is saved.
+    const std::string slow_at = modules_at + "/sound_generators/fake-slow";
+    if (std::filesystem::is_directory(slow_at)) {
+        namespace fs = std::filesystem;
+        const fs::path top = fs::path(data_at) / "saves";
+        fs::create_directories(top / "Projects");
+        ::setenv("MELODEE_PROJECTS", (top / "Projects").c_str(), 1);
+        const Platform platform(top / "sys", top / "proc");
+        auto store = std::make_unique<ProjectStore>();
+        shell.set_store(store.get());
+        auto card = [&] { for (int n = 0; n < 8; ++n) store->service(platform); tick(); };
+        // Blocks play only as the check ticks: none for a while, a module answers its state itself, not in a block.
+        auto quiet = [] { std::this_thread::sleep_for(std::chrono::milliseconds(60)); };
+        const std::string path = (top / "Projects" / "Held.mldp").string();
+        unsigned slow = 0;
+        with([&](Context& c) {
+            c.ui.settings.autosave = false;
+            slow = entry_for(c.project, slow_at, "Fake Slow");
+            c.select_track(2);
+            auto& t = c.track();
+            t.plugin = uint8_t(slow);
+            c.send({Command::Type::TrackPlugin, 2, 0, 0, int16_t(slow)});
+            c.load_sound(2, EngineKind::Plugin, 0);
+            c.sync_plugins();
+            c.open(PageId::Stage);
+            stage_go(c.ui, EngineKind::Plugin, StageKind::PluginScreen);
+            return 0;
+        });
+        check(wait([&](Context& c) { const auto& p = c.ui.plugin_panel; return p.entry == slow && p.status == PluginStatus::Ready && p.screen; }),
+              "a slow synth opens on PANEL");
+        card();
+        quiet();
+        with([&](Context& c) { c.save_project_to(path); return 0; });
+        card();
+        check(!with([](Context& c) { return c.dirty; }), "saved at first: nothing changed");
+        // What the file keeps of the slow synth: its values' level, as a number.
+        auto saved_level = [&](std::string& own) {
+            std::ifstream in(path, std::ios::binary);
+            const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            auto project = std::make_unique<Project>();
+            auto patterns = std::make_unique<PatternBank>();
+            auto states = std::make_unique<std::array<std::vector<uint8_t>, max_plugins>>();
+            if (bytes.empty() || !load_project(bytes, *project, *patterns, nullptr, states.get()).empty()) return -1.0;
+            const auto& state = (*states)[slow];
+            const auto kept = juce::JSON::parse(juce::String::fromUTF8(reinterpret_cast<const char*>(state.data()), int(state.size())));
+            own = kept["state"].toString().toStdString();
+            return kept["values"]["level"].toString().getDoubleValue();
+        };
+        // Its page held: no block for a while, so the page's next read goes to the module itself, which waits.
+        const std::string flag = (top / "page-stall").string();
+        ::setenv("FAKE_PAGE_STALL", flag.c_str(), 1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        std::ofstream(flag).put('\n');
+        for (int n = 0; n < 300 && fs::exists(flag); ++n) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        check(!fs::exists(flag), "the slow synth's page waits on it");
+        with([&](Context& c) { c.set_plugin_param(plugin_binding(slow, 0), 900); return 0; }); // its Level card turned
+        const auto from = std::chrono::steady_clock::now();
+        with([](Context& c) { c.save_and_say(); return 0; });
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
+        for (int n = 0; n < 8; ++n) store->service(platform);
+        std::string own;
+        const double held_level = saved_level(own);
+        const bool still = with([](Context& c) { return c.dirty && leaving_loses_changes(c.ui.settings.autosave, c.dirty, c.project_path); });
+        const std::string said = with([](Context& c) { return std::string(c.ui.notice); });
+        check_found(held_level > 0.85 && held_level < 0.95, "saved while held: the value turned in the file",
+                    [&] { return "level " + std::to_string(held_level) + ", " + std::to_string(took) + " s"; });
+        check(still, "saved while held: the project still changed, leaving it asks");
+        check_found(said == "Plug-in was busy", "saved while held: SAVE says a plug-in was busy", [&] { return said; });
+        check(took < 0.5, "saved while held: 200 ms or so, not the page's wait");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1600)); // the page done waiting
+        ::unsetenv("FAKE_PAGE_STALL");
+        for (int n = 0; n < 10; ++n) tick();
+        quiet();
+        with([](Context& c) { c.save_and_say(); return 0; });
+        for (int n = 0; n < 8; ++n) store->service(platform);
+        const double free_level = saved_level(own);
+        const bool clean = !with([](Context& c) { return c.dirty; });
+        const std::string said_free = with([](Context& c) { return std::string(c.ui.notice); });
+        check_found(free_level > 0.85 && free_level < 0.95 && own.find("\"level\":0.9") != std::string::npos,
+                    "saved once let go: the value and its own state as it is now", [&] { return std::to_string(free_level) + ", " + own; });
+        check(clean, "saved once let go: the project saved");
+        check_found(said_free == "Held", "saved once let go: SAVE names the project", [&] { return said_free; });
+        shell.set_store(nullptr);
+        ::unsetenv("MELODEE_PROJECTS");
     }
 
     std::printf("SCHWUNG_NAV %u of %u checks passed\n", passed, passed + failed);

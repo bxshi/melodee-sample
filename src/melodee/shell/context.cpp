@@ -110,7 +110,8 @@ void Context::save_project_to(const std::string& path, bool replace) {
     keep_chop();                  // Chop's slices into their WAV files (and older projects' chops)
     free_unused_samples();        // and no slot nothing uses (roadmap P3)
     PluginStates states;
-    if (plugins) states = plugins->states(); // each plug-in's state as it is now, beside the project
+    uint32_t late = 0;
+    if (plugins) states = plugins->states(&late); // each plug-in's state as it is now, beside the project
     // Save As: its prints copied (F2d); an imported project's first save: its takes copied in (F3)
     const std::string from = project_path.empty() ? audio_staging_from : project_path;
     auto bytes = melodee::save_project(project, patterns, &states, &prints);
@@ -142,7 +143,8 @@ void Context::save_project_to(const std::string& path, bool replace) {
     if (new_pad >= 0) store->claim_pad(path, new_pad);
     if (project_path.empty() && !audio_staging_from.empty()) audio_sent_path = path; // its takes play on from where they are
     project_path = path;
-    dirty = false;
+    plugins_late = late != 0;
+    dirty = plugins_late; // a plug-in not read whole: still changed, until a save reads it
     import_unsaved = false;
 }
 
@@ -167,6 +169,12 @@ unsigned Context::free_unused_samples() {
 
 void Context::save_project() { save_project_to(project_path.empty() && store ? store->free_path("") : project_path); }
 
+void Context::save_and_say() {
+    save_project();
+    if (plugins_late) notice(ui::Icon::Warn, "Plug-in was busy"); // saved, one not as it is now: SAVE again
+    else notice(ui::Icon::Save, project.name[0] ? notice_name(project.name) : std::string("Saved"));
+}
+
 // Background save (shell/autosave.h): into its own file; with none yet, a new one named after the project
 // (an imported project keeps its name), else Project N. False when there is no card to save to.
 bool Context::autosave() {
@@ -187,7 +195,9 @@ void Context::autosave_temp() {
     if (!store) return;
     keep_chop(); // the stock app writes Chop's slices into the temp project's copy of the sample as it goes
     PluginStates states;
-    if (plugins) states = plugins->states();
+    uint32_t late = 0;
+    if (plugins) states = plugins->states(&late);
+    plugins_late = late != 0;
     store->save_temp(melodee::save_project(project, patterns, &states, &prints), temp_serial);
 }
 

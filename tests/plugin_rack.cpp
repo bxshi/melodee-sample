@@ -683,7 +683,10 @@ void schwung_modules(const std::string& builds) {
     host->send({Command::Type::NoteOff, 0, 0, 60, 0});
     rack->reload(0);
     rack->sync(*project);
-    for (int n = 0; n < 3000 && rack->status(0) != PluginStatus::Failed; ++n) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    for (int n = 0; n < 3000 && rack->status(0) != PluginStatus::Failed; ++n) { // its state read whole first (no block now:
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));          // asked of it once none ran for a while)
+        rack->sync(*project);                                               // and synced as the shell does, each tick
+    }
     PluginPanel panel;
     rack->panel(0, 0, panel);
     CHECK(rack->status(0) == PluginStatus::Failed && std::string(panel.error) == "Not on the card");
@@ -977,10 +980,17 @@ void schwung_kept_notes(const std::string& builds) {
     dsp::device_rate = rate_was;
 }
 
+// A module's saved state (schwung/module_plugin.cpp) as JSON.
+juce::var parsed(const std::vector<uint8_t>& bytes) {
+    return juce::JSON::parse(juce::String::fromUTF8(reinterpret_cast<const char*>(bytes.data()), int(bytes.size())));
+}
+
 // Issue 3: every plug-in's state read at once (a save, an autosave) while two Schwung synths are held, each by another
 // thread (stand-ins in folders named -slow, tests/schwung/fake_module/dsp.c): the first by a preset set on the rack's
 // thread while it slept, the second by the thread that plays them, held up a second by a note of velocity 1 in its
-// block. The whole read takes 200 ms or so, not each one's wait in turn, and each gives the last state kept for it.
+// block. The whole read takes 200 ms or so, not each one's wait in turn, and each gives the last state kept for it,
+// with its values as they are now (the first's newer preset among them, the preset they were read for kept beside
+// them), and both are said to be not read whole.
 void schwung_states_held(const std::string& builds) {
     namespace fs = std::filesystem;
     using Clock = std::chrono::steady_clock;
@@ -1008,17 +1018,125 @@ void schwung_states_held(const std::string& builds) {
         std::thread audio([&] { while (!done) t.render(1, nullptr, true); });
         std::this_thread::sleep_for(std::chrono::milliseconds(200)); // both held now, for a second
         const auto from = Clock::now();
-        const auto held = t.rack->states();
+        uint32_t late = 0;
+        const auto held = t.rack->states(&late);
         const double took = std::chrono::duration<double>(Clock::now() - from).count();
         std::this_thread::sleep_for(std::chrono::milliseconds(1200));
         done = true;
         audio.join();
         CHECK(took < 0.45);
-        CHECK(held[0] == before[0] && held[1] == before[1]);
-        if (took >= 0.45 || held[0] != before[0] || held[1] != before[1])
-            std::fprintf(stderr, "states, two modules held: %.2f s, first as kept %d, second %d\n", took, int(held[0] == before[0]),
-                         int(held[1] == before[1]));
+        const auto was = parsed(before[0]), first = parsed(held[0]);
+        const bool now = first["values"]["preset"].toString() == "5" && int(first["preset"]) == int(was["preset"])
+                      && first["values"]["level"] == was["values"]["level"] && first["state"] == was["state"];
+        CHECK(now);
+        CHECK(held[1] == before[1]);
+        CHECK(late == 3u);
+        if (took >= 0.45 || !now || held[1] != before[1] || late != 3u)
+            std::fprintf(stderr, "states, two modules held: %.2f s, first: preset %s among its values, %s kept; second as kept %d; late 0x%x\n",
+                         took, first["values"]["preset"].toString().toRawUTF8(), first["preset"].toString().toRawUTF8(), int(held[1] == before[1]),
+                         unsigned(late));
         t.host->send({Command::Type::NoteOff, 1, 0, 60, 0});
+        t.render(20);
+    }
+    schwung::set_card("");
+    fs::remove_all(card);
+    dsp::device_rate = rate_was;
+}
+
+
+// Extra round: one Schwung synth late (the thread that plays them held up a second by a note of velocity 1 in its
+// block, its state not answered) before a healthy one in the same read of every state: the late one has its share of
+// the 200 ms, not all of it, and the healthy one is read as it is now (a value turned since its last read), whole.
+void schwung_healthy_after_stuck(const std::string& builds) {
+    namespace fs = std::filesystem;
+    const float rate_was = dsp::device_rate;
+    dsp::device_rate = 44100;
+    const fs::path card = fs::path(builds) / "healthy card";
+    fs::remove_all(card);
+    const auto stuck = module_on(builds, card, "sound_generators", "stuck-slow", "dsp.so", "dsp.so", fake_json(builds, "stuck-slow"));
+    const auto healthy = module_on(builds, card, "sound_generators", "healthy", "dsp.so", "dsp.so", fake_json(builds, "healthy"));
+    schwung::set_card(card.string());
+    {
+        ModuleTrack t(card.string(), stuck);
+        std::snprintf(t.project->plugins[1].path, sizeof(t.project->plugins[1].path), "%s", healthy.c_str());
+        load_sound(t.project->tracks[1], EngineKind::Plugin, 0);
+        t.project->tracks[1].plugin = 1;
+        t.host->load(*t.project, *t.bank);
+        CHECK(t.open(2));
+        t.render(300);
+        std::this_thread::sleep_for(std::chrono::milliseconds(60)); // no block lately: asked of the module itself
+        const auto before = parsed(t.rack->state(1));
+        PluginPanel panel;
+        t.rack->panel(1, 0, panel);
+        CHECK(std::string(panel.params[0].name) == "Level");
+        t.rack->set_param(1, 0, plugin_param_max); // its level all the way up: in its state, once it plays
+        t.render(30);
+        t.host->send({Command::Type::NoteOn, 0, 0, 60, 1});
+        std::atomic<bool> done {false};
+        std::thread audio([&] { while (!done) t.render(1, nullptr, true); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(100)); // the first's block a second long now
+        uint32_t late = 0;
+        const auto read = t.rack->states(&late);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        done = true;
+        audio.join();
+        const auto own = juce::JSON::parse(parsed(read[1])["state"].toString());
+        const bool newest = double(own["level"]) > 0.95 && double(juce::JSON::parse(before["state"].toString())["level"]) < 0.95;
+        CHECK(newest);
+        CHECK(late == 1u);
+        if (!newest || late != 1u)
+            std::fprintf(stderr, "a healthy synth after a late one: its state's level %s (before %s), late 0x%x\n",
+                         own["level"].toString().toRawUTF8(), juce::JSON::parse(before["state"].toString())["level"].toString().toRawUTF8(), unsigned(late));
+        t.host->send({Command::Type::NoteOff, 0, 0, 60, 0});
+        t.render(20);
+    }
+    schwung::set_card("");
+    fs::remove_all(card);
+    dsp::device_rate = rate_was;
+}
+
+// Extra round: a Schwung synth whose track sleeps (freeze plan F2d) while its state cannot be read (the thread that
+// plays it held up a second): not put to sleep with an older state, but put off; it sleeps once read, with its newest.
+void schwung_sleep_put_off(const std::string& builds) {
+    namespace fs = std::filesystem;
+    const float rate_was = dsp::device_rate;
+    dsp::device_rate = 44100;
+    const fs::path card = fs::path(builds) / "sleep card";
+    fs::remove_all(card);
+    const auto module = module_on(builds, card, "sound_generators", "sleep-slow", "dsp.so", "dsp.so", fake_json(builds, "sleep-slow"));
+    schwung::set_card(card.string());
+    {
+        ModuleTrack t(card.string(), module);
+        CHECK(t.open());
+        t.render(300);
+        std::this_thread::sleep_for(std::chrono::milliseconds(60)); // no block lately: asked of the module itself
+        const auto before = parsed(t.rack->state(0));
+        t.rack->set_param(0, 0, plugin_param_max); // its level all the way up
+        t.render(30);
+        t.host->send({Command::Type::NoteOn, 0, 0, 60, 1});
+        std::atomic<bool> done {false};
+        std::thread audio([&] { while (!done) t.render(1, nullptr, true); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(100)); // its block a second long now
+        t.rack->sync(*t.project, 1u); // track 1 frozen deep: its synth to sleep
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        t.host->send({Command::Type::NoteOff, 0, 0, 60, 0});
+        std::this_thread::sleep_for(std::chrono::milliseconds(2500)); // read again, now that it answers
+        done = true;
+        audio.join();
+        t.host->send({Command::Type::NoteOn, 0, 0, 62, 100});
+        std::vector<int32_t> left;
+        t.render(100, &left);
+        t.host->send({Command::Type::NoteOff, 0, 0, 62, 0});
+        int32_t peak = 0;
+        for (auto v : left) peak = std::max(peak, std::abs(v));
+        const auto kept = parsed(t.rack->state(0));
+        const auto own = juce::JSON::parse(kept["state"].toString());
+        const bool newest = double(own["level"]) > 0.95 && double(juce::JSON::parse(before["state"].toString())["level"]) < 0.95;
+        CHECK(newest);
+        CHECK(peak == 0); // asleep in the end
+        if (!newest || peak != 0)
+            std::fprintf(stderr, "a synth put to sleep while late: its kept state's level %s (before %s), peak %d after\n",
+                         own["level"].toString().toRawUTF8(), juce::JSON::parse(before["state"].toString())["level"].toString().toRawUTF8(), int(peak));
         t.render(20);
     }
     schwung::set_card("");
@@ -1330,6 +1448,8 @@ int main(int argc, char** argv) {
     schwung_echo(builds);
     schwung_kept_notes(builds);
     schwung_states_held(builds);
+    schwung_healthy_after_stuck(builds);
+    schwung_sleep_put_off(builds);
     schwung_midi_fx(builds);
     if (failures) return 1;
     std::puts("rack ok");

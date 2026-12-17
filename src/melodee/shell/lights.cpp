@@ -98,8 +98,15 @@ void Shell::autosave_tick(uint32_t now) {
     f.failed = autosave_failed_;
     f.now = now; f.last_input = last_input_; f.last_try = autosave_try_;
     if (!autosave_due(f)) return;
-    if (stock) { context_.autosave_temp(); temp_for_ = last_input_; autosave_try_ = now; return; }
-    autosave_failed_ = !context_.autosave();
+    // A plug-in not read whole (Context::plugins_late): tried again as after a failed save, at autosave_retry_ms.
+    if (stock) {
+        context_.autosave_temp();
+        if (!context_.plugins_late) temp_for_ = last_input_;
+        autosave_failed_ = context_.plugins_late;
+        autosave_try_ = now;
+        return;
+    }
+    autosave_failed_ = !context_.autosave() || context_.plugins_late;
     autosave_try_ = now;
 }
 

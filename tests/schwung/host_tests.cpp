@@ -2596,6 +2596,50 @@ void test_kept_notes_bound() {
     plugin.reset();
 }
 
+// Extra round, the module's own state emptied: one that answers in time that it has none (the stand-in on preset 9)
+// has none, and its next save keeps none, not the one read before; the same once a project without one is opened on
+// it, with its state then not answered in time (the thread that plays it held up a second).
+void test_state_emptied() {
+    const auto* kind = melodee::plugin_kind("SCHWUNG");
+    CHECK(kind != nullptr);
+    if (!kind) return;
+    melodee::PluginFile file;
+    file.path = slow_synth("emptied-slow");
+    CHECK(kind->describe(file.path, file) && file.instrument == 1);
+    std::string why;
+    auto plugin = kind->open(file, 44100.0, 128, why);
+    CHECK(plugin && why.empty());
+    if (!plugin) { std::cerr << "emptied: " << why << '\n'; return; }
+    plugin->prepareToPlay(44100.0, 128);
+    auto state_of = [&] {
+        juce::MemoryBlock block;
+        plugin->getStateInformation(block);
+        return juce::JSON::parse(block.toString());
+    };
+    const auto first = state_of();
+    CHECK(first.hasProperty("state"));
+    plugin->setCurrentProgram(9); // none of its own now
+    const auto emptied = state_of();
+    CHECK(!emptied.hasProperty("state"));
+    if (emptied.hasProperty("state")) std::cerr << "emptied: the old state saved again: " << emptied["state"].toString() << '\n';
+
+    plugin->setCurrentProgram(1);
+    const auto with = juce::JSON::toString(first).toStdString();
+    plugin->setStateInformation(with.data(), int(with.size()));
+    const std::string without = R"({"values": {"level": "0.3"}})";
+    plugin->setStateInformation(without.data(), int(without.size()));
+    juce::AudioBuffer<float> buffer(2, 128);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(1)), 0); // velocity 1: a second in its block
+    std::thread stuck([&] { plugin->processBlock(buffer, midi); }); // as the rack's audio thread
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const auto opened = state_of();
+    stuck.join();
+    CHECK(!opened.hasProperty("state"));
+    if (opened.hasProperty("state")) std::cerr << "emptied: a state from before the one opened saved: " << opened["state"].toString() << '\n';
+}
+
+
 // Issue 3 of the final review, a module with many values: its values read back (a preset picked on its card since)
 // are asked 32 to a block, each block's worth waiting 100 ms. Its audio thread stuck (a block a second long), a state
 // read still ends by its 200 ms, not 100 ms for each 32 values.
@@ -2713,12 +2757,15 @@ void test_state_held() {
     CHECK(held == opened);
     if (took >= 0.35 || held != opened) std::cerr << "state read while its page waits: " << took << " s, " << held.size() << " bytes\n";
 
-    // A preset set that takes a second: the same, not said again.
+    // A preset set that takes a second: the same, its values as they are now (the preset being set among them, beside
+    // the one they were read for: opened again, that one's values and the newer preset over them), not said again.
     std::thread program([&] { plugin->setCurrentProgram(5); });
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
     const std::string again = state_of(took);
     program.join();
-    CHECK(took < 0.35 && again == opened);
+    const auto was = juce::JSON::parse(juce::String(opened)), late = juce::JSON::parse(juce::String(again));
+    CHECK(took < 0.35 && late["values"]["preset"].toString() == "5" && int(late["preset"]) == int(was["preset"])
+          && late["state"] == was["state"] && late["values"]["level"] == was["values"]["level"]);
     // Let go: its state as it is now, kept from here.
     const std::string now = state_of(took);
     CHECK(now != opened && has(now, "\"preset\": 5"));
@@ -2752,6 +2799,7 @@ int main(int argc, char** argv) {
     test_kept_notes_bound();
     test_state_held();
     test_state_bounded_many_values();
+    test_state_emptied();
     test_module_fork();
     test_module_pages_shown();
     test_schwung_display();

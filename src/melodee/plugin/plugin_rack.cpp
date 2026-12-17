@@ -50,14 +50,25 @@ namespace fs = std::filesystem;
 namespace {
 constexpr int bridge_block_ms = 40; // a 32-bit plug-in that has not answered by then counts as crashed
 constexpr std::chrono::milliseconds state_wait {200}; // a state read (all of a project's at once) waits this long at most
+constexpr std::chrono::milliseconds put_off_wait {1000}; // a sleep or an opening again put off: tried again after this
+
+// A state read's time, with `left` still to read by `until` (this one among them): an equal share of what is left, so
+// that one that does not answer does not use up the time of those after it.
+std::chrono::steady_clock::time_point share_of(std::chrono::steady_clock::time_point until, size_t left) {
+    const auto now = std::chrono::steady_clock::now();
+    if (left <= 1 || now >= until) return until;
+    return now + (until - now) / long(left);
+}
 
 // A plug-in's state into `out`, any call into it given up at `until` where it can be asked so (plugin/timed_state.h: a
-// Schwung module's, the last it kept past that); any other as JUCE reads it.
-void read_state(juce::AudioPluginInstance& instance, std::vector<uint8_t>& out, std::chrono::steady_clock::time_point until) {
+// Schwung module's, the last it kept with its values as they are now past that, said Late); any other as JUCE reads it.
+StateRead read_state(juce::AudioPluginInstance& instance, std::vector<uint8_t>& out, std::chrono::steady_clock::time_point until) {
     juce::MemoryBlock block;
-    if (auto* timed = dynamic_cast<TimedState*>(&instance)) timed->stateBy(block, until, true);
+    StateRead read = StateRead::Whole;
+    if (auto* timed = dynamic_cast<TimedState*>(&instance)) read = timed->stateBy(block, until, true);
     else instance.getStateInformation(block);
     out.assign(static_cast<const uint8_t*>(block.getData()), static_cast<const uint8_t*>(block.getData()) + block.getSize());
+    return read;
 }
 
 // JUCE's message thread, for VST3 plug-ins: made and torn down on it.
@@ -838,6 +849,7 @@ void PluginRack::sync(const Project& project, uint32_t asleep, uint32_t senders)
     double rate = dsp::sample_rate();
     const auto state_by = std::chrono::steady_clock::now() + state_wait; // a rate change reads them all: by one time
     std::vector<Job> wanted;
+    std::vector<unsigned> rerated;
     bool moved = false;
     {
         std::lock_guard<std::mutex> held(lock);
@@ -852,20 +864,37 @@ void PluginRack::sync(const Project& project, uint32_t asleep, uint32_t senders)
             // Freeze plan F2d: used only by deep-frozen tracks, it sleeps (plugin/plugin_sleep.h).
             bool only_asleep = !want.empty() && asleep && !plugin_used_awake(project, e, asleep, senders);
             const bool note_fx = !want.empty() && plugin_plays_notes(project, e);
+            // Its sleep not taken yet (put off, its state not read whole) and wanted awake again: it plays on as it is,
+            // the sleep dropped, rather than opened again from the state it had before.
+            if (entry.sleeping && !only_asleep && !want.empty() && want == entry.path && id == entry.id && !entry.reload) {
+                entry.sleeping = entry.sleep_put_off = false;
+                entry.asleep = false;
+                entry.status = PluginStatus::Ready;
+                entry.generation = entry.live->generation; // the generation it plays as (the sleep's dropped)
+                jobs.erase(std::remove_if(jobs.begin(), jobs.end(), [e](const Job& j) { return j.kind == Job::Kind::Sleep && j.entry == e; }),
+                           jobs.end());
+                moved = true;
+            }
+            const bool working = entry.live && entry.status == PluginStatus::Ready;
             auto step = plan_plugin(entry, want, id, only_asleep, rate, entry.live != nullptr, note_fx);
             if (step == PluginStep::Keep) continue;
             moved = true;
             entry.error.clear();
+            entry.sleeping = step == PluginStep::Sleep && working;
+            entry.sleep_put_off = false;
             switch (step) {
             case PluginStep::Keep: case PluginStep::Changed: break;
             case PluginStep::Sleep: wanted.push_back({Job::Kind::Sleep, e, entry.generation, {}, 0}); break;
             case PluginStep::Unload: wanted.push_back({Job::Kind::Unload, e, entry.generation, {}, 0}); break;
-            case PluginStep::Rerate: // keep what it is now through the reload
-                read_state(*entry.live->instance, entry.state, state_by);
-                [[fallthrough]];
+            case PluginStep::Rerate: rerated.push_back(e); [[fallthrough]]; // its state read below, before it opens again
             case PluginStep::Load: wanted.push_back({Job::Kind::Load, e, entry.generation, want, rate, id, {}, note_fx}); break;
             }
         }
+        // Kept through the reload: what it is now. Not put off (the plug-in in place is opened for the rate before, or
+        // the slot before, and would play wrongly meanwhile): one that cannot be read whole in its share of the time
+        // gives its last state with its values as they are now (plugin/timed_state.h).
+        for (size_t n = 0; n < rerated.size(); ++n)
+            read_state(*entries[rerated[n]].live->instance, entries[rerated[n]].state, share_of(state_by, rerated.size() - n));
     }
     if (!moved) return;
     changed();
@@ -880,26 +909,39 @@ void PluginRack::set_states(PluginStates states) {
     }
 }
 
-// Under the rack's lock, which the shell waits on: by one time for them all (plugin/timed_state.h), those another
-// thread holds last, so that one held does not use up the time of those that are not.
-PluginStates PluginRack::states() const {
+// Under the rack's lock, which the shell waits on: by one time for them all (plugin/timed_state.h), each timed one its
+// share of what is left, those another thread holds last, so that one held, or one that does not answer, does not use
+// up the time of those that do.
+PluginStates PluginRack::states(uint32_t* late) const {
+    static_assert(max_plugins <= 32, "a bit an entry in `late`");
     PluginStates out;
+    uint32_t not_whole = 0;
     std::lock_guard<std::mutex> held(lock);
     const auto until = std::chrono::steady_clock::now() + state_wait;
     std::array<bool, max_plugins> later {};
+    size_t left = 0; // timed reads not done yet
+    for (const auto& entry : entries)
+        if (entry.readable() && dynamic_cast<TimedState*>(entry.live->instance.get())) ++left;
     for (unsigned e = 0; e < max_plugins; ++e) {
         const auto& entry = entries[e];
-        if (!entry.live || entry.status != PluginStatus::Ready) { out[e] = entry.state; continue; }
+        if (!entry.readable()) { out[e] = entry.state; continue; }
         if (auto* timed = dynamic_cast<TimedState*>(entry.live->instance.get())) {
             juce::MemoryBlock block;
-            if (!timed->stateBy(block, until, false)) { later[e] = true; continue; }
+            const auto read = timed->stateBy(block, share_of(until, left), false);
+            if (read == StateRead::Held) { later[e] = true; continue; }
+            --left;
+            if (read != StateRead::Whole) not_whole |= 1u << e;
             out[e].assign(static_cast<const uint8_t*>(block.getData()), static_cast<const uint8_t*>(block.getData()) + block.getSize());
         } else {
             read_state(*entry.live->instance, out[e], until);
         }
     }
     for (unsigned e = 0; e < max_plugins; ++e)
-        if (later[e]) read_state(*entries[e].live->instance, out[e], until);
+        if (later[e]) {
+            if (read_state(*entries[e].live->instance, out[e], share_of(until, left)) != StateRead::Whole) not_whole |= 1u << e;
+            --left;
+        }
+    if (late) *late = not_whole;
     return out;
 }
 
@@ -908,7 +950,7 @@ void PluginRack::clone(unsigned entry, unsigned copy) {
     std::lock_guard<std::mutex> held(lock);
     auto& from = entries[entry];
     std::vector<uint8_t> state = from.state;
-    if (from.live && from.status == PluginStatus::Ready) read_state(*from.live->instance, state, std::chrono::steady_clock::now() + state_wait);
+    if (from.readable()) read_state(*from.live->instance, state, std::chrono::steady_clock::now() + state_wait);
     entries[copy].state = std::move(state);
 }
 
@@ -949,19 +991,55 @@ PluginRack::Usage PluginRack::usage() const {
     return out;
 }
 
-void PluginRack::keep_state(Entry& e) {
-    if (!e.live || e.status != PluginStatus::Ready) return;
+// For it to open again with. False where it could not be read whole (another thread holds it, or a Schwung module's own
+// state not answered in time): `state` left as it was and the opening again put off, tried again in a second
+// (retry_put_off()), so that it never opens again from an older state.
+bool PluginRack::keep_state(Entry& e) {
+    if (!e.live || e.status != PluginStatus::Ready) return true;
     auto* bridged = dynamic_cast<Vst2BridgeInstance*>(e.live->instance.get());
-    if (bridged && bridged->bridgeDied()) return; // a working one keeps what it is now; a dead bridge has nothing to say
-    read_state(*e.live->instance, e.state, std::chrono::steady_clock::now() + state_wait);
+    if (bridged && bridged->bridgeDied()) return true; // a working one keeps what it is now; a dead bridge has nothing to say
+    std::vector<uint8_t> now;
+    if (read_state(*e.live->instance, now, std::chrono::steady_clock::now() + state_wait) != StateRead::Whole) {
+        e.reopen_put_off = true;
+        e.put_off_generation = e.generation;
+        e.retry_at = std::chrono::steady_clock::now() + put_off_wait;
+        return false;
+    }
+    e.state = std::move(now);
+    e.reopen_put_off = false;
+    return true;
+}
+
+// The rack's thread, while it has nothing else to do: a sleep put off (sleep()) asked again, and an opening again put
+// off (keep_state()) tried again, when its time comes; dropped where the entry changed since. A sleep put off whose
+// entry was given a state since (a project opened, an undo) goes now: that state is the one it keeps.
+void PluginRack::retry_put_off() {
+    std::vector<Job> due;
+    {
+        std::lock_guard<std::mutex> held(lock);
+        const auto now = std::chrono::steady_clock::now();
+        for (unsigned n = 0; n < max_plugins; ++n) {
+            auto& e = entries[n];
+            if (!e.sleep_put_off && !e.reopen_put_off) continue;
+            if (e.generation != e.put_off_generation || !e.live) { e.sleep_put_off = e.reopen_put_off = false; continue; }
+            if (e.sleep_put_off) {
+                if (now < e.retry_at && !e.reload) continue;
+                e.sleep_put_off = false;
+                due.push_back({Job::Kind::Sleep, n, e.generation, {}, 0});
+                continue;
+            }
+            if (e.reload || e.status != PluginStatus::Ready) { e.reopen_put_off = false; continue; }
+            if (now >= e.retry_at && keep_state(e)) e.reload = true; // the next sync() opens it again
+        }
+    }
+    for (auto& job : due) push(std::move(job));
 }
 
 void PluginRack::reload(unsigned entry) {
     if (entry >= max_plugins) return;
     std::lock_guard<std::mutex> held(lock);
     auto& e = entries[entry];
-    keep_state(e);
-    e.reload = true;
+    if (keep_state(e)) e.reload = true; // else once its state is read whole
 }
 
 std::string PluginRack::reload_notice() {
@@ -1004,8 +1082,7 @@ void PluginRack::watch_files() {
         auto& entry = entries[l.entry];
         if (entry.generation != l.generation) continue; // replaced or opened again meanwhile
         if (!watch_look(entry.watch, l.stamp, now)) continue;
-        keep_state(entry);
-        entry.reload = true; // the next sync() opens it again
+        if (keep_state(entry)) entry.reload = true; // the next sync() opens it again (else once its state is read whole)
         const std::string& said = entry.file.name; // (once for tracks that share it)
         if (std::find(reload_notices.begin(), reload_notices.end(), said) == reload_notices.end())
             reload_notices.push_back(said);
@@ -1017,7 +1094,7 @@ std::vector<uint8_t> PluginRack::state(unsigned entry) const {
     if (entry >= max_plugins) return {};
     std::lock_guard<std::mutex> held(lock);
     const auto& e = entries[entry];
-    if (!e.live || e.status != PluginStatus::Ready) return e.state;
+    if (!e.readable()) return e.state;
     std::vector<uint8_t> out;
     read_state(*e.live->instance, out, std::chrono::steady_clock::now() + state_wait);
     return out;
@@ -1498,6 +1575,7 @@ void PluginRack::run() {
                 free_retired();
                 idle_plugins();
                 watch_files();
+                retry_put_off();
                 continue;
             }
             job = std::move(jobs.front());
@@ -2144,20 +2222,31 @@ void PluginRack::unload(unsigned entry, uint32_t generation) {
 }
 
 // Freeze plan F2d: the plug-in's state as it is now kept for when it wakes (one still opening keeps the state it was
-// to open with), then let go. The audio thread hands it back and free_retired() frees it here, never on the MIDI or
-// audio thread.
+// to open with; an entry given a state since, by a project opened or an undo, that one), then let go. A working one
+// whose state cannot be read whole (another thread holds it, or a Schwung module's own state not answered in time)
+// plays on, its sleep put off and asked again in a second (retry_put_off()): it never sleeps with an older state. The
+// audio thread hands it back and free_retired() frees it here, never on the MIDI or audio thread.
 void PluginRack::sleep(unsigned entry, uint32_t generation) {
     PluginHandle* old = nullptr;
     {
         std::lock_guard<std::mutex> held(lock);
         auto& e = entries[entry];
         if (e.generation != generation || !e.asleep) return;
+        if (e.live && !e.reload) {
+            std::vector<uint8_t> now;
+            const auto read = read_state(*e.live->instance, now, std::chrono::steady_clock::now() + state_wait);
+            if (read != StateRead::Whole && e.sleeping) {
+                e.sleep_put_off = true;
+                e.put_off_generation = generation;
+                e.retry_at = std::chrono::steady_clock::now() + put_off_wait;
+                return;
+            }
+            e.state = std::move(now);
+        }
         old = e.live;
         e.live = nullptr;
-        if (old) {
-            read_state(*old->instance, e.state, std::chrono::steady_clock::now() + state_wait);
-            retiring.push_back(old);
-        }
+        e.sleeping = e.sleep_put_off = false;
+        if (old) retiring.push_back(old);
     }
     if (old && !offer(entry, nullptr)) {
         std::lock_guard<std::mutex> held(lock);
@@ -2341,8 +2430,7 @@ void PluginRack::restart(PluginHandle* handle) {
             std::fprintf(stderr, "plugins: %s asked to restart as it opened, left as it is\n", entry.file.name.c_str());
             return;
         }
-        keep_state(entry);
-        entry.reload = true; // the next sync() opens it again
+        if (keep_state(entry)) entry.reload = true; // the next sync() opens it again (else once its state is read whole)
         const std::string& said = entry.file.name;
         if (std::find(reload_notices.begin(), reload_notices.end(), said) == reload_notices.end())
             reload_notices.push_back(said);

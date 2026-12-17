@@ -40,7 +40,8 @@
  * plays it). While the file FAKE_PAGE_STALL names is there, the next read of
  * a value other than its state removes it and takes a second and a half, as
  * a page that waits on the network (Radio Garden's). A state set with
- * "size":N is read back N bytes long (one over Schwung's 64 KB).
+ * "size":N is read back N bytes long (one over Schwung's 64 KB). On preset 9
+ * it has no state of its own: asked for it, it answers none (0 bytes).
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -102,6 +103,7 @@ typedef struct {
     long rendered; /* blocks rendered */
     int slow;      /* its folder's name ends in "-slow" */
     int state_size; /* its state read back this long, 0 as it is */
+    int no_state;   /* on preset 9: none */
     char dir[256];
 } fake_t;
 
@@ -199,6 +201,7 @@ static void set_param(void *instance, const char *key, const char *val) {
     else if (!strcmp(key, "preset")) {
         fake->preset = atoi(val);
         fake->level = (float)fake->preset / 10.0f;
+        fake->no_state = fake->preset == 9;
         if (fake->slow) usleep(1000 * 1000); /* a call that does not return at once */
     }
     else if (!strcmp(key, "table")) fake->table = atoi(val);
@@ -248,6 +251,7 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
     if (!strcmp(key, "pipe")) return snprintf(buf, (size_t)buf_len, "%d", fake->pipe_error);
     if (!strcmp(key, "fork")) return snprintf(buf, (size_t)buf_len, "%d %d", fork_status, fork_kept);
     if (!strcmp(key, "state")) { /* "searched" as a JSON string: any text a page was answered */
+        if (fake->no_state) return 0;
         char text[2 * sizeof fake->searched];
         size_t n = 0;
         for (const char *c = fake->searched; *c && n + 2 < sizeof text; ++c) {

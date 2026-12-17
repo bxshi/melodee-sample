@@ -165,6 +165,13 @@ class SchwungHostTests(unittest.TestCase):
                     "root": {"name": "Files", "knobs": knobs + ["searched"],
                              "params": knobs + ["searched", {"level": "more", "label": "More"}, "draw"]},
                     "more": {"name": "More", "knobs": knobs + ["attack"], "params": knobs + ["attack"]}}}}}))
+            # The stand-in again in a folder named -slow (tests/schwung/fake_module/dsp.c): a save while its page waits on it.
+            slow = folder / "build/test-modules/sound_generators/fake-slow"
+            slow.mkdir(parents=True)
+            for name in ("page.js", "dsp.so"):
+                (slow / name).write_bytes((folder / "build/test-modules/sound_generators/fake" / name).read_bytes())
+            (slow / "module.json").write_text((folder / "build/test-modules/sound_generators/fake/module.json").read_text()
+                                              .replace('"id": "fake"', '"id": "fake-slow"'))
             result = subprocess.run([str(ROOT / "build/melodee"), "--melodee-schwung-nav", str(folder / "build/test-modules"),
                                      str(CODE)], cwd=folder, capture_output=True, text=True, timeout=600,
                                     env={**os.environ, "HOME": temp})

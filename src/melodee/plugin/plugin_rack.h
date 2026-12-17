@@ -10,6 +10,7 @@
 #include "melodee/plugin/plugin_watch.h"
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <map>
@@ -91,8 +92,12 @@ public:
     // time its entry loads (sync() right after).
     void set_states(PluginStates states);
     // Saving: each entry's state as it is now (a plug-in still loading: what
-    // it will load with). Any thread but audio.
-    PluginStates states() const;
+    // it will load with). Any thread but audio; 200 ms at most, each plug-in
+    // its share of what is left, so that one that does not answer does not
+    // use up the others' time. `late`, where given: a bit for each entry whose
+    // state could not be read whole in time, given as its last with its values
+    // as they are now (plugin/timed_state.h): to be read again.
+    PluginStates states(uint32_t* late = nullptr) const;
     // A copy of `entry` onto `copy` (a track copy): the same plug-in and state.
     void clone(unsigned entry, unsigned copy);
     // The same plug-in opened again at the next sync() (picked again after it failed or stopped working), with the
@@ -233,6 +238,15 @@ private:
         PluginFile file;
         FileWatch watch;                  // its file on the card, as it was opened (plugin/plugin_watch.h)
         uint32_t ready_at = 0;            // when it last opened (rack_ms()), for restart_allowed()
+        // Freeze plan F2d: put to sleep from working, the plug-in still in place until its state is read whole
+        // (sleep()): its state is read from it meanwhile, and wanted awake again it plays on as it is (sync()).
+        bool sleeping = false;
+        // Its sleep, or its opening again (keep_state()), put off: its state could not be read whole. Tried again at
+        // `retry_at` (retry_put_off()), while the entry is still at `put_off_generation`.
+        bool sleep_put_off = false, reopen_put_off = false;
+        uint32_t put_off_generation = 0;
+        std::chrono::steady_clock::time_point retry_at {};
+        bool readable() const { return live && (status == PluginStatus::Ready || sleeping); } // its state from the plug-in
     };
     struct Job {
         enum class Kind : uint8_t { Load, Unload, Browse, Probe, Program, Sleep, Presets, NoteFxList, NoteFxMark } kind = Kind::Browse;
@@ -260,7 +274,8 @@ private:
     void free_retired();                            // plug-ins the audio thread has handed back
     void watch_files();                             // plug-ins whose file changed: opened again (live rack only)
     void restart(PluginHandle* handle);             // a CLAP plug-in's request_restart(): opened again
-    void keep_state(Entry& entry);                  // a working plug-in's state now into `state` (under `lock`)
+    bool keep_state(Entry& entry);                  // a working plug-in's state now into `state` (under `lock`)
+    void retry_put_off();                           // sleeps and openings again put off, when their time comes
     void idle_plugins();                            // CLAP plug-ins' main-thread requests
     void write_page_problems(const std::string& top); // the page files' problems on the card (plugin/page_file.h)
     void write_screen_problems(const std::string& top); // the companion screens' (plugin/companion_package.h)

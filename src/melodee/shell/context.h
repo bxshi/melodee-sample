@@ -800,6 +800,10 @@ public:
     unsigned removals_seen = 0;       // the library's deletions the plug-in picker has listed again for
     bool project_list_opened = false; // the list has been opened since start, or since a project was loaded (issue 178)
     bool dirty = false;               // changed since it was saved or loaded
+    // The last save (SAVE, autosave, the stock app's temp project): a plug-in's state not read whole in time (another
+    // thread held it: plugin/timed_state.h). Written all the same, its values as they are now; the project stays
+    // changed, so leaving it asks and the background save tries again (shell/lights.cpp).
+    bool plugins_late = false;
     uint32_t sent = 0;                // commands sent to the audio thread so far (the usage log: did a press do anything)
     // Moves whenever a kit (a track's pads, their chains, its zone trims) or a pattern may have changed: with every
     // control and MIDI message that reaches the shell (Shell::surface() and its like), and where a change is told to
@@ -826,6 +830,7 @@ public:
     // through the kit's volume, as the stock app plays a preview at the file's own level (40 log10 v + 6 dB).
     uint8_t stock_preview_level() const;
     void save_project();              // to its file, or a new one
+    void save_and_say();              // SAVE (pages/project_page.cpp): to its file now, the header saying so
     void new_project(bool kit = false); // every track empty (kit: track 1 an empty kit)
     // Parity phase 10 (shell/project_jobs.cpp): New project asks first (B3 / B1); Load Kit.
     void ask_new_project();                   // the question, with what happens to unsaved changes

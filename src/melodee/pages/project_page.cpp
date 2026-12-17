@@ -381,7 +381,7 @@ void push(Context& c) {
 
 void soft(Context& c, int key) {
     if (!c.ui.project_list) { // SAVE, OPEN, NEW
-        if (key == 0 && !c.project_path.empty() && !c.ui.shift) { c.save_project(); c.notice(ui::Icon::Save, c.project.name[0] ? notice_name(c.project.name) : std::string("Saved")); } // SAVE: to its file now (D5-A)
+        if (key == 0 && !c.project_path.empty() && !c.ui.shift) c.save_and_say(); // SAVE: to its file now (D5-A)
         else if (key == 0) c.name_project(true); // SAVE AS: the Name sheet, then a file of its own
         if (key == 1 && c.ui.shift) { // AUTOSAVE: on or off, kept in the settings (Settings::Autosave)
             c.ui.shift_used = true;
