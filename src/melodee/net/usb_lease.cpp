@@ -36,8 +36,13 @@ namespace {
 
 constexpr const char *script_name = "udhcpc.sh", *event_name = "event", *held_name = "held", *pid_name = "udhcpc.pid",
                       *log_name = "udhcpc.log", *down_name = "down";
-// The guard's name ($0 of its shell, so `ps` shows whose it is): it turns the link on should Melodee end while it is off.
+// The guard's name ($0 of its shell, so `ps` shows whose it is): it turns the link on, and gives networkd its own setting
+// back, should Melodee end while the link is off.
 constexpr const char* guard_name = "melodee-relink";
+// The drop-in that tells systemd-networkd to leave the link alone for the pause (UsbLease::relink()): Melodee's by its
+// name alone, so one of another's in the same folder is never touched.
+constexpr const char* drop_in_name = "melodee-relink.conf";
+constexpr const char* drop_in_text = "[Link]\nActivationPolicy=manual\n";
 // The route's marks, by which the kernel deletes it and nothing else: a protocol no routing daemon uses
 // (linux/rtnetlink.h names 0-18, 42, 99 and 186-192) and a metric below any default route a system would add.
 constexpr const char* route_protocol = "77";
@@ -45,7 +50,7 @@ constexpr const char* route_metric = "2048";
 constexpr unsigned route_metric_value = 2048;
 // The least time between two looks at the router that refusals asked for (may_ask()): no one keeps the thread busy.
 constexpr auto doubt_gap = std::chrono::milliseconds(2000);
-// The least time between two tries to turn on a link that would not come up (raise_link()).
+// The least time between two tries to turn on a link that would not come up, or to reload networkd (restore()).
 constexpr auto raise_gap = std::chrono::milliseconds(2000);
 
 // ---------------------------------------------------------------- addresses
@@ -113,7 +118,7 @@ std::string read_file(const std::string& path, size_t most = 4096) {
 struct Launch {
     std::vector<std::string> words;
     std::vector<char*> argv, envp;
-    int in = -1, out = -1;
+    int in = -1, out = -1, err = -1;
     pid_t melodee = 0;
     int last_fd = 0;
     bool outlives = false; // the guard (UsbLease::relink()): no PR_SET_PDEATHSIG, a session of its own
@@ -141,7 +146,7 @@ int launched(void* given) {
     }
     sched_param normal {};
     ::sched_setscheduler(0, SCHED_OTHER, &normal);
-    if (::dup2(l.in, 0) < 0 || ::dup2(l.out, 1) < 0 || ::dup2(l.out, 2) < 0) {
+    if (::dup2(l.in, 0) < 0 || ::dup2(l.out, 1) < 0 || ::dup2(l.err, 2) < 0) {
         l.failed = errno;
         ::_exit(127);
     }
@@ -156,25 +161,27 @@ int launched(void* given) {
     ::_exit(127);
 }
 
-// `words` (the program's path first) started with nothing of Melodee's but its output, `out` (/dev/null where -1);
-// -1 with errno where it did not start. `outlives`: it is not ended with Melodee (the guard alone).
-pid_t launch(const std::vector<std::string>& words, int out, bool outlives = false) {
+// `words` (the program's path first) started with nothing of Melodee's but its output, `out` (/dev/null where -1), its
+// errors there too unless `quiet` (/dev/null then); -1 with errno where it did not start. `outlives`: it is not ended
+// with Melodee (the guard alone).
+pid_t launch(const std::vector<std::string>& words, int out, bool outlives = false, bool quiet = false) {
     Launch l;
     l.words = words;
     l.outlives = outlives;
     for (auto& word : l.words) l.argv.push_back(word.data());
     l.argv.push_back(nullptr);
-    static char path[] = "PATH=/usr/sbin:/usr/bin:/sbin:/bin"; // the script's mv
+    static char path[] = "PATH=/usr/sbin:/usr/bin:/sbin:/bin"; // the scripts' mv, sleep, rm and rmdir
     l.envp = {path, nullptr};
     l.in = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
-    const int nothing = out < 0 ? ::open("/dev/null", O_WRONLY | O_CLOEXEC) : -1;
+    const int nothing = out < 0 || quiet ? ::open("/dev/null", O_WRONLY | O_CLOEXEC) : -1;
     l.out = out < 0 ? nothing : out;
+    l.err = quiet ? nothing : l.out;
     rlimit files {};
     ::getrlimit(RLIMIT_NOFILE, &files);
     l.last_fd = int(std::min<rlim_t>(files.rlim_cur, 65536));
     l.melodee = ::getpid();
     pid_t pid = -1;
-    if (l.in >= 0 && l.out >= 0) {
+    if (l.in >= 0 && l.out >= 0 && l.err >= 0) {
         std::unique_ptr<char[]> stack(new char[64 << 10]);
         sigset_t all, before;
         sigfillset(&all);
@@ -207,6 +214,42 @@ int finish(pid_t pid, unsigned ms) {
     ::kill(pid, SIGKILL);
     ::waitpid(pid, &status, 0);
     return -1;
+}
+
+// `words` run as launch() runs them, waited for `ms` at the most: its exit status, -1 where it did not start or finish.
+int run_for(const std::vector<std::string>& words, unsigned ms) {
+    const pid_t pid = launch(words, -1);
+    return pid < 0 ? -1 : finish(pid, ms);
+}
+
+// `words` run as launch() runs them, its output kept in `out` (`most` bytes; the rest read and let go), its errors to
+// /dev/null: its exit status once it ended, -1 where it did not start or was killed after `ms`.
+int output_of(const std::vector<std::string>& words, unsigned ms, std::string& out, size_t most = 64 << 10) {
+    out.clear();
+    int ends[2];
+    if (::pipe2(ends, O_CLOEXEC) != 0) return -1;
+    const pid_t pid = launch(words, ends[1], false, true);
+    ::close(ends[1]);
+    if (pid < 0) {
+        ::close(ends[0]);
+        return -1;
+    }
+    using Clock = std::chrono::steady_clock;
+    const auto until = Clock::now() + std::chrono::milliseconds(ms);
+    const auto left = [&] { return std::max<long long>(0, std::chrono::duration_cast<std::chrono::milliseconds>(until - Clock::now()).count()); };
+    char chunk[4096];
+    for (;;) {
+        pollfd ready {ends[0], POLLIN, 0};
+        const int n = ::poll(&ready, 1, int(left()));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break; // its time is over
+        const ssize_t got = ::read(ends[0], chunk, sizeof chunk);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) break; // its output closed: it is ending
+        out.append(chunk, std::min(size_t(got), most - std::min(most, out.size())));
+    }
+    ::close(ends[0]);
+    return finish(pid, unsigned(left()));
 }
 
 // Whether process `pid` is there and not a zombie (one not ours is waited for by its own parent).
@@ -276,6 +319,90 @@ bool good_path(const std::string& path) {
     return path.size() > 1 && path[0] == '/' && path.find_first_of("'\n\\") == std::string::npos;
 }
 
+// systemd-networkd's folder of drop-ins under `drop_ins` for `network_file` (its .network, as networkd names it):
+// "<drop_ins>/<its name>.d". Empty where its name is not one written beside here: printable, no quote or backslash, not
+// hidden, ".network" last.
+std::string drop_in_folder(const std::string& drop_ins, const std::string& network_file) {
+    const size_t slash = network_file.rfind('/');
+    if (network_file.empty() || network_file[0] != '/' || slash == std::string::npos) return {};
+    const std::string name = network_file.substr(slash + 1);
+    const std::string kind = ".network";
+    if (name.size() <= kind.size() || name.size() > 200 || name[0] == '.' || name.compare(name.size() - kind.size(), kind.size(), kind) != 0)
+        return {};
+    for (char c : name)
+        if (static_cast<unsigned char>(c) < 0x21 || static_cast<unsigned char>(c) > 0x7e || c == '\'' || c == '\\') return {};
+    const std::string folder = drop_ins + "/" + name + ".d";
+    return good_path(drop_ins) && good_path(folder) ? folder : std::string();
+}
+
+// ---------------------------------------------------------------- networkd's answer (JSON)
+
+void json_space(const std::string& text, size_t& at) {
+    while (at < text.size() && (text[at] == ' ' || text[at] == '\t' || text[at] == '\n' || text[at] == '\r')) ++at;
+}
+
+// A JSON string at `at` (its opening quote) into `out`, `at` then past it; false where it is not one. An escape that
+// stands for a control character (\n, \u...) is kept as one, so no name or path read here can hold it.
+bool json_string(const std::string& text, size_t& at, std::string& out) {
+    if (at >= text.size() || text[at] != '"') return false;
+    out.clear();
+    for (++at; at < text.size();) {
+        const char c = text[at++];
+        if (c == '"') return true;
+        if (static_cast<unsigned char>(c) < 0x20) return false;
+        if (c != '\\') {
+            out += c;
+            continue;
+        }
+        if (at >= text.size()) return false;
+        const char escaped = text[at++];
+        if (escaped == '"' || escaped == '\\' || escaped == '/') {
+            out += escaped;
+        } else if (escaped == 'u') {
+            for (int n = 0; n < 4; ++n)
+                if (at >= text.size() || !std::isxdigit(static_cast<unsigned char>(text[at++]))) return false;
+            out += '\x01';
+        } else if (escaped && std::strchr("bfnrt", escaped)) {
+            out += '\x01';
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
+// Any JSON value at `at` passed over; false where it is not one (or is nested deeper than 32).
+bool json_skip(const std::string& text, size_t& at, int depth = 0) {
+    if (depth > 32 || at >= text.size()) return false;
+    std::string ignored;
+    const char first = text[at];
+    if (first == '"') return json_string(text, at, ignored);
+    if (first == '{' || first == '[') {
+        const char last = first == '{' ? '}' : ']';
+        ++at;
+        json_space(text, at);
+        if (at < text.size() && text[at] == last) return ++at, true;
+        for (;;) {
+            if (first == '{') {
+                if (!json_string(text, at, ignored)) return false;
+                json_space(text, at);
+                if (at >= text.size() || text[at++] != ':') return false;
+                json_space(text, at);
+            }
+            if (!json_skip(text, at, depth + 1)) return false;
+            json_space(text, at);
+            if (at >= text.size()) return false;
+            if (text[at] == last) return ++at, true;
+            if (text[at++] != ',') return false;
+            json_space(text, at);
+        }
+    }
+    // A number, true, false or null.
+    const size_t from = at;
+    while (at < text.size() && (std::isalnum(static_cast<unsigned char>(text[at])) || (text[at] && std::strchr("+-.", text[at])))) ++at;
+    return at > from;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------- checks
@@ -341,6 +468,40 @@ bool check_offer(const std::string& ip, const std::string& subnet, const std::st
             out.dns.push_back(server);
     }
     offer = out;
+    return true;
+}
+
+bool networkd_link(const std::string& json, const std::string& interface, std::string& network_file, std::string& policy) {
+    // The first object alone, its members as they come: only the top level's are taken, whatever is nested or
+    // escaped in the others.
+    size_t at = 0;
+    json_space(json, at);
+    if (at >= json.size() || json[at++] != '{') return false;
+    std::string key, name, file, active;
+    bool named = false, filed = false, policied = false;
+    json_space(json, at);
+    if (at < json.size() && json[at] == '}') return false;
+    for (;;) {
+        if (!json_string(json, at, key)) return false;
+        json_space(json, at);
+        if (at >= json.size() || json[at++] != ':') return false;
+        json_space(json, at);
+        std::string* into = key == "Name" ? &name : key == "NetworkFile" ? &file : key == "ActivationPolicy" ? &active : nullptr;
+        if (into && at < json.size() && json[at] == '"') {
+            if (!json_string(json, at, *into)) return false;
+            (into == &name ? named : into == &file ? filed : policied) = true;
+        } else if (!json_skip(json, at)) {
+            return false;
+        }
+        json_space(json, at);
+        if (at >= json.size()) return false;
+        if (json[at] == '}') break;
+        if (json[at++] != ',') return false;
+        json_space(json, at);
+    }
+    if (!named || name != interface || !filed || file.empty()) return false;
+    network_file = file;
+    policy = policied ? active : std::string();
     return true;
 }
 
@@ -513,14 +674,17 @@ void UsbLease::run() {
     setpriority(PRIO_PROCESS, id_t(syscall(SYS_gettid)), 5);
     child = {};
     have = cable = cable_known = false;
-    relink_due = lowered = false;
+    relink_due = lowered = folder_made = reload_due = false;
+    drop_in.clear();
     misses = 0;
     event_seen.clear();
     refusal_said.clear();
     start_said.clear();
     raise_said.clear();
+    networkd_said.clear();
     udhcpc_at = program_at(setup.udhcpc);
     ip_at = program_at(setup.ip);
+    networkctl_at = program_at(setup.networkctl);
     std::string why;
     const bool folder = write_script(why); // the folder made, or checked as Melodee's own, first
     if (folder && !ip_at.empty()) clean_up_earlier();
@@ -543,7 +707,9 @@ void UsbLease::run() {
         }
         pause(250);
     }
-    if (lowered) raise_link(); // one that would not come up: tried once more, else the next start does (run/down)
+    // A link that would not come up, or networkd that would not reload: tried once more, else the next start does it
+    // (run/down).
+    if (undoing()) restore();
     end_guard();
     end_child();
     drop();
@@ -557,10 +723,11 @@ void UsbLease::look() {
     const auto every = std::chrono::milliseconds(setup.every_ms);
     // The guard, where it ended by itself (the link would not come up, and it tried too): waited for.
     if (guard > 0 && ::waitpid(guard, nullptr, WNOHANG) == guard) guard = -1;
-    // The link it turned off, where it would not come up again (or an earlier run's): tried again.
-    if (lowered && at >= next_raise) {
+    // The link it turned off, where it would not come up again, or networkd's own setting, where it would not reload
+    // (or an earlier run's): tried again.
+    if (undoing() && at >= next_raise) {
         next_raise = at + raise_gap;
-        raise_link();
+        restore();
     }
     // The cable: the interface up with a carrier. Gone, it takes the lease with it (and need() is answered by it).
     const std::string carrier = read_file("/sys/class/net/" + interface + "/carrier", 16);
@@ -887,8 +1054,7 @@ int run_ip(const std::string& ip, const std::vector<std::string>& words) {
     if (ip.empty()) return -1;
     std::vector<std::string> all = {ip};
     all.insert(all.end(), words.begin(), words.end());
-    const pid_t pid = launch(all, -1);
-    return pid < 0 ? -1 : finish(pid, 5000);
+    return run_for(all, 5000);
 }
 } // namespace
 
@@ -975,53 +1141,168 @@ bool UsbLease::link_up() const {
     return !flags.empty() && (std::strtoul(flags.c_str(), nullptr, 16) & IFF_UP);
 }
 
+bool UsbLease::networkd_answer(unsigned ms, std::string& network_file, std::string& policy) {
+    if (networkctl_at.empty()) return false;
+    std::string text;
+    return output_of({networkctl_at, "--no-pager", "--json=short", "status", interface}, ms, text) == 0
+        && networkd_link(text, interface, network_file, policy);
+}
+
+bool UsbLease::tell_networkd(std::string& why) {
+    // Readable by networkd's own user (systemd-network), whatever Melodee's umask.
+    const std::string text = drop_in_text;
+    const int fd = ::open(drop_in.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
+    bool written = fd >= 0 && ::write(fd, text.data(), text.size()) == ssize_t(text.size());
+    if (fd >= 0) {
+        written = ::fchmod(fd, 0644) == 0 && written;
+        written = ::close(fd) == 0 && written;
+    }
+    if (!written) return why = drop_in + " could not be written", false;
+    // From here networkd may hold it in force: reloaded again once it is gone (restore()), unless networkctl says no.
+    const auto until = Clock::now() + std::chrono::milliseconds(setup.policy_ms);
+    reload_due = true;
+    const int status = run_for({networkctl_at, "reload"}, setup.policy_ms);
+    if (status > 0) reload_due = false;
+    if (status != 0) return why = "networkctl reload " + (status < 0 ? std::string("did not finish") : "ended with " + std::to_string(status)), false;
+    // networkd 255 takes a reload a moment after it answered (it asks the kernel about each link first): its answer
+    // looked at until it says so.
+    std::string network, policy;
+    for (;;) {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - Clock::now()).count();
+        policy.clear();
+        if (networkd_answer(unsigned(std::max<long long>(left, 0)), network, policy) && policy == "manual") return true;
+        if (Clock::now() >= until)
+            return why = (policy.empty() ? std::string("no answer from networkctl") : "its answer still ActivationPolicy=" + policy)
+                       + " " + std::to_string((setup.policy_ms + 999) / 1000) + " s after the reload", false;
+        if (!pause(100)) return why = "stopped", false;
+    }
+}
+
 void UsbLease::relink() {
     {
         std::lock_guard<std::mutex> held(lock);
         if (stopping) return;
     }
-    const char* why = "the lease ended and no one answers in the MPC's range";
-    // Written first: whatever happens next, the link is turned on again (here, at stop(), or at the next start).
-    if (!write_file(setup.run + "/" + down_name, interface + "\n")) {
-        std::fprintf(stderr, "melodee: %s: %s, but run/down could not be written: the link is left as it is\n", interface.c_str(), why);
+    const std::string why = "the lease ended and no one answers in the MPC's range";
+    const auto networkd_refused = [&](const std::string& what) {
+        say(networkd_said, why + ", but systemd-networkd could not be told to leave the link down (" + what + "): the link is left as it is");
+    };
+    // systemd-networkd, where it manages the interface with a policy of its own for it (always-up, on the MPC, raises a
+    // link taken down at once): told to leave it alone for the pause, by a drop-in of Melodee's beside its .network.
+    std::string network, policy, folder;
+    if (networkd_answer(setup.policy_ms, network, policy) && policy != "manual") {
+        folder = drop_in_folder(setup.network_drop_ins, network);
+        struct stat about {};
+        if (folder.empty()) return networkd_refused("its network file " + network + " is not one it writes beside");
+        if (::lstat(folder.c_str(), &about) == 0) {
+            folder_made = false; // another's: it stays
+        } else if (errno != ENOENT) {
+            return networkd_refused(folder + ": " + std::strerror(errno));
+        } else if (::mkdir(folder.c_str(), 0755) == 0) {
+            folder_made = true;
+            if (::chmod(folder.c_str(), 0755) != 0) { // open to networkd's user, whatever Melodee's umask
+                const int error = errno;
+                ::rmdir(folder.c_str());
+                folder_made = false;
+                return networkd_refused(folder + ": " + std::strerror(error));
+            }
+        } else if (errno == EEXIST) {
+            folder_made = false;
+        } else {
+            return networkd_refused(folder + " could not be made: " + std::strerror(errno));
+        }
+        drop_in = folder + "/" + drop_in_name;
+    }
+    // Written first: whatever happens next, the link is turned on again and networkd's own setting given back (here, at
+    // stop(), or at the next start).
+    const std::string record = interface + "\n" + (drop_in.empty() ? "" : drop_in + (folder_made ? " made\n" : " kept\n"));
+    if (!write_file(setup.run + "/" + down_name, record)) {
+        if (folder_made) ::rmdir(folder.c_str());
+        drop_in.clear();
+        folder_made = false;
+        std::fprintf(stderr, "melodee: %s: %s, but run/down could not be written: the link is left as it is\n", interface.c_str(), why.c_str());
         return;
     }
-    // The guard, started before the link goes off: should Melodee end meanwhile (a crash, SIGKILL) it turns the link
-    // on once the pause is over, and at SIGTERM (systemd stopping the unit sends it to every process left) at once.
-    // /bin/sh, as udhcpc's script, with nothing of Melodee's open; ended here as soon as the link is on again.
-    const std::string script = "trap : TERM; sleep " + std::to_string((setup.down_ms + 999) / 1000 + 1) + "; exec \"$1\" link set \"$2\" up";
-    guard = launch({"/bin/sh", "-c", script, guard_name, ip_at, interface}, -1, true);
+    // The guard, started before networkd is told and the link goes off: should Melodee end meanwhile (a crash, SIGKILL)
+    // it turns the link on once the wait for networkd and the pause are over, takes the drop-in away (its folder too
+    // where it was made for it and is empty) and reloads networkd; at SIGTERM (systemd stopping the unit sends it to
+    // every process left) at once. /bin/sh, as udhcpc's script, with nothing of Melodee's open; ended here as soon as
+    // all that is done.
+    const unsigned waits = (drop_in.empty() ? 0 : setup.policy_ms) + setup.down_ms;
+    std::vector<std::string> words = {"/bin/sh", "-c", "trap : TERM; sleep " + std::to_string((waits + 999) / 1000 + 1) + "; ", guard_name,
+                                      ip_at, interface};
+    if (drop_in.empty()) {
+        words[2] += "exec \"$1\" link set \"$2\" up";
+    } else {
+        words[2] += "\"$1\" link set \"$2\" up; rm -f \"$4\"; [ \"$6\" != made ] || rmdir \"$5\"; exec \"$3\" reload";
+        words.insert(words.end(), {networkctl_at, drop_in, folder, folder_made ? "made" : "kept"});
+    }
+    guard = launch(words, -1, true);
     if (guard < 0) {
         const int error = errno;
-        ::unlink((setup.run + "/" + down_name).c_str());
+        restore(); // run/down, and the folder made for the drop-in, taken away
         std::fprintf(stderr, "melodee: %s: %s, but what would turn the link on should Melodee end meanwhile did not start (%s):"
-                             " the link is left as it is\n", interface.c_str(), why, std::strerror(error));
+                             " the link is left as it is\n", interface.c_str(), why.c_str(), std::strerror(error));
+        return;
+    }
+    std::string failed;
+    if (!drop_in.empty() && !tell_networkd(failed)) {
+        bool stopped = false;
+        {
+            std::lock_guard<std::mutex> held(lock);
+            stopped = stopping;
+        }
+        restore(); // the drop-in taken away, networkd reloaded where it may have read it, the guard ended
+        if (!stopped) networkd_refused(failed);
         return;
     }
     const int status = run_ip(ip_at, {"link", "set", interface, "down"});
-    if (link_up()) { // it would not go down: no pause, and nothing more said than that
-        end_guard();
-        ::unlink((setup.run + "/" + down_name).c_str());
-        std::fprintf(stderr, "melodee: %s: %s, but the link would not go down (%s %s): left as it is\n", interface.c_str(), why,
-                     ip_at.c_str(), status < 0 ? "did not finish" : ("ended with " + std::to_string(status)).c_str());
+    if (link_up()) { // it did not stay down: no pause, and what happened said
+        if (status == 0)
+            std::fprintf(stderr, "melodee: %s: %s: the link went down, but something else turned the link on again at once: left as it is\n",
+                         interface.c_str(), why.c_str());
+        else
+            std::fprintf(stderr, "melodee: %s: %s, but the link would not go down (%s %s): left as it is\n", interface.c_str(), why.c_str(),
+                         ip_at.c_str(), status < 0 ? "did not finish" : ("ended with " + std::to_string(status)).c_str());
+        restore();
         return;
     }
     lowered = true;
     std::fprintf(stderr, "melodee: %s: %s: the link goes down for %u s and up again, so the computer asks for an address\n",
-                 interface.c_str(), why, (setup.down_ms + 999) / 1000);
+                 interface.c_str(), why.c_str(), (setup.down_ms + 999) / 1000);
     pause(setup.down_ms); // cut short by stop(): the link comes up all the same
+    if (link_up())
+        std::fprintf(stderr, "melodee: %s: something else turned the link on again before the %u s were over\n", interface.c_str(),
+                     (setup.down_ms + 999) / 1000);
     next_raise = Clock::now() + raise_gap;
-    raise_link();
+    restore();
 }
 
-bool UsbLease::raise_link() {
-    if (!link_up()) run_ip(ip_at, {"link", "set", interface, "up"});
-    if (!link_up()) {
+bool UsbLease::restore() {
+    // The link on first, then networkd's own setting: the drop-in and the folder made for it taken away (the folder
+    // only where nothing else is in it), and networkd reloaded where it may have read the drop-in.
+    if (lowered && !link_up()) run_ip(ip_at, {"link", "set", interface, "up"});
+    const bool up = !lowered || link_up();
+    if (up) lowered = false;
+    if (!drop_in.empty()) {
+        ::unlink(drop_in.c_str());
+        if (folder_made) ::rmdir(drop_in.substr(0, drop_in.rfind('/')).c_str());
+        drop_in.clear();
+        folder_made = false;
+    }
+    int status = 0;
+    if (reload_due && !networkctl_at.empty()) status = run_for({networkctl_at, "reload"}, 5000);
+    reload_due = status != 0;
+    if (!up) {
         say(raise_said, "the link would not come up again (" + ip_at + "): tried again every two seconds");
         return false;
     }
+    if (reload_due) {
+        say(raise_said, "systemd-networkd would not take its own setting back (networkctl reload "
+                            + (status < 0 ? std::string("did not finish") : "ended with " + std::to_string(status)) + "): tried again every two seconds");
+        return false;
+    }
     raise_said.clear();
-    lowered = false;
     ::unlink((setup.run + "/" + down_name).c_str());
     end_guard();
     return true;
@@ -1029,7 +1310,7 @@ bool UsbLease::raise_link() {
 
 void UsbLease::end_guard() {
     if (guard <= 0) return;
-    ::kill(-guard, SIGKILL); // its shell and the sleep it started: its session's process group
+    ::kill(-guard, SIGKILL); // its shell and what it started: its session's process group
     ::waitpid(guard, nullptr, 0);
     guard = -1;
 }
@@ -1057,11 +1338,27 @@ std::vector<Range> UsbLease::kept_now() const {
 }
 
 void UsbLease::clean_up_earlier() {
-    // The link an earlier run turned off and was ended before it turned it on (run/down names it): on again.
-    // Said only where it was off: the guard of that run may have turned it on already.
-    if (read_file(setup.run + "/" + down_name, 64) == interface + "\n" && !link_up()) {
-        lowered = true;
-        if (raise_link()) std::fprintf(stderr, "melodee: %s: an earlier run left the link down: up again\n", interface.c_str());
+    // What an earlier run did for the pause and was ended before it undid (run/down names it): the link on again, and
+    // networkd's own setting given back where it was told (its drop-in named there, as relink() makes its name). Said
+    // only where it was so: the guard of that run may have done it already.
+    std::istringstream record(read_file(setup.run + "/" + down_name, 1024));
+    std::string line, path, folder;
+    std::getline(record, line);
+    if (line == interface) {
+        if (record >> path >> folder && (folder == "made" || folder == "kept") && our_drop_in(path)) {
+            drop_in = path;
+            folder_made = folder == "made";
+            reload_due = true;
+        }
+        struct stat about {};
+        const bool down = !link_up(), told = !drop_in.empty() && ::lstat(drop_in.c_str(), &about) == 0;
+        lowered = down;
+        if (restore()) {
+            if (down) std::fprintf(stderr, "melodee: %s: an earlier run left the link down: up again\n", interface.c_str());
+            if (told)
+                std::fprintf(stderr, "melodee: %s: an earlier run left systemd-networkd told to leave the link down: its own setting is back\n",
+                             interface.c_str());
+        }
     } else {
         ::unlink((setup.run + "/" + down_name).c_str());
     }
@@ -1083,6 +1380,16 @@ void UsbLease::clean_up_earlier() {
     ::unlink((setup.run + "/" + event_name).c_str());
     have = false;
     drop(); // what run/held names
+}
+
+bool UsbLease::our_drop_in(const std::string& path) const {
+    // "<drop-ins>/<name>.network.d/melodee-relink.conf", as relink() makes it from networkd's answer.
+    const std::string before = setup.network_drop_ins + "/", after = std::string(".d/") + drop_in_name;
+    if (path.size() <= before.size() + after.size() || path.compare(0, before.size(), before) != 0
+        || path.compare(path.size() - after.size(), after.size(), after) != 0)
+        return false;
+    const std::string name = path.substr(before.size(), path.size() - before.size() - after.size());
+    return name.find('/') == std::string::npos && drop_in_folder(setup.network_drop_ins, "/" + name) + "/" + drop_in_name == path;
 }
 
 bool UsbLease::write_script(std::string& why) {

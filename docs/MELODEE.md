@@ -3379,21 +3379,39 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   lease has ended so, and never for a NAK, a lease udhcpc could not keep,
   the cable or `stop()`). f_ncm tells the computer
   "disconnected" and "connected" on that (`ncm_close()`/`ncm_open()`); the
-  USB audio, MIDI and card functions are untouched. The kernel keeps
-  192.168.155.1/28 while the link is down; systemd-networkd sees the
-  carrier go and come as on a replug (its DHCP server with it), ksmbd's
-  socket on `usb0` goes and comes, and the mDNS responder joins its group
-  again. `/run/melodee-net/down` names the link while it is down: `stop()`
-  brings it up first. Just before it goes down a guard starts, `/bin/sh`
-  as `melodee-relink` in a session of its own, with nothing of Melodee's
-  open and no PR_SET_PDEATHSIG: it sleeps 6 s and runs `ip link set usb0
-  up`, at once on SIGTERM (systemd stopping the unit when Melodee's process
-  ends), and Melodee kills it once the link is up. Both killed, the next
-  start brings it up. Logged as "the link goes down for 5 s and up again"
-  once the down took; a down that fails is logged as such, with no pause.
-  Within about 34 s of sharing turned off, 26 s on average (half of the
-  10 s, 13 s of looks, 1 s of ARP, 5 s down, about 2 s of DHCP); not yet
-  checked with a Mac. Unplugging the cable is the fallback.
+  USB audio, MIDI and card functions are untouched. systemd-networkd (255)
+  manages `usb0` with `ActivationPolicy=always-up`
+  (`/usr/lib/systemd/network/50-usb-gadget.network`) and raises a link
+  taken down at once, so it is told to leave the link alone first: the
+  .network its answer names (`networkctl --json=short status usb0`) gets a
+  drop-in of Melodee's,
+  `/run/systemd/network/<its name>.d/melodee-relink.conf` with
+  `[Link] ActivationPolicy=manual` (folder 0755, file 0644; a folder that
+  was there stays, others' drop-ins are not touched), `networkctl reload`,
+  and its answer is read until it says `manual`, 2 s at the most
+  (`LeaseSetup::policy_ms`); else that is logged once and the link left
+  alone. Once the link is up again the drop-in goes (its folder too where
+  made for it and empty) and networkd is reloaded; a refused reload is
+  tried again every 2 s. With no networkctl, no networkd answering, or a
+  policy of `manual` already, the link goes down and up with nothing
+  written. The kernel keeps 192.168.155.1/28 while the link is down;
+  networkd sees the carrier go and come as on a replug (its DHCP server
+  with it), ksmbd's socket on `usb0` goes and comes, and the mDNS responder
+  joins its group again. `/run/melodee-net/down` names the link and the
+  drop-in while they are to be undone: `stop()` undoes them first. Before
+  networkd is told, a guard starts, `/bin/sh` as `melodee-relink` in a
+  session of its own, with nothing of Melodee's open and no
+  PR_SET_PDEATHSIG: it sleeps 8 s (6 s with no networkd to tell), then
+  runs `ip link set usb0 up`, removes the drop-in and runs `networkctl
+  reload`, at once on SIGTERM (systemd stopping the unit when Melodee's
+  process ends), and Melodee kills it once all that is done. Both killed,
+  the next start does it. Logged as "the link goes down for 5 s and up
+  again" once the down took and held; a down that fails is logged as such,
+  and a link something else turns on again as that, with no pause. Within
+  about 34 s of sharing turned off, 26 s on average (half of the 10 s, 13 s
+  of looks, 1 s of ARP, networkd told, 5 s down, about 2 s of DHCP);
+  measured on the MPC with a Mac and the drop-in put there by hand: 26 s.
+  Unplugging the cable is the fallback.
 - **Who the page answers** (`WebApp::only_from()`, `UsbLease::may_ask()`):
   loopback, the lease's router, and in 192.168.155.0/28 anyone while no
   lease is held, only the router's hardware address while one is; others

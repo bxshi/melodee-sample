@@ -67,27 +67,52 @@
 // never while a lease is held or someone answers in the range, never again until another lease has ended so, and never
 // for a lease udhcpc ended (a NAK, a lease it could not keep), the cable, or stop(). A refusal's end finds the one
 // refused answering in the range. A computer asleep has its link turned off and on once while it sleeps, which it does
-// not see. "The link goes down" is logged once `ip link set usb0 down` took; where it did not, that is logged, nothing
-// waits and nothing changes. Nothing else changes on the MPC: its address stays (the kernel keeps an interface's IPv4
-// addresses while it is down and puts their routes back as it comes up), and systemd-networkd sees the carrier go and
-// come back, as a cable pulled and put back gives it, on which it configures the link again, its DHCP server with it
-// (its version on the MPC unknown here: checked on the MPC); the SMB server's socket on the interface goes and comes
-// with it (ksmbd's netdev events), sshd's listening socket is not closed, and melodee.local's responder joins its group
-// again (web/mdns.cpp).
+// not see.
 //
-// The link is never left off. run/down says it is off while it is: stop() turns it on before it returns. Just before it
-// goes off, a guard starts that outlives Melodee: /bin/sh with nothing of Melodee's open (its input and output
-// /dev/null), in a session of its own, without PR_SET_PDEATHSIG, that sleeps a second longer than the pause and runs
-// `ip link set usb0 up`; at SIGTERM it runs it at once and ends (systemd stopping the unit, which it does when
-// Melodee's process ends, sends SIGTERM to every process left in it), so it never holds the stop up. Melodee kills it
-// and its sleep as soon as the link is on. So Melodee killed or crashed in the five seconds leaves the link on again
-// within six. Where both are killed (SIGKILL to the whole unit), the next start turns the link on (run/down), and says
-// so only where it was off; turning on a link that is on changes nothing.
+// systemd-networkd (255 on the MPC) manages usb0 by /usr/lib/systemd/network/50-usb-gadget.network, whose
+// ActivationPolicy=always-up raises a link taken down at once ("Activation policy is "always-up", forcing link up.",
+// in the same second as the down, measured on the MPC). So where networkd manages the interface with any policy but
+// manual, it is told to leave the link alone for the pause first: the .network it uses, as its own answer names it
+// (`networkctl --json=short status usb0`, "NetworkFile"), gets a drop-in of Melodee's in networkd's folder in RAM,
+// /run/systemd/network/<that file's name>.d/melodee-relink.conf, holding "[Link] ActivationPolicy=manual" (the folder
+// 0755 and the file 0644, as networkd reads them as its own user; a folder that was there stays, and nothing else in
+// it is touched), then `networkctl reload`, and networkd's answer is looked at until it says ActivationPolicy=manual
+// (networkd 255 takes a reload a moment after it answered), two seconds at the most (policy_ms) from the reload. Where
+// any of that fails, it is said once, the drop-in taken away (networkd reloaded where it may have read it) and the link
+// left alone. Only then does the link go down; once it is up again the drop-in goes (its folder too, where it was made
+// for it and is empty) and networkd is reloaded, which gives it its own setting back; a reload it refuses then is tried
+// again every two seconds, said once. Where networkctl is not there, does not answer (no networkd), names no network
+// file, or the policy is manual already, the link goes down and up with nothing written. Measured on the MPC with the
+// drop-in put there by hand: the reload ("Reconfiguring with ...") left the link, its address and an open ssh
+// connection as they were. networkd's own state file (/run/systemd/netif/links/<index>, "This is private data. Do not
+// parse.") is not read.
+//
+// "The link goes down" is logged once `ip link set usb0 down` took and the link stayed down; where ip failed, "would
+// not go down" with its exit status; where ip took it down but something else turned it on again at once, or before the
+// five seconds were over, that is what is said. Where it did not stay down, nothing waits and the rest is undone. The
+// MPC's address stays (the kernel keeps an interface's IPv4 addresses while it is down and puts their routes back as it
+// comes up); networkd sees the carrier go and come back, as a cable pulled and put back gives it, on which it
+// configures the link again, its DHCP server with it; the SMB server's socket on the interface goes and comes with it
+// (ksmbd's netdev events), sshd's listening socket is not closed, and melodee.local's responder joins its group again
+// (web/mdns.cpp).
+//
+// Neither the link nor networkd's drop-in is left behind. run/down says what is to be undone while it is (the
+// interface, and the drop-in with whether its folder was made for it): stop() undoes it before it returns. Before the
+// drop-in is written (or, with no networkd to tell, just before the link goes off), a guard starts that outlives
+// Melodee: /bin/sh with nothing of Melodee's open (its input and output /dev/null), in a session of its own, without
+// PR_SET_PDEATHSIG, that sleeps the time networkd is given, the pause and a second (8 s; 6 s with no networkd to tell),
+// then runs `ip link set usb0 up`, takes the drop-in away (`rm -f`, and `rmdir` of a folder made for it, which fails
+// where anything else is in it) and runs `networkctl reload`; at SIGTERM it does all that at once and ends (systemd
+// stopping the unit, which it does when Melodee's process ends, sends SIGTERM to every process left in it), so it never
+// holds the stop up. Melodee kills it and its sleep as soon as all that is done. So Melodee killed or crashed in the
+// pause leaves the link on again, and networkd as it was, within eight seconds of the guard's start (about eight after
+// the link went down: telling networkd takes a fraction of a second). Where both are killed (SIGKILL to the whole
+// unit), the next start does it (run/down), and says so only where it was so; doing it again changes nothing.
 //
 // Sharing turned off to the computer answered at 192.168.155.1: the router's next look (within 10 s, 5 s on average),
-// three looks unanswered (13 s), a second of ARP in the range, the five seconds, and the computer's own DHCP (about two
-// seconds from BusyBox's udhcpd; the Mac's with systemd-networkd's server is measured on the MPC): about 26 s on
-// average, 34 s at the most.
+// three looks unanswered (13 s), a second of ARP in the range, networkd told (a fraction of a second), the five
+// seconds, and the computer's own DHCP (about two seconds from BusyBox's udhcpd): about 26 s on average, 34 s at the
+// most. Measured on the MPC with a Mac, the drop-in put there by hand: 26 s.
 //
 // Who may ask Melodee (may_ask()): loopback; the lease's router, the computer as it is on its own network; and in the
 // MPC's own range, anyone while no lease is held (a device the computer bridges into it as well). While a lease is
@@ -107,9 +132,11 @@
 // sharing is answered a few seconds after its first request: a quarter second for the thread, three of ARP.
 //
 // Its own thread, at ordinary priority a little below the screen; nothing here is waited for by the service or audio
-// threads. Nothing is written but in run/ (RAM), and no sysctl, firewall, resolver or other daemon is touched. (The
-// name servers it keeps are shown to Schwung's modules in Melodee's mount namespace alone: schwung/mpc_device.h
-// give_name_servers().)
+// threads. Nothing is written but in run/ and, for the pause, networkd's drop-in (both RAM). No sysctl, firewall or
+// resolver is touched, and of the daemons only systemd-networkd, told to leave the link alone for the pause and given
+// its own setting back after (above). /run is one file system in Melodee's mount namespace and outside it (made a
+// slave there, not another mount), so networkd reads what Melodee writes there. (The name servers it keeps are shown
+// to Schwung's modules in Melodee's mount namespace alone: schwung/mpc_device.h give_name_servers().)
 namespace melodee::net {
 
 enum class LeaseState { Off, NoCable, Asking, Held, None };
@@ -137,6 +164,12 @@ struct LeaseSetup {
                                           // that is sooner)
     unsigned down_ms = 5000;              // the link off, once a lease ended and no one answers (above): longer than
                                           // the 4 s older macOS waited before it took a link as gone
+    // systemd-networkd, where it manages the interface (above): its networkctl, looked for in turn (absolute paths
+    // alone), the folder in RAM it reads drop-ins from beside its own, and how long its answer is waited for to say
+    // that the drop-in is in force.
+    std::vector<std::string> networkctl = {"/usr/bin/networkctl", "/bin/networkctl"};
+    std::string network_drop_ins = "/run/systemd/network";
+    unsigned policy_ms = 2000;
     std::vector<Range> kept = {{htonl(0xc0a89b00u), htonl(0xfffffff0u)}}; // never leased: the MPC's 192.168.155.0/28
 };
 
@@ -189,9 +222,20 @@ private:
     void clean_up_earlier();
     bool write_script(std::string& why);
     void relink();                   // the link off for setup.down_ms and on again, run/down saying so meanwhile
-    bool raise_link();               // the link on, run/down taken away once it is: false where it would not come up
+    // The link on and networkd's own setting back (the drop-in taken away, networkd reloaded where it may have read
+    // it); then run/down taken away and the guard ended. False where the link would not come up or networkd would not
+    // reload: tried again every two seconds (look()).
+    bool restore();
+    bool undoing() const { return lowered || reload_due || !drop_in.empty(); } // restore() has something left to do
     void end_guard();                // the guard ended (killed) and waited for
     bool link_up() const;            // the interface up (IFF_UP)
+    // systemd-networkd's .network for the interface and the ActivationPolicy in force (empty where it does not say), as
+    // networkctl answers within `ms`; false where nothing answers so (no networkctl, no networkd, a link not its).
+    bool networkd_answer(unsigned ms, std::string& network_file, std::string& policy);
+    // The drop-in written, networkd reloaded, and its answer looked at until it says ActivationPolicy=manual,
+    // setup.policy_ms at the most from the reload (cut short by stop()); false with why.
+    bool tell_networkd(std::string& why);
+    bool our_drop_in(const std::string& path) const; // a path relink() would name its drop-in by (run/down)
 
     const std::string interface, label;
     const LeaseSetup setup;
@@ -220,7 +264,11 @@ private:
     bool relink_due = false;           // a lease ended for its router: the next look in the MPC's range decides
     bool lowered = false;              // the link is off by Melodee's doing (run/down), to be turned on
     pid_t guard = -1;                  // the shell that turns it on should Melodee end meanwhile (relink()), -1 none
-    std::string refusal_said, start_said, arp_said, raise_said; // what was logged last of each
+    std::string networkctl_at;         // where networkctl is (program_at()); empty none
+    std::string drop_in;               // relink()'s drop-in for networkd while it may be there (run/down names it)
+    bool folder_made = false;          // its folder made for it: taken away with it, where empty
+    bool reload_due = false;           // networkd may hold the drop-in in force: reloaded once it is gone
+    std::string refusal_said, start_said, arp_said, raise_said, networkd_said; // what was logged last of each
     bool usable = false;               // the script is written, its folder is ours, and udhcpc and ip are there
 };
 
@@ -231,6 +279,11 @@ private:
 // why. Plain C++, for the tests.
 bool check_offer(const std::string& ip, const std::string& subnet, const std::string& routers, const std::string& dns,
                  const std::vector<Range>& kept, Offer& offer, std::string& why);
+// systemd-networkd's answer for one link, as `networkctl --json=short status IFACE` gives it (systemd 255's link
+// description, one JSON object): its top-level "NetworkFile" and "ActivationPolicy" (empty where it has none), nothing
+// nested or escaped in another member taken for them. False where it is not one object, names no network file, or its
+// "Name" is not `interface`. Plain C++, for the tests.
+bool networkd_link(const std::string& json, const std::string& interface, std::string& network_file, std::string& policy);
 // "a.b.c.d", nothing else (no leading zeros, no spaces): the address in network order.
 bool ipv4_text(const std::string& text, uint32_t& address);
 std::string ipv4_name(uint32_t address);

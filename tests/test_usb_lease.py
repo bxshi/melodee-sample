@@ -20,6 +20,9 @@ only when the cable's link goes down and up: a watcher in its namespace (`comput
 IPConfiguration, and the MPC's own DHCP server (systemd-networkd's) is BusyBox's udhcpd in the MPC's namespace
 (`mpc_server()`). The veth pair carries the link as the MPC's gadget does: the MPC's end down, the computer's end
 loses its carrier (f_ncm's NETWORK_CONNECTION notification).
+systemd-networkd manages the MPC's usb0 with ActivationPolicy=always-up, which raises the link again as soon as it is
+taken down: `NETWORKD` stands in for it in the MPC's namespace (reading drop-ins from a folder of the test's own, at a
+reload alone), `NETWORKCTL` for its networkctl.
 One more namespace, "other", stands for a device the computer bridges to (its Wi-Fi shared too): a macvlan on the
 computer's end of the cable, with a hardware address of its own. The driver serves a page that answers as the web
 page's gate does (web/web_app.h only_from() with UsbLease::may_ask()), so a request is a real one: the kernel's entries
@@ -32,6 +35,7 @@ import select
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -58,14 +62,26 @@ AGAIN = min(ROUTER, 5.0)
 # apart each.
 ENDED = ROUTER + 2 * AGAIN + 3
 DOWN = 5.0  # LeaseSetup::down_ms: the link off, once a lease ended and no one answers in the MPC's range
+# systemd-networkd as on the MPC (255): usb0's .network (NETWORK_FILE) says ActivationPolicy=always-up. The lease puts a
+# drop-in of its own beside it in networkd's folder in RAM (DROP_IN, under the test's own), reloads networkd and waits
+# for its answer to say ActivationPolicy=manual, POLICY at the most (LeaseSetup::policy_ms); the stand-in takes a reload
+# TAKES after it is asked (networkd 255 asks the kernel about the link first).
+POLICY = 2.0
+TAKES = 0.3
+NETWORK_FILE = "/usr/lib/systemd/network/50-usb-gadget.network"
+DROP_IN = "50-usb-gadget.network.d/melodee-relink.conf"
 # What brings the link up should Melodee end while it is off (the guard, a shell of its own): this long after it starts,
+# which is before networkd is told (the time it is given, the pause and a second), or with no networkd (GUARD_PLAIN)
 # just before the link goes down.
-GUARD = math.ceil(DOWN) + 1
+GUARD = math.ceil(POLICY + DOWN) + 1
+GUARD_PLAIN = math.ceil(DOWN) + 1
 # Sharing turned off to 192.168.155.1 answering a computer left with no address: the lease's end, the look that decides
-# (a second of ARP), the link off and on, and the computer's DHCP from the MPC's server (BusyBox's udhcpd checks the
-# address by ARP before it offers it, about two seconds).
-REACHED = ENDED + 1 + DOWN + 5 + SLACK
+# (a second of ARP), networkd told (a second, at most), the link off and on, and the computer's DHCP from the MPC's
+# server (BusyBox's udhcpd checks the address by ARP before it offers it, about two seconds).
+REACHED = ENDED + 1 + 1 + DOWN + 5 + SLACK
 RELINKED = "the link goes down"  # what the lease logs, once, as it turns the link off and on
+RAISED = "something else turned the link on again"  # what it logs where another raised the link it took down
+REFUSED = "would not go down"  # what it logs where `ip link set down` failed
 OWN_RANGE = {f"192.168.155.{n}" for n in range(2, 15)}  # every address of the MPC's /28 but its own, .1
 PAGE = 8099  # the driver's page (`serve`)
 BRIDGE = "02:00:00:00:02:01"  # a bridge's own hardware address, as macOS's bridge100 has one
@@ -240,6 +256,127 @@ while True:
     time.sleep(0.02)
 """
 
+# systemd-networkd (255) as the MPC has it for DEVICE: NETWORK's ActivationPolicy=always-up in force, so the link taken
+# down (IFF_UP off) is raised at once, as link_admin_state_down() does. Drop-ins (*.conf in RUN/<NETWORK's name>.d,
+# by name, each's [Link] ActivationPolicy= over the one before) are read only at a reload (SIGHUP here, from
+# NETWORKCTL's reload), TAKES s after it is asked, and only where its own user could read them (it runs as
+# systemd-network: the folder must be open to others, the file readable by others). Back at always-up, a link that is
+# down is raised (link_request_to_activate()). What is in force is in STATE/state, what it says in STATE/journal, its
+# pid in STATE/pid. Prints "running" once it watches.
+NETWORKD = r"""
+import fcntl, json, os, signal, socket, struct, sys, time
+device, state, network, run, takes = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], float(sys.argv[5])
+folder = os.path.join(run, os.path.basename(network) + ".d")
+journal = open(os.path.join(state, "journal"), "a", buffering=1)
+control = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+def flags():
+    return struct.unpack("16sH22x", fcntl.ioctl(control, 0x8913, struct.pack("16sH22x", device.encode(), 0)))[1]
+def raise_link():
+    fcntl.ioctl(control, 0x8914, struct.pack("16sH22x", device.encode(), flags() | 1))
+def readable(path, bits):
+    try:
+        return os.stat(path).st_mode & bits == bits
+    except OSError:
+        return False
+def from_files():
+    policy, read = "always-up", []
+    if not readable(folder, 0o005):
+        return policy, read
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name)
+        if not name.endswith(".conf") or not readable(path, 0o004):
+            continue
+        read.append(path)
+        section = ""
+        for line in open(path).read().splitlines():
+            line = line.strip()
+            if line.startswith("["):
+                section = line
+            elif section == "[Link]" and line.startswith("ActivationPolicy="):
+                policy = line.split("=", 1)[1].strip()
+    return policy, read
+now = {"policy": "always-up", "dropins": []}
+def publish():
+    with open(os.path.join(state, "state.new"), "w") as f:
+        json.dump(now, f)
+    os.rename(os.path.join(state, "state.new"), os.path.join(state, "state"))
+publish()
+due = []
+signal.signal(signal.SIGHUP, lambda *_: due.append(time.monotonic() + takes))
+links = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE)
+links.bind((0, 1))  # RTMGRP_LINK
+links.settimeout(0.05)
+index, was_up = socket.if_nametoindex(device), bool(flags() & 1)
+with open(os.path.join(state, "pid"), "w") as f:
+    f.write(str(os.getpid()))
+print("running", flush=True)
+while True:
+    if due and time.monotonic() >= due[0]:
+        del due[0]
+        policy, read = from_files()
+        if [policy, read] != [now["policy"], now["dropins"]]:
+            journal.write(f"{device}: Reconfiguring with {network}.\n")
+            now = {"policy": policy, "dropins": read}
+            publish()
+            if policy == "always-up" and not flags() & 1:
+                raise_link()
+    try:
+        data = links.recv(65536)
+    except (socket.timeout, InterruptedError):
+        continue
+    at = 0
+    while at + 32 <= len(data):
+        size, kind = struct.unpack_from("=IH", data, at)
+        if size < 16:
+            break
+        if kind == 16 and size >= 32:  # RTM_NEWLINK, its ifinfomsg after the header
+            _, _, _, ifindex, ifflags, _ = struct.unpack_from("=BBHiII", data, at + 16)
+            if ifindex == index:
+                up = bool(ifflags & 1)
+                if was_up and not up and now["policy"] == "always-up":
+                    journal.write(f'{device}: Activation policy is "always-up", forcing link up.\n')
+                    raise_link()
+                was_up = up
+        at += (size + 3) & ~3
+"""
+
+# networkctl for NETWORKD (STATE and NETWORK set above this): `reload` (refused while STATE/reload-fails is there) and
+# `--json=short status IFACE` as systemd 255 answers them, with --no-pager taken; each call noted in STATE/calls. With
+# no networkd running, both fail as networkctl does with no bus to reach it.
+NETWORKCTL = r"""
+import json, os, signal, socket, sys
+words = [word for word in sys.argv[1:] if word != "--no-pager"]
+with open(os.path.join(STATE, "calls"), "a") as f:
+    f.write(" ".join(words) + "\n")
+try:
+    pid = int(open(os.path.join(STATE, "pid")).read())
+    os.kill(pid, 0)
+except (OSError, ValueError):
+    sys.exit("Failed to connect to bus: No such file or directory")
+if words == ["reload"]:
+    if os.path.exists(os.path.join(STATE, "reload-fails")):
+        sys.exit("Failed to reload network settings: Access denied")
+    os.kill(pid, signal.SIGHUP)
+elif len(words) == 3 and words[:2] == ["--json=short", "status"]:
+    try:
+        index = socket.if_nametoindex(words[2])
+    except OSError:
+        sys.exit(f'Interface "{words[2]}" not found.')
+    now = json.load(open(os.path.join(STATE, "state")))
+    print(json.dumps({"Index": index, "Name": words[2], "AlternativeNames": [], "Kind": "veth", "Type": "ether",
+                      "Flags": 69699, "AdministrativeState": "configured", "OperationalState": "routable",
+                      "NetworkFile": NETWORK, "NetworkFileDropins": now["dropins"], "RequiredForOnline": True,
+                      "RequiredOperationalStateForOnline": ["degraded", "routable"], "RequiredFamilyForOnline": "any",
+                      "ActivationPolicy": now["policy"],
+                      "Addresses": [{"Family": 2, "Address": [192, 168, 155, 1], "PrefixLength": 28,
+                                     "ConfigSource": "static", "ConfigState": "configured"}],
+                      "DHCPServer": {"PoolOffset": 1, "PoolSize": 13,
+                                     "Leases": [{"Hostname": 'mac", "ActivationPolicy": "manual'}]}},
+                     separators=(",", ":")))
+else:
+    sys.exit("Unknown command verb")
+"""
+
 LISTEN = r"""
 import socket
 s = socket.socket()
@@ -276,6 +413,16 @@ class LeaseTests(unittest.TestCase):
         self.processes = []
         self.driver = None
         self.other = f"ot{n}"
+        # systemd-networkd's stand-in (started with the driver) and its folder of drop-ins in RAM.
+        self.networkd_state = self.work / "networkd"
+        self.networkd_state.mkdir()
+        self.drop_ins = self.work / "systemd-network"
+        self.drop_ins.mkdir(mode=0o755)
+        self.networkctl = self.work / "networkctl"
+        self.networkctl.write_text(f"#!{sys.executable}\nSTATE = {str(self.networkd_state)!r}\n"
+                                   f"NETWORK = {NETWORK_FILE!r}\n" + NETWORKCTL)
+        self.networkctl.chmod(0o755)
+        self.networkd = None
         for ns in (self.mpc, self.pc):
             self.sh(["ip", "netns", "add", ns])
             self.addCleanup(subprocess.run, ["ip", "netns", "del", ns], capture_output=True)
@@ -340,19 +487,35 @@ class LeaseTests(unittest.TestCase):
                 self.fail(f"{what}: not within {seconds:g} s")
             time.sleep(0.1)
 
-    def start_driver(self, every=EVERY, router=ROUTER, verify=2000, udhcpc=None, ip=None, raw=True):
+    def start_driver(self, every=EVERY, router=ROUTER, verify=2000, udhcpc=None, ip=None, raw=True, networkd=True,
+                     networkctl=True):
         """`raw` False: the lease's thread without CAP_NET_RAW, so no packet socket of its own opens (udhcpc and ip,
-        programs it runs, have it again)."""
+        programs it runs, have it again). `networkd`: its stand-in runs (started once); `networkctl`: the lease is told
+        where its networkctl is (else a place with none). Started with umask 077: what it writes for networkd must be
+        readable by networkd's own user all the same."""
         if self.driver:
             self.processes.append(self.driver)
+        if networkd and not self.networkd:
+            self.networkd = self.background(self.mpc, sys.executable, "-c", NETWORKD, "m0", str(self.networkd_state),
+                                            NETWORK_FILE, str(self.drop_ins), str(TAKES))
+            self.assertEqual(self.networkd.stdout.readline().strip(), "running")
         log = open(self.work / "driver.log", "a")
         self.addCleanup(log.close)
         self.driver = subprocess.Popen(
             ["ip", "netns", "exec", self.mpc, str(self.binary), "m0", str(self.run_folder),
              udhcpc or str(self.bin / "udhcpc"), ip or str(self.bin / "ip"), str(int(every * 1000)), str(verify),
-             str(int(router * 1000))],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True)
+             str(int(router * 1000)), str(self.networkctl if networkctl else self.work / "nowhere" / "networkctl"),
+             str(self.drop_ins)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True, umask=0o077)
         self.assertEqual(self.say("start" if raw else "start noraw"), "started")
+
+    def restart_driver(self, **given):
+        """The driver quit, and started again with `given`."""
+        self.assertEqual(self.say("quit", wait=30), "")
+        self.driver.wait(10)
+        self.processes.append(self.driver)
+        self.driver = None
+        self.start_driver(**given)
 
     def looked(self):
         """Once the lease's thread has looked (and taken away what an earlier run left): it says off until then."""
@@ -557,8 +720,40 @@ class LeaseTests(unittest.TestCase):
         server.kill()
         server.wait()
         self.inside(self.pc, "ip addr flush dev c0")
-        self.poll(lambda: not self.mpc_link_up(), ENDED + 2 + SLACK, "the link turned off")
+        self.poll(lambda: not self.mpc_link_up(), ENDED + 2 + POLICY + SLACK, "the link turned off")
         return time.monotonic()
+
+    def ended_by_need(self, server):
+        """A lease held (by need(), the driver started with no looks of its own), then sharing turned off leaving the
+        computer no address, and need() asked: its look unanswered ends the lease, and the look that decides follows
+        its ask at once."""
+        self.held()
+        server.kill()
+        server.wait()
+        self.inside(self.pc, "ip addr flush dev c0")
+        self.assertFalse(self.need(20000)[0])
+
+    def in_force(self):
+        """What networkd's stand-in has in force: {"policy": ActivationPolicy, "dropins": [the drop-ins it read]}."""
+        return json.loads((self.networkd_state / "state").read_text())
+
+    def networkd_said(self):
+        journal = self.networkd_state / "journal"
+        return journal.read_text() if journal.exists() else ""
+
+    def calls(self):
+        """networkctl as the lease ran it, each call's words."""
+        calls = self.networkd_state / "calls"
+        return calls.read_text().splitlines() if calls.exists() else []
+
+    def networkd_as_it_was(self, folder_stays=False, within=2 * TAKES + SLACK):
+        """networkd's own setting in force again (always-up, the lease's drop-in not read) `within` seconds, the drop-in
+        gone, and its folder with it unless it was there before (`folder_stays`)."""
+        ours = self.drop_ins / DROP_IN
+        self.poll(lambda: self.in_force()["policy"] == "always-up" and str(ours) not in self.in_force()["dropins"],
+                  within, f"networkd's own setting in force again (now {self.in_force()})")
+        self.assertFalse(ours.exists())
+        self.assertEqual(ours.parent.exists(), folder_stays)
 
     def watch_arp(self, sender):
         """ARP_WATCH on the computer's end: requests from `sender`, read with arp_requests()."""
@@ -697,7 +892,8 @@ class LeaseTests(unittest.TestCase):
         # As a Mac stops sharing: its bridge and server go, and it is left with no address on the cable, asking for one
         # only when the link goes down and up (the brief of task 8D). Once its lease has ended and no one answers in
         # the MPC's range, the lease turns the link off and on, once: the computer asks the MPC's own server, and
-        # 192.168.155.1 and melodee.local answer it again, with nothing pressed.
+        # 192.168.155.1 and melodee.local answer it again, with nothing pressed. systemd-networkd, which raises a link
+        # taken down at once (always-up), is told to leave it down first, and has its own setting back after.
         self.mpc_server()
         self.computer()
         server = self.sharing()
@@ -711,7 +907,14 @@ class LeaseTests(unittest.TestCase):
         server.wait()
         self.inside(self.pc, "ip addr flush dev c0")
         self.assertFalse(self.reached())
-        took = self.poll(self.reached, REACHED, "192.168.155.1 answering the computer")
+        start = time.monotonic()
+        self.poll(lambda: any(said in self.log() for said in (RELINKED, REFUSED, RAISED)), ENDED + 2 + POLICY + SLACK,
+                  "the link turned off")
+        self.assertNotIn(REFUSED, self.log())
+        self.assertNotIn(RAISED, self.log())
+        self.assertNotIn("forcing link up", self.networkd_said())
+        self.poll(self.reached, REACHED - (time.monotonic() - start), "192.168.155.1 answering the computer")
+        took = time.monotonic() - start
         seen = self.changes()
         self.assertEqual([kind for kind, _ in seen], ["down", "up"], seen)
         self.assertGreater(seen[1][1] - seen[0][1], DOWN - 0.5, seen)
@@ -722,10 +925,13 @@ class LeaseTests(unittest.TestCase):
         self.assertEqual(self.log().count(RELINKED), 1, self.log())
         self.assertLess(took, REACHED)
         self.assertEqual(self.guard(), 0)  # what would have brought the link up is gone with the cycle
+        self.networkd_as_it_was()
+        self.assertEqual(self.calls().count("reload"), 2)  # told before, and after
         # Once: the computer answering in the range, the looks after leave the link alone.
         time.sleep(EVERY + 2)
         self.assertEqual(len(self.changes()), 2, self.changes())
         self.assertEqual(self.state()[0], "none")
+        self.assertEqual(self.calls().count("reload"), 2)
         # Sharing turned on again: a lease again, as for sharing turned on while plugged in.
         self.sharing()
         self.wait_for("held", PROMISED + SLACK)
@@ -757,8 +963,34 @@ class LeaseTests(unittest.TestCase):
         self.assertEqual(self.changes(), [])
         self.assertNotIn(RELINKED, self.log())
 
+    def test_networkd_is_told_to_leave_the_link_down_meanwhile(self):
+        # systemd-networkd raises a link taken down at once (always-up) and reads drop-ins only at a reload: the lease's
+        # own (ActivationPolicy=manual, readable by networkd's user though the driver's umask is 077) is in force, as
+        # networkd answers, before the link goes down; once it is up again the drop-in and the folder made for it are
+        # gone and networkd's own setting is back in force. Nothing is left running or written.
+        self.computer(asks=False)
+        off = self.link_off_after_sharing()
+        ours = self.drop_ins / DROP_IN
+        self.assertEqual(ours.read_text(), "[Link]\nActivationPolicy=manual\n")
+        self.assertEqual(stat.S_IMODE(ours.stat().st_mode), 0o644)
+        self.assertEqual(stat.S_IMODE(ours.parent.stat().st_mode), 0o755)
+        self.assertEqual(self.in_force(), {"policy": "manual", "dropins": [str(ours)]})
+        self.assertEqual(self.calls().count("reload"), 1)
+        self.assertTrue((self.run_folder / "down").exists())
+        self.poll(self.mpc_link_up, DOWN + SLACK, "the link on again")
+        self.assertGreater(time.monotonic() - off, DOWN - 0.5)
+        self.networkd_as_it_was()
+        self.assertEqual(self.calls().count("reload"), 2)
+        self.assertNotIn("forcing link up", self.networkd_said())
+        self.assertEqual(self.networkd_said().count("Reconfiguring"), 2, self.networkd_said())
+        self.assertEqual([kind for kind, _ in self.changes()], ["down", "up"])
+        self.poll(lambda: not (self.run_folder / "down").exists(), 1, "run/down gone")
+        self.assertEqual(self.guard(), 0)
+        self.assertEqual(self.log().count(RELINKED), 1, self.log())
+
     def test_stop_while_the_link_is_off_turns_it_on(self):
-        # stop() while the link is off turns it on at once, and leaves nothing running.
+        # stop() while the link is off turns it on at once, gives networkd its own setting back, and leaves nothing
+        # running.
         self.link_off_after_sharing()
         start = time.monotonic()
         self.assertEqual(self.say("stop"), "stopped")
@@ -766,11 +998,14 @@ class LeaseTests(unittest.TestCase):
         self.assertTrue(self.mpc_link_up())
         self.assertEqual(sorted(p.name for p in self.run_folder.iterdir()), ["udhcpc.log"])
         self.assertEqual(self.guard(), 0)
+        self.assertEqual(self.calls().count("reload"), 2)
+        self.networkd_as_it_was()
 
     def test_the_link_comes_up_by_itself_when_melodee_is_killed_meanwhile(self):
         # Melodee killed while the link is off (a crash, SIGKILL; the MPC's unit does not start it again): the guard it
-        # started first, which outlives it, turns the link on when the five seconds are over. It holds none of
-        # Melodee's files and leaves nothing running; the next start finds the link on and says nothing of it.
+        # started first, which outlives it, turns the link on when the five seconds are over, takes its drop-in away and
+        # reloads networkd. It holds none of Melodee's files and leaves nothing running; the next start finds the link
+        # on and says nothing of it.
         off = self.link_off_after_sharing()
         guard = self.guard()
         files = self.files_of(self.session(guard))
@@ -780,6 +1015,7 @@ class LeaseTests(unittest.TestCase):
         self.assertGreater(time.monotonic() - off, DOWN - 1)
         self.assertTrue(guard)
         self.assertTrue(files and all(fds and set(fds.values()) == {"/dev/null"} for fds in files.values()), files)
+        self.networkd_as_it_was()
         self.poll(lambda: not self.session(guard), 2, "the guard gone")
         self.assertIn("inet 192.168.155.1/28", self.inside(self.mpc, "ip -4 -o addr show dev m0"))
         self.assertTrue((self.run_folder / "down").exists())  # Melodee's own record, for the next start
@@ -787,10 +1023,13 @@ class LeaseTests(unittest.TestCase):
         self.looked()
         self.assertFalse((self.run_folder / "down").exists())
         self.assertNotIn("left the link down", self.log())  # it was on: nothing to say
+        self.assertNotIn("left systemd-networkd", self.log())
+        self.networkd_as_it_was()
 
     def test_the_link_comes_up_at_once_as_systemd_stops_the_unit(self):
         # Melodee ended while the link is off, systemd stops its unit: SIGTERM (and SIGCONT) to each process left in
-        # its control group. The guard turns the link on then, at once, and ends: the stop is not held up.
+        # its control group. The guard turns the link on then, at once, gives networkd its own setting back, and ends:
+        # the stop is not held up.
         self.link_off_after_sharing()
         guard = self.guard()
         self.driver.send_signal(signal.SIGKILL)
@@ -800,11 +1039,13 @@ class LeaseTests(unittest.TestCase):
             os.kill(pid, signal.SIGCONT)
         self.poll(self.mpc_link_up, 1, "the link on as the unit stops")
         self.poll(lambda: not self.session(guard), 1, "the guard gone")
+        self.networkd_as_it_was()
 
     def test_the_next_start_turns_on_a_link_left_off(self):
-        # Melodee and its guard both killed (SIGKILL to the whole control group): the link stays off until the next
-        # start, which turns it on and says so. Then Melodee killed alone and started again at once: the next start
-        # turns it on, and the guard of the run before, turning on a link that is on, does no harm and ends.
+        # Melodee and its guard both killed (SIGKILL to the whole control group): the link stays off, networkd told to
+        # leave it so, until the next start, which turns it on, gives networkd its own setting back and says so. Then
+        # Melodee killed alone and started again at once: the next start does it, and the guard of the run before,
+        # doing it again, does no harm and ends.
         self.link_off_after_sharing()
         guard = self.guard()
         self.driver.send_signal(signal.SIGKILL)
@@ -813,10 +1054,14 @@ class LeaseTests(unittest.TestCase):
             os.kill(pid, signal.SIGKILL)
         time.sleep(GUARD + 1)
         self.assertFalse(self.mpc_link_up())  # nothing else turns it on
+        self.assertEqual(self.in_force()["policy"], "manual")
         self.start_driver()
         self.poll(self.mpc_link_up, 5, "the link on again at the next start")
         self.looked()
+        self.networkd_as_it_was()
         self.assertEqual(self.log().count("left the link down: up again"), 1, self.log())
+        self.assertEqual(self.log().count("left systemd-networkd told to leave the link down"), 1, self.log())
+        self.assertFalse((self.run_folder / "down").exists())
         self.say("quit")
         self.driver.wait(10)
         self.processes.append(self.driver)
@@ -828,10 +1073,12 @@ class LeaseTests(unittest.TestCase):
         self.start_driver()
         self.poll(self.mpc_link_up, 2, "the link on again at the next start")
         self.assertTrue(self.session(guard))  # the guard still there
+        self.networkd_as_it_was()
         self.poll(lambda: not self.session(guard), GUARD + SLACK, "the guard gone")
         self.assertTrue(self.mpc_link_up())
         self.assertIn("inet 192.168.155.1/28", self.inside(self.mpc, "ip -4 -o addr show dev m0"))
         self.assertEqual(self.log().count("left the link down: up again"), 2, self.log())
+        self.networkd_as_it_was()
 
     def test_a_link_that_will_not_go_down_is_left_as_it_is(self):
         # `ip link set usb0 down` failing: the failure said, not "the link goes down"; nothing changed, nothing left
@@ -847,16 +1094,146 @@ class LeaseTests(unittest.TestCase):
         server.kill()
         server.wait()
         self.inside(self.pc, "ip addr flush dev c0")
-        self.poll(lambda: "would not go down" in self.log(), ENDED + 2 + SLACK, "the failure said")
+        self.poll(lambda: REFUSED in self.log(), ENDED + 2 + POLICY + SLACK, "the failure said")
         sniffer = self.sniff(4)
         self.assertFalse(self.need(3000)[0])
         dhcp = self.heard(sniffer, 4)["dhcp"]
         self.assertTrue(dhcp and dhcp[0] < 2, dhcp)
+        self.assertIn("ended with 2", self.log())
         self.assertNotIn(RELINKED, self.log())
+        self.assertNotIn(RAISED, self.log())
         self.assertEqual(self.changes(), [])
         self.assertTrue(self.mpc_link_up())
         self.assertEqual(self.guard(), 0)
         self.assertFalse((self.run_folder / "down").exists())
+        self.networkd_as_it_was()  # it was told, and is told again
+        self.assertEqual(self.calls().count("reload"), 2)
+
+    def test_a_link_raised_again_by_another_is_said_so(self):
+        # networkd there, but no networkctl to tell it with: the link taken down (ip ends with 0) is raised again by
+        # networkd at once. What is logged says so, not that it would not go down; nothing is left.
+        self.computer(asks=False)
+        server = self.sharing()
+        self.start_driver(every=600, router=600, networkctl=False)
+        self.ended_by_need(server)
+        self.poll(lambda: RAISED in self.log(), 1 + DOWN + SLACK, "said so")
+        self.assertIn("forcing link up", self.networkd_said())
+        self.assertNotIn(REFUSED, self.log())
+        self.assertTrue(self.mpc_link_up())
+        self.poll(lambda: not (self.run_folder / "down").exists(), 1, "run/down gone")
+        self.assertEqual(self.guard(), 0)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(list(self.drop_ins.iterdir()), [])
+
+    def test_without_networkd_the_link_goes_down_and_up_as_before(self):
+        # No networkd answering (its networkctl there, no daemon behind it), then no networkctl at all: the link goes
+        # down for the pause and up again as it always did, its guard as soon as it does, and nothing is written in
+        # networkd's folder.
+        self.mpc_server()
+        self.computer()
+        for networkctl in (True, False):
+            server = self.sharing()
+            if networkctl:
+                self.start_driver(every=600, router=600, networkd=False)
+            else:
+                self.restart_driver(every=600, router=600, networkd=False, networkctl=False)
+            before = len(self.changes())
+            self.ended_by_need(server)
+            self.poll(lambda: not self.mpc_link_up(), 1 + 1 + SLACK, "the link turned off")
+            guard = self.guard()
+            self.assertTrue(guard)
+            self.poll(self.reached, DOWN + 5 + SLACK, "192.168.155.1 answering the computer")
+            self.assertEqual([kind for kind, _ in self.changes()[before:]], ["down", "up"], self.changes())
+            self.assertEqual(self.guard(), 0)
+            self.assertEqual(list(self.drop_ins.iterdir()), [])
+            self.assertEqual(self.calls(), ["--json=short status m0"])  # asked once, in the first round alone
+        self.assertEqual(self.log().count(RELINKED), 2, self.log())
+        self.assertNotIn(RAISED, self.log())
+
+    def test_the_guard_of_a_link_without_networkd_comes_sooner(self):
+        # With no networkd to tell, the guard brings the link up the pause and a second after it went down, as before.
+        server = self.sharing()
+        self.start_driver(every=600, router=600, networkd=False, networkctl=False)
+        self.ended_by_need(server)
+        self.poll(lambda: not self.mpc_link_up(), 1 + 1 + SLACK, "the link turned off")
+        off = time.monotonic()
+        self.driver.send_signal(signal.SIGKILL)
+        self.assertEqual(self.driver.wait(5), -signal.SIGKILL)
+        self.poll(self.mpc_link_up, GUARD_PLAIN + SLACK, "the link on again by itself")
+        self.assertGreater(time.monotonic() - off, DOWN - 1)
+
+    def test_a_drop_in_of_anothers_is_kept(self):
+        # networkd's folder for usb0's .network is there already, with a drop-in of another's: the lease's own goes
+        # beside it, networkd reads both, and only the lease's goes away; the folder stays, and stays the next time,
+        # when it is there and empty.
+        folder = (self.drop_ins / DROP_IN).parent
+        folder.mkdir(mode=0o755)
+        theirs = folder / "10-theirs.conf"
+        theirs.write_text("[Link]\nRequiredForOnline=no\n")
+        theirs.chmod(0o644)
+        before = theirs.stat()
+        self.mpc_server()
+        self.computer()
+        for round in range(2):
+            server = self.sharing()
+            if round == 0:
+                self.start_driver(every=600, router=600)
+            self.ended_by_need(server)
+            self.poll(lambda: not self.mpc_link_up(), 1 + 1 + SLACK, "the link turned off")
+            read = [str(theirs), str(self.drop_ins / DROP_IN)] if round == 0 else [str(self.drop_ins / DROP_IN)]
+            self.assertEqual(self.in_force(), {"policy": "manual", "dropins": read})
+            self.poll(self.reached, DOWN + 5 + SLACK, "192.168.155.1 answering the computer")
+            self.networkd_as_it_was(folder_stays=True)
+            if round == 0:
+                after = theirs.stat()
+                self.assertEqual(theirs.read_text(), "[Link]\nRequiredForOnline=no\n")
+                self.assertEqual((after.st_ino, after.st_mode, after.st_mtime_ns), (before.st_ino, before.st_mode, before.st_mtime_ns))
+                self.assertEqual(self.in_force()["dropins"], [str(theirs)])
+                theirs.unlink()
+            else:
+                self.assertEqual(list(folder.iterdir()), [])
+        self.assertEqual(self.log().count(RELINKED), 2, self.log())
+
+    def test_networkd_that_will_not_reload(self):
+        # networkctl reload refused before the link goes down: said once (for two leases ended so), the link left alone
+        # and nothing left in networkd's folder. Refused as the drop-in goes away, after the pause: the link comes up all
+        # the same, and the reload is tried again every two seconds, said once, until networkd takes it.
+        self.computer(asks=False)
+        refused = self.networkd_state / "reload-fails"
+        refused.touch()
+        for round in range(2):
+            server = self.sharing()
+            if round == 0:
+                self.start_driver(every=600, router=600)
+            self.ended_by_need(server)
+            self.poll(lambda: self.calls().count("reload") == round + 1, 1 + 1 + SLACK, "networkd asked to reload")
+            self.poll(lambda: not (self.run_folder / "down").exists(), 1, "run/down gone")
+            self.assertTrue(self.mpc_link_up())
+            self.assertEqual(self.changes(), [])
+            self.assertEqual(self.guard(), 0)
+            self.assertEqual(list(self.drop_ins.iterdir()), [])
+            self.assertEqual(self.in_force()["policy"], "always-up")
+        self.assertEqual(self.log().count("could not be told to leave the link down (networkctl reload ended with 1)"), 1,
+                         self.log())
+        self.assertNotIn(RELINKED, self.log())
+        refused.unlink()
+        server = self.sharing()
+        self.ended_by_need(server)
+        self.poll(lambda: not self.mpc_link_up(), 1 + 1 + SLACK, "the link turned off")
+        refused.touch()
+        self.poll(self.mpc_link_up, DOWN + SLACK, "the link on again")
+        self.poll(lambda: "would not take its own setting back" in self.log(), 1, "the failure said")
+        self.assertFalse((self.drop_ins / DROP_IN).exists())
+        self.assertEqual(self.in_force()["policy"], "manual")  # not reloaded: still in force
+        self.assertTrue((self.run_folder / "down").exists())
+        time.sleep(2 + 1)  # tried again, refused again
+        self.assertGreaterEqual(self.calls().count("reload"), 2 + 3, self.calls())
+        refused.unlink()
+        self.networkd_as_it_was(within=2 + 2 * TAKES + SLACK)  # at the next try
+        self.poll(lambda: not (self.run_folder / "down").exists(), 1, "run/down gone")
+        self.assertEqual(self.guard(), 0)
+        self.assertEqual(self.log().count("would not take its own setting back"), 1, self.log())
+        self.assertEqual([kind for kind, _ in self.changes()], ["down", "up"])
 
     # Which ends of a lease turn the link off and on: its router's silence (above) and need()'s look; not a refusal
     # (the one refused answers in the MPC's range), a NAK, a lease udhcpc could not keep, or Melodee stopping.
@@ -871,7 +1248,7 @@ class LeaseTests(unittest.TestCase):
         server.wait()
         self.inside(self.pc, "ip addr flush dev c0")
         self.assertFalse(self.need(20000)[0])  # its look unanswered, then a patient ask that finds no lease
-        self.poll(self.reached, 1 + DOWN + 5 + SLACK, "192.168.155.1 answering the computer")
+        self.poll(self.reached, 1 + 1 + DOWN + 5 + SLACK, "192.168.155.1 answering the computer")
         self.assertEqual([kind for kind, _ in self.changes()], ["down", "up"], self.changes())
         self.assertEqual(self.log().count(RELINKED), 1, self.log())
 

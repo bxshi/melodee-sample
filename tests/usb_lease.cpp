@@ -3,9 +3,10 @@
 // The lease on the MPC's USB-C network (src/melodee/net/usb_lease.h), for tests/test_usb_lease.py:
 //
 //   usb_lease --checks       what an offer, a program's path and a name server list may be (plain C++)
-//   usb_lease IFACE RUN UDHCPC IP EVERY_MS VERIFY_MS ROUTER_MS
-//                            a UsbLease on IFACE (UDHCPC and IP each a comma-separated list of where to look; its
-//                            router looked at every ROUTER_MS while a lease is held), driven by lines on stdin:
+//   usb_lease IFACE RUN UDHCPC IP EVERY_MS VERIFY_MS ROUTER_MS NETWORKCTL DROP_INS
+//                            a UsbLease on IFACE (UDHCPC, IP and NETWORKCTL each a comma-separated list of where to
+//                            look; its router looked at every ROUTER_MS while a lease is held; DROP_INS the folder
+//                            systemd-networkd reads drop-ins from), driven by lines on stdin:
 //
 //     start | start noraw | stop | need MS | need MS stop | state | names | peer A.B.C.D | serve PORT | mdns | quit
 //
@@ -130,6 +131,32 @@ int run_checks() {
     const std::vector<Range> more = {kept[0], {a("10.0.0.1"), a("255.0.0.0")}}; // another address the interface has
     check(!check_offer("10.42.0.17", "255.255.255.0", "10.42.0.1", "", more, o, why), "a range the interface has already");
 
+    // systemd-networkd's answer (networkctl --json=short status usb0), as systemd 255 gives it: the top level alone.
+    std::string file, policy;
+    const std::string mpc = R"({"Index":3,"Name":"usb0","AlternativeNames":[],"Type":"ether","Flags":69699,)"
+                            R"("AdministrativeState":"configured","NetworkFile":"/usr/lib/systemd/network/50-usb-gadget.network",)"
+                            R"("NetworkFileDropins":[],"RequiredForOnline":true,"RequiredOperationalStateForOnline":["degraded","routable"],)"
+                            R"("RequiredFamilyForOnline":"any","ActivationPolicy":"always-up","Addresses":[{"Family":2,)"
+                            R"("Address":[192,168,155,1],"PrefixLength":28,"ConfigSource":"static"}],"DHCPServer":{"PoolOffset":1,)"
+                            R"("Leases":[{"Hostname":"mac\", \"ActivationPolicy\": \"manual"}]}})" "\n";
+    check(networkd_link(mpc, "usb0", file, policy) && file == "/usr/lib/systemd/network/50-usb-gadget.network" && policy == "always-up",
+          "networkd's answer: the network file and the policy in force");
+    check(networkd_link(R"( { "ActivationPolicy" : "manual" , "Name":"usb0","NetworkFile":"\/run\/x.network" } )", "usb0", file, policy)
+              && file == "/run/x.network" && policy == "manual", "in any order, spaced, escaped");
+    check(networkd_link(R"({"Name":"usb0","NetworkFile":"/a.network"})", "usb0", file, policy) && policy.empty(), "no policy said");
+    check(networkd_link(R"({"Nested":{"Name":"usb0","NetworkFile":"/x.network","ActivationPolicy":"manual"},"Name":"usb0",)"
+                        R"("NetworkFile":"/a.network","ActivationPolicy":"always-up"})", "usb0", file, policy)
+              && file == "/a.network" && policy == "always-up", "what is nested is not taken");
+    check(networkd_link(R"({"Name":"usb0","NetworkFile":"/a.network\n.network"})", "usb0", file, policy)
+              && file.find('\n') == std::string::npos && file.find('\x01') != std::string::npos, "an escaped control character kept as one");
+    for (const char* bad : {R"({"Name":"usb1","NetworkFile":"/a.network"})", R"({"Name":"usb0"})", R"({"Name":"usb0","NetworkFile":null})",
+                            R"({"Name":"usb0","NetworkFile":""})", R"({"Name":"usb0","NetworkFile":"/a.network")", R"([{"Name":"usb0"}])",
+                            R"({"Name":"usb0","NetworkFile":"/a.network",})", R"({"Name":"usb0" "NetworkFile":"/a.network"})",
+                            R"({"Name":"usb0","NetworkFile":"/a.network","X":"\q"})", R"({"Name":"usb0","NetworkFile":"/a.network","X":})",
+                            "", "Failed to connect to bus", "{}"}) {
+        check(!networkd_link(bad, "usb0", file, policy), "networkd's answer refused");
+    }
+
     // Where udhcpc and ip are: the first absolute path that is a program.
     check(program_at({"/no/such/udhcpc", "/bin/sh"}) == "/bin/sh", "the first program there");
     check(program_at({"sh", "bin/sh", "./sh", "", "/no/such/sh"}).empty(), "a path not absolute is never taken");
@@ -152,8 +179,8 @@ int run_checks() {
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--checks") return run_checks();
-    if (argc != 8) {
-        std::cerr << "usage: usb_lease --checks | IFACE RUN UDHCPC IP EVERY_MS VERIFY_MS ROUTER_MS\n";
+    if (argc != 10) {
+        std::cerr << "usage: usb_lease --checks | IFACE RUN UDHCPC IP EVERY_MS VERIFY_MS ROUTER_MS NETWORKCTL DROP_INS\n";
         return 2;
     }
     LeaseSetup setup;
@@ -163,6 +190,8 @@ int main(int argc, char** argv) {
     setup.every_ms = unsigned(std::atoi(argv[5]));
     setup.verify_ms = unsigned(std::atoi(argv[6]));
     setup.router_ms = unsigned(std::atoi(argv[7]));
+    setup.networkctl = list_of(argv[8]);
+    setup.network_drop_ins = argv[9];
     const int marker = ::open((setup.run + ".marker").c_str(), O_RDWR | O_CREAT, 0600); // inherited by any child not closing it
     if (marker < 0) {
         std::perror("marker");
