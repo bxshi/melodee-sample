@@ -24,13 +24,13 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
   - Their own pages and **My Presets** work with the MPC's controls. The project keeps each module's settings.
   - Modules and everything they save are in `Melodee/Schwung` on the card.
   - Tools and overtake modules are Move only, and the tab says which few others cannot run on the MPC, and why: Structor, StreamRTSP and AirPlay. Radio Garden runs, with the computer's internet.
-  - Webstream searches and plays: installing it installs a Python of its own with it, into its folder on the card (about 26 MB more to download, 41 MB on the card). A Webstream installed before says so on its row: **Install again**. Not yet confirmed on the MPC.
+  - Webstream searches and plays: installing it installs a Python of its own with it, into its folder on the card (about 26 MB more to download, 41 MB on the card). A Webstream installed before says so on its row: **Install again**.
   - A module's keys and tokens are typed in its settings on the tab (**Details**, **Settings**) and kept on the card; one saved is used from the next time the module is loaded. Webstream's Crate Dig needs a free Discogs token, and its Freesound source a free Freesound key.
   - A module that listens to the input hears the source chosen on Record (Mic, Rear or USB) at its gain, at 44.1 kHz only. With Resample or a track as the source it hears silence.
   - A slot whose module is no longer on the card says **NOT INSTALLED**; **WON'T OPEN** is for a module that is there but does not open. Install it again and load the project again.
   - The plug-in picker opens where you last left it for instruments, effects and MIDI FX, each with its own folder. After a restart it starts at the top.
-  - A module that starts a program of its own, such as Radio Garden, is meant to no longer make the sound drop out. Not yet confirmed on the MPC.
-  - A Mac can be left without an address on the cable when it stops sharing its internet. When nothing on the cable answers the MPC after sharing stops, Melodee turns the MPC's USB network off for five seconds and on again, once, as unplugging the cable would, within about half a minute and with nothing to press. Not yet confirmed with a Mac: if melodee.local still does not open, unplug the USB-C cable and plug it back in.
+  - A module that starts a program of its own, such as Radio Garden, no longer makes the sound drop out.
+  - A Mac can be left without an address on the cable when it stops sharing its internet. When nothing on the cable answers the MPC after sharing stops, Melodee turns the MPC's USB network off for five seconds and on again, once, as unplugging the cable would, within about half a minute and with nothing to press. If melodee.local still does not open, unplug the USB-C cable and plug it back in.
 
 ### Changed
 
