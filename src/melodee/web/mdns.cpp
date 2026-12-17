@@ -129,13 +129,14 @@ void put_txt(std::vector<uint8_t>& out, uint32_t ttl, bool legacy) {
 // One of the MPC's addresses, and the index of its interface.
 struct Here { OwnAddress at; unsigned index; };
 
-// The MPC's IPv4 addresses on interfaces that are up, loopback aside (usb0; the radios are off): an interface's own
-// address before those with a label of their own (name:label, as the lease's, net/usb_lease.h), else as the kernel
-// lists them, so the first is the MPC's own. Only the first's interface's: the group is joined there alone
+// The MPC's IPv4 addresses on interfaces that are up, loopback aside (usb0, or a USB Ethernet adapter's; the radios are
+// off): an interface's own address before those with a label of their own (name:label, as the lease's,
+// net/usb_lease.h), else as the kernel lists them. Only first_interface()'s: the group is joined there alone
 // (join_group()), so only what is answered is announced. With one address an interface, as before there were more
 // (a Move's USB-C beside its Wi-Fi: the first alone).
 std::vector<Here> own_addresses() {
     std::vector<Here> found, labelled;
+    std::vector<Candidate> candidates;
     ifaddrs* all = nullptr;
     if (getifaddrs(&all) != 0) return found;
     for (ifaddrs* i = all; i; i = i->ifa_next) {
@@ -146,11 +147,12 @@ std::vector<Here> own_addresses() {
         const Here here {{reinterpret_cast<sockaddr_in*>(i->ifa_addr)->sin_addr.s_addr, mask},
                          if_nametoindex(name.substr(0, colon).c_str())};
         (colon == std::string::npos ? found : labelled).push_back(here);
+        candidates.push_back({here.index, (i->ifa_flags & IFF_RUNNING) != 0, colon != std::string::npos});
     }
     freeifaddrs(all);
     found.insert(found.end(), labelled.begin(), labelled.end());
     if (!found.empty()) {
-        const unsigned first = found.front().index;
+        const unsigned first = candidates[first_interface(candidates)].index;
         found.erase(std::remove_if(found.begin(), found.end(), [&](const Here& one) { return one.index != first; }), found.end());
     }
     return found;
@@ -194,6 +196,14 @@ void send_from(int fd, const std::vector<uint8_t>& packet, const sockaddr_in& to
         ::sendto(fd, packet.data(), packet.size(), 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
 }
 } // namespace
+
+size_t first_interface(const std::vector<Candidate>& all) {
+    const auto rank = [](const Candidate& one) { return (one.running ? 0 : 2) + (one.labelled ? 1 : 0); };
+    size_t best = 0;
+    for (size_t i = 1; i < all.size(); ++i)
+        if (rank(all[i]) < rank(all[best])) best = i;
+    return best;
+}
 
 uint32_t address_for(uint32_t asker, const std::vector<OwnAddress>& own) {
     const OwnAddress* best = nullptr;

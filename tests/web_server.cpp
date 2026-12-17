@@ -83,6 +83,15 @@ int main() {
     check(address_for(ipv4("10.42.0.1"), nested) == ipv4("10.42.0.9") && address_for(ipv4("10.1.0.1"), nested) == ipv4("10.0.0.1"),
           "address_for: the narrowest range that holds the asker");
 
+    // The interface melodee.local is answered on: one with a cable first; among equals an interface's own address before
+    // a labelled one, then as the kernel lists them.
+    check(first_interface({}) == 0 && first_interface({{2, true, false}}) == 0, "first_interface: the only one");
+    check(first_interface({{2, false, false}, {3, true, false}}) == 1, "first_interface: the one with a cable");
+    check(first_interface({{2, true, false}, {3, true, false}}) == 0 && first_interface({{2, false, false}, {3, false, false}}) == 0,
+          "first_interface: the first among equals");
+    check(first_interface({{2, true, true}, {2, true, false}}) == 1, "first_interface: its own address before the lease's");
+    check(first_interface({{2, false, false}, {3, true, true}}) == 1, "first_interface: a cable before a name");
+
     // melodee.local's answers: an A question gets the address, anything else nothing.
     const uint32_t address = htonl(0xC0A89B01); // 192.168.155.1
     auto query = [](const char* name, uint16_t type, uint16_t id) {
