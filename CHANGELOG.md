@@ -26,6 +26,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
   - A slot whose module is no longer on the card says **NOT INSTALLED**; **WON'T OPEN** is for a module that is there but does not open. Install it again and load the project again.
   - The plug-in picker opens where you last left it for instruments, effects and MIDI FX, each with its own folder. After a restart it starts at the top.
   - A module that starts a program of its own, such as Radio Garden, is meant to no longer make the sound drop out. Not yet confirmed on the MPC.
+  - A Mac can be left without an address on the cable when it stops sharing its internet. When nothing on the cable answers the MPC after sharing stops, Melodee turns the MPC's USB network off for five seconds and on again, once, as unplugging the cable would, within about a minute and with nothing to press. Not yet confirmed with a Mac: if melodee.local still does not open, unplug the USB-C cable and plug it back in.
 
 ### Changed
 

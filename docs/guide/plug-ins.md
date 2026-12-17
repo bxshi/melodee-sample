@@ -464,7 +464,10 @@ asks at once.
   stops. **http://melodee.local** opens either way, up to about a minute
   after the change. While a Mac shares, **http://192.168.155.1** does not
   open.
-- If melodee.local does not open after you turn sharing off on a Mac, see
+- A Mac can be left without an address on the cable when you turn sharing
+  off. Melodee then turns the MPC's USB network off and on once, within
+  about a minute, as unplugging the cable would. If melodee.local still
+  does not open, see
   [Troubleshooting](exit-and-troubleshooting.md#troubleshooting).
 - While your computer shares, the web page answers that computer alone.
   File sharing, and Screen Mirror over the network while it is on, answer

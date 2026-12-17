@@ -35,7 +35,7 @@ namespace melodee::net {
 namespace {
 
 constexpr const char *script_name = "udhcpc.sh", *event_name = "event", *held_name = "held", *pid_name = "udhcpc.pid",
-                      *log_name = "udhcpc.log";
+                      *log_name = "udhcpc.log", *down_name = "down";
 // The route's marks, by which the kernel deletes it and nothing else: a protocol no routing daemon uses
 // (linux/rtnetlink.h names 0-18, 42, 99 and 186-192) and a metric below any default route a system would add.
 constexpr const char* route_protocol = "77";
@@ -43,6 +43,8 @@ constexpr const char* route_metric = "2048";
 constexpr unsigned route_metric_value = 2048;
 // The least time between two looks at the router that refusals asked for (may_ask()): no one keeps the thread busy.
 constexpr auto doubt_gap = std::chrono::milliseconds(2000);
+// The least time between two tries to turn on a link that would not come up (raise_link()).
+constexpr auto raise_gap = std::chrono::milliseconds(2000);
 
 // ---------------------------------------------------------------- addresses
 
@@ -501,10 +503,12 @@ void UsbLease::run() {
     setpriority(PRIO_PROCESS, id_t(syscall(SYS_gettid)), 5);
     child = {};
     have = cable = cable_known = false;
+    relink_due = lowered = false;
     misses = 0;
     event_seen.clear();
     refusal_said.clear();
     start_said.clear();
+    raise_said.clear();
     udhcpc_at = program_at(setup.udhcpc);
     ip_at = program_at(setup.ip);
     std::string why;
@@ -529,6 +533,7 @@ void UsbLease::run() {
         }
         pause(250);
     }
+    if (lowered) raise_link(); // one that would not come up: tried once more, else the next start does (run/down)
     end_child();
     drop();
     if (folder)
@@ -539,6 +544,11 @@ void UsbLease::run() {
 void UsbLease::look() {
     const auto at = Clock::now();
     const auto every = std::chrono::milliseconds(setup.every_ms);
+    // The link it turned off, where it would not come up again (or an earlier run's): tried again.
+    if (lowered && at >= next_raise) {
+        next_raise = at + raise_gap;
+        raise_link();
+    }
     // The cable: the interface up with a carrier. Gone, it takes the lease with it (and need() is answered by it).
     const std::string carrier = read_file("/sys/class/net/" + interface + "/carrier", 16);
     if (carrier.empty() || carrier[0] != '1') {
@@ -546,6 +556,7 @@ void UsbLease::look() {
         drop();
         cable = false;
         cable_known = true;
+        relink_due = false; // put back in, the computer asks again by itself
         {
             std::lock_guard<std::mutex> held(lock);
             wanted = false;
@@ -622,11 +633,14 @@ void UsbLease::look() {
                 drop();
                 misses = 0;
                 next_look = Clock::now(); // looked at again at once
+                relink_due = true;        // that look decides whether the link goes down and up (usb_lease.h)
                 if (for_need) { // need()'s ask follows, below
                     std::lock_guard<std::mutex> held(lock);
                     wanted = true;
                     for_need = false;
                 }
+            } else if (answer == 0) { // looked at again sooner: three in a row end it
+                next_router = at + std::chrono::milliseconds(std::min(setup.every_ms, setup.again_ms));
             }
             if (for_need) answer_need(answer > 0); // it answered: need() has its yes; it cannot tell: no
         }
@@ -647,7 +661,14 @@ void UsbLease::look() {
     }
     if (at < next_look) return;
     next_look = at + every;
-    if (someone_answers() > 0) return;
+    const int heard = someone_answers();
+    // The first look since a lease ended for its router: where no one answers in the MPC's range either, the computer
+    // may be one left with no address (a Mac that stopped sharing), which asks for one again as the link goes down and
+    // up. Once: whatever this look finds, the next ones leave the link alone.
+    const bool relink_now = relink_due && heard == 0;
+    relink_due = false;
+    if (relink_now) return relink();
+    if (heard > 0) return;
     ask(first || came);
 }
 
@@ -831,6 +852,7 @@ void UsbLease::take_event(const std::string& text) {
                  names.empty() ? "(none)" : names.c_str());
     refusal_said.clear();
     misses = 0;
+    relink_due = false;
     // Its router looked at again a look from now, or at once where it did not answer just now.
     next_router = router_heard_now ? Clock::now() + std::chrono::milliseconds(setup.every_ms) : Clock::now();
     publish(LeaseState::Held, &offer);
@@ -935,6 +957,39 @@ bool UsbLease::in_place(const Offer& given) const {
     return address && route;
 }
 
+bool UsbLease::link_up() const {
+    const std::string flags = read_file("/sys/class/net/" + interface + "/flags", 32);
+    return !flags.empty() && (std::strtoul(flags.c_str(), nullptr, 16) & IFF_UP);
+}
+
+void UsbLease::relink() {
+    {
+        std::lock_guard<std::mutex> held(lock);
+        if (stopping) return;
+    }
+    // Written first: whatever happens next, the link is turned on again (here, at stop(), or at the next start).
+    if (!write_file(setup.run + "/" + down_name, interface + "\n")) return;
+    lowered = true;
+    std::fprintf(stderr, "melodee: %s: the lease ended and no one answers in the MPC's range: the link goes down for %u s and up"
+                         " again, so the computer asks for an address\n", interface.c_str(), (setup.down_ms + 999) / 1000);
+    run_ip(ip_at, {"link", "set", interface, "down"});
+    pause(setup.down_ms); // cut short by stop(): the link comes up all the same
+    next_raise = Clock::now() + raise_gap;
+    raise_link();
+}
+
+bool UsbLease::raise_link() {
+    if (!link_up()) run_ip(ip_at, {"link", "set", interface, "up"});
+    if (!link_up()) {
+        say(raise_said, "the link would not come up again (" + ip_at + "): tried again every two seconds");
+        return false;
+    }
+    raise_said.clear();
+    lowered = false;
+    ::unlink((setup.run + "/" + down_name).c_str());
+    return true;
+}
+
 std::vector<Range> UsbLease::own_on_interface() const {
     // Every address the interface has but the lease's (systemd-networkd's 192.168.155.1/28, which may not be there yet).
     std::vector<Range> out;
@@ -958,6 +1013,13 @@ std::vector<Range> UsbLease::kept_now() const {
 }
 
 void UsbLease::clean_up_earlier() {
+    // The link an earlier run turned off and was ended before it turned it on (run/down names it): on again.
+    if (read_file(setup.run + "/" + down_name, 64) == interface + "\n") {
+        lowered = true;
+        if (raise_link()) std::fprintf(stderr, "melodee: %s: an earlier run left the link down: up again\n", interface.c_str());
+    } else {
+        ::unlink((setup.run + "/" + down_name).c_str());
+    }
     // A udhcpc an earlier run left (PR_SET_PDEATHSIG ends it with Melodee; this, where it did not): its pid file names
     // it, and its command line names our script.
     const std::string named = read_file(setup.run + "/" + pid_name, 32);

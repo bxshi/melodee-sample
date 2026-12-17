@@ -3316,9 +3316,28 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   lease: a second address on `usb0` (label `usb0:melodee`) and a default
   route (metric 2048, protocol 77), for this run only, taken away when
   the lease ends or Melodee stops; 192.168.155.1 and its DHCP server stay.
-  The lease's router is looked at every 30 s; three looks unanswered end
-  the lease. melodee.local answers each computer with the address in its
-  own range (`web/mdns.cpp` `address_for()`).
+  The lease's router is looked at every 30 s, and 5 s after the start of a
+  look it did not answer; three looks unanswered end the lease, about 13 s
+  after the first. melodee.local answers each computer with the address in
+  its own range (`web/mdns.cpp` `address_for()`).
+- **A computer left with no address** (`UsbLease::relink()`). A Mac that
+  stops sharing can keep no address on the cable: IPConfiguration still
+  holds the lease it had from the MPC's server before sharing began and
+  asks again only when the interface's link changes, as on a replug. So
+  the first look after a lease ended for its router, where no one answers
+  ARP in 192.168.155.0/28 either, takes `usb0` down for 5 s and up again,
+  once (never while a lease is held or someone answers in the range, and
+  not again until another lease has ended so). f_ncm tells the computer
+  "disconnected" and "connected" on that (`ncm_close()`/`ncm_open()`); the
+  USB audio, MIDI and card functions are untouched. The kernel keeps
+  192.168.155.1/28 while the link is down; systemd-networkd sees the
+  carrier go and come as on a replug (its DHCP server with it), ksmbd's
+  socket on `usb0` goes and comes, and the mDNS responder joins its group
+  again. `/run/melodee-net/down` names the link while it is down: `stop()`
+  brings it up first, and a start after Melodee was killed meanwhile
+  brings it up. Logged as "the link goes down for 5 s and up again".
+  Within about 55 s of sharing turned off, 35 s on average; not yet
+  checked with a Mac. Unplugging the cable is the fallback.
 - **Who the page answers** (`WebApp::only_from()`, `UsbLease::may_ask()`):
   loopback, the lease's router, and in 192.168.155.0/28 anyone while no
   lease is held, only the router's hardware address while one is; others
@@ -3329,7 +3348,7 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   no address in 192.168.155.0/28, so 192.168.155.1 does not answer it, and
   firmware 1.3's SSH (listening there alone) cannot be reached:
   `device.py` needs sharing off. Turned off, macOS can be left with no
-  working address on the cable until it is plugged in again.
+  working address on the cable (A computer left with no address, above).
 - **Names and HTTPS** (`net/https.*`). Fetches go through the MPC's own
   `libcurl.so.4`, opened at run time (none: each fetch fails with
   NoLibrary), https only, certificates always checked against the

@@ -47,12 +47,32 @@
 //
 // While a lease is held its router (the computer itself) is asked every 30 seconds, and at once when need() asks or
 // when someone in the MPC's range was refused (below): three ARP requests a second apart, the first answer ends it.
-// Three looks unanswered in a row (one, for need() or a refusal) end the lease, and it looks again at once: a computer
-// asleep (USB keeps its carrier) loses its lease in about a minute and a half, and has it again as above once awake.
-// need() is told yes only when the router answered or a lease came: where whether it answers cannot be told, the lease
-// is kept and need() told no. Its address and route are looked at every two seconds and put back where something took
-// them away (systemd-networkd drops foreign ones when it configures the link again). A cable that goes takes the lease
-// with it.
+// A look unanswered has the next come five seconds after it began; three unanswered in a row (one, for need() or a
+// refusal) end the lease, about 13 s after the first, 45 s after the computer went at the most, and it looks again at
+// once. A computer asleep (USB keeps its carrier) loses its lease so, and has it again as above once awake. need() is
+// told yes only when the router answered or a lease came: where whether it answers cannot be told, the lease is kept
+// and need() told no. Its address and route are looked at every two seconds and put back where something took them
+// away (systemd-networkd drops foreign ones when it configures the link again). A cable that goes takes the lease with
+// it.
+//
+// A Mac that stops sharing may be left with no address on the cable at all: macOS's IPConfiguration still holds the
+// lease it had from the MPC's server before sharing began, the address is gone from the interface, and it asks again
+// only when the interface's link changes, as a replug does (bootp's IPConfiguration.bproj: on the link inactive past
+// LINK_INACTIVE_WAIT_SECS it forgets the address, on the link active again it asks, INIT-REBOOT). The MPC can make
+// that change itself: the interface down, its NCM function tells the computer "disconnected", and up, "connected"
+// (f_ncm.c ncm_close()/ncm_open() through u_ether.c eth_stop()/eth_open(), in the 6.12 and 6.18 kernels of firmware
+// 1.3 and 1.4); the USB audio, MIDI and card functions on the cable are not touched. So the first look after a lease
+// ended for its router, the cable still in, where no one answers in the MPC's range, turns the link off for five
+// seconds and on again (`ip link set usb0 down`, `up`), once: never while a lease is held or someone answers in the
+// range, and never again until another lease has ended so. A computer asleep then has its link turned off and on once
+// while it sleeps, which it does not see. Nothing else changes on the MPC: its address stays (the kernel keeps an
+// interface's IPv4 addresses while it is down and puts their routes back as it comes up), and systemd-networkd sees
+// the carrier go and come back, as a cable pulled and put back gives it, on which it configures the link again, its
+// DHCP server with it (its version on the MPC unknown here: checked on the MPC); the SMB server's socket on the interface goes and comes with it (ksmbd's netdev events), sshd's listening
+// socket is not closed, and melodee.local's responder joins its group again (web/mdns.cpp). run/down says the link is
+// off while it is: stop() turns it on before it returns, and where Melodee was killed meanwhile, the next start does.
+// The computer is answered at 192.168.155.1 once the lease has ended, a second of ARP, the five seconds and its own
+// DHCP: within about 55 s of sharing turned off, 35 s on average.
 //
 // Who may ask Melodee (may_ask()): loopback; the lease's router, the computer as it is on its own network; and in the
 // MPC's own range, anyone while no lease is held (a device the computer bridges into it as well). While a lease is
@@ -97,6 +117,10 @@ struct LeaseSetup {
     unsigned arp_ms = 1000;               // an ARP request's wait for its answer: one a look in the range, three at the
                                           // router
     unsigned verify_ms = 2000;            // a lease held: its address and route looked at
+    unsigned again_ms = 5000;             // a look its router did not answer: the next, from its start (every_ms where
+                                          // that is sooner)
+    unsigned down_ms = 5000;              // the link off, once a lease ended and no one answers (above): longer than
+                                          // the 4 s older macOS waited before it took a link as gone
     std::vector<Range> kept = {{htonl(0xc0a89b00u), htonl(0xfffffff0u)}}; // never leased: the MPC's 192.168.155.0/28
 };
 
@@ -148,6 +172,9 @@ private:
     void say(std::string& said, const std::string& text); // logged where it is not what was said last
     void clean_up_earlier();
     bool write_script(std::string& why);
+    void relink();                   // the link off for setup.down_ms and on again, run/down saying so meanwhile
+    bool raise_link();               // the link on, run/down taken away once it is: false where it would not come up
+    bool link_up() const;            // the interface up (IFF_UP)
 
     const std::string interface, label;
     const LeaseSetup setup;
@@ -171,9 +198,11 @@ private:
     Offer offer;
     std::string event_seen;
     std::string udhcpc_at, ip_at;      // where they are (program_at())
-    Clock::time_point next_look {}, next_verify {}, next_router {}, next_doubt {};
+    Clock::time_point next_look {}, next_verify {}, next_router {}, next_doubt {}, next_raise {};
     unsigned misses = 0;               // the router's looks unanswered in a row
-    std::string refusal_said, start_said, arp_said; // what was logged last of each
+    bool relink_due = false;           // a lease ended for its router: the next look in the MPC's range decides
+    bool lowered = false;              // the link is off by Melodee's doing (run/down), to be turned on
+    std::string refusal_said, start_said, arp_said, raise_said; // what was logged last of each
     bool usable = false;               // the script is written, its folder is ours, and udhcpc and ip are there
 };
 

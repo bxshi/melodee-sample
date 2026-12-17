@@ -10,10 +10,16 @@ rights to make namespaces and BusyBox, and is skipped with the reason without th
 
     docker run --rm --platform linux/arm64 --cap-add NET_ADMIN --cap-add SYS_ADMIN --security-opt seccomp=unconfined \\
         --security-opt apparmor=unconfined -v "$PWD:/work" -w /work melodee-builder sh -c 'apt-get update && \\
-        apt-get install -y --no-install-recommends busybox iproute2 && python3 -m unittest tests.test_usb_lease -v'
+        apt-get install -y --no-install-recommends busybox iproute2 iputils-ping && \\
+        python3 -m unittest tests.test_usb_lease -v'
 
 The lease looks every 30 s; here every 4 s, and the waits of 40 s and 90 s are cut to match. $MELODEE_LEASE_REAL=1
 runs them at the real interval. The tests print nothing of their own: what they measure is in what they assert.
+A computer that stops sharing as a Mac does (the brief of task 8D) keeps no address on the cable and asks for one again
+only when the cable's link goes down and up: a watcher in its namespace (`computer()`) stands in for macOS's
+IPConfiguration, and the MPC's own DHCP server (systemd-networkd's) is BusyBox's udhcpd in the MPC's namespace
+(`mpc_server()`). The veth pair carries the link as the MPC's gadget does: the MPC's end down, the computer's end
+loses its carrier (f_ncm's NETWORK_CONNECTION notification).
 One more namespace, "other", stands for a device the computer bridges to (its Wi-Fi shared too): a macvlan on the
 computer's end of the cable, with a hardware address of its own. The driver serves a page that answers as the web
 page's gate does (web/web_app.h only_from() with UsbLease::may_ask()), so a request is a real one: the kernel's entries
@@ -43,6 +49,18 @@ EVERY = 30.0 if REAL else 4.0
 # (BusyBox's udhcpd offers after its own ARP check of the address, about two).
 PROMISED = EVERY + 5
 SLACK = 1.0
+# After a look its router does not answer, the next comes sooner (LeaseSetup::again_ms, 5 s from the start of the one
+# before, or the look's own interval where that is shorter); three unanswered in a row end the lease.
+AGAIN = min(EVERY, 5.0)
+# Sharing turned off to the lease's end, at the most: the router's next look and two more, three ARP requests a second
+# apart each.
+ENDED = EVERY + 2 * AGAIN + 3
+DOWN = 5.0  # LeaseSetup::down_ms: the link off, once a lease ended and no one answers in the MPC's range
+# Sharing turned off to 192.168.155.1 answering a computer left with no address: the lease's end, the look that decides
+# (a second of ARP), the link off and on, and the computer's DHCP from the MPC's server (BusyBox's udhcpd checks the
+# address by ARP before it offers it, about two seconds).
+REACHED = ENDED + 1 + DOWN + 5 + SLACK
+RELINKED = "the link goes down"  # what the lease logs, once, as it turns the link off and on
 OWN_RANGE = {f"192.168.155.{n}" for n in range(2, 15)}  # every address of the MPC's /28 but its own, .1
 PAGE = 8099  # the driver's page (`serve`)
 BRIDGE = "02:00:00:00:02:01"  # a bridge's own hardware address, as macOS's bridge100 has one
@@ -174,6 +192,47 @@ try:
     print(out.split(b"\r\n\r\n", 1)[-1].decode() or "none")
 except OSError:
     print("none")
+"""
+
+# Prints a line for each ARP request on DEVICE from SENDER as it comes: its time from the start and the address asked
+# for. Prints "watching" once it listens.
+ARP_WATCH = r"""
+import socket, sys, time
+s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0806))
+s.bind((sys.argv[1], 0))
+start = time.time()
+print("watching", flush=True)
+while True:
+    frame, where = s.recvfrom(65535)
+    if where[2] != socket.PACKET_OUTGOING and frame[20:22] == b"\x00\x01" and socket.inet_ntoa(frame[28:32]) == sys.argv[2]:
+        print(round(time.time() - start, 2), socket.inet_ntoa(frame[38:42]), flush=True)
+"""
+
+# The computer as a Mac that stopped sharing (macOS's IPConfiguration, bootp's dhcp.c: DHCP again on the link going
+# inactive and active, as a replug does, and on nothing else): notes in RECORD each change of DEVICE's carrier with its
+# time (time.monotonic()), and on each that brings it up, asks for an address with BusyBox's udhcpc and SCRIPT ("-": a
+# computer that asks nothing). Prints "watching" once it does.
+COMPUTER = r"""
+import subprocess, sys, time
+device, record, udhcpc, script = sys.argv[1:5]
+def carrier():
+    try:
+        with open(f"/sys/class/net/{device}/carrier") as f:
+            return f.read().strip() == "1"
+    except OSError:
+        return False
+was = carrier()
+print("watching", flush=True)
+while True:
+    now = carrier()
+    if now != was:
+        with open(record, "a") as f:
+            f.write(("up" if now else "down") + " %.2f\n" % time.monotonic())
+        if now and script != "-":
+            subprocess.Popen([udhcpc, "-i", device, "-n", "-q", "-t", "5", "-T", "2", "-s", script],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        was = now
+    time.sleep(0.02)
 """
 
 LISTEN = r"""
@@ -408,6 +467,73 @@ class LeaseTests(unittest.TestCase):
         self.assertEqual(self.need(20000)[0], True, self.log()[-2000:])
         return self.state()[1]
 
+    def mpc_server(self):
+        """The MPC's own DHCP server (systemd-networkd's) in its range, 192.168.155.2 to .14, in its namespace."""
+        conf = self.work / "mpc-udhcpd.conf"
+        conf.write_text(f"start 192.168.155.2\nend 192.168.155.14\ninterface m0\nlease_file {self.work}/mpc-leases\n"
+                        f"pidfile {self.work}/mpc-udhcpd.pid\nopt subnet 255.255.255.240\nopt lease 3600\n")
+        (self.work / "mpc-leases").touch()
+        return self.background(self.mpc, str(self.bin / "udhcpd"), "-f", str(conf))
+
+    def computer(self, asks=True):
+        """The computer as a Mac after it stops sharing (COMPUTER): it keeps no address on the cable, and asks the MPC's
+        server for one only when the cable's link goes down and up (`asks`; False, it asks nothing). Each change of the
+        link it sees is in changes()."""
+        self.record = self.work / "link-changes"
+        script = self.work / "computer.sh"
+        script.write_text('#!/bin/sh\ncase "$1" in bound|renew)\n'
+                          '    ip addr flush dev "$interface" && ip addr add "$ip/$mask" dev "$interface" ;;\nesac\n')
+        script.chmod(0o755)
+        p = self.background(self.pc, sys.executable, "-c", COMPUTER, "c0", str(self.record), str(self.bin / "udhcpc"),
+                            str(script) if asks else "-")
+        self.assertEqual(p.stdout.readline().strip(), "watching")
+
+    def changes(self):
+        """The changes of the cable's link the computer saw: ("down" or "up", its time.monotonic()), in turn."""
+        if not self.record.exists():
+            return []
+        return [(kind, float(at)) for kind, at in (line.split() for line in self.record.read_text().splitlines())]
+
+    def reached(self):
+        """Whether the computer reaches 192.168.155.1: one ping."""
+        return self.inside(self.pc, "ping -c 1 -W 1 192.168.155.1 >/dev/null 2>&1 && echo up", check=False).strip() == "up"
+
+    def computer_address(self):
+        words = self.inside(self.pc, "ip -4 -o addr show dev c0").split()
+        return words[words.index("inet") + 1].split("/")[0] if "inet" in words else ""
+
+    def mpc_link_up(self):
+        """Whether the MPC's end of the cable is up (IFF_UP)."""
+        shown = self.inside(self.mpc, "ip -o link show m0")
+        return "UP" in shown.split("<", 1)[1].split(">", 1)[0].split(",")
+
+    def watch_arp(self, sender):
+        """ARP_WATCH on the computer's end: requests from `sender`, read with arp_requests()."""
+        p = subprocess.Popen(["ip", "netns", "exec", self.pc, sys.executable, "-c", ARP_WATCH, "c0", sender],
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.processes.append(p)
+        self.arp_text = b""
+        self.assertEqual(self.arp_requests(p, 1, 10), [["watching"]])
+        return p
+
+    def arp_requests(self, p, count, seconds):
+        """The next `count` lines `p` prints, each as its words, read as they come; fails after `seconds`."""
+        lines, until = [], time.monotonic() + seconds
+        while len(lines) < count:
+            while b"\n" in self.arp_text and len(lines) < count:
+                line, self.arp_text = self.arp_text.split(b"\n", 1)
+                lines.append(line.decode().split())
+            if len(lines) == count:
+                break
+            left = until - time.monotonic()
+            self.assertGreater(left, 0, f"{count} ARP requests not within {seconds:g} s: {lines}")
+            ready, _, _ = select.select([p.stdout], [], [], left)
+            if ready:
+                chunk = os.read(p.stdout.fileno(), 4096)
+                self.assertTrue(chunk, "the watcher ended")
+                self.arp_text += chunk
+        return lines
+
     # ------------------------------------------------------------------ the lease
 
     def test_lease_held_beside_the_own_address(self):
@@ -508,6 +634,100 @@ class LeaseTests(unittest.TestCase):
         self.assertNotEqual(self.state()[0], "held")
         self.assertEqual(self.ours(), ("", ""))
 
+    def test_sharing_turned_off_leaving_the_computer_no_address(self):
+        # As a Mac stops sharing: its bridge and server go, and it is left with no address on the cable, asking for one
+        # only when the link goes down and up (the brief of task 8D). Once its lease has ended and no one answers in
+        # the MPC's range, the lease turns the link off and on, once: the computer asks the MPC's own server, and
+        # 192.168.155.1 and melodee.local answer it again, with nothing pressed.
+        self.mpc_server()
+        self.computer()
+        server = self.sharing()
+        self.start_driver()
+        self.assertEqual(self.say("mdns"), "mdns ok")
+        address = self.held()
+        time.sleep(EVERY + 1)  # held, its router answering each look: the link left alone
+        self.assertEqual(self.changes(), [])
+        self.assertEqual(self.state()[:2], ["held", address])
+        server.kill()
+        server.wait()
+        self.inside(self.pc, "ip addr flush dev c0")
+        self.assertFalse(self.reached())
+        took = self.poll(self.reached, REACHED, "192.168.155.1 answering the computer")
+        seen = self.changes()
+        self.assertEqual([kind for kind, _ in seen], ["down", "up"], seen)
+        self.assertGreater(seen[1][1] - seen[0][1], DOWN - 0.5, seen)
+        self.assertLess(seen[1][1] - seen[0][1], DOWN + 1.5, seen)
+        mine = self.computer_address()
+        self.assertTrue(mine.startswith("192.168.155."), mine)
+        self.poll(lambda: self.ask_name(mine) == ["192.168.155.1", "192.168.155.1"], 10, "melodee.local answered")
+        self.assertEqual(self.log().count(RELINKED), 1, self.log())
+        self.assertLess(took, REACHED)
+        # Once: the computer answering in the range, the looks after leave the link alone.
+        time.sleep(EVERY + 2)
+        self.assertEqual(len(self.changes()), 2, self.changes())
+        self.assertEqual(self.state()[0], "none")
+        # Sharing turned on again: a lease again, as for sharing turned on while plugged in.
+        self.sharing()
+        self.wait_for("held", PROMISED + SLACK)
+        self.assertTrue(self.state()[1].startswith(LEASED))
+        self.assertEqual(len(self.changes()), 2, self.changes())
+
+    def test_the_link_is_left_alone_while_the_computer_answers_in_the_range(self):
+        # Sharing turned off, the computer at once in the MPC's range (as Windows and Linux are, and a Mac that keeps
+        # its address): the lease ends, and the look after finds it there.
+        self.computer(asks=False)
+        server = self.sharing()
+        self.start_driver()
+        self.held()
+        self.stops_sharing(server)
+        self.poll(lambda: self.state()[0] != "held", ENDED + SLACK, "the lease ended")
+        time.sleep(EVERY + 2)
+        self.assertEqual(self.changes(), [])
+        self.assertNotIn(RELINKED, self.log())
+
+    def test_the_link_is_left_alone_for_a_computer_that_never_shared(self):
+        # No lease ever held, so none ended: a computer with no address at all (each look asks it by DHCP), then one
+        # in the MPC's range.
+        self.computer()
+        self.start_driver()
+        sniffer = self.sniff(2 * EVERY + 2)
+        self.assertGreaterEqual(len(self.heard(sniffer, 2 * EVERY + 2)["dhcp"]), 2)
+        self.plain_computer()
+        time.sleep(EVERY + 2)
+        self.assertEqual(self.changes(), [])
+        self.assertNotIn(RELINKED, self.log())
+
+    def test_the_link_is_never_left_down(self):
+        # stop() while the link is off turns it on at once. Melodee killed meanwhile: what it left, run/ says, and the
+        # next start turns the link on.
+        server = self.sharing()
+        self.start_driver()
+        self.held()
+        server.kill()
+        server.wait()
+        self.inside(self.pc, "ip addr flush dev c0")
+        self.poll(lambda: not self.mpc_link_up(), ENDED + 2 + SLACK, "the link turned off")
+        start = time.monotonic()
+        self.assertEqual(self.say("stop"), "stopped")
+        self.assertLess(time.monotonic() - start, 2)
+        self.assertTrue(self.mpc_link_up())
+        self.assertEqual(sorted(p.name for p in self.run_folder.iterdir()), ["udhcpc.log"])
+        server = self.sharing()
+        self.assertEqual(self.say("start"), "started")
+        self.held()
+        server.kill()
+        server.wait()
+        self.inside(self.pc, "ip addr flush dev c0")
+        self.poll(lambda: not self.mpc_link_up(), ENDED + 2 + SLACK, "the link turned off")
+        self.driver.send_signal(signal.SIGKILL)
+        self.assertEqual(self.driver.wait(5), -signal.SIGKILL)
+        time.sleep(DOWN + 1)
+        self.assertFalse(self.mpc_link_up())  # no one else turns it on
+        self.start_driver()
+        self.poll(self.mpc_link_up, 5, "the link on again at the next start")
+        self.looked()
+        self.assertIn("left the link down", self.log())
+
     def test_another_device_refused_again_and_again_keeps_a_good_lease(self):
         # A device the computer bridges to, in the MPC's range, asks the page over and over: each time refused for now,
         # and the lease looks at its router at most once every two seconds; the router answers, and the lease stays.
@@ -583,20 +803,28 @@ class LeaseTests(unittest.TestCase):
 
     def asleep_until_the_lease_ends(self, server):
         """A lease held, then the computer asleep for longer than three looks: the lease ends, and a look asks by DHCP
-        while it sleeps (nobody answers in the range)."""
+        while it sleeps (nobody answers in the range; the first look after the end turns the link off and on, once)."""
         self.start_driver()
         self.held()
         self.asleep(server)
         self.poll(lambda: self.state()[0] != "held", 3 * (EVERY + 3) + 3, "the lease ended")
-        sniffer = self.sniff(EVERY + 5)
-        self.assertTrue(self.heard(sniffer, EVERY + 5)["dhcp"], "asked while it sleeps")
+        sniffer = self.sniff(EVERY + 5 + DOWN)
+        self.assertTrue(self.heard(sniffer, EVERY + 5 + DOWN)["dhcp"], "asked while it sleeps")
 
     def test_a_computer_back_from_sleep_still_sharing_has_its_lease(self):
         server = self.sharing()
+        self.computer(asks=False)
         self.asleep_until_the_lease_ends(server)
+        # Asleep, no one answers in the MPC's range once its lease has ended: the link turned off and on once, and not
+        # again however long it sleeps.
+        self.assertEqual([kind for kind, _ in self.changes()], ["down", "up"])
+        time.sleep(EVERY + 2)
+        self.assertEqual(len(self.changes()), 2)
         self.awake(server)
         self.wait_for("held", PROMISED + SLACK)
         self.assertTrue(self.state()[1].startswith(LEASED))
+        self.assertEqual(len(self.changes()), 2)
+        self.assertEqual(self.log().count(RELINKED), 1, self.log())
 
     def test_a_computer_back_from_sleep_not_sharing_is_sent_no_dhcp(self):
         server = self.sharing()
@@ -776,18 +1004,33 @@ class LeaseTests(unittest.TestCase):
         server = self.sharing()
         self.start_driver()
         address = self.held()
-        # A look the router does not answer (three ARP requests) is not enough to end it.
+        # A look the router does not answer (three ARP requests) is not enough to end it: the next, sooner, answered.
         self.inside(self.pc, "ip link set c0 arp off")
-        sniffer = self.sniff(EVERY + 3.5)  # at least one look, at most two, unanswered
-        asked = [at for at, sender, _ in self.heard(sniffer, EVERY + 3.5)["arp"] if sender == address]
+        watcher = self.watch_arp(address)
+        self.arp_requests(watcher, 3, EVERY + 5)  # one look's three, unanswered
         self.inside(self.pc, "ip link set c0 arp on")
-        self.assertGreaterEqual(len(asked), 3, asked)
+        time.sleep(AGAIN + 1)
         self.assertEqual(self.state()[:2], ["held", address])
         # Sharing turned off: a few looks unanswered, and the lease ends.
         self.stops_sharing(server)
-        self.poll(lambda: self.state()[0] != "held", 3 * (EVERY + 3) + 3, "the lease ended")
+        self.poll(lambda: self.state()[0] != "held", ENDED + SLACK, "the lease ended")
         self.assertEqual(self.ours(), ("", ""))
         self.assertEqual(self.say("names"), "names -")
+
+    def test_a_router_unanswered_is_looked_at_again_sooner(self):
+        # Looks at the router every 30 s while it answers; once one goes unanswered, the next two come five seconds
+        # apart, so a computer gone ends its lease about 13 s after its first unanswered look, not 63 s.
+        server = self.sharing()
+        self.start_driver(every=max(EVERY, 20))
+        address = self.held()
+        self.stops_sharing(server)
+        watcher = self.watch_arp(address)
+        first = self.arp_requests(watcher, 1, max(EVERY, 20) + 5)
+        since = time.monotonic()
+        self.assertEqual(first[0][1], "192.168.2.1")
+        took = self.poll(lambda: self.state()[0] != "held", 2 * 5 + 3 + SLACK, "the lease ended")
+        self.assertGreater(time.monotonic() - since, 2 * 5, "ended before three looks")
+        self.assertLess(took, 2 * 5 + 3 + SLACK)
 
     def test_need_looks_at_the_router_at_once(self):
         server = self.sharing()
