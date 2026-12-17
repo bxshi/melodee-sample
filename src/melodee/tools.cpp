@@ -27,6 +27,7 @@
 #include "melodee/shell/pads_in_view.h"
 #include "melodee/shell/mute_mode.h"
 #include "melodee/shell/project_store.h"
+#include "melodee/shell/module_list.h"
 #include "melodee/shell/project_samples.h"
 #include "melodee/shell/set_overview.h"
 #include "drivers/platform.h"
@@ -1006,6 +1007,89 @@ void plugin_listing(Snapshot& s) {
     v.files.back().plugins = 214; // a bundle of many: a row that opens
 }
 
+// GET MORE (pages/modules_page.cpp): Schwung's catalog as the manager would have it, demo modules of each kind and in
+// each state (installed, an update, files of one's own to add, Python with it and downloading, queued, Move only, not
+// working, needed by another), and the picker's Schwung folder with its Get more row.
+std::shared_ptr<schwung::ManagerState> modules_demo() {
+    auto st = std::make_shared<schwung::ManagerState>();
+    st->live = true; st->catalog_at = 1765900000; st->catalog_age = 120; st->network = "online";
+    st->card = "/media/card/Melodee/Schwung";
+    auto add = [&](const char* id, const char* name, const char* type, const char* latest, const char* author, const char* text) -> schwung::ModuleState& {
+        schwung::ModuleState m;
+        m.id = id; m.name = name; m.type = type; m.latest = latest; m.author = author; m.description = text; m.in_catalog = true;
+        m.min_host = "0.3.0";
+        st->modules.push_back(m);
+        return st->modules.back();
+    };
+    auto installed = [&](schwung::ModuleState& m, const char* version) {
+        m.installed = true; m.installed_version = version;
+        m.folder = st->card + "/modules/" + schwung::folder_of(m.type) + "/" + m.id;
+    };
+    installed(add("poly-pad", "Poly Pad", "sound_generator", "1.2.0", "Demo Instruments",
+                  "A warm eight-voice pad: two oscillators, a resonant filter and a slow chorus."), "1.2.0");
+    installed(add("fm-keys", "FM Keys", "sound_generator", "1.1.0", "Demo Instruments",
+                  "Electric pianos and bells from four operators, with a velocity-tracking tine."), "1.0.0");
+    st->modules.back().update = true;
+    add("sound-fonts", "Sound Fonts", "sound_generator", "0.4.2", "Demo Instruments (port: Demo Lab)",
+        "Plays General MIDI sound fonts: pianos, strings, drums and more, from one .sf2 file. Each preset of the font is "
+        "a program, picked on PRESETS; the pads play its drum kit where it has one.").requires =
+        ".sf2 soundfont files (place in module's soundfonts/ folder)";
+    auto& radio = add("web-radio", "Web Radio", "sound_generator", "0.6.0", "Demo Lab",
+                      "Plays streams and tracks found on the web by name, into the track as an instrument.");
+    radio.python = true; radio.python_fetch = 31652871; radio.python_card = 42959609;
+    add("grain-cloud", "Grain Cloud", "sound_generator", "0.3.0", "Demo Lab", "Granular clouds from the input or a sample.");
+    add("tape-echo", "Tape Echo", "audio_fx", "2.0.1", "Demo Effects", "A tape delay with wow, flutter and a spring.");
+    installed(st->modules.back(), "2.0.1");
+    st->modules.back().needed_by = {"echo-sync"};
+    add("hall-reverb", "Hall Reverb", "audio_fx", "2.1.0", "Demo Effects", "Large halls and plates, with a shimmer.");
+    add("amp-model", "Amp Model", "audio_fx", "0.9.0", "Demo Effects", "Guitar amps and pedals captured as models.").requires =
+        ".nam model files (free models at tonehunt.org and tone3000.com)";
+    auto& glitch = add("glitch", "Glitch", "audio_fx", "1.0.0", "Demo Lab", "Stutters, reverses and repitches slices of the sound.");
+    glitch.min_host = "9.0.0"; glitch.support = schwung::Support::NotWorking;
+    glitch.why_not = "needs Schwung 9.0.0 or later; Melodee carries Schwung " + std::string(schwung::host_version);
+    installed(add("arpeggiator", "Arpeggiator", "midi_fx", "1.4.0", "Demo Lab", "Up, down, random and played order, over four octaves."), "1.4.0");
+    installed(add("echo-sync", "Echo Sync", "midi_fx", "0.2.0", "Demo Lab", "Sends Tape Echo's time from the tempo."), "0.2.0");
+    st->modules.back().needs = {"tape-echo"};
+    add("chord-maker", "Chord Maker", "midi_fx", "1.0.0", "Demo Lab", "One note in, a chord of the key out.");
+    auto& sampler = add("auto-sampler", "Auto Sampler", "tool", "0.1.1", "Demo Lab", "Samples a synth on the USB port, note by note, into a kit.");
+    sampler.support = schwung::Support::MoveOnly; sampler.why_not = "Move only: it takes over the Move's pads, steps and screen";
+    st->working = true; st->job = {"install", "web-radio", "download", 1363149, 3565158};
+    st->queue = {{"install", "grain-cloud", "", 0, 0}};
+    return st;
+}
+// The card pulled while Web Radio came: not installed, why, and nothing on a card now.
+std::shared_ptr<schwung::ManagerState> modules_card_pulled() {
+    auto st = modules_demo();
+    st->working = false; st->queue.clear(); st->card.clear();
+    for (auto& m : st->modules) { m.installed = m.update = false; m.installed_version.clear(); m.folder.clear(); m.needed_by.clear(); }
+    st->have_last = true; st->last = {"install", "web-radio", "the card was taken out", false}; st->lasts = 1;
+    return st;
+}
+// GET MORE open for `target` (track 3's instrument, its first effect slot, its first MIDI FX), the row named in hand.
+void get_more_scene(Snapshot& s, UiState::PluginTarget target, const char* row, std::shared_ptr<schwung::ManagerState> st = modules_demo()) {
+    s.ui.page = PageId::Modules; s.ui.track = 2; s.ui.plugin_target = target; s.ui.plugin_chain = 2; s.ui.plugin_slot = 0;
+    s.ui.modules_kind = uint8_t(module_kind_of(target));
+    const auto rows = module_rows(*st, s.ui.modules_kind);
+    s.ui.modules_count = uint16_t(rows.size());
+    for (unsigned n = 0; n < rows.size(); ++n)
+        if (st->modules[rows[n]].name == row) s.ui.modules_cursor = uint16_t(n);
+    s.modules = std::move(st);
+}
+// The picker in the Schwung folder: its kinds' folders and Get more; `kinds` false: none installed yet, `card` false: none.
+void schwung_listing(Snapshot& s, bool kinds, bool card = true) {
+    s.ui.page = PageId::Plugins; s.ui.track = 2; s.ui.plugin_target = UiState::PluginTarget::Instrument;
+    auto& v = s.plugins;
+    const std::string modules = "/media/card/Melodee/Schwung/modules";
+    v.root = card ? "/media/card/Melodee/Plugins" : ""; v.folder = card ? modules : ""; v.top = false; v.home = !card; v.name = card ? "Schwung" : "";
+    auto add = [&](const std::string& path, const char* name, bool more, const char* why = "") {
+        PluginFile f; f.path = path; f.name = name; f.folder = true; f.more = more; f.why = why;
+        v.files.push_back(f);
+    };
+    if (kinds) { add(modules + "/sound_generators", "Synths", false); add(modules + "/audio_fx", "Audio FX", false); add(modules + "/midi_fx", "MIDI FX", false); }
+    add(card ? modules : "", "Get more", true, card ? "" : "Needs a card");
+    s.ui.plugins_count = uint16_t(v.files.size()); s.ui.plugins_cursor = uint16_t(v.files.size() - 1);
+}
+
 // The rack's panel for a plug-in (plugin/plugin_panel.h). An instrument on Melodee Poly's pages (its skin's tabs, two
 // rows each): `page` 0 OSC (no picture), 1 FILTER (the filter curve), 2 AMP ENV (the envelope); its first row in hand.
 // An effect on one page with no name, its sound measured.
@@ -1778,6 +1862,65 @@ const Preview previews[] {
     {"pluginsfx", [](Shell&, Snapshot& s) { // the picker for the master's second slot
          s.ui.page = PageId::Plugins; s.ui.plugin_target = UiState::PluginTarget::Effect; s.ui.plugin_chain = uint8_t(master_chain); s.ui.plugin_slot = 1;
          plugin_listing(s); s.ui.plugins_cursor = 5;
+     }},
+    {"pluginsschwung", [](Shell&, Snapshot& s) { schwung_listing(s, true); }},         // the Schwung folder: its kinds, then Get more
+    {"pluginsschwungempty", [](Shell&, Snapshot& s) { schwung_listing(s, false); }},   // no module yet: Get more alone
+    {"pluginsschwungnocard", [](Shell&, Snapshot& s) { schwung_listing(s, false, false); }}, // no card: Get more says it needs one
+    {"getmore", [](Shell&, Snapshot& s) { get_more_scene(s, UiState::PluginTarget::Instrument, "Web Radio"); }}, // the synths: one downloading, one queued
+    {"getmoreinstall", [](Shell&, Snapshot& s) { get_more_scene(s, UiState::PluginTarget::Instrument, "Sound Fonts"); }}, // B3 INSTALL
+    {"getmoreload", [](Shell&, Snapshot& s) { get_more_scene(s, UiState::PluginTarget::Instrument, "Poly Pad"); }}, // installed: B2 REMOVE, B3 LOAD
+    {"getmoreupdate", [](Shell&, Snapshot& s) { get_more_scene(s, UiState::PluginTarget::Instrument, "FM Keys"); }}, // B3 UPDATE
+    {"getmorefx", [](Shell&, Snapshot& s) { get_more_scene(s, UiState::PluginTarget::Effect, "Hall Reverb"); }}, // the audio effects, one that can't run here
+    {"getmoremidifx", [](Shell&, Snapshot& s) { get_more_scene(s, UiState::PluginTarget::NoteFx, "Chord Maker"); }}, // the MIDI effects
+    {"getmoremodule", [](Shell&, Snapshot& s) { // Push: one module, what it needs of one's own and where it goes
+         get_more_scene(s, UiState::PluginTarget::Instrument, "Sound Fonts"); s.ui.modules_open = true;
+     }},
+    {"getmoremodulescrolled", [](Shell&, Snapshot& s) { // its words turned down to their end
+         get_more_scene(s, UiState::PluginTarget::Instrument, "Sound Fonts"); s.ui.modules_open = true; s.ui.modules_scroll = 40;
+     }},
+    {"getmoremoduledownloading", [](Shell&, Snapshot& s) { // one coming in: the step, the bytes, Python and its size
+         get_more_scene(s, UiState::PluginTarget::Instrument, "Web Radio"); s.ui.modules_open = true;
+     }},
+    {"getmoremoveonly", [](Shell&, Snapshot& s) { // runs only on the Move: why, no install key
+         get_more_scene(s, UiState::PluginTarget::Instrument, "Auto Sampler"); s.ui.modules_open = true;
+     }},
+    {"getmorenotworking", [](Shell&, Snapshot& s) { get_more_scene(s, UiState::PluginTarget::Effect, "Glitch"); s.ui.modules_open = true; }},
+    {"getmoreneeded", [](Shell&, Snapshot& s) { // needed by another installed one: REMOVE refused, as the page says
+         get_more_scene(s, UiState::PluginTarget::Effect, "Tape Echo"); s.ui.modules_open = true;
+     }},
+    {"getmoreremove", [](Shell&, Snapshot& s) { // REMOVE asks first
+         get_more_scene(s, UiState::PluginTarget::Instrument, "Poly Pad");
+         s.ui.ask = UiState::Ask::RemoveModule; std::snprintf(s.ui.ask_name.data(), s.ui.ask_name.size(), "Poly Pad");
+     }},
+    {"getmorefailed", [](Shell&, Snapshot& s) { get_more_scene(s, UiState::PluginTarget::Instrument, "Web Radio", modules_card_pulled()); }},
+    {"getmorefailedmodule", [](Shell&, Snapshot& s) {
+         get_more_scene(s, UiState::PluginTarget::Instrument, "Web Radio", modules_card_pulled()); s.ui.modules_open = true;
+     }},
+    {"getmoresaved", [](Shell&, Snapshot& s) { // offline: the catalog kept, browsed, saying so
+         auto st = modules_demo();
+         st->working = false; st->queue.clear(); st->live = false; st->catalog_age = 3 * 86400; st->network = "offline";
+         get_more_scene(s, UiState::PluginTarget::Instrument, "Sound Fonts", st);
+     }},
+    {"getmoreoffline", [](Shell&, Snapshot& s) { // INSTALL offline: how the MPC goes online
+         auto st = modules_demo();
+         st->working = false; st->queue.clear(); st->live = false; st->catalog_age = 3 * 86400; st->network = "offline";
+         get_more_scene(s, UiState::PluginTarget::Instrument, "Sound Fonts", st); s.ui.modules_offline = true;
+     }},
+    {"getmoreofflinetried", [](Shell&, Snapshot& s) { // TRY AGAIN found no answer again
+         auto st = modules_demo();
+         st->working = false; st->queue.clear(); st->live = false; st->catalog_age = 3 * 86400; st->network = "offline";
+         get_more_scene(s, UiState::PluginTarget::Instrument, "Sound Fonts", st); s.ui.modules_offline = true; s.ui.modules_trying = 2;
+     }},
+    {"getmorenocatalog", [](Shell&, Snapshot& s) { // offline with no catalog ever: the same words, TRY AGAIN
+         auto st = std::make_shared<schwung::ManagerState>();
+         st->card = "/media/card/Melodee/Schwung"; st->network = "offline";
+         st->catalog_error = "The catalog could not be fetched: no network";
+         get_more_scene(s, UiState::PluginTarget::Instrument, "", st);
+     }},
+    {"getmorechecking", [](Shell&, Snapshot& s) { // its first catalog on its way
+         auto st = std::make_shared<schwung::ManagerState>();
+         st->card = "/media/card/Melodee/Schwung"; st->working = true; st->job = {"refresh", "", "catalog", 0, 0};
+         get_more_scene(s, UiState::PluginTarget::Instrument, "", st);
      }},
     {"pluginedit", [](Shell&, Snapshot& s) { // Stage's EDIT on a PLUGIN track: row 2 of 8 on K1-K3, K2 turning
          plugin_track(s, PluginStatus::Ready); s.ui.turning = 1; s.ui.turned_at = s.now;
@@ -10874,6 +11017,7 @@ std::optional<int> run_tool(int argc, char** argv) {
     if (argc == 2 && !std::strcmp(argv[1], "--melodee-console-jobs")) return console_jobs();
     if (argc == 2 && !std::strcmp(argv[1], "--melodee-move-jobs")) return move_jobs();
     if (argc == 2 && !std::strcmp(argv[1], "--melodee-record-notes")) return record_notes_check();
+    if (argc == 4 && !std::strcmp(argv[1], "--melodee-get-more")) return get_more_check(argv[2], argv[3]);
     if (argc >= 4 && argc <= 6 && !std::strcmp(argv[1], "--melodee-schwung-nav"))
         return schwung_nav_check(argv[2], argv[3], argc >= 5 ? argv[4] : "", argc == 6 ? argv[5] : "");
     if (argc == 3 && !std::strcmp(argv[1], "--melodee-plugin-open")) return plugin_open(argv[2]);

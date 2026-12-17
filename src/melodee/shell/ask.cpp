@@ -129,6 +129,7 @@ void do_asked(Context& c, UiState::Ask kind) {
     } else if (kind == UiState::Ask::ErasePunches) c.erase_punches(); // Erase + KEEP on Pad FX (pad-fx C)
     else if (kind == UiState::Ask::ClearTrack) clear_track(c, unsigned(ui.ask_target)); // Pad Bank held + Erase + pad
     else if (kind == UiState::Ask::DeleteFile) delete_asked(c);    // shell/delete_jobs.h: Erase in a browser
+    else if (kind == UiState::Ask::RemoveModule) c.module_remove_asked(); // GET MORE's REMOVE (shell/module_jobs.cpp)
     else if (kind == UiState::Ask::ReplacePlugin && c.plugins) { // the picker's row asked about, picked again
         auto view = c.plugins->view();
         if (const int row = c.plugin_row_seen(view.files, view.note_fx); row >= 0) { ui.plugin_replace = true; c.choose_plugin(view.files[size_t(row)]); }
@@ -284,6 +285,7 @@ std::string ask_title(const Project& project, const UiState& ui) {
     case UiState::Ask::Flatten: return "Flatten pad " + key_label(t, int(t.last_pad % sampler_pads)) + "?";
     case UiState::Ask::Unfreeze: return "Unfreeze track " + std::to_string(ui.ask_target % track_count + 1) + "?";
     case UiState::Ask::DeleteFile: return std::string("Delete ") + ui.ask_name.data() + "?";
+    case UiState::Ask::RemoveModule: return std::string("Remove ") + ui.ask_name.data() + " from the card?";
     case UiState::Ask::ReplacePlugin: return std::string("Replace ") + ui.ask_name.data() + "?";
     case UiState::Ask::DeleteProject: return std::string("Delete ") + ui.ask_name.data() + "?";
     case UiState::Ask::RevertProject: return std::string("Revert ") + ui.ask_name.data() + "?";
@@ -321,6 +323,7 @@ std::string ask_detail(const Project& project, const UiState& ui, const Pattern&
         return ui.ask_target == 1 ? "This project stays as last saved. Its changes are lost." : "The project is saved first, then Melodee restarts.";
     if (ui.ask == UiState::Ask::Unfreeze) return "Its sound plays live again; prints stay until what made them changes.";
     if (ui.ask == UiState::Ask::DeleteFile) return "It goes from the card. Undo can't bring it back.";
+    if (ui.ask == UiState::Ask::RemoveModule) return "The module goes. Get more brings it back. Undo can't.";
     if (ui.ask == UiState::Ask::DeleteProject) return "Its file goes from the card. Undo can't bring it back.";
     if (ui.ask == UiState::Ask::RevertProject) return "Changes since the last save go. Undo can't bring them back.";
     if (ui.ask == UiState::Ask::LoadLoses) return ui.ask_target == 2 ? "This project was never saved. Its changes are lost." : "This project stays as last saved. Its changes are lost.";

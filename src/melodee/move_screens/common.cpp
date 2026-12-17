@@ -23,7 +23,7 @@ const Named names[] {
     {"KFX", "Knob FX"}, {"COMP", "Compressor"}, {"FLEX", "Flex Beat"}, {"FADR", "Fader"}, {"MIDI", "MIDI Config"},
     {"CARD", "Card Access"}, {"TRKS", "Tracks"}, {"LPR", "Looper"}, {"PLUG", "Plug-ins"}, {"PRST", "Presets"},
     {"LAYR", "Layers"}, {"MOD", "Modulators"}, {"PRNT", "Print"}, {"SCNE", "Scenes"}, {"AUTO", "Auto Sample"},
-    {"STEM", "Stems"}, {"MIX", "Mixer"}, {"PROJ", "Set Overview"}, {"WORK", "Workflow"}, {"USB", "USB Device"},
+    {"STEM", "Stems"}, {"MIX", "Mixer"}, {"PROJ", "Set Overview"}, {"WORK", "Workflow"}, {"USB", "USB Device"}, {"MORE", "Get More"},
 };
 static_assert(sizeof(names) / sizeof(names[0]) == size_t(PageId::Count), "a name for every page");
 

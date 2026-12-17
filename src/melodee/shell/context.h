@@ -45,6 +45,12 @@
 // What a page's controls may do, on the MIDI thread: change the project and
 // the UI state, and send the matching Commands to the audio thread. Each
 // method keeps the model and the audio mirror in step.
+namespace schwung {
+class Manager;
+struct ManagerState;
+struct ModuleState;
+} // namespace schwung
+
 namespace melodee {
 
 class EngineHost;
@@ -599,6 +605,29 @@ public:
     // Where the plug-in list was left for each kind of slot (an instrument's, an effect's; a MIDI FX's has a list of its
     // own): each opens in its own, never in another kind's folder, where nothing would fit it. "" the Plugins folder.
     std::array<std::string, 2> plugin_folders {};
+    // GET MORE (shell/module_jobs.cpp, pages/modules_page.cpp): Schwung's modules from its catalog, installed, updated
+    // and removed by the app's manager (schwung/manager.h, set by the app where Melodee installs them itself: the MPC),
+    // as the web page's Modules tab does, for the slot the picker was opened for. Its state looked at a few times a
+    // second while the page is open or a job of it is under way, kept as `modules_view` for the screen; each result
+    // that came since said once (`modules_said`).
+    schwung::Manager* modules = nullptr;
+    std::shared_ptr<const schwung::ManagerState> modules_view;
+    uint32_t modules_looked = 0;
+    uint64_t modules_said = ~0ull;
+    void open_modules();          // the picker's Get more row: the catalog for its slot's kind
+    void close_modules();         // B1 BACK: the picker again, on that row
+    void modules_tick(uint32_t now);
+    void look_at_modules();       // the state now, the rows and the cursor kept to them
+    const schwung::ModuleState* module_in_hand() const; // the row under the cursor, null none
+    void module_b3();             // INSTALL, UPDATE, INSTALL AGAIN or LOAD on the module in hand; TRY AGAIN offline
+    void module_remove();         // REMOVE: asked first (Ask::RemoveModule), refused while another needs it
+    void module_remove_asked();   // its yes
+    void module_try_again();      // the catalog fetched again
+    std::string module_asked;     // the module REMOVE asks about
+    // LOAD: the module's folder listed by the rack (its thread reads the card), then picked as the picker picks it.
+    std::string module_loading, module_loading_in; // its id, and its kind's folder
+    uint32_t module_loading_at = 0;
+    unsigned module_loading_seen = 0;
     // Prints (freeze plan F2a, shell/print_jobs.cpp): the engine (set by the app), the project's prints (PRNT, saved
     // and loaded with it), patterns of one track to print (a bit each; none: the one it plays), and their results
     // taken in, often, from the shell's tick.

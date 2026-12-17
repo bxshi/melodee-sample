@@ -545,7 +545,7 @@ void Context::open(PageId page) {
         chop_visit = {true, false, chop_of(ui), ui.chop_sample < sample_slots ? project.chops[ui.chop_sample] : SampleChop {}};
     if (page != PageId::Stage && page != PageId::Chop) ui.chop_held = false; // the stock app's Chop mode ends with Sample mode
     if (page == PageId::Tracks || page == PageId::Sends) page = PageId::Mixer; // gone with the mixer (docs/MIXER_PLAN.md step 6)
-    if (page != PageId::Stage && page != PageId::Plugins && page != PageId::Samples && page != PageId::Record)
+    if (page != PageId::Stage && page != PageId::Plugins && page != PageId::Modules && page != PageId::Samples && page != PageId::Record)
         ui.new_for = -1; // an empty track's Stage left: no going back to where it was picked
     if (page != PageId::Samples) ui.new_kit = -1;
     ui.sheet_open = false;
@@ -555,7 +555,7 @@ void Context::open(PageId page) {
     ui.layer_load = -1; // Layers' LOAD sets it after opening Samples
     // FX Select on a loop track is set by its caller after this, and on a submix (Shift + Knob FX on the mixer). The
     // chain's own side pages (the plug-in picker, a plug-in's presets) keep it, so coming back lands on that chain.
-    auto chain_side = [](PageId p) { return p == PageId::Rack || p == PageId::Plugins || p == PageId::PluginPresets; };
+    auto chain_side = [](PageId p) { return p == PageId::Rack || p == PageId::Plugins || p == PageId::Modules || p == PageId::PluginPresets; };
     if (!(chain_side(page) && chain_side(ui.page))) { ui.fx_loop = -1; ui.fx_sub = -1; ui.picker_door = UiState::PickerDoor::None; }
     ui.picker_open = false;
     ui.fx_panel = ui.fx_panel_device = false; // an effect's full page closes with the page

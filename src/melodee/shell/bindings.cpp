@@ -1576,6 +1576,7 @@ std::array<Binding, 3> base_bindings(const Project& project, const UiState& ui, 
     }
     case PageId::Plugins:
         return {Binding {Kind::PluginJump, 0, 0, std::max(int(ui.plugins_count) - 1, 1), ui.plugins_cursor}, Binding {}, Binding {}};
+    case PageId::Modules: return {}; // GET MORE: the catalog's line where the cards are
     case PageId::Roll: { // the note in focus: K1 its length in steps of Q, K2 velocity, K3 chance; none, no cards
         int at = roll_focus(pattern, ui, roll_lane(track));
         const bool marks = roll_selected(ui, track.pattern) && ui.held_note < 0;

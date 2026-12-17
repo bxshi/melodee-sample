@@ -1225,6 +1225,7 @@ void Shell::snapshot(Snapshot& out, uint32_t now) {
     out.project_path = context_.project_path; out.project_folder = context_.project_folder; out.dirty = context_.dirty;
     if (store_ && (ui_.page == PageId::Project || ui_.exit_open)) store_->view(out.projects);
     if (context_.plugins && ui_.page == PageId::Plugins) out.plugins = context_.plugins->view();
+    out.modules = context_.modules_view; // GET MORE: the manager's state as last looked at
     if (context_.plugins && ui_.page == PageId::PluginPresets) out.presets = context_.plugins->programs(ui_.presets_entry);
     out.own_sounds.clear();
     if (ui_.page == PageId::Sounds) { // in Context::user_sound()'s order, as sound_list() numbers them

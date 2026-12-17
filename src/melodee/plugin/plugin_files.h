@@ -57,6 +57,10 @@ struct PluginFile {
     // given one plays its pads as Drums.
     std::vector<DrumVoice> drums;
     std::string kind;          // PluginFormat::Device: the kind's tag (plugin/plugin_kinds.h)
+    // Get more (plugin/plugin_kinds.h PluginKind::more): the row ending a device's own folder that opens its catalog
+    // for the slot's kind (pages/modules_page.cpp); `path` that folder, `folder` set so nothing opens it as a plug-in,
+    // `why` "Needs a card" without one.
+    bool more = false;
     bool loadable() const { return !folder && why.empty(); }
     bool several() const { return plugins > 1 && id == 0; }
 };

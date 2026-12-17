@@ -367,6 +367,7 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
     context_.jam_tick();      // jam capture: the bar playing outside Song (shell/jam_jobs.cpp)
     context_.free_tick();     // Free length: a take on a Free pattern grows it (shell/free_length.h)
     context_.plugins_tick(now); // the rack follows the project; the plug-in in view's cards
+    context_.modules_tick(now); // GET MORE: the manager's state looked at, LOAD's module picked once listed
     context_.card_tick();       // takes and prints put down for SD card access
     context_.print_tick();      // prints made (freeze plan F2a) into the project's records
     context_.export_tick();     // an MPC 3 or Live Set export's plug-in tracks printed, then the export

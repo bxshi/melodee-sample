@@ -99,7 +99,7 @@ inline unsigned fx_sub_strip(const UiState& ui) {
 // Auto is heard there, and the meters beside the screen show the input.
 inline bool input_in_view(const UiState& ui) {
     if (ui.page == PageId::Record) return true;
-    return ui.fx_sub == UiState::fx_sub_input && (ui.page == PageId::Rack || ui.page == PageId::Plugins || ui.page == PageId::PluginPresets);
+    return ui.fx_sub == UiState::fx_sub_input && (ui.page == PageId::Rack || ui.page == PageId::Plugins || ui.page == PageId::Modules || ui.page == PageId::PluginPresets);
 }
 // B1 on a channel: a track or submix has two pages (SENDS, FX), the input too (INPUT, FX); a bus or the master only FX.
 constexpr bool channel_two_pages(ChannelKind k) { return channel_sends(k) || k == ChannelKind::Input; }

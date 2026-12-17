@@ -1275,16 +1275,19 @@ std::unique_ptr<juce::AudioPluginInstance> open(const melodee::PluginFile& file,
 }
 
 // The picker's Schwung folder (the modules folder) at the top of Plugins while there is a module, and in it a folder
-// for each kind there is one of: MIDI effects only where the device has MIDI FX slots for them.
+// for each kind there is one of: MIDI effects only where the device has MIDI FX slots for them. Where Melodee installs
+// modules itself (Device::on_card, the MPC's), the folder is there with none yet too, for its Get more row (more()).
 std::vector<std::pair<std::string, std::string>> folders(const std::string& in) {
     const std::string root = modules_root();
     if (root.empty()) return {}; // the device has no modules folder
     std::vector<std::pair<std::string, std::string>> kinds;
     for (const auto& [kind, name] : {std::pair<std::string, const char*> {"sound_generators", "Synths"}, {"audio_fx", "Audio FX"}, {"midi_fx", "MIDI FX"}})
         if ((kind != "midi_fx" || schwung::device().midi_fx) && !schwung::scan_modules(root, kind).empty()) kinds.push_back({root + "/" + kind, name});
-    if (in.empty()) return kinds.empty() ? kinds : std::vector<std::pair<std::string, std::string>> {{root, "Schwung"}};
+    if (in.empty()) return kinds.empty() && !schwung::device().on_card ? kinds : std::vector<std::pair<std::string, std::string>> {{root, "Schwung"}};
     return in == root ? kinds : std::vector<std::pair<std::string, std::string>> {};
 }
+// Schwung's catalog, for the Get more row (pages/modules_page.cpp): where Melodee installs modules itself.
+bool more() { return schwung::device().on_card; }
 
 } // namespace
 
@@ -1301,6 +1304,7 @@ void schwung::register_modules() {
     kind.describe = describe;
     kind.open = open;
     kind.folders = folders;
+    kind.more = more;
     kind.report = [](juce::AudioPluginInstance& instance) {
         auto* module = dynamic_cast<SchwungModule*>(&instance);
         return module ? module->report() : std::string();

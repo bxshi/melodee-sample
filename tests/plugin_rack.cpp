@@ -594,7 +594,8 @@ void schwung_modules(const std::string& builds) {
     auto rack = std::make_unique<PluginRack>(*host); // the live rack: it watches the card
     rack->set_card(card.string());
 
-    // The picker: Schwung at the top of Plugins, Synths in it, the synth in that; back up the same way.
+    // The picker: Schwung at the top of Plugins, Synths in it, the synth in that; back up the same way. The MPC installs
+    // modules itself (Device::on_card): the folder ends with Get more (pages/modules_page.cpp), which opens nothing here.
     auto shown = [&](const std::string& title, size_t rows) {
         for (int n = 0; n < 2000; ++n) {
             const auto v = rack->view();
@@ -608,13 +609,14 @@ void schwung_modules(const std::string& builds) {
     auto v = shown("", 1);
     CHECK(v.home && v.files.size() == 1 && v.files[0].name == "Schwung" && v.files[0].folder);
     rack->browse(modules.string());
-    v = shown("Schwung", 1);
-    CHECK(v.name == "Schwung" && v.files.size() == 1 && v.files[0].name == "Synths" && v.files[0].path == (modules / "sound_generators").string());
+    v = shown("Schwung", 2);
+    CHECK(v.name == "Schwung" && v.files.size() == 2 && v.files[0].name == "Synths" && v.files[0].path == (modules / "sound_generators").string());
+    CHECK(v.files.size() == 2 && v.files[1].name == "Get more" && v.files[1].more && v.files[1].folder && v.files[1].why.empty());
     rack->browse((modules / "sound_generators").string());
     v = shown("Synths", 1);
     CHECK(v.files.size() == 1 && v.files[0].name == "Fake Synth" && v.files[0].format == PluginFormat::Device && v.files[0].loadable());
     rack->browse_up();
-    v = shown("Schwung", 1);
+    v = shown("Schwung", 2);
     CHECK(v.came_from == 0);
     rack->browse_up();
     v = shown("", 1);
@@ -1280,8 +1282,8 @@ void schwung_midi_fx(const std::string& builds) {
         expect(files, "Fake Arp, ALL PLUG-INS", __LINE__);
         CHECK(!files.empty() && files[0].format == PluginFormat::Device && files[0].path == arp.string() && files[0].note_fx == 1);
         rack.browse(modules.string());
-        auto v = shown("Schwung", 2);
-        expect(v.files, "Synths, MIDI FX", __LINE__);
+        auto v = shown("Schwung", 3);
+        expect(v.files, "Synths, MIDI FX, Get more", __LINE__);
         rack.browse(arp.parent_path().string());
         v = shown("MIDI FX", 1);
         CHECK(v.files.size() == 1 && v.files[0].name == "Fake Arp" && v.files[0].loadable() && v.files[0].note_fx == 1 && v.files[0].instrument == 0);

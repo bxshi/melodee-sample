@@ -128,6 +128,11 @@ void plugin_in_hand(ui::Paint& p, const Snapshot& s, unsigned entry, bool bypass
 juce::String plugin_trouble(const PluginPanel& panel, bool page);
 void effect_drawing(ui::Paint& p, const EffectSlot& slot, float x, float y, float w, float h, juce::Colour c);
 
+// The plug-in picker's slot (pages/plugins_page.cpp), GET MORE's too: what it loads into, for the header
+// ("INSTRUMENT", "TRACK FX 2", "MIDI FX 1"), and the plug-in the slot holds now (null none).
+juce::String plugin_target_text(const Snapshot& s);
+const PluginRef* plugin_target_ref(const Snapshot& s);
+
 // Draws soft keys, header and knob strip; the page draws the picture.
 void frame(ui::Paint& p, const Snapshot& s, const ui::SoftKeys& keys, const ui::Header& header);
 void frame_keys(ui::Paint& p, const Snapshot& s, const ui::SoftKeys& keys); // B1-B3 alone (Pad Bank's and 16 Levels' held keys as frame() draws them)

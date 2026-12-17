@@ -41,6 +41,8 @@
 //                                    a clip of notes out (src/melodee/record_notes_check.cpp)
 //   --melodee-schwung-nav MODULES CODE [OUT [SYNTH]]  a Schwung module's own pages by the MPC's own controls on a
 //                                    real shell, the stand-ins in MODULES (src/melodee/schwung_nav_check.cpp)
+//   --melodee-get-more WORK ARCHIVES             GET MORE on a real shell with the manager, the stand-in catalog's
+//                                    server in the environment (src/melodee/get_more_check.cpp)
 //   --melodee-monkey [SEED COUNT MOVES]  random presses, holds and releases of every control
 //                                    (src/melodee/monkey.cpp); fails when a layer, a note, a
 //                                    held step or pattern outlives the hand that held it
@@ -51,6 +53,8 @@ int monkey(unsigned first, unsigned seeds, unsigned moves); // --melodee-monkey:
 int record_notes_check(); // --melodee-record-notes (src/melodee/record_notes_check.cpp)
 // --melodee-schwung-nav (src/melodee/schwung_nav_check.cpp)
 int schwung_nav_check(const std::string& modules, const std::string& code, const std::string& out, const std::string& synth);
+// --melodee-get-more (src/melodee/get_more_check.cpp)
+int get_more_check(const std::string& work, const std::string& archives);
 int dsp_bench(int argc, char** argv); // --melodee-dsp-bench
 int print_spike(int argc, char** argv); // --melodee-print-spike
 }

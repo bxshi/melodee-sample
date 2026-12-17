@@ -33,7 +33,14 @@ struct PluginKind {
     // What the kind says of one it opened, after it played (--melodee-plugin-open, for the device's checks: what
     // reached it of the rack's play head, what it sent out); none: null.
     std::string (*report)(juce::AudioPluginInstance& instance) = nullptr;
+    // Whether it has a catalog to get more from on the device (Schwung's on the MPC: schwung/manager.h): its folder at
+    // the top of Plugins is listed even with nothing in it yet, ending with a Get more row (PluginFile::more), and
+    // without a card that row alone, saying it needs one. None: null, or false (Schwung's on the Move, where its own
+    // Schwung Manager installs).
+    bool (*more)() = nullptr;
 };
+// Whether a kind has its catalog on this device (PluginKind::more).
+inline bool kind_has_more(const PluginKind& kind) { return kind.more && kind.more(); }
 
 inline std::vector<PluginKind>& plugin_kinds() {
     static std::vector<PluginKind> kinds;

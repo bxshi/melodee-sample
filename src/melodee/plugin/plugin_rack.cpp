@@ -464,17 +464,32 @@ bool under(const fs::path& folder, const fs::path& inside) {
 }
 
 // A device's own plug-in folders (plugin/plugin_kinds.h) that are there, {path, name as listed}: with `in` empty those
-// at the top of the Plugins folder, else the rows that one of them (as it was given) shows.
+// at the top of the Plugins folder (one with a catalog on this device even before it is made: its Get more row), else
+// the rows that one of them (as it was given) shows.
 std::vector<std::pair<std::string, std::string>> device_folders(const std::string& in = {}) {
     std::vector<std::pair<std::string, std::string>> out;
     for (const auto& kind : plugin_kinds()) {
         if (!kind.folders) continue;
         for (auto& folder : kind.folders(in)) {
             std::error_code e;
-            if (fs::is_directory(folder.first, e)) out.push_back(std::move(folder));
+            if (fs::is_directory(folder.first, e) || (in.empty() && kind_has_more(kind))) out.push_back(std::move(folder));
         }
     }
     return out;
+}
+// Whether a device's folder at the top of Plugins (as its kind gave it) ends with its catalog's Get more row.
+bool has_more(const std::string& top) {
+    for (const auto& kind : plugin_kinds())
+        if (kind.folders && kind_has_more(kind))
+            for (const auto& folder : kind.folders({}))
+                if (folder.first == top) return true;
+    return false;
+}
+// That row (PluginFile::more): `why` without a card.
+PluginFile more_row(const std::string& top, const char* why = "") {
+    PluginFile f;
+    f.path = top; f.name = "Get more"; f.folder = true; f.more = true; f.why = why;
+    return f;
 }
 
 } // namespace
@@ -1653,7 +1668,10 @@ void PluginRack::list(const std::string& at, const std::string& row, int32_t row
         bool there = fs::exists(canonical_at, e); // deleted from the web page while it was listed
         bool device_folder = false;                // in a device's own plug-in folder (plugin/plugin_kinds.h)
         const auto tops = device_folders();
-        for (const auto& [path, name] : tops) device_folder = device_folder || under(fs::weakly_canonical(path, e), canonical_at);
+        for (const auto& [path, name] : tops) {
+            device_folder = device_folder || under(fs::weakly_canonical(path, e), canonical_at);
+            there = there || fs::weakly_canonical(path, e) == canonical_at; // one not made yet: its Get more row
+        }
         v.folder = (there && (under(canonical_card, canonical_at) || device_folder) ? canonical_at : canonical_top).string();
         v.top = v.folder == canonical_card.string();
         v.home = v.folder == canonical_top.string();
@@ -1667,12 +1685,13 @@ void PluginRack::list(const std::string& at, const std::string& row, int32_t row
                     if (fs::weakly_canonical(inner, e).string() == v.folder) v.name = inner_name;
         found_root = canonical_top.string(); found_top = canonical_card.string();
         auto here = describe_plugin(v.folder);
-        if (!device_top.empty()) { // Schwung's: a folder for each kind of module there is one of
+        if (!device_top.empty()) { // Schwung's: a folder for each kind of module there is one of, then Get more
             for (const auto& [path, name] : device_folders(device_top)) {
                 PluginFile f;
                 f.path = path; f.name = name; f.folder = true;
                 v.files.push_back(f);
             }
+            if (has_more(device_top)) v.files.push_back(more_row(device_top));
         } else if (!here.folder && here.loadable()) { // a bundle of several, opened: a row for each plug-in in it
             check_known({here});
             Known found;
@@ -1710,6 +1729,9 @@ void PluginRack::list(const std::string& at, const std::string& row, int32_t row
                     return name == "autorun" || name == "sample-base";
                 }), v.files.end());
         }
+    } else { // no card: a catalog's Get more row alone, saying it needs one
+        for (const auto& kind : plugin_kinds())
+            if (kind_has_more(kind) && v.files.empty()) v.files.push_back(more_row("", "Needs a card"));
     }
     if (!row.empty())
         for (size_t n = 0; n < v.files.size(); ++n)

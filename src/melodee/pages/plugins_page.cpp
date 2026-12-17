@@ -20,6 +20,7 @@
 #include "melodee/pages/common.h"
 #include "melodee/pages/pages.h"
 #include "melodee/plugin/plugin_rack.h"
+#include "melodee/shell/module_list.h"
 #include "melodee/ui/widgets.h"
 #include <filesystem>
 
@@ -28,8 +29,10 @@ namespace {
 using namespace ui;
 constexpr unsigned visible = list_rows;
 
+} // namespace
+
 // What the picker loads into, for the header: the track, or the chain and its slot.
-juce::String target_text(const Snapshot& s) {
+juce::String plugin_target_text(const Snapshot& s) {
     if (s.ui.plugin_target == UiState::PluginTarget::Instrument) return "INSTRUMENT";
     if (s.ui.plugin_target == UiState::PluginTarget::NoteFx) return "MIDI FX " + juce::String(s.ui.plugin_slot + 1);
     unsigned n = s.ui.plugin_chain;
@@ -40,7 +43,7 @@ juce::String target_text(const Snapshot& s) {
 }
 
 // The entry the target holds now, so its plug-in can say LOADED.
-const PluginRef* loaded_ref(const Snapshot& s) {
+const PluginRef* plugin_target_ref(const Snapshot& s) {
     if (s.ui.plugin_target == UiState::PluginTarget::Instrument) {
         const auto& t = s.track();
         return t.engine == EngineKind::Plugin && t.plugin < max_plugins ? &s.project.plugins[t.plugin] : nullptr;
@@ -56,6 +59,9 @@ const PluginRef* loaded_ref(const Snapshot& s) {
     return &s.project.plugins[size_t(slot.params[0])];
 }
 
+namespace {
+using namespace ui;
+
 void draw(Paint& p, const Snapshot& s) {
     const bool note_fx = s.ui.plugin_target == UiState::PluginTarget::NoteFx, track = note_fx || s.ui.plugin_target == UiState::PluginTarget::Instrument;
     auto c = track ? colour_of(s) : colour::text;
@@ -64,7 +70,7 @@ void draw(Paint& p, const Snapshot& s) {
     juce::String folder = v.root.empty() ? juce::String("NO CARD") : v.home ? juce::String("PLUGINS")
                         : v.top ? juce::String("CARD") : !v.name.empty() ? juce::String::fromUTF8(v.name.c_str())
                         : juce::String(std::filesystem::path(v.folder).stem().string());
-    h.left.push_back(chip(target_text(s), c));
+    h.left.push_back(chip(plugin_target_text(s), c));
     if (!v.note_fx || v.root.empty()) h.left.push_back(pill(v.looking ? folder : folder + juce::String::fromUTF8(" \xc2\xb7 ") + juce::String(int(v.files.size())), c));
     if (track) h.right.push_back(tag_of(s, s.ui.track));
     frame(p, s, {{v.top && (!note_fx || v.note_fx) ? "CANCEL" : "BACK", "", ""}, -1, c, {KeyIcon::Back, KeyIcon::None, KeyIcon::None}}, h);
@@ -81,7 +87,7 @@ void draw(Paint& p, const Snapshot& s) {
             p.text(juce::String::fromUTF8("Card \xe2\x80\xba Melodee \xe2\x80\xba Plugins"), 0, y + 54, zone::width, 14, plain(colour::dim, type::small), juce::Justification::centred);
         return;
     }
-    const auto* ref = loaded_ref(s);
+    const auto* ref = plugin_target_ref(s);
     std::string loaded = ref ? ref->path : "";
     int32_t loaded_id = ref ? ref->id : 0;
     unsigned count = unsigned(v.files.size()), cursor = std::min<unsigned>(s.ui.plugins_cursor, count - 1);
@@ -93,7 +99,13 @@ void draw(Paint& p, const Snapshot& s) {
         r.accent = c;
         r.current = first + row == cursor;
         const std::string why = note_fx ? note_fx_why(file) : insert_why(file);
-        if (file.folder) { r.icon = Icon::Folder; r.chevron = true; }
+        if (file.more) { // Get more: Schwung's catalog for this slot's kind (pages/modules_page.cpp); without a card, it says so
+            r.icon = Icon::ArrowDown;
+            r.fact = file.why.empty() ? juce::String(module_kind_name(module_kind_of(s.ui.plugin_target))) : juce::String(file.why);
+            r.dim = !file.why.empty();
+            r.chevron = file.why.empty();
+        }
+        else if (file.folder) { r.icon = Icon::Folder; r.chevron = true; }
         // A bundle of several too; a device's MIDI FX outside a MIDI FX slot.
         else if (!why.empty() && (note_fx || file.loadable())) { r.icon = Icon::PlugBroken; r.fact = juce::String(why); r.dim = true; }
         else if (file.stopped) { r.icon = Icon::PlugBroken; r.fact = "Stopped Melodee"; } // a list does not open it; Push does

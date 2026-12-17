@@ -117,7 +117,12 @@ void Context::choose_plugin(const PluginFile& file) {
     if (!plugins) return;
     if (!plugin_place_there(project, ui)) { // the track or the slot changed under the list since the last look
         ui.plugin_replace = false;
-        if (ui.page == PageId::Plugins) close_plugin_picker();
+        if (ui.page == PageId::Plugins || ui.page == PageId::Modules) close_plugin_picker();
+        return;
+    }
+    if (file.more) { // Get more: the device's catalog for this slot's kind (shell/module_jobs.cpp), with a card
+        if (!file.why.empty()) notice(ui::Icon::Card, file.why);
+        else open_modules();
         return;
     }
     const bool note_fx = ui.plugin_target == UiState::PluginTarget::NoteFx;
@@ -673,7 +678,7 @@ int Context::plugin_in_focus() const {
 
 void Context::plugins_tick(uint32_t at) {
     if (!plugins) return;
-    if (ui.page == PageId::Plugins && !plugin_place_there(project, ui)) close_plugin_picker(); // another track, an undo
+    if ((ui.page == PageId::Plugins || ui.page == PageId::Modules) && !plugin_place_there(project, ui)) close_plugin_picker(); // another track, an undo
     plugins->picker_shown(ui.page == PageId::Plugins);
     if (plugins->take_mark_failed()) notice(ui::Icon::Warn, "Not saved");
     if (library) plugins->set_card(library->card()); // the card's top folder, as the sample library found it

@@ -155,6 +155,7 @@ public:
     void set_store(ProjectStore* store) { store_ = store; context_.store = store; ui_.starting = store != nullptr; }
     void set_input(InputRoute* input) { input_ = input; context_.input = input; }
     void set_plugins(PluginRack* plugins) { context_.plugins = plugins; } // the app's plug-in rack (plugin/plugin_rack.h)
+    void set_modules(schwung::Manager* modules) { context_.modules = modules; } // the app's Schwung manager, where it installs (schwung/manager.h)
     void set_printer(PrintEngine* printer) { context_.printer = printer; } // the app's print engine (shell/print_engine.h)
     void print(const Context::PrintAsk& ask) { // MIDI thread: `melodee-print`
         std::lock_guard<std::mutex> guard(lock);

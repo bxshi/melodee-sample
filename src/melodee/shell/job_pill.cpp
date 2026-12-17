@@ -3,6 +3,7 @@
 #include "melodee/shell/context.h"
 #include "melodee/engine/engine_host.h"
 #include "melodee/plugin/plugin_rack.h"
+#include "melodee/schwung/manager_state.h"
 #include "melodee/shell/audio_tracks.h"
 #include "melodee/shell/print_engine.h"
 #include "melodee/shell/project_store.h"
@@ -81,6 +82,12 @@ void Context::job_tick() {
         words = "Loading kit";
     } else if (!bank_from.empty()) {
         words = "Loading bank";
+    } else if (const auto* m = modules_view.get(); m && m->working && m->job.kind != "refresh" && m->job.kind != "setting") {
+        // A Schwung module installed or removed (GET MORE, the web page): on its way wherever the musician goes.
+        const auto& job = m->job;
+        words = job.kind == "remove" ? "Removing" : job.kind == "update_all" ? "Updating" : "Installing";
+        if (job.step == "download" && job.total) words += " " + std::to_string(unsigned(100.0 * double(job.done) / double(job.total) + 0.5)) + "%";
+        own = PageId::Modules; // its row says it
     } else {
         unsigned sysex = 0;
         for (auto percent : ui.sysex_percent) sysex = std::max<unsigned>(sysex, percent);

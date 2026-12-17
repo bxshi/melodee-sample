@@ -65,7 +65,7 @@ inline unsigned menu_tile_of(PageId page) {
     if (page == PageId::Patterns) return 4;                                                  // Sequences' second page
     if (page == PageId::ModPage) return 7;                                                   // Motion's next pages
     if (page == PageId::Bus || page == PageId::Master || page == PageId::PadFx) return 10;   // the other chains
-    if (page == PageId::Sounds || page == PageId::Plugins) return 1;                         // the other browsers
+    if (page == PageId::Sounds || page == PageId::Plugins || page == PageId::Modules) return 1; // the other browsers
     const auto& places = menu_places();
     for (unsigned n = 0; n < places.size(); ++n) if (places[n].page == page) return n;
     return 0;
