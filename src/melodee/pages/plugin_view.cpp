@@ -463,15 +463,24 @@ int screen_picture_scale(const ScreenPicture& picture) {
     return picture.width * 2 <= picture_width && picture.height * 2 <= app_profile().plugin_page_rows ? 2 : 1;
 }
 
-// A plug-in's own picture (plugin/plugin_screen.h) at x, y (one shown larger: centred across the page from y). Made
-// into an image again only when a new one came; the screen thread draws every page, so the image kept here is that
-// thread's alone.
-void draw_screen_picture(Paint& p, const ScreenPicture& picture, float x, float y) {
+// One drawn for the strip: its rows down to the screen's bottom. One drawn for a smaller screen (a Schwung module's
+// 128 x 64): at its own size, centred in the room between the slots and the K1-K3 cards, which stay whole.
+juce::Rectangle<float> screen_strip_box(const ScreenPicture& picture) {
+    const float w = float(picture.width), h = float(picture.height);
+    if (screen_picture_scale(picture) == 1) return {0, float(zone::height) - h, w, h};
+    const float top = float(zone::height - app_profile().plugin_strip_rows), room = float(zone::knobs_y) - top;
+    return {std::floor((float(zone::width) - w) / 2), top + std::max(0.0f, std::floor((room - h) / 2)), w, h};
+}
+
+namespace {
+// A plug-in's own picture as an image, made again only when a new one came; the screen thread draws every page, so
+// the image kept here is that thread's alone. Null: no picture.
+const juce::Image* screen_image(const ScreenPicture& picture) {
     static juce::Image image;
     static uint32_t serial = 0;
     static uint8_t entry = no_plugin;
     const int w = picture.width, h = picture.height;
-    if (picture.pixels.size() < size_t(w) * size_t(h) || w <= 0 || h <= 0) return;
+    if (picture.pixels.size() < size_t(w) * size_t(h) || w <= 0 || h <= 0) return nullptr;
     if (!image.isValid() || image.getWidth() != w || image.getHeight() != h || serial != picture.serial || entry != picture.entry) {
         if (!image.isValid() || image.getWidth() != w || image.getHeight() != h) image = juce::Image(juce::Image::ARGB, w, h, false);
         juce::Image::BitmapData bits(image, juce::Image::BitmapData::writeOnly);
@@ -486,15 +495,32 @@ void draw_screen_picture(Paint& p, const ScreenPicture& picture, float x, float 
         serial = picture.serial;
         entry = picture.entry;
     }
-    if (const int scale = screen_picture_scale(picture); scale > 1) {
-        p.g.saveState();
-        p.g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality); // its pixels kept square, not smoothed
-        p.g.drawImage(image, juce::Rectangle<float>(x + float(int(picture_width) - w * scale) / 2.0f, y, float(w * scale), float(h * scale)),
-                      juce::RectanglePlacement::stretchToFit);
-        p.g.restoreState();
+    return &image;
+}
+} // namespace
+
+void draw_screen_picture_in(Paint& p, const ScreenPicture& picture, juce::Rectangle<float> box) {
+    const juce::Image* image = screen_image(picture);
+    if (!image) return;
+    if (box.getWidth() == float(image->getWidth()) && box.getHeight() == float(image->getHeight())) { // its own size
+        p.g.drawImageAt(*image, int(box.getX()), int(box.getY()));
         return;
     }
-    p.g.drawImageAt(image, int(x), int(y));
+    p.g.saveState();
+    p.g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality); // its pixels kept square, not smoothed
+    p.g.drawImage(*image, box, juce::RectanglePlacement::stretchToFit);
+    p.g.restoreState();
+}
+
+// A plug-in's own picture (plugin/plugin_screen.h) at x, y (one shown larger: centred across the page from y).
+void draw_screen_picture(Paint& p, const ScreenPicture& picture, float x, float y) {
+    const int w = picture.width, h = picture.height;
+    if (const int scale = screen_picture_scale(picture); scale > 1) {
+        draw_screen_picture_in(p, picture, {x + float(int(picture_width) - w * scale) / 2.0f, y, float(w * scale), float(h * scale)});
+        return;
+    }
+    const juce::Image* image = screen_image(picture);
+    if (image) p.g.drawImageAt(*image, int(x), int(y));
 }
 
 bool plugin_screen_shown(const Snapshot& s, uint8_t area) {

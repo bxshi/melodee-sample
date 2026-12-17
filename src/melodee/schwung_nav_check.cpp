@@ -7,12 +7,14 @@
 // keeps its own job at the top; Minus / Plus take K1-K3 over the page's knobs three at a time and on to the next page;
 // K1 on the second set turns the fourth knob, as Melodee's card of a plug-in's value, a pot picking its value up; a
 // name the page asks for is asked on Melodee's naming screen, typed and answered, or cancelled; Shift with the
-// encoder's push reaches the module. The same B1 and K1 on an effect's full page and on a MIDI FX's. OUT: the pages
+// encoder's push reaches the module. The same B1 and K1 on an effect's full page and on a MIDI FX's; outside those full
+// pages, under their slots, the module's picture at its own size above the cards. OUT: the pages
 // as previews. SYNTH: another synth in MODULES (sound_generators/SYNTH) in place of the stand-in, its first page's
 // two first sets shot into OUT, nothing checked.
 #include "melodee/tools.h"
 #include "melodee/engine/engine_host.h"
 #include "melodee/engine/engine_info.h"
+#include "melodee/pages/common.h"
 #include "melodee/pages/page.h"
 #include "melodee/plugin/plugin_rack.h"
 #include "melodee/plugin/plugin_users.h"
@@ -144,6 +146,30 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
                     int(p.screen_set.set) + 1, int(p.screen_set.sets), int(p.screen_set.count), p.screen_set.cells[0].name,
                     p.screen_set.cells[1].name, p.screen_set.cells[2].name, p.screen_keys & screen_key_up ? "below its top" : "at its top");
         std::fflush(stdout);
+    };
+    // Outside the full page (an effect's strip under its chain's slots, a MIDI FX's under its slots), the module's
+    // picture at its own size in the room above the K1-K3 cards, which stay whole.
+    auto strip_clear = [&](const std::string& what) {
+        auto picture = [&] {
+            auto s = std::make_unique<Snapshot>();
+            shell.snapshot(*s, now);
+            return plugin_screen_shown(*s, 1) ? std::make_unique<ScreenPicture>(*s->plugin_picture) : nullptr;
+        };
+        check_found(until([&] { return picture() != nullptr; }, std::chrono::seconds(10)), what + ": its picture under the slots", [&] {
+            auto s = std::make_unique<Snapshot>();
+            shell.snapshot(*s, now);
+            const auto at = plugin_screen_place(s->project, s->ui);
+            return "place " + std::to_string(at.entry) + "/" + std::to_string(at.area) + ", picture " +
+                   (s->plugin_picture ? std::to_string(s->plugin_picture->entry) + "/" + std::to_string(s->plugin_picture->area) + " " +
+                                            std::to_string(s->plugin_picture->width) + "x" + std::to_string(s->plugin_picture->height) : std::string("none")) +
+                   ", screen " + std::to_string(int(s->ui.plugin_panel.screen)) + ", page " + std::to_string(int(s->ui.page));
+        });
+        const auto shown = picture();
+        if (!shown) return;
+        const auto box = screen_strip_box(*shown);
+        check(box.getBottom() <= float(ui::zone::knobs_y) && box.getWidth() == float(shown->width) && box.getHeight() == float(shown->height),
+              what + ": the picture at its own size above the cards (" + std::to_string(int(box.getX())) + ", " + std::to_string(int(box.getY())) +
+              ", " + std::to_string(int(box.getWidth())) + " x " + std::to_string(int(box.getHeight())) + ")");
     };
     auto shoot = [&](const std::string& name) {
         if (out.empty()) return;
@@ -413,6 +439,14 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
     check(until([&] { return !deep(); }) && with([](Context& c) { return c.ui.fx_panel; }), "B1 BACK: up, the full page kept");
     press(B::TopLeft);
     check(wait([](Context& c) { return !c.ui.fx_panel; }), "B1 at its top: out of the full page, as before");
+    with([](Context& c) { // its chain's page, the slot in hand, not pushed
+        c.open(PageId::Rack);
+        c.ui.fx_panel = false;
+        c.ui.fx_cursor[UiState::cursor_of(page_chain(c.project, c.ui))] = 0;
+        return 0;
+    });
+    strip_clear("the effect in its chain");
+    shoot("effect-strip");
 
     unsigned midi = 0;
     with([&](Context& c) {
@@ -453,6 +487,15 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
     check(until([&] { return !deep(); }) && with([](Context& c) { return c.ui.note_fx_panel; }), "B1 BACK");
     press(B::TopLeft);
     check(wait([](Context& c) { return !c.ui.note_fx_panel; }), "B1 at its top: out of the full page, as before");
+    with([](Context& c) { // the MIDI FX page, the slot in hand, not pushed
+        c.open(PageId::Stage);
+        stage_go(c.ui, EngineKind::Plugin, StageKind::NoteFx);
+        c.ui.note_fx_panel = false;
+        c.ui.note_fx_cursor[c.ui.track] = 0;
+        return 0;
+    });
+    strip_clear("the MIDI FX on its page");
+    shoot("midi-fx-strip");
 
     // The synth again (the test's fake-files) with a file cell on its first page's second set, on another track: a
     // pot on the file cell opens its list and scrolls it, the list stays while the pot moves, the file loads once a

@@ -150,6 +150,10 @@ void draw_plugin_screen(ui::Paint& p, const Snapshot& s);
 // B1 on such a page while it is below its top (shell/screen_view.h plugin_screen_below()): BACK, up a level of it.
 void plugin_up_key(ui::SoftKeys& keys, const Snapshot& s);
 int screen_picture_scale(const ScreenPicture& picture); // 2 for one drawn for a smaller screen than the MPC's
+// Where an effect's strip under its chain's slots (a MIDI FX's under its slots too) shows the plug-in's own picture.
+juce::Rectangle<float> screen_strip_box(const ScreenPicture& picture);
+// The picture drawn into `box` (its pixels kept square).
+void draw_screen_picture_in(ui::Paint& p, const ScreenPicture& picture, juce::Rectangle<float> box);
 // An effect plug-in in a chain (pages/fx_drawing.cpp): its page line and its sound as it plays, from x, y over w x h.
 void draw_plugin_sound(ui::Paint& p, const Snapshot& s, float x, float y, float w, float h);
 // An effect's skin strip (docs/PLUGIN_PAGES.md, Skins) under the chain row, at x, y (320 x 92), where it has one and
