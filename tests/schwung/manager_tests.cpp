@@ -251,12 +251,16 @@ void test_support() {
     CHECK(schwung::support_of(module, why) == schwung::Support::MoveOnly);
     // Found not to work on the MPC (tools/schwung_check.py): marked, with why; any other, as its kind.
     module.min_host.clear();
-    for (const char* id : {"structor", "streamrtsp"}) {
+    for (const char* id : {"structor", "streamrtsp", "airplay"}) {
         module.id = id;
         module.type = std::string(id) == "structor" ? "audio_fx" : "sound_generator";
         CHECK(schwung::support_of(module, why) == schwung::Support::NotWorking);
         CHECK(!why.empty());
     }
+    // AirPlay: the helper it needs, which the MPC has not (the Move has it, where Schwung Manager installs, not this list).
+    module.id = "airplay";
+    CHECK(schwung::support_of(module, why) == schwung::Support::NotWorking
+          && why == "it needs the AirPlay helper the Move has (Avahi), which the MPC doesn't have");
     module.id = "cloudseed";
     module.type = "audio_fx";
     CHECK(schwung::support_of(module, why) == schwung::Support::Yes);

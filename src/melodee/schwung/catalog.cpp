@@ -14,13 +14,18 @@
 namespace schwung {
 namespace {
 
-// Modules found not to work in Melodee on the MPC (tools/schwung_check.py), with why, as a musician is told it.
-constexpr std::array<std::pair<const char*, const char*>, 2> not_working {{
+// Modules found not to work in Melodee on the MPC (tools/schwung_check.py), with why, as a musician is told it. Read
+// only where Melodee installs modules itself (Device::on_card, the MPC's): on the Move, Schwung Manager does, and a
+// module here installs and plays as Schwung's own host plays it.
+constexpr std::array<std::pair<const char*, const char*>, 3> not_working {{
     // Its effect writes past its own memory a moment after sound goes through it, also in a host of its own.
     {"structor", "it crashes Melodee a moment after sound goes through it"},
     // rtsp://<the device's own network>.<suffix>: on the MPC that network is the cable to the computer.
     {"streamrtsp", "it finds the phone it plays from on the network the device itself is on; the MPC's only network is "
                    "the USB-C cable to your computer, where no phone can be"},
+    // Its shairport-sync announces it through Avahi (avahi-daemon, libavahi-common and -client), which the Move runs and
+    // the MPC has none of: it cannot start there.
+    {"airplay", "it needs the AirPlay helper the Move has (Avahi), which the MPC doesn't have"},
 }};
 
 // What one module's entry keeps at the most: a catalog of 8 MB could otherwise fill memory with one module's tags.
