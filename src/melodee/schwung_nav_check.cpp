@@ -693,7 +693,7 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
         check_found(said_free == "Held", "saved once let go: SAVE names the project", [&] { return said_free; });
 
         // Last round, LOAD of another project while the synth is held, Autosave on: saved first, late, so asked as with
-        // Autosave Off, the project still open; leaving anyway opens the other.
+        // Autosave Off once that save has ended (task 8F), the project still open; leaving anyway opens the other.
         const std::string other = (top / "Projects" / "Other.mldp").string();
         fs::copy_file(path, other, fs::copy_options::overwrite_existing);
         ::setenv("FAKE_PAGE_STALL", flag.c_str(), 1);
@@ -723,8 +723,12 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
         with([&](Context& c) { c.ui.project_cursor = uint16_t(std::max(row, 0)); c.ui.sheet_open = true; c.ui.sheet_row = 0; return 0; });
         key(B::WheelPush, true); // its LOAD
         key(B::WheelPush, false);
-        for (int n = 0; n < 8; ++n) store->service(platform);
-        const bool asked = with([&](Context& c) { return c.ui.ask == UiState::Ask::LoadLoses && c.project_path == path && c.dirty; });
+        bool asked = false;
+        for (int n = 0; n < 400 && !asked; ++n) { // its save written, as the shell hears of it
+            store->service(platform);
+            shell.lights(lights, now += 20);
+            asked = with([&](Context& c) { return c.ui.ask == UiState::Ask::LoadLoses && c.project_path == path && c.dirty; });
+        }
         check(asked, "LOAD while held, Autosave on: saved late, asked as with Autosave Off, the project still open");
         key(B::TopRight, true); // leave anyway
         key(B::TopRight, false);

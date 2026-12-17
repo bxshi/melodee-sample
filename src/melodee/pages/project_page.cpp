@@ -259,22 +259,22 @@ void act(Context& c, Action action) {
     auto v = view_of(c);
     const auto* e = entry_at(v, c.ui.project_cursor);
     if (!e || e->kind != ProjectEntry::Kind::Project || !c.store) return;
-    // Delete, REVERT and Load with changes it would lose (Autosave Off, or no file yet): undo can't bring them back, so
-    // the Ask sheet first (D1-A, one confirm style); its B3 does it (project_ask_yes).
-    const bool loses = action == Load && leaving_loses_changes(c.ui.settings.autosave, c.dirty, c.project_path);
-    if (action == Delete || action == Revert || loses) {
+    // Delete and REVERT: undo can't bring back what they take, so the Ask sheet first (D1-A, one confirm style); its B3
+    // does it (project_ask_yes).
+    if (action == Delete || action == Revert) {
         c.load_asked = action == Revert ? c.project_path : e->path;
         std::snprintf(c.ui.ask_name.data(), c.ui.ask_name.size(), "%s", e->name.c_str());
-        ask(c, action == Delete ? UiState::Ask::DeleteProject : action == Revert ? UiState::Ask::RevertProject : UiState::Ask::LoadLoses,
-            loses ? (c.project_path.empty() ? 2 : 3) : 0);
+        ask(c, action == Delete ? UiState::Ask::DeleteProject : UiState::Ask::RevertProject, 0);
         return;
     }
     switch (action) {
     case Load: {
-        // As NEW: loaded once the open project's file is written (task 8F: held, shell/ask.h leave_saved()); late (a
-        // plug-in busy) or refused by the card: asked as with Autosave Off, its yes loading without the changes.
+        // As NEW: loaded once the open project's file is written (task 8F: held, shell/ask.h leave_saved()). With changes
+        // it would lose (Autosave Off, or no file yet), late (a plug-in busy) or refused by the card: asked first, as
+        // Delete is, once no save of it is on its way; its yes loads without the changes.
         HeldLeave leave;
         leave.kind = UiState::Ask::LoadLoses;
+        leave.asks = HeldLeave::Asks::IfLost;
         leave.path = e->path;
         leave.name = e->name;
         if (!leave_saved(c, leave)) return;

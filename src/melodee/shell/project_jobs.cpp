@@ -27,8 +27,13 @@
 namespace melodee {
 
 void Context::ask_new_project() {
-    // Autosave Off (issue 18): a project with a file is not saved first either, its changes are left behind (3)
-    ask(*this, UiState::Ask::NewProject, !dirty ? 0 : project_path.empty() ? 2 : !saves_by_hand(ui.settings.autosave, project_path) ? 1 : 3);
+    // Asked once no save of the open project is on its way (shell/ask.h leave_saved(), fix round 1), the target as
+    // things are then: 0 nothing unsaved, 1 saved first, 2 never saved, 3 left as last saved (Autosave Off, issue 18:
+    // a project with a file is not saved first either).
+    HeldLeave leave;
+    leave.kind = UiState::Ask::NewProject;
+    leave.asks = HeldLeave::Asks::Always;
+    leave_saved(*this, leave);
 }
 
 bool Context::start_new_project(bool kit, bool save) {

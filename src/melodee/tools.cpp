@@ -101,6 +101,8 @@
 #include "melodee/plugin/screen_ids.h"
 #include "surface/controls.h"
 #include "melodee/shell/autosave.h"
+#include "melodee/shell/lesson.h"
+#include "melodee/shell/lesson_jobs.h"
 #include "melodee/shell/update.h"
 #include <fcntl.h>
 #include <sys/fsuid.h>
@@ -8740,7 +8742,9 @@ struct RefusingCard {
 // Overview's open, Play and empty pad, INSTALL, POWER OFF and MPC APP on the Exit sheet) goes on only once the project
 // is on the card; refused, the question that a late save asks lets the musician leave without it, or stay. SAVE by
 // hand and the background save the same, the background save trying again later; a project's first save refused
-// leaves it never saved; an edit made while a save is on its way stays a change. On real folders that refuse: a full
+// leaves it never saved; an edit made while a save is on its way stays a change, and a project with none stays as it
+// was saved. No question opens, and nothing is opened, while a save of the project is still on its way (SAVE with
+// Autosave Off, a late plug-in's first save); LEARN's lesson waits for its save too. On real folders that refuse: a full
 // tmpfs where there is a small one (a container's /dev/shm), and folders no one may write to.
 unsigned failed_saves() {
     namespace fs = std::filesystem;
@@ -8788,6 +8792,47 @@ unsigned failed_saves() {
         });
     };
     auto new_tile = [](OverviewBench& b) { b.with([](Context& c) { c.open(PageId::Project); c.ui.project_list = false; project_page.soft(c, 2); }); };
+    // A plug-in whose state is never read whole (LateState) on track 7, as choose_plugin() puts one there: its saves late.
+    const fs::path late_file = fs::temp_directory_path() / ("melodee-failed-save-" + std::to_string(::getpid()) + ".late-state");
+    std::ofstream(late_file) << "x";
+    register_plugin_kind({"LATE", LateState::describe, LateState::open});
+    auto late_plugin = [&](OverviewBench& b, PluginRack& rack) {
+        unsigned entry = 0;
+        b.with([&](Context& c) {
+            c.plugins = &rack;
+            c.select_track(6);
+            entry = unsigned(free_plugin_entry(c.project));
+            std::snprintf(c.project.plugins[entry].path, plugin_path_length, "%s", late_file.c_str());
+            c.track().plugin = uint8_t(entry);
+            c.send({Command::Type::TrackPlugin, 6, 0, 0, int16_t(entry)});
+            c.load_sound(6, EngineKind::Plugin, 0);
+            c.sync_plugins();
+            c.select_track(0);
+            c.dirty = true;
+        });
+        bool ready = false;
+        for (int n = 0; n < 600 && !ready; ++n) {
+            ready = b.with([&](Context& c) { c.plugins_tick(c.now); return c.plugins->status(entry) == PluginStatus::Ready; });
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return ready;
+    };
+    // LEARN's factory kit (shell/lesson.h), made where it is missing (a container) and taken away after, by its names.
+    struct FactoryKit {
+        std::vector<fs::path> made; // what this made, deepest last
+        bool there = false;
+        FactoryKit() {
+            std::error_code error;
+            const fs::path kit(factory_kit_path);
+            if (fs::exists(kit, error)) { there = true; return; }
+            for (fs::path at = kit.parent_path(); !at.empty() && at != at.root_path() && !fs::exists(at, error); at = at.parent_path()) made.insert(made.begin(), at);
+            for (const auto& dir : made) { fs::create_directory(dir, error); ::chmod(dir.c_str(), 0755); } // readable as nobody too
+            std::ofstream(kit) << "{}";
+            ::chmod(kit.c_str(), 0644);
+            if (fs::exists(kit, error)) { made.push_back(kit); there = true; }
+        }
+        ~FactoryKit() { std::error_code error; for (auto at = made.rbegin(); at != made.rend(); ++at) fs::remove(*at, error); }
+    };
 
     auto walk = [&](RefusingCard& card) {
         const fs::path root = card.top / "Projects";
@@ -9066,6 +9111,136 @@ unsigned failed_saves() {
             b.yes();
             check(b.path().empty() && b.ui().page == PageId::Stage && b.ui().overview_new == 30 && bytes(mine) == file, "the Set Overview's empty pad refused" + how + ", yes: a new project for pad 31, Mine's file as it was");
         }
+        // Fix round 1. A refusal puts back what was so before the save: with nothing changed, nothing is marked changed
+        // (no UNSAVED, no DISCARDS); a project never saved stays never saved.
+        { // SAVE, then MPC APP on the Exit sheet, of a project with no changes.
+            card.room();
+            OverviewBench b(platform, root, true, false);
+            const auto file = bytes(mine);
+            card.refuse();
+            b.with([](Context& c) { c.save_and_say(); });
+            b.settle_all();
+            check(b.path() == mine && !b.dirty() && bytes(mine) == file && said(b) == words, "SAVE refused with nothing changed" + how + ": said so, not marked changed");
+            b.shell->power_pressed();
+            b.tick();
+            mpc_press(b, B::TopRight);
+            b.settle_all();
+            check(!b.shell->leaving() && b.ui().exit_open && b.ui().exit_unsaved && !b.dirty(), "MPC APP refused with nothing changed" + how + ": stays, not marked changed (no DISCARDS)");
+            mpc_press(b, B::TopLeft); // stays: the sheet closed
+            b.with([](Context& c) { c.new_project(); });
+            b.settle_all();
+            b.with([](Context& c) { c.save_and_say(); });
+            b.settle_all();
+            check(b.path().empty() && !b.dirty() && said(b) == words, "SAVE refused on a new project with nothing in it" + how + ": still never saved, not marked changed");
+        }
+        // Fix round 1. No question's yes, and no load, runs ahead of a save on its way: the question opens once that
+        // save has ended, and says what is so then. Autosave Off, SAVE on its way, a change after it.
+        { // The Project list's LOAD; a yes pressed before the save ended does nothing.
+            card.room();
+            OverviewBench b(platform, root, false, true);
+            const auto file = bytes(mine);
+            list(b);
+            card.refuse();
+            b.with([](Context& c) { c.save_and_say(); });
+            b.edit(150);
+            load(b, other);
+            check(b.ui().ask == Ask::None, "Autosave Off, LOAD while SAVE is on its way" + how + ": not asked yet");
+            b.with([](Context& c) { ask_button(c, SurfaceButton::TopRight); });
+            b.settle_all();
+            check(b.path() == mine && b.tempo_now() == 150 && b.dirty() && bytes(mine) == file, "Autosave Off, LOAD while a refused SAVE was on its way" + how + ": Mine open with every change, its file as it was");
+            check(b.ui().ask == Ask::LoadLoses && b.ui().ask_target == 3, "Autosave Off, LOAD while a refused SAVE was on its way" + how + ": asked once it ended");
+            answer(b, B::TopLeft);
+            card.room();
+            list(b);
+            b.with([](Context& c) { c.save_and_say(); });
+            b.edit(160);
+            load(b, other);
+            check(b.ui().ask == Ask::None, "Autosave Off, LOAD while a SAVE is on its way, room" + how + ": not asked yet");
+            b.settle_all();
+            check(b.ui().ask == Ask::LoadLoses && b.ui().ask_target == 3 && b.tempo(mine) == 150 && b.path() == mine, "Autosave Off, LOAD after a written SAVE and a change" + how + ": asked, the file as SAVE wrote it");
+            answer(b, B::TopRight);
+            check(b.path() == other && b.tempo(mine) == 150, "Autosave Off, LOAD after a written SAVE, yes" + how + ": Other open, Mine's file as SAVE wrote it");
+        }
+        { // NEW.
+            card.room();
+            OverviewBench b(platform, root, false, true);
+            const auto file = bytes(mine);
+            card.refuse();
+            b.with([](Context& c) { c.save_and_say(); });
+            b.edit(150);
+            new_tile(b);
+            check(b.ui().ask == Ask::None, "Autosave Off, NEW while SAVE is on its way" + how + ": not asked yet");
+            b.with([](Context& c) { ask_button(c, SurfaceButton::TopRight); });
+            b.settle_all();
+            check(b.path() == mine && b.tempo_now() == 150 && b.dirty() && bytes(mine) == file, "Autosave Off, NEW while a refused SAVE was on its way" + how + ": Mine open with every change");
+            check(b.ui().ask == Ask::NewProject && b.ui().ask_target == 3, "Autosave Off, NEW while a refused SAVE was on its way" + how + ": asked once it ended");
+        }
+        { // The Set Overview's Back on Other.
+            card.room();
+            OverviewBench b(platform, root, false, true);
+            const auto file = bytes(mine);
+            b.overview();
+            b.tap_pad(b.pad_of(other));
+            card.refuse();
+            b.with([](Context& c) { c.save_and_say(); });
+            b.edit(150);
+            b.press(M::Back);
+            check(b.ui().ask == Ask::None && b.ui().page == PageId::Overview, "Autosave Off, the Set Overview's Back while SAVE is on its way" + how + ": not asked yet, the Overview");
+            b.settle_all();
+            check(b.path() == mine && b.tempo_now() == 150 && b.dirty() && bytes(mine) == file && !b.playing(), "Autosave Off, the Set Overview's Back while a refused SAVE was on its way" + how + ": Mine open with every change");
+            check(b.ui().ask == Ask::LoadLoses && b.ui().ask_target == 3 && b.ui().page == PageId::Overview, "Autosave Off, the Set Overview's Back while a refused SAVE was on its way" + how + ": asked once it ended");
+            b.no();
+        }
+        { // Fix round 1. A plug-in late at a new project's first save, the card refusing: LOAD waits for that save, then
+          // asks as for a project never saved, not "stays as last saved".
+            card.room();
+            OverviewBench b(platform, root, true, false);
+            b.with([](Context& c) { c.new_project(); });
+            b.settle_all();
+            auto rack = std::make_unique<PluginRack>(*b.host, "failed-save-late-");
+            check(late_plugin(b, *rack), "a late plug-in" + how + ": the stand-in open");
+            list(b);
+            card.refuse();
+            b.with([](Context& c) { c.save_project(); }); // its first save, the plug-in late
+            load(b, other);
+            check(b.ui().ask == Ask::None, "a late plug-in, LOAD while the first save is on its way" + how + ": not asked yet");
+            b.settle_all();
+            check(b.ui().ask == Ask::LoadLoses && b.ui().ask_target == 2 && b.path().empty() && b.dirty(), "a late plug-in, LOAD, the first save refused" + how + ": asked as never saved");
+            answer(b, B::TopLeft);
+            b.with([](Context& c) { c.plugins = nullptr; });
+            rack.reset();
+        }
+        // Fix round 1. LEARN's START: the project saved first (whatever Autosave says), the lesson once it is written.
+        card.room();
+        FactoryKit kit;
+        if (!kit.there) { std::printf("MOVE_JOBS note: a refused save, no factory kit here: LEARN not walked\n"); return; }
+        { // Refused: no lesson; the project and its changes stay.
+            card.room();
+            OverviewBench b(platform, root, true, true);
+            const auto file = bytes(mine);
+            card.refuse();
+            b.with([](Context& c) { lesson_start(c, 0); });
+            check(!b.ui().lesson, "LEARN while its save is on its way" + how + ": not started yet");
+            b.settle_all();
+            kept(b, "LEARN", file);
+            check(!b.ui().lesson, "LEARN refused" + how + ": no lesson");
+        }
+        { // Written: the lesson; its end opens that file. Autosave Off saves here all the same.
+            card.room();
+            OverviewBench b(platform, root, false, true);
+            b.with([](Context& c) { lesson_start(c, 0); });
+            check(!b.ui().lesson, "LEARN while its save is on its way, room" + how + ": not started yet");
+            b.settle_all();
+            check(b.ui().lesson && b.with([](Context& c) { return c.lesson_return; }) == mine && b.tempo(mine) == 140, "LEARN, its save written" + how + ": the lesson, Mine's file with its changes");
+        }
+        { // A change made while it was saved: saved once more, then the lesson.
+            card.room();
+            OverviewBench b(platform, root, true, true);
+            b.with([](Context& c) { lesson_start(c, 0); });
+            b.edit(150);
+            b.settle_all();
+            check(b.ui().lesson && b.tempo(mine) == 150, "LEARN, a change while its save was on its way" + how + ": saved again, then the lesson");
+        }
     };
 
     RefusingCard full(true);
@@ -9085,6 +9260,61 @@ unsigned failed_saves() {
         check(b.path() == mine && b.dirty() && b.tempo_now() == 140 && bytes(mine) == file, "SAVE into a read-only folder: Mine open, still changed, its file as it was");
         check(said(b) == "Could not save", "SAVE into a read-only folder: says so (\"" + said(b) + "\")");
     }
+    { // Fix round 1. The MPC's own projects (app_profile stock_projects): INSTALL with changes writes the stock app's
+      // temp project first; its folder refusing, asked again; INSTALL there installs, the project as last saved, without
+      // trying that save again.
+        const fs::path temp("/data/TempProjects");
+        std::error_code error;
+        if (fs::exists(temp, error) || ::geteuid() != 0) std::printf("MOVE_JOBS note: a refused save, the stock temp project not walked (not in a container)\n");
+        else {
+            const bool data_made = !fs::exists("/data", error);
+            RefusingCard card(false);
+            const fs::path root = card.top / "Projects";
+            ::setenv("MELODEE_PROJECTS", root.c_str(), 1);
+            const Platform platform(card.top / "sys", card.top / "proc");
+            OverviewBench b(platform, root, true, false);
+            { // a real WAV under Mine's kick, so that the MPC project's folder gets a copy
+                std::ofstream f(root / "Mine Samples" / "Kick.wav", std::ios::binary | std::ios::trunc);
+                auto le = [&](uint32_t v, int n) { for (int i = 0; i < n; ++i) f.put(char((v >> (8 * i)) & 0xff)); };
+                const uint32_t frames = 64;
+                f.write("RIFF", 4); le(36 + frames * 4, 4); f.write("WAVEfmt ", 8); le(16, 4); le(1, 2); le(2, 2);
+                le(44100, 4); le(44100 * 4, 4); le(4, 2); le(16, 2); f.write("data", 4); le(frames * 4, 4);
+                for (uint32_t n = 0; n < frames * 2; ++n) le(0, 2);
+            }
+            const auto other_bytes = bytes((root / "Other.mldp").string());
+            auto project = std::make_unique<Project>();
+            auto patterns = std::make_unique<PatternBank>();
+            Mpc3Export report;
+            const bool made = load_project(other_bytes, *project, *patterns).empty() && export_mpc3_project(*project, *patterns, root.string(), "Stock", report).empty();
+            const std::string stock = (root / "Stock.xpj").string();
+            const auto profile = app_profile();
+            app_profile().stock_projects = true;
+            b.with([&](Context& c) { c.store->load(stock); });
+            b.settle_all();
+            check(made && b.path() == stock, "the stock profile: an MPC project open as itself");
+            const auto stock_file = bytes(stock);
+            b.edit(140);
+            fs::create_directories(temp / "Temp-Project_[ProjectData]", error);
+            if (data_made) ::chmod("/data", 0755);
+            for (const fs::path& dir : {temp, temp / "Temp-Project_[ProjectData]"}) ::chmod(dir.c_str(), 0555);
+            ::setfsuid(65534); // the bench's service work, as nobody: the temp project's folder refuses it
+            b.with([](Context& c) {
+                std::snprintf(c.ui.update.version, sizeof(c.ui.update.version), "%s", "9.9.9");
+                ask(c, UiState::Ask::InstallUpdate, 0);
+                ask_button(c, SurfaceButton::TopRight);
+            });
+            b.settle_all();
+            check(b.ui().ask == Ask::InstallUpdate && b.ui().ask_target == 1 && b.ui().update.phase == 0 && b.dirty(), "the stock profile, INSTALL, the temp project refused: asked again, still changed");
+            answer(b, B::TopRight);
+            check(b.ui().update.phase >= uint8_t(UpdatePhase::Checking) && b.ui().ask == Ask::None, "the stock profile, INSTALL refused, again: installs, not saved again");
+            ::setfsuid(0); // and read back as root: the project's own file (0600 here) as last saved
+            check(b.path() == stock && bytes(stock) == stock_file, "the stock profile, INSTALL refused, again: the project as last saved");
+            for (const fs::path& dir : {temp, temp / "Temp-Project_[ProjectData]"}) ::chmod(dir.c_str(), 0755);
+            app_profile() = profile;
+            fs::remove_all(temp, error);
+            if (data_made) fs::remove(fs::path("/data"), error);
+        }
+    }
     { // SD card access while a save is on its way: not lent until it has ended ("Still writing", as for a take).
         RefusingCard card(false);
         const fs::path root = card.top / "Projects";
@@ -9096,6 +9326,8 @@ unsigned failed_saves() {
         b.settle_all();
     }
     if (env_before.empty()) ::unsetenv("MELODEE_PROJECTS"); else ::setenv("MELODEE_PROJECTS", env_before.c_str(), 1);
+    std::error_code error;
+    fs::remove(late_file, error);
     return failed;
 }
 

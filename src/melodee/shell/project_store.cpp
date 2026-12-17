@@ -1023,8 +1023,8 @@ std::string ProjectStore::stock_sample_name(const std::string& path) {
 }
 
 // Issue 90: each sample copied into the project's folder, unless its copy there is as new as it; a chop written this
-// save into its copy once made. With every copy made, a file there no slot names is taken out, as the stock app's
-// Save leaves its data folder (a file still being written, a .part, stays).
+// save into its copy once made. A file there no slot names is taken out by prune_samples(), as the stock app's Save
+// leaves its data folder, but only once the project's file is written (task 8F: the file as it was may still name it).
 bool ProjectStore::collect_samples(const Request& r) {
     const fs::path folder(project_samples_folder(r.path));
     std::error_code error;

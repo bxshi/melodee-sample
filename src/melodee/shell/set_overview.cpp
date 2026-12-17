@@ -59,18 +59,16 @@ void go(Context& c, Way way, const std::string& path, const std::string& name, i
 // list's LOAD and NEW: saved first where autosave is on; its question first where the changes would go (Autosave Off, no
 // file yet) or the save came late (a plug-in busy), the Overview staying under it until it is answered.
 // Saved first: gone on once its file is written (task 8F: held, shell/ask.h leave_saved()), the Overview staying until
-// then; refused by the card, asked as a late save asks.
+// then; refused by the card, asked as a late save asks. A save already on its way (SAVE): nothing asked or done until
+// it has ended (fix round 1).
 void leave(Context& c, Way way, const ProjectEntry* e, int track) {
     HeldLeave leave;
     leave.kind = way == Way::New ? UiState::Ask::NewProject : UiState::Ask::LoadLoses;
+    leave.asks = HeldLeave::Asks::IfLost;
     if (e) { leave.path = e->path; leave.name = e->name; }
     leave.way = int8_t(way);
     leave.pad = c.ui.overview_pick;
     leave.track = int8_t(track);
-    if (leaving_loses_changes(c.ui.settings.autosave, c.dirty, c.project_path)) {
-        ask_leave(c, leave, c.project_path.empty() ? 2 : 3); // never saved; or left as it was last saved
-        return;
-    }
     if (leave_saved(c, leave)) go(c, way, leave.path, leave.name, leave.pad, track);
 }
 } // namespace

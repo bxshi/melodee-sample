@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/shell/lesson_jobs.h"
+#include "melodee/shell/ask.h"
 #include "melodee/engine/engine_host.h"
 #include "melodee/engine/engine_info.h"
 #include "melodee/shell/context.h"
@@ -44,9 +45,9 @@ void lesson_start(Context& c, unsigned lesson, bool saved) {
     if (!std::filesystem::exists(factory_kit_path)) { c.notice(ui::Icon::Ban, "No factory kits"); return; }
     if (c.host.playing()) c.stop();
     if (!saved) { // the open project to its file first, the lesson once it is there (its return opens that file)
-        if (c.held_leave.held()) { c.notice(ui::Icon::Ban, "Still saving"); return; } // a way out already waits for its save
-        if (c.dirty && !c.autosave()) { c.notice(ui::Icon::Warn, "Not saved"); return; } // the open project could not be saved first
-        if (c.file_save_out()) { c.held_leave = {}; c.held_leave.lesson = uint8_t(lesson % lesson_count + 1); return; }
+        HeldLeave leave;
+        leave.lesson = uint8_t(lesson % lesson_count + 1);
+        if (!leave_saved(c, leave)) return; // held for that save (shell/ask.h); "Not saved" where it cannot be
     }
     const std::string back = c.project_path; // empty: a new project nothing was done to
     auto fresh = std::make_unique<Project>();

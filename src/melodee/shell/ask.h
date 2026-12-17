@@ -25,17 +25,17 @@ inline bool acts_at_once(UiState::Ask kind, bool stock) { return !stock && undo_
 void ask(Context& c, UiState::Ask kind, int target);
 
 // Task 8F: a way out of the open project (the Project list's LOAD, NEW and its KIT, the Set Overview's open, Play and
-// empty pad) goes on only once the project is on the card. True: go on now (no changes to save, no save on its way).
-// False: held until its save ends (leave_tick()); a save that came late (a plug-in busy) asked about at once; or
-// refused, another way out being held already ("Still saving"), so a press meanwhile neither leaves twice nor changes
-// what was asked.
+// empty pad, LEARN's lesson) goes on only once the project is on the card, and is asked about only once no save of it
+// is on its way (fix round 1: a question's yes never runs ahead of a save that may yet be refused). True: go on now
+// (nothing to save, nothing on its way, or its yes leaving the changes). False: asked (where the changes would go;
+// NEW always), held until its save, or a save already on its way, ends (leave_tick()); or refused, another way out
+// being held already ("Still saving"), so a press meanwhile neither leaves twice nor changes what was asked.
 bool leave_saved(Context& c, const HeldLeave& leave);
-// Each tick, after the store's news (Context::save_ends()): the way out held goes on once its save is written (its
-// question's yes, nothing saved twice; changed again meanwhile: saved again first), or asks its question once the card
-// refused it (as a late save asks: leave without saving, or stay), never while another question is open.
+// Each tick, after the store's news (Context::save_ends()): the way out held is decided as leave_saved() decides it,
+// now that the save has ended: goes on once its save is written (its question's yes, nothing saved twice; changed
+// again meanwhile: saved again first, once), or asks its question where the card refused it or the changes would go
+// (as a late save asks: leave without saving, or stay), never while another question is open.
 void leave_tick(Context& c);
-// The question a way out asks where its changes would go: its project, name and Set Overview way with it.
-void ask_leave(Context& c, const HeldLeave& leave, int target);
 // A press while a question is open: true when it was taken (answered or
 // ignored), false for the ones that still do their job (Play, Stop).
 bool ask_button(Context& c, SurfaceButton button);

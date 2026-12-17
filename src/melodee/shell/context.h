@@ -63,10 +63,14 @@ class UpdateLink;
 struct LoadedSample;
 
 // A way out of the open project waiting for its save (task 8F, shell/ask.h leave_saved()): the question it asks where
-// leaving would lose the changes (its kind; None: nothing held), what it opens and the Set Overview's way, or the
-// lesson it starts.
+// leaving would lose the changes (its kind; None: nothing held), whether it asks it first, what it opens and the Set
+// Overview's way, or the lesson it starts.
 struct HeldLeave {
+    // A question's yes (the changes' fate said already); asked first where the changes would go (LOAD, the Set
+    // Overview's ways out); asked first whatever is so (NEW, whose question also says what happens to them).
+    enum class Asks : uint8_t { No, IfLost, Always };
     UiState::Ask kind = UiState::Ask::None;
+    Asks asks = Asks::No;
     bool kit = false;                  // NEW with KIT
     uint8_t lesson = 0;                // a lesson's number + 1 (shell/lesson_jobs.h)
     uint8_t again = 0;                 // saved again for a change made while its save was on its way
@@ -836,17 +840,20 @@ public:
     // Task 8F: the open project counts as saved only once its file is written. Its saves on their way to the card, by
     // their numbers (`temp`: the stock app's temp project; `other`: of a project no longer open), and what is surely on
     // the card: the file, name and first-save facts as last written (`save_anchor`, taken as a save is asked for with
-    // none on its way, moved on as one is written). The latest save refused: changed again, back to the anchor, said
-    // why. save_ends() takes the store's news (Shell::lights, each tick) and returns them (SavesEnded).
+    // none on its way, moved on as one is written). The latest save refused: back to the anchor, changed only if the
+    // project held changes that file lacks (a clean project stays clean, fix round 1), said why. save_ends() takes the
+    // store's news (Shell::lights, each tick) and returns them (SavesEnded).
     struct SaveOut {
         uint32_t number = 0;
         std::string path, name, audio_sent; // the file it writes, the name and takes' place it gave the project
         bool temp = false, other = false, gone = false; // gone: its file deleted since (DELETE of the open project)
+        bool changed = false;               // the project had changes as it was asked for (`dirty`)
     };
     struct SaveAnchor {
         std::string path, name, audio_sent;
         bool import_unsaved = false;
         int16_t overview_new = -1;
+        bool changed = false; // the project holds changes this file lacks: a save since asked for with changes
     };
     std::vector<SaveOut> saves_out;
     SaveAnchor save_anchor;

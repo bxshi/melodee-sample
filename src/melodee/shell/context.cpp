@@ -102,8 +102,10 @@ void Context::send(const Command& command) {
 
 uint32_t Context::save_project_to(const std::string& path, bool replace) {
     if (!store || path.empty()) return 0;
+    const bool changed = dirty; // refused, changed again only if it was (fix round 1)
     if (!file_save_out()) // what is surely on the card, as this save is asked for (task 8F): back to it if it is refused
-        save_anchor = {project_path, project.name, audio_sent_path, import_unsaved, ui.overview_new};
+        save_anchor = {project_path, project.name, audio_sent_path, import_unsaved, ui.overview_new, changed};
+    else save_anchor.changed = save_anchor.changed || changed;
     const int new_pad = project_path.empty() ? ui.overview_new : -1; // the Set Overview's empty pad, at its first save
     if (project_path.empty()) ui.overview_new = -1;
     auto name = std::filesystem::path(path).stem().string();
@@ -149,9 +151,9 @@ uint32_t Context::save_project_to(const std::string& path, bool replace) {
     plugins_late = late != 0;
     dirty = plugins_late; // a plug-in not read whole: still changed, until a save reads it
     import_unsaved = false;
-    // Counted saved as the header shows it while it writes; refused, save_ends() makes it changed again. An edit made
-    // meanwhile sets `dirty` again and stays a change whichever way it ends.
-    saves_out.push_back({number, path, project.name, audio_sent_path});
+    // Counted saved as the header shows it while it writes; refused, save_ends() makes it changed again if it was. An
+    // edit made meanwhile sets `dirty` again and stays a change whichever way it ends.
+    saves_out.push_back({number, path, project.name, audio_sent_path, false, false, false, changed});
     last_save = number;
     return number;
 }
@@ -173,13 +175,17 @@ unsigned Context::save_ends() {
             continue;
         }
         if (written) {
-            if (!s.gone) save_anchor = {s.path, s.name, s.audio_sent, false, -1};
+            if (!s.gone) { // the card's file now; what saves still on their way carry is not in it
+                bool after = false;
+                for (const auto& o : saves_out) after = after || (!o.other && !o.temp && o.changed);
+                save_anchor = {s.path, s.name, s.audio_sent, false, -1, after};
+            }
             if (end.number == last_save) save_refused = false;
             continue;
         }
         if (end.number != last_save) continue; // a later save carries the same changes: its end says
         save_refused = true;
-        dirty = true; // still changed: UNSAVED, the background save tries again, leaving asks
+        dirty = dirty || save_anchor.changed; // as before it: changed (UNSAVED, the background save tries again, leaving asks), or clean
         project_path = save_anchor.path; // a first save refused: never saved, no file, no pad
         std::snprintf(project.name, sizeof(project.name), "%s", save_anchor.name.c_str());
         audio_sent_path = save_anchor.audio_sent;
