@@ -21,6 +21,7 @@ struct ModuleState {
     std::string folder;        // an installed one's on the card (installer.h Installed::folder), "" none
     Support support = Support::Yes;
     std::string why_not;       // why it does not run here (Move only, not working)
+    bool takes_all = false;    // removing it takes the files added to its folder too (store/store.h; never Schwung's)
     std::string again;         // why an installed one is to be installed again ("" none)
     bool python = false;       // it comes with a Python of its own (python.h):
     uint64_t python_fetch = 0, python_card = 0; // bytes fetched for it, about what it takes on the card

@@ -11,6 +11,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -172,6 +173,19 @@ void test_install() {
     // The same size, other bytes.
     write(card.plugins / "Good/lib/good.so", "library 1ne");
     CHECK(store::placed(card.path(), entry("one")).state == store::OnCard::Other);
+
+    // The sums kept: a library of the same size and time is not read again, one written since is.
+    store::Sums sums;
+    const auto library = card.plugins / "Good/lib/good.so";
+    write(library, "library one");
+    CHECK(store::placed(card.path(), entry("one"), &sums).state == store::OnCard::Same && sums.size() == 1);
+    const auto time = fs::last_write_time(library);
+    write(library, "library 1ne");
+    fs::last_write_time(library, time);
+    CHECK(store::placed(card.path(), entry("one"), &sums).state == store::OnCard::Same);
+    CHECK(store::placed(card.path(), entry("two"), &sums).state == store::OnCard::Other);
+    fs::last_write_time(library, time + std::chrono::seconds(2));
+    CHECK(store::placed(card.path(), entry("one"), &sums).state == store::OnCard::Other && sums.size() == 1);
 
     Card flat("a zip with no folder of its own"); // named for the release's zip, not for the file it was fetched into
     CHECK(install(flat, entry("one"), "flat", why));

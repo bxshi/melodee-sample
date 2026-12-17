@@ -3,29 +3,40 @@
 """Ellic Studio's plug-in list: reading it and checking its signature (src/melodee/store/list.h), by
 tests/store/list_tests.cpp against the site's own list (tests/store/plugins.json and .sig, a copy of the site's
 src/data/plugin-list/) and a key made here; and installing, updating and removing a plug-in's folder, with a cut at
-each step (src/melodee/store/plugin_installer.h), by tests/store/installer_tests.cpp with zips made here. Built with
-the host's c++ against JUCE's core (compiled once into build/store-host/), so it runs on the Mac and on Linux
-without the device's objects or Docker.
+each step (src/melodee/store/plugin_installer.h), by tests/store/installer_tests.cpp with zips made here; and the
+store's thread (src/melodee/store/store.h), by tests/store/store_tests.cpp against Schwung's tests' stand-in servers
+(tests/schwung/catalog_server.py) with lists signed here. Built with the host's c++ against JUCE's core (compiled once
+into build/store-host/), so it runs on the Mac and on Linux without the device's objects or Docker.
 
 The signature checks need an openssl with -rawin (OpenSSL 3): $MELODEE_OPENSSL, else the first of `openssl` and
-Homebrew's openssl@3 that has it. macOS's own is LibreSSL and has not."""
+Homebrew's openssl@3 that has it. macOS's own is LibreSSL and has not. The store's tests fetch through the system's
+libcurl ($MELODEE_CURL names another)."""
+import base64
+import hashlib
+import json
 import os
 from pathlib import Path
 import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests/schwung"))
+import catalog_server  # noqa: E402
 JUCE = ROOT / "build/deps/JUCE/modules"
 CACHE = ROOT / "build/store-host"
 DEFINES = ["-DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1", "-DJUCE_STANDALONE_APPLICATION=1", "-DJUCE_USE_CURL=0",
            "-DJUCE_WEB_BROWSER=0", "-DNDEBUG"]
 FLAGS = ["-std=c++17", "-O1", "-pthread", "-Wall", "-Wextra", "-Werror", "-I" + str(ROOT / "src"), "-I" + str(JUCE), *DEFINES]
+EXTRA = os.environ.get("MELODEE_TEST_FLAGS", "").split()  # a sanitizer's, for one run
 SOURCES = ["src/melodee/store/list.cpp", "tests/store/list_tests.cpp"]
 INSTALLER_SOURCES = ["src/melodee/store/plugin_installer.cpp", "src/melodee/store/list.cpp", "tests/store/installer_tests.cpp"]
+STORE_SOURCES = ["src/melodee/store/store.cpp", "src/melodee/store/plugin_installer.cpp", "src/melodee/store/list.cpp",
+                 "src/melodee/net/https.cpp", "tests/store/store_tests.cpp"]
 MAC = platform.system() == "Darwin"
 LINK = ["-lz", "-framework", "Cocoa", "-framework", "IOKit", "-framework", "Security", "-framework", "Carbon"] if MAC \
     else ["-ldl", "-lrt"]
@@ -70,7 +81,7 @@ class ListTests(unittest.TestCase):
         cls.addClassCleanup(shutil.rmtree, cls.work, True)
         cls.binary = cls.work / "list_tests"
         objects = juce_objects()
-        subprocess.run(["c++", *FLAGS, *[str(ROOT / s) for s in SOURCES], *objects, *LINK, "-o", str(cls.binary)], check=True)
+        subprocess.run(["c++", *FLAGS, *EXTRA, *[str(ROOT / s) for s in SOURCES], *objects, *LINK, "-o", str(cls.binary)], check=True)
 
     def openssl_run(self, *args, **kwargs):
         return subprocess.run([self.openssl, *args], check=True, capture_output=True, **kwargs)
@@ -81,10 +92,7 @@ class ListTests(unittest.TestCase):
         for name in ("plugins.json", "plugins.json.sig"):
             shutil.copy(ROOT / "tests/store" / name, folder / name)
         for name in ("key", "other-key"):
-            private = folder / (name + ".private.pem")
-            self.openssl_run("genpkey", "-algorithm", "ed25519", "-out", str(private))
-            public = self.openssl_run("pkey", "-in", str(private), "-pubout").stdout
-            (folder / (name + ".pem")).write_bytes(public)
+            make_key(self.openssl, folder, name)
         (folder / "message.json").write_bytes(b'{"format": 1, "serial": 5, "entries": []}\n')
         self.openssl_run("pkeyutl", "-sign", "-inkey", str(folder / "key.private.pem"), "-rawin",
                          "-in", str(folder / "message.json"), "-out", str(folder / "message.sig"))
@@ -164,8 +172,115 @@ class InstallerTests(unittest.TestCase):
         zips.mkdir()
         cards.mkdir()
         installer_zips(zips)
-        subprocess.run(["c++", *FLAGS, *[str(ROOT / s) for s in INSTALLER_SOURCES], *juce_objects(), *LINK, "-o", str(binary)], check=True)
+        subprocess.run(["c++", *FLAGS, *EXTRA, *[str(ROOT / s) for s in INSTALLER_SOURCES], *juce_objects(), *LINK, "-o", str(binary)], check=True)
         done = subprocess.run([str(binary), str(zips), str(cards)], capture_output=True, text=True, timeout=600)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("all checks passed", done.stdout)
+
+
+def make_key(openssl, folder, name):
+    """An Ed25519 key pair in `folder`: <name>.private.pem, and its public key as <name>.pem."""
+    private = folder / (name + ".private.pem")
+    subprocess.run([openssl, "genpkey", "-algorithm", "ed25519", "-out", str(private)], check=True, capture_output=True)
+    subprocess.run([openssl, "pkey", "-in", str(private), "-pubout", "-out", str(folder / (name + ".pem"))], check=True, capture_output=True)
+    return private
+
+
+def store_lists(openssl, private, lists, served):
+    """The zips the stand-in GitHub serves, in `served`, and in `lists` the lists naming them, signed: one (serial 1),
+    two (serial 2: Good is 2.0.0), replaced (serial 3: what is served is not what it names), format (a newer format),
+    bad (serial 9, another list's signature)."""
+    def make(name, files):
+        with zipfile.ZipFile(served / name, "w", zipfile.ZIP_STORED) as z:
+            for path, data in files:
+                z.writestr(path, data)
+
+    big = base64.b64encode(os.urandom(600 << 10)).decode()
+    make("good-1.zip", [("Good/good.so", "library one"), ("Good/plugin.json", "1")])
+    make("good-2.zip", [("Good/good.so", "library two"), ("Good/plugin.json", "2")])
+    make("echo.zip", [("Echo/echo.so", "echo one")])
+    make("chain.zip", [("Chain/chain.so", "chain")])
+    make("big.zip", [("Big/big.so", "big"), ("Big/data", big)])
+    make("roomy.zip", [("Roomy/roomy.so", "roomy")])
+    make("panels.zip", [("Echo Panel/screen.json", "echo panel")])
+
+    def entry(id, library, url=None, folder=None, **more):
+        name = id.title()
+        folder = folder or name
+        path = served / (url or id + ".zip")
+        data = path.read_bytes() if path.is_file() else b"missing"
+        out = {"id": id, "name": name, "about": "A synth", "author": "Tests", "type": "instrument", "group": "", "version": "1.0.0",
+               "licence": "MIT", "url": "https://github.com/" + path.name, "sha256": hashlib.sha256(data).hexdigest(),
+               "size": len(data), "card": 1000, "folder": folder, "keep": [], "needs": "", "panel": "",
+               "library": {"path": f"{folder}/{id}.so", "size": len(library), "sha256": hashlib.sha256(library.encode()).hexdigest()}}
+        out.update(more)
+        return out
+
+    def entries(good):
+        version = {"good-1.zip": ("library one", "1.0.0"), "good-2.zip": ("library two", "2.0.0")}[good]
+        return [entry("good", version[0], url=good, version=version[1], needs="A MIDI keyboard"),
+                entry("echo", "echo one", folder="Group/Echo", type="effect", group="Group", panel="Echo Panel"),
+                entry("chain", "chain", needs="good"), entry("big", "big"), entry("roomy", "roomy", card=20 << 20),
+                entry("missing", "missing")]
+
+    panels = (served / "panels.zip").read_bytes()
+
+    def write(name, serial, listed, format=1):
+        text = json.dumps({"format": format, "serial": serial, "entries": listed, "panels": {
+            "url": "https://github.com/panels.zip", "sha256": hashlib.sha256(panels).hexdigest(), "size": len(panels)}}, indent=1)
+        (lists / (name + ".json")).write_text(text)
+        subprocess.run([openssl, "pkeyutl", "-sign", "-inkey", str(private), "-rawin", "-in", str(lists / (name + ".json")),
+                        "-out", str(lists / (name + ".json.sig"))], check=True, capture_output=True)
+
+    write("one", 1, entries("good-1.zip"))
+    write("two", 2, entries("good-2.zip"))
+    replaced = entries("good-2.zip")
+    replaced[0]["sha256"] = "0" * 64
+    replaced[1]["size"] += 1
+    replaced[3]["size"] -= 1
+    write("replaced", 3, replaced)
+    write("format", 9, entries("good-1.zip"), format=2)
+    write("bad", 9, entries("good-2.zip"))
+    shutil.copy(lists / "one.json.sig", lists / "bad.json.sig")
+
+
+class ListHandler(catalog_server.Handler):
+    """The stand-in's pages, and /torn/plugins.json and .sig: the served list, its signature another's the first time, as
+    one fetched while the two are replaced is."""
+
+    def answer(self, site, path, query):
+        if path.startswith("/torn/"):
+            file = (site.archives / path.rsplit("/", 1)[1]).read_bytes()
+            with site.lock:
+                first = sum(1 for r in site.log if r["path"] == "/torn/plugins.json.sig") == 1
+            return self.send(200, bytes(64) if path.endswith(".sig") and first else file)
+        return super().answer(site, path, query)
+
+
+class StoreTests(unittest.TestCase):
+    def test_store(self):
+        openssl = find_openssl()
+        if not JUCE.is_dir():
+            self.skipTest("JUCE is not in build/deps")
+        if not openssl:
+            self.skipTest("no openssl with -rawin (OpenSSL 3): set MELODEE_OPENSSL")
+        work = Path(tempfile.mkdtemp(prefix="melodee-store-"))
+        self.addCleanup(shutil.rmtree, work, True)
+        for name in ("lists", "served", "keys", "cards"):
+            (work / name).mkdir()
+        store_lists(openssl, make_key(openssl, work / "keys", "key"), work / "lists", work / "served")
+        binary = work / "store_tests"
+        subprocess.run(["c++", *FLAGS, *EXTRA, *[str(ROOT / s) for s in STORE_SOURCES], *juce_objects(), *LINK, "-o", str(binary)], check=True)
+        server = catalog_server.CatalogServer(work / "served", work / "keys")
+        for each in server.servers:
+            each.RequestHandlerClass = ListHandler
+        server.start()
+        self.addCleanup(server.stop)
+        env = dict(os.environ, MELODEE_OPENSSL=openssl, **server.environment())
+        if MAC:
+            env.setdefault("MELODEE_CURL", "/usr/lib/libcurl.4.dylib")
+        done = subprocess.run([str(binary), str(work / "lists"), str(work / "served"), str(work / "keys/key.pem"), str(work / "cards")],
+                              capture_output=True, text=True, env=env, timeout=600)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("all checks passed", done.stdout)
 

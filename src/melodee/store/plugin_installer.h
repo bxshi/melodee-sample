@@ -4,6 +4,7 @@
 #include "melodee/store/list.h"
 #include <atomic>
 #include <cstdint>
+#include <map>
 #include <string>
 
 // The list's plug-ins on the card: what is there, and installing, updating and removing one, each a step the card can
@@ -51,7 +52,15 @@ struct Placed {
 // place below it. Same: that file has the entry's size and SHA-256 (read only where the size is right). Other: it has
 // not. Absent: no such folder; what remove_plugin() leaves (a record naming no file) is none, nor is a folder of
 // others' plug-ins.
-Placed placed(const std::string& card, const Entry& entry);
+// `sums`, where given: the libraries' SHA-256 kept from one call to the next by path, size and time written, so a file
+// that has not changed is not read again. The caller's, of one card: emptied for another.
+struct Sum {
+    uint64_t size = 0;
+    int64_t written = 0;
+    std::string sha256;
+};
+using Sums = std::map<std::string, Sum>;
+Placed placed(const std::string& card, const Entry& entry, Sums* sums = nullptr);
 
 // Installs or updates the plug-in from `zip`, whose SHA-256 the caller has checked. An update goes where placed()
 // finds the copy; a new install at entry.folder, taking over the folder a removal left there, every file in it
@@ -82,7 +91,7 @@ bool install_plugin(const std::string& card, const Entry& entry, const std::stri
 bool remove_plugin(const std::string& card, const Entry& entry, std::string& why);
 
 // Finishes or undoes what a cut or a stop left (above). At a card's arrival; install_plugin() and remove_plugin() call
-// it first. Safe without a card, and again at any time no install runs.
-void finish_interrupted(const std::string& card);
+// it first. Safe without a card, and again at any time no install runs. True where there was something of one.
+bool finish_interrupted(const std::string& card);
 
 } // namespace store

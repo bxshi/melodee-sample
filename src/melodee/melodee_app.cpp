@@ -925,7 +925,8 @@ bool MelodeeApp::warm_card(Hardware& hardware) {
 // start, the view is given the card here, as before. Where the device names an interface a computer may share its
 // internet on (Device::shared_internet: the MPC's usb0), a lease is asked there (net/usb_lease.h) on its own thread,
 // and by the manager when a fetch finds no network; its name servers are shown to modules while it is held
-// (schwung::give_name_servers()).
+// (schwung::give_name_servers()). The plug-in store (store/store.h) is started, given the card and lent the internet
+// beside the manager.
 void MelodeeApp::modules_service(Hardware& hardware) {
     const std::string top = hardware.card.status().state == CardShareState::Home ? library.card() : std::string();
     if (!modules_tried && schwung::device().on_card) {
@@ -936,27 +937,39 @@ void MelodeeApp::modules_service(Hardware& hardware) {
         });
         // Twenty seconds at the most: the router asked (three seconds), or a patient ask (three DISCOVERs two seconds
         // apart), ends well before.
-        if (melodee::net::UsbLease* asked = usb_lease())
-            modules.set_network([this, asked](const std::atomic<bool>& stop) {
+        if (melodee::net::UsbLease* asked = usb_lease()) {
+            const auto internet = [this, asked](const std::atomic<bool>& stop) {
                 return machine.network_online.load(std::memory_order_relaxed) || asked->need(20000, stop); // an adapter's network needs no computer's
-            });
+            };
+            modules.set_network(internet);
+            plugin_store.set_network(internet);
+        }
         web.use_manager(&modules); // the page's Modules tab: only here, where the modules are Melodee's to manage
         modules.start(); // here, after keep_rest_off(): its thread starts where this one is kept
+        plugin_store.start();
     }
     if (modules.running()) modules.set_card(top);
     else schwung::set_card(top);
+    if (plugin_store.running()) plugin_store.set_card(top);
     if (lease) schwung::give_name_servers(lease->dns()); // the lease's names, for modules that look names up themselves
-    if (modules.take_changed()) plugins.card_changed(); // a module installed, updated or removed: the rack looks again
+    const bool modules_changed = modules.take_changed(), store_changed = plugin_store.take_changed(); // both taken
+    if (modules_changed || store_changed) plugins.card_changed(); // one installed, updated or removed: the rack looks again
 }
 
 // Lending waits for nothing of the card's own (a take or a render still writing refuses it): the manager's job on the
 // card ends instead, within a second (a wait for the network at once; a module's archive coming in removed, one half
 // unpacked finished or undone when the card is back), and the card is lent once nothing of the manager's is open on
 // it and modules no longer see it. Only here is it waited for: a card pulled is handed over without waiting
-// (modules_service()), and let go of on the manager's thread.
+// (modules_service()), and let go of on the manager's thread. The plug-in store lets go at the same time, and both are
+// waited for within the one time.
 bool MelodeeApp::modules_let_go() {
-    if (!modules.running()) return true;
-    return modules.release_card();
+    constexpr uint32_t most_ms = 10000;
+    const uint32_t start = now_ms();
+    if (plugin_store.running()) plugin_store.release_card(0); // told, not waited for yet
+    const bool modules_off = !modules.running() || modules.release_card(most_ms);
+    const uint32_t waited = std::min(now_ms() - start, most_ms);
+    const bool store_off = !plugin_store.running() || plugin_store.release_card(most_ms - waited);
+    return modules_off && store_off;
 }
 
 // SD card access (shell/card_access.h): what the shell asked, done through the
@@ -974,7 +987,7 @@ void MelodeeApp::card_access(Hardware& hardware) {
         if (gadget_mirror_live()) card_note = CardNote::Camera; // nothing let go: the camera would be unplugged under the computer
         else if (library.busy()) card_note = CardNote::Writing; // a take or a render still writes to it
         else if (!library.release_instruments()) card_note = CardNote::Failed;
-        else if (!modules_let_go()) card_note = CardNote::InUse; // the manager not off the card within 10 s
+        else if (!modules_let_go()) card_note = CardNote::InUse; // the manager or the plug-in store not off the card within 10 s
         else if (!card.lend()) card_note = card.status().message == "no card" ? CardNote::NoCard
                                          : card.status().message == card_network_in_use ? CardNote::Network : CardNote::Failed;
         break;

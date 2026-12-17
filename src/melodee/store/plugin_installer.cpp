@@ -155,14 +155,21 @@ std::string name_of(const Entry& e) { return e.name.empty() ? e.id : e.name; }
 std::string last_part(const Entry& e) { return fs::path(e.folder).filename().string(); }
 std::string library_below(const Entry& e) { return e.library.path.substr(e.folder.size() + 1); } // in its folder
 
-bool is_library(const fs::path& file, const Library& library) {
+bool is_library(const fs::path& file, const Library& library, Sums* sums = nullptr) {
     std::error_code error;
     if (what_is(file) != Is::File || fs::file_size(file, error) != library.size || error) return false;
+    const auto time = fs::last_write_time(file, error); // before it is read: a change meanwhile is a new time
+    const auto written = int64_t(time.time_since_epoch().count());
+    const bool keeps = sums && !error;
+    if (keeps)
+        if (const auto kept = sums->find(file.string()); kept != sums->end() && kept->second.size == library.size && kept->second.written == written)
+            return kept->second.sha256 == library.sha256;
     const int fd = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
     std::string why;
     const auto sum = schwung::sha256_of(fd, why);
     ::close(fd);
+    if (keeps && !sum.empty()) (*sums)[file.string()] = {library.size, written, sum};
     return !sum.empty() && sum == library.sha256;
 }
 
@@ -643,14 +650,14 @@ bool begin_change(const Card& card, const Note& note, std::string& why, std::str
 
 } // namespace
 
-Placed placed(const std::string& card_path, const Entry& entry) {
+Placed placed(const std::string& card_path, const Entry& entry, Sums* sums) {
     if (!sound(entry)) return {};
     const Card card(card_path);
     for (const auto& folder : places(card, entry)) {
         if (!is_folder(folder)) continue;
         const auto library = folder / library_below(entry);
         const bool recorded = !read_record(folder, entry.id).files.empty(); // one naming none: what a removal left
-        if (is_library(library, entry.library)) return {OnCard::Same, folder.string(), recorded};
+        if (is_library(library, entry.library, sums)) return {OnCard::Same, folder.string(), recorded};
         if (recorded || what_is(library) == Is::File) return {OnCard::Other, folder.string(), recorded};
     }
     return {};
@@ -869,12 +876,12 @@ bool remove_plugin(const std::string& card_path, const Entry& entry, std::string
     return end.plugin == Outcome::Done;
 }
 
-void finish_interrupted(const std::string& card_path) {
+bool finish_interrupted(const std::string& card_path) {
     const Card card(card_path);
     // Each a folder, none a link.
-    if (!is_folder(card.melodee) || !is_folder(card.plugins) || !is_folder(card.work)) return;
+    if (!is_folder(card.melodee) || !is_folder(card.plugins) || !is_folder(card.work)) return false;
     std::vector<fs::path> entries;
-    if (!list(card.work, entries)) return;
+    if (!list(card.work, entries)) return false;
     const std::string json = ".json";
     for (const auto& entry : entries) {
         const auto name = entry.filename().string();
@@ -898,6 +905,7 @@ void finish_interrupted(const std::string& card_path) {
             if (is_gone(card.work / "old" / id) && is_gone(card.work / "old" / (id + ".panel"))) remove_tree(entry);
         }
     tidy(card);
+    return true;
 }
 
 } // namespace store

@@ -32,6 +32,12 @@ struct FetchResult { FetchError error = FetchError::None; int status = 0; std::s
 FetchResult fetch(const std::string& url, unsigned timeout_s, uint64_t most, const std::function<bool(const char*, size_t)>& take,
                   const std::atomic<bool>& stop, const std::function<void(uint64_t)>& size = {}, unsigned idle_s = 0);
 
+// Whether `r` failed for the network's sake: asking for the internet and trying again may help (a server that answers it
+// is at fault, 500 and up, is taken for one).
+inline bool network_failure(const FetchResult& r) {
+    return r.error == FetchError::NoNetwork || r.error == FetchError::Certificate || (r.error == FetchError::Http && r.status >= 500);
+}
+
 // Whether fetch() takes `url`: https, or plain http from an origin (http://host:port, as written there)
 // $MELODEE_NET_PLAIN lists, comma-separated (the tests' servers; read once). Nothing else.
 bool allowed(const std::string& url);

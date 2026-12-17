@@ -11,6 +11,7 @@
 #include "melodee/shell/project_store.h"
 #include "melodee/shell/card_warm.h"
 #include "melodee/shell/sample_library.h"
+#include "melodee/store/store.h"
 #include "melodee/plugin/plugin_rack.h"
 #include "melodee/net/page_access.h"
 #include "melodee/net/usb_lease.h"
@@ -197,7 +198,7 @@ private:
     // Schwung's modules fetched and installed on the card (schwung/manager.h), on the manager's own thread, where the
     // device keeps them there (the MPC). Service thread: started once, given the card each pass.
     void modules_service(Hardware& hardware);
-    bool modules_let_go(); // before the card is lent: true once nothing of the manager's is on it
+    bool modules_let_go(); // before the card is lent: true once nothing of the manager's or the plug-in store's is on it
     bool modules_tried = false;
     // The web page's PIN and sessions, for a device on a USB Ethernet adapter's network: before the page and the lease.
     melodee::net::PageAccess page_access;
@@ -206,6 +207,9 @@ private:
     melodee::net::UsbLease* usb_lease();
     std::unique_ptr<melodee::net::UsbLease> lease;
     schwung::Manager modules; // before web: the page may use it until its own thread has stopped
+    // Ellic Studio's plug-ins fetched and installed on the card (store/store.h), started, given the card and let go of
+    // beside `modules`, and on the same lease.
+    store::Store plugin_store;
     // The web page (web/web_app.h), on its own thread; the service thread tells it about the card and updates.
     void web_service(Hardware& hardware);
     std::string web_card;                      // service thread: the card's top folder while home
