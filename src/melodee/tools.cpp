@@ -8469,6 +8469,30 @@ unsigned overview_unsaved() {
         b.yes();
         check(b.path().empty() && b.ui().page == PageId::Stage && b.ui().overview_new == 30, "NEW answered after Shift + Step 1: the new project for pad 31");
     }
+    { // Round 3: a job done at once under the Overview's question (Delete held + a track button: that track cleared at
+      // once) leaves the question its own target, name and file: drawn as it was. LOAD (Play on Other), NEW (Back on an
+      // empty pad).
+        for (bool load : {true, false}) {
+            OverviewBench b(platform, root, false, true);
+            b.overview();
+            b.tap_pad(load ? b.pad_of(other) : 30);
+            b.press(load ? M::Play : M::Back);
+            b.settle_all();
+            const std::string what = load ? "LOAD's question" : "NEW's question";
+            const auto before = b.ui();
+            const std::string drawn = b.drawn(true), file = b.with([](Context& c) { return c.load_asked; });
+            const bool used = b.with([](Context& c) { return c.project.tracks[0].used(); });
+            check(before.ask == (load ? Ask::LoadLoses : Ask::NewProject) && before.ask_target == 3, what + ": asked, Mine stays as last saved");
+            b.key(M::Delete, true); b.press(M::Row1); b.key(M::Delete, false);
+            b.settle_all();
+            const auto after = b.ui();
+            check(used && !b.with([](Context& c) { return c.project.tracks[0].used(); }), what + ", Delete + a track button: track 1 cleared");
+            check(after.ask == before.ask && after.ask_target == before.ask_target, what + ", Delete + a track button: its own target kept");
+            check(std::string(after.ask_name.data()) == before.ask_name.data() && b.with([](Context& c) { return c.load_asked; }) == file,
+                  what + ", Delete + a track button: its own name and file kept");
+            check(b.drawn(true) == drawn, what + ", Delete + a track button: every word drawn as before");
+        }
+    }
     { // Autosave on, changes, a plug-in whose state comes late: the save before leaving is late, so asked as with Autosave
       // Off; yes makes the new project on the pad picked.
         const fs::path file = top / "late.late-state";

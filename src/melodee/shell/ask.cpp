@@ -117,12 +117,16 @@ std::string gone_text(Context& c, UiState::Ask kind, int target) {
 } // namespace
 
 void ask(Context& c, UiState::Ask kind, int target) {
-    if (acts_at_once(kind, asks_before_undoable())) { // D1-A: done, and undo brings it back; a question open stays as it is
+    if (acts_at_once(kind, asks_before_undoable())) { // D1-A: done, and undo brings it back
+        const auto open = c.ui.ask; // a question open under it stays as it is: its own target and name
+        const auto open_target = c.ui.ask_target;
+        const auto open_name = c.ui.ask_name;
         c.ui.ask_target = target;
         const std::string gone = gone_text(c, kind, target);
         const unsigned pushes = c.edits.pushes;
         do_asked(c, kind);
         if (c.edits.pushes != pushes && !gone.empty()) c.undo_notice(ui::Icon::Trash, gone); // something went: what, with the undo keys
+        if (open != UiState::Ask::None && c.ui.ask == open) { c.ui.ask_target = open_target; c.ui.ask_name = open_name; }
         return;
     }
     c.ui.overview_way = -1; // the question replaced: the Set Overview's, if this is one, says so after (shell/set_overview.h)
