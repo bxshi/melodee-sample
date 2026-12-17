@@ -1197,7 +1197,12 @@ void UsbLease::relink() {
         folder = drop_in_folder(setup.network_drop_ins, network);
         struct stat about {};
         if (folder.empty()) return networkd_refused("its network file " + network + " is not one it writes beside");
+        // /run/systemd/network itself is made by whoever needs it first, so a computer just started may have none. It
+        // stays once made: an empty folder there says nothing to networkd.
+        if (::mkdir(setup.network_drop_ins.c_str(), 0755) == 0)
+            ::chmod(setup.network_drop_ins.c_str(), 0755); // open to networkd's user, whatever Melodee's umask
         if (::lstat(folder.c_str(), &about) == 0) {
+            if (!S_ISDIR(about.st_mode)) return networkd_refused(folder + " is not a folder");
             folder_made = false; // another's: it stays
         } else if (errno != ENOENT) {
             return networkd_refused(folder + ": " + std::strerror(errno));
@@ -1249,12 +1254,13 @@ void UsbLease::relink() {
         return;
     }
     std::string failed;
-    if (!drop_in.empty() && !tell_networkd(failed)) {
-        bool stopped = false;
-        {
-            std::lock_guard<std::mutex> held(lock);
-            stopped = stopping;
-        }
+    const bool told = drop_in.empty() || tell_networkd(failed);
+    bool stopped = false;
+    {
+        std::lock_guard<std::mutex> held(lock);
+        stopped = stopping;
+    }
+    if (!told || stopped) { // stop() may have come while networkd was told: the link is not touched then
         restore(); // the drop-in taken away, networkd reloaded where it may have read it, the guard ended
         if (!stopped) networkd_refused(failed);
         return;

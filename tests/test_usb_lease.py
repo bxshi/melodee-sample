@@ -967,13 +967,16 @@ class LeaseTests(unittest.TestCase):
         # systemd-networkd raises a link taken down at once (always-up) and reads drop-ins only at a reload: the lease's
         # own (ActivationPolicy=manual, readable by networkd's user though the driver's umask is 077) is in force, as
         # networkd answers, before the link goes down; once it is up again the drop-in and the folder made for it are
-        # gone and networkd's own setting is back in force. Nothing is left running or written.
+        # gone and networkd's own setting is back in force. Nothing is left running or written. As after a fresh start,
+        # when nothing has made /run/systemd/network yet: the lease makes it, readable by networkd's user.
+        self.drop_ins.rmdir()
         self.computer(asks=False)
         off = self.link_off_after_sharing()
         ours = self.drop_ins / DROP_IN
         self.assertEqual(ours.read_text(), "[Link]\nActivationPolicy=manual\n")
         self.assertEqual(stat.S_IMODE(ours.stat().st_mode), 0o644)
         self.assertEqual(stat.S_IMODE(ours.parent.stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE(self.drop_ins.stat().st_mode), 0o755)
         self.assertEqual(self.in_force(), {"policy": "manual", "dropins": [str(ours)]})
         self.assertEqual(self.calls().count("reload"), 1)
         self.assertTrue((self.run_folder / "down").exists())
