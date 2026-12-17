@@ -17,6 +17,7 @@
 #include "melodee/store/store.h"
 #include <algorithm>
 #include <cstdio>
+#include <utility>
 
 namespace melodee {
 namespace {
@@ -41,6 +42,11 @@ Look look_of(Context& c, uint8_t source) {
 template <class Ask> bool asked_of(const Context& c, uint8_t source, Ask&& ask) {
     if (source == UiState::modules_store) return c.plugin_store && ask(*c.plugin_store);
     return c.modules && ask(*c.modules);
+}
+// The store is told what the question said of files added to the plug-in's folder, and looks once more (Store::remove()).
+bool remove_of(const Context& c, uint8_t source, const std::string& id, bool all_go) {
+    if (source == UiState::modules_store) return c.plugin_store && c.plugin_store->remove(id, all_go);
+    return c.modules && c.modules->remove(id);
 }
 bool has_catalog(const Context& c, uint8_t source) { return asked_of(c, source, [](auto&) { return true; }); }
 unsigned rows_of(const schwung::ManagerState& s, const UiState& ui) {
@@ -150,9 +156,12 @@ void Context::look_at_modules(uint8_t source) {
         }
         const auto rows = module_rows(s, ui.modules_kind, ui.modules_group);
         ui.modules_count = uint16_t(rows_of(s, ui));
-        if (held && (ui.modules_cursor >= rows.size() || s.modules[rows[ui.modules_cursor]].id != held->id))
-            for (size_t n = 0; n < rows.size(); ++n)
-                if (s.modules[rows[n]].id == held->id) ui.modules_cursor = uint16_t(n);
+        const auto kept = held ? std::find_if(rows.begin(), rows.end(), [&](unsigned n) { return s.modules[n].id == held->id; }) : rows.end();
+        if (kept != rows.end()) ui.modules_cursor = uint16_t(kept - rows.begin());
+        else if (held && s.plugin_list) { // no longer in the list: not another plug-in's page in its place
+            ui.modules_open = false;
+            ui.modules_scroll = 0;
+        }
         if (folder) to_folder(s, ui, now_at(folder));
         if (ui.modules_cursor >= ui.modules_count) ui.modules_cursor = uint16_t(ui.modules_count ? ui.modules_count - 1 : 0);
     }
@@ -184,28 +193,26 @@ void Context::modules_tick(uint32_t at) {
         notice(ui::Icon::PlugBroken, "Not loaded");
         return;
     }
-    if (plugins->changes() != module_loading_seen) { // the module's folder as the rack lists it: its row picked
-        const auto view = plugins->view();
-        if (!view.looking && last_part(view.folder) == last_part(module_loading_in))
-            for (size_t n = 0; n < view.files.size(); ++n) {
-                const auto& f = view.files[n];
-                if (f.folder && !f.more && !module_loading_inside && last_part(f.path) == module_loading) { // a plain folder: what it holds
-                    module_loading_inside = true;
-                    module_loading_in = f.path;
-                    module_loading_at = at;
-                    plugins->browse(module_loading_in);
-                    return;
-                }
-                if (module_loading_inside ? !f.loadable() : f.folder || last_part(f.path) != module_loading) continue;
-                module_loading.clear();
-                ui.plugins_cursor = uint16_t(n); // as if picked on the picker: a question about it asks about this row
-                ui.plugins_count = uint16_t(view.files.size());
-                see_plugin_rows(view.files, view.note_fx);
-                const PluginFile file = f;
-                choose_plugin(file);
+    const auto view = plugins->view(); // the module's folder as the rack lists it: its row picked
+    if (view.listing >= module_loading_list && last_part(view.folder) == last_part(module_loading_in))
+        for (size_t n = 0; n < view.files.size(); ++n) {
+            const auto& f = view.files[n];
+            if (f.folder && !f.more && !module_loading_inside && last_part(f.path) == module_loading) { // a plain folder: what it holds
+                module_loading_inside = true;
+                module_loading_in = f.path;
+                module_loading_at = at;
+                module_loading_list = plugins->browse(module_loading_in);
                 return;
             }
-    }
+            if (module_loading_inside ? !f.loadable() : f.folder || last_part(f.path) != module_loading) continue;
+            module_loading.clear();
+            ui.plugins_cursor = uint16_t(n); // as if picked on the picker: a question about it asks about this row
+            ui.plugins_count = uint16_t(view.files.size());
+            see_plugin_rows(view.files, view.note_fx);
+            const PluginFile file = f;
+            choose_plugin(file);
+            return;
+        }
     if (at - module_loading_at > loading_most) { module_loading.clear(); notice(ui::Icon::PlugBroken, "Not found"); }
 }
 
@@ -232,8 +239,7 @@ void Context::module_b3() {
         module_loading_in = m->folder.substr(0, m->folder.find_last_of('/'));
         module_loading_inside = false;
         module_loading_at = now;
-        module_loading_seen = plugins->changes();
-        plugins->browse(module_loading_in, m->folder);
+        module_loading_list = plugins->browse(module_loading_in, m->folder);
         return;
     }
     if (s.card.empty()) { notice(ui::Icon::Card, "Needs a card"); return; }
@@ -260,9 +266,15 @@ void Context::module_remove() {
 
 void Context::module_remove_asked() {
     if (!has_catalog(*this, module_asked_of) || module_asked.empty()) return;
-    if (!asked_of(*this, module_asked_of, [&](auto& of) { return of.remove(module_asked); })) notice(ui::Icon::Ban, "Not now");
-    module_asked.clear();
-    look_at_modules(module_asked_of);
+    const uint8_t source = module_asked_of;
+    const std::string id = std::exchange(module_asked, {});
+    const bool all_go = RemoveAsks(ui.ask_target) == RemoveAsks::PluginAndFiles; // as the question said it
+    look_at_modules(source);
+    const auto view = look_of(*this, source).view;
+    const auto* m = view ? view->find(id) : nullptr;
+    if (m && m->takes_all && !all_go) { notice(ui::Icon::Warn, "Card changed"); return; } // asked again, it says so
+    if (!remove_of(*this, source, id, all_go)) notice(ui::Icon::Ban, "Not now");
+    look_at_modules(source);
 }
 
 } // namespace melodee

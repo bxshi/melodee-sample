@@ -49,6 +49,10 @@ std::string at; // the case being run, for a failure's line
 std::string zips, work;
 const std::atomic<bool> go {false};
 
+bool wait_for(const std::function<bool()>& what) {
+    for (int n = 0; n < 20000 && !what(); ++n) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return what();
+}
 std::string read(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(in), {});
@@ -630,13 +634,72 @@ void test_waits() {
     CHECK(is_version(card.plugins / "Good", "two") && clean(card));
 }
 
+// The card is another by the time the zip is unpacked and the folders are the installer's to move: refused, all of it
+// left as it is now.
+void test_changed_meanwhile() {
+    std::string why;
+    const auto during = [&](const Card& card, const store::Entry& e, const std::function<void()>& change) {
+        std::atomic<bool> done {false};
+        bool ok = true;
+        std::thread other([&] { ok = store::install_plugin(card.path(), e, zip("big"), {}, go, why); done = true; });
+        CHECK(wait_for([&] { return fs::exists(card.hidden / "new/good"); })); // past its own look at what a cut left
+        std::unique_lock<std::mutex> moving(melodee::plugin_folders);
+        CHECK(wait_for([&] { return fs::exists(card.hidden / "new/good/.melodee-change"); })); // unpacked, the lock waited for
+        CHECK(!done);
+        change();
+        const auto then = tree(card.plugins);
+        moving.unlock();
+        other.join();
+        CHECK(!ok && clean(card));
+        CHECK_SAYS(why, "changed");
+        auto left = then; // but for the work folder
+        for (auto it = left.begin(); it != left.end();) it = it->first.rfind(".melodee-store", 0) == 0 ? left.erase(it) : std::next(it);
+        CHECK(tree(card.plugins) == left);
+    };
+    {
+        Card card("a folder put there while an install waits");
+        during(card, entry("two"), [&] { write(card.plugins / "Good/mine.txt", "mine"); });
+        CHECK(install(card, entry("one", "Group/Good"), "one", why) && read(card.plugins / "Good/mine.txt") == "mine");
+    }
+    {
+        Card card("a copy put in Plugins itself while an install waits");
+        during(card, entry("two", "Group/Good"), [&] { write(card.plugins / "Good/lib/good.so", "by hand"); });
+    }
+    {
+        Card card("a file added, changed and removed while an update waits");
+        CHECK(install(card, entry("one"), "one", why));
+        add_user_files(card.plugins / "Good");
+        during(card, entry("two"), [&] { write(card.plugins / "Good/Modules/new.mmod", "new"); });
+        during(card, entry("two"), [&] { write(card.plugins / "Good/Presets/mine.preset", "my preset, longer"); });
+        during(card, entry("two"), [&] { fs::remove(card.plugins / "Good/lib/mine.so"); });
+        during(card, entry("two"), [&] { fs::remove_all(card.plugins / "Good"); });
+        CHECK(install(card, entry("two"), "two", why) && is_version(card.plugins / "Good", "two"));
+    }
+}
+
+// What the question before a removal said of files added to the folder, against the copy there now.
+void test_removal_as_asked() {
+    Card card("a removal as it was asked");
+    std::string why;
+    CHECK(install(card, entry("one"), "one", why));
+    write(card.plugins / "Good/mine.txt", "mine");
+    fs::remove(card.plugins / "Good/.melodee-files"); // as one copied there by hand since
+    const auto before = tree(card.top);
+    CHECK(!store::remove_plugin(card.path(), entry("one"), why, nullptr, false) && tree(card.top) == before);
+    CHECK(why == "the card changed. Look again");
+    CHECK(store::remove_plugin(card.path(), entry("one"), why) && !fs::exists(card.plugins / "Good/mine.txt") && !fs::exists(card.plugins / "Good/lib"));
+    CHECK(install(card, entry("one"), "one", why)); // with a record, what is added stays whatever was said
+    write(card.plugins / "Good/mine.txt", "mine");
+    CHECK(store::remove_plugin(card.path(), entry("one"), why, nullptr, false) && read(card.plugins / "Good/mine.txt") == "mine");
+}
+
 void test_no_card() {
     Card card("no card");
     std::string why;
     fs::remove_all(card.top / "Melodee");
     store::finish_interrupted(card.path());
     CHECK(!install(card, entry("one"), "one", why));
-    CHECK_SAYS(why, "card");
+    CHECK(why == "no card: it has no Melodee folder");
     CHECK(!store::remove_plugin(card.path(), entry("one"), why));
     CHECK(tree(card.top).empty());
     fs::remove_all(card.top);
@@ -879,6 +942,8 @@ int main(int argc, char** argv) {
     test_refusals();
     test_stop();
     test_waits();
+    test_changed_meanwhile();
+    test_removal_as_asked();
     test_no_card();
     test_cuts();
     test_cuts_in_removals();

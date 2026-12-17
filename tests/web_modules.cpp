@@ -14,9 +14,8 @@
 //                                      check that fails for the network's sake after S seconds: for a browser to look at
 //
 // The stand-in's addresses come from the environment (MELODEE_SCHWUNG_*, MELODEE_STORE_*, MELODEE_NET_*,
-// MELODEE_TEST_PLAIN). Each
-// request goes through the handler WebApp::handle() is (web_app.cpp): modules_request() and store_request() first, then the
-// bundle by bundled_reply().
+// MELODEE_TEST_PLAIN). Each request goes through the handler WebApp::handle() is (web_app.cpp): modules_request() and
+// store_request() first, then the bundle by bundled_reply().
 #include "melodee/net/https.h"
 #include "melodee/schwung/manager.h"
 #include "melodee/store/store.h"
@@ -614,6 +613,17 @@ void test_with_store(const fs::path& archives, const fs::path& work, const fs::p
     now = state(port);
     CHECK(bool(module_in(now, "link")["takes_all"]) && !bool(module_in(now, "echo")["takes_all"]));
     CHECK_SAYS(text(module_in(now, "echo")["again"]), "panel is missing");
+
+    // A removal says what its question did of files added there: without it, one that takes them is refused.
+    for (const char* target : {"/store/remove?id=link", "/store/remove?id=link&takes_all=0", "/store/remove?id=link&takes_all="}) {
+        std::ofstream(plugins / "Link/mine.txt") << target;
+        CHECK(ask(port, "POST", target).status == 202);
+        last = last_of(port, "remove", "link");
+        CHECK(!bool(last["ok"]) && read(plugins / "Link/mine.txt") == target);
+        CHECK_SAYS(text(last["why"]), "the card changed");
+        CHECK(ask(port, "POST", "/store/install?id=missing").status == 202 && !bool(last_of(port, "install", "missing")["ok"])); // another result between two
+    }
+    CHECK(ask(port, "POST", "/store/remove?id=link&takes_all=1").status == 202 && bool(last_of(port, "remove", "link")["ok"]) && !fs::exists(plugins / "Link"));
 
     // A newer list: the version there is not known any more, and Update all.
     serve_list("two");

@@ -5,7 +5,7 @@
 // jobs: install, update, remove, and on Schwung's side a module's archive sent from the computer and a module's
 // settings. Anyone can write to the catalog, so every word of either goes in as text (textContent), never as markup, and
 // the one link made from it is to a module's repository on GitHub. The state is asked every second while a job runs,
-// every ten seconds otherwise; each poll changes only what changed in it (a link or button keeps the keyboard's focus).
+// every ten seconds otherwise, and not at all while the tab is hidden; each poll changes only what changed in it (a link or button keeps the keyboard's focus).
 // tests/modules_page.js and tests/plugin_list_page.js check what it decides.
 "use strict";
 (() => {
@@ -17,7 +17,8 @@
     return e;
   };
   // The two sides: where each is asked, what its things and its list are called, its kinds. `keep`: its names in the
-  // session's storage.
+  // session's storage. `flash`, [words, kind]: the MPC's refusal of what was asked there last, shown until dismissed,
+  // asked again or left; one that comes after the side was left is shown once it is chosen again.
   const SIDES = {
     ellic: {path: "/store", keep: "plugins.", list: "list", thing: "plug-in", things: "plug-ins",
       lead: "Instruments and effects for Melodee. They install onto the SD card, ready in the plug-in picker.",
@@ -35,8 +36,18 @@
   };
   // The side chosen, kept by the browser where it keeps anything.
   const CHOICE = "melodee.more";
-  const chosen = () => { try { return window.localStorage.getItem(CHOICE); } catch (e) { return null; } };
-  const choose = name => { try { window.localStorage.setItem(CHOICE, name); } catch (e) { /* asked again next time */ } };
+  // The browser's storage by name. One told to keep nothing throws as soon as it is named, and a full one as it is
+  // written to: what it does not take is kept here, for as long as the page is open.
+  function kept(area) {
+    const here = new Map();
+    const of = (does, otherwise) => { try { return does(window[area]); } catch (e) { return otherwise(); } };
+    return {
+      getItem: key => here.has(key) ? here.get(key) : of(s => s.getItem(key), () => null),
+      setItem: (key, value) => of(s => { s.setItem(key, value); here.delete(key); }, () => { here.set(key, String(value)); }),
+      removeItem: key => { here.delete(key); of(s => s.removeItem(key), () => {}); },
+    };
+  }
+  const store = kept("sessionStorage"), browser = kept("localStorage");
   let side = SIDES.ellic;
   const plugins = () => side === SIDES.ellic;
 
@@ -54,7 +65,6 @@
   }
   const kindOf = m => kinds().find(k => k.key === (plugins() && m.subcategory ? "group:" + m.subcategory : m.type));
   const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/; // GitHub's owner/name: no path out of it
-  const store = window.sessionStorage;
 
   let state = null, raw = "", timer = 0, asking = false, uploading = false;
   let again = false, asks = 0, answered = 0; // a poll asked for while one is out; polls begun, and the one shown last's
@@ -64,8 +74,9 @@
   let view = null; // from start() on
   const rows = new Map(); // id: the module's lane, kept from one state to the next (focus stays where it was)
   const opened = new Set(); // ids whose details are open
-  let confirming = ""; // the id whose removal is being asked about
-  let flash = null; // [words, kind]: the MPC's refusal of what was just asked, shown until dismissed or asked again
+  // The id whose removal is being asked about, and whether files added to its folder go too, as the question says it: the
+  // MPC is told the same, and refuses where the card has changed since.
+  let confirming = "", allGo = false;
 
   // ---- Words
 
@@ -159,7 +170,7 @@
     }
     const first = state && !state.catalog.at && !state.catalog.error; // the first look at the catalog, under way
     const working = state && (state.job || state.queue.length || first);
-    timer = setTimeout(ask, working ? 1000 : 10000);
+    if (!document.hidden) timer = setTimeout(ask, working ? 1000 : 10000); // hidden: asked at once when it is shown
   }
 
   // `then(ok)` once the MPC has answered, before the state is asked again.
@@ -177,9 +188,9 @@
     } catch (e) {
       said = ["The MPC stopped answering.", "bad"];
     }
+    from.flash = said;
+    if (ok) store.removeItem(from.keep + "dismissed");
     if (from !== side) return; // its side is not shown any more
-    flash = said;
-    if (ok) store.removeItem(side.keep + "dismissed");
     if (then) then(ok);
     if (state) showLast();
     raw = ""; // shown again, whatever came
@@ -256,7 +267,7 @@
 
   function showLast() {
     const box = el("last");
-    let words = flash, key = "flash";
+    let words = side.flash, key = "flash";
     // A result from before is the card's: not shown while the card is away (lent or out), when it may not hold.
     if (!words && state.last && !state.job && hasCard()) { words = lastWords(state.last); key = JSON.stringify(state.last); }
     if (!words || store.getItem(side.keep + "dismissed") === key) { box.hidden = true; return; }
@@ -312,8 +323,9 @@
       b.hidden = b.dataset.kind === "updates" && !count && view.kind !== "updates";
     }
     const up = el("update-all");
-    up.hidden = !n.updates || !hasCard();
-    put(up, "Update all (" + n.updates + ")");
+    const updated = state.modules.filter(m => m.update && !m.takes_all).length; // one copied there by hand: only by its own Update
+    up.hidden = !updated || !hasCard();
+    put(up, "Update all (" + updated + ")");
     up.setAttribute("aria-disabled", String(!hasCard()));
   }
 
@@ -367,6 +379,7 @@
     rm.addEventListener("click", () => {
       if (rm.getAttribute("aria-disabled") === "true") return;
       confirming = m.id;
+      allGo = !!(byId(m.id) || m).takes_all;
       fill(li, byId(m.id) || m);
       li.querySelector(".ask .keep").focus();
     });
@@ -380,7 +393,7 @@
       confirming = "";
       fill(li, byId(m.id) || m);
       li.querySelector(".rm").focus();
-      post(side.path + "/remove?id=" + encodeURIComponent(m.id));
+      post(side.path + "/remove?id=" + encodeURIComponent(m.id) + (allGo ? "&takes_all=1" : ""));
     });
     const keep = make("button", "quiet small keep", "Keep");
     keep.type = "button";
@@ -474,7 +487,7 @@
     ask.hidden = confirming !== m.id;
     li.querySelector(".mod-acts").hidden = confirming === m.id;
     put(ask.querySelector(".ask-words"), "Remove " + (m.name || m.id) + " from the card?"
-      + (plugins() ? " You can install it again. Files you added " + (m.takes_all ? "go too." : "stay.") : ""));
+      + (plugins() ? " You can install it again. Files you added " + (allGo ? "go too." : "stay.") : ""));
 
     const bar = li.querySelector(".row-bar");
     bar.hidden = !job;
@@ -645,11 +658,11 @@
   // The other side: nothing of this one kept on the page, and its own state asked for.
   function turnTo(name) {
     if (uploading || SIDES[name] === side) return;
+    side.flash = null; // seen
     side = SIDES[name];
-    choose(name);
+    browser.setItem(CHOICE, name);
     state = null;
     raw = "";
-    flash = null;
     confirming = "";
     trying = tried = wasOffline = false;
     view = shownAs();
@@ -737,7 +750,7 @@
 
   function start() {
     if (!el("modules")) return;
-    if (chosen() === "schwung") side = SIDES.schwung;
+    if (browser.getItem(CHOICE) === "schwung") side = SIDES.schwung;
     view = shownAs();
     showSide();
     for (const b of document.querySelectorAll("[data-source]")) b.addEventListener("click", () => turnTo(b.dataset.source));
@@ -758,7 +771,7 @@
     });
     el("update-all").addEventListener("click", () => { if (el("update-all").getAttribute("aria-disabled") !== "true") post(side.path + "/update-all"); });
     el("last-close").addEventListener("click", () => {
-      if (el("last").dataset.key === "flash") flash = null;
+      if (el("last").dataset.key === "flash") side.flash = null;
       else store.setItem(side.keep + "dismissed", el("last").dataset.key || "");
       el("last").hidden = true;
       el("search").focus();
@@ -791,7 +804,7 @@
       veil.hidden = true;
       if (!uploading) sendFile(e.dataTransfer.files[0]);
     });
-    addEventListener("visibilitychange", () => { if (!document.hidden) ask(); });
+    addEventListener("visibilitychange", () => { document.hidden ? clearTimeout(timer) : ask(); });
     ask();
   }
 

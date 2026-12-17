@@ -127,8 +127,8 @@ class ModulesScriptTests(unittest.TestCase):
                         "-isystem", str(ROOT / "build/deps/quickjs"), str(ROOT / "tests/page_script.cpp"),
                         *[str(OBJ / o) for o in QUICKJS], "-lm", "-o", str(cls.binary)], check=True)
 
-    def decides(self, test, name):
-        result = subprocess.run([str(self.binary), "tests/page_document.js", "src/melodee/web/static/modules.js", test],
+    def decides(self, test, name, *before):
+        result = subprocess.run([str(self.binary), "tests/page_document.js", *before, "src/melodee/web/static/modules.js", test],
                                 cwd=ROOT, capture_output=True, text=True, timeout=120)
         print(result.stdout.splitlines()[-1] if result.stdout else "", flush=True)
         self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
@@ -139,7 +139,7 @@ class ModulesScriptTests(unittest.TestCase):
         self.decides("tests/modules_page.js", "modules page")
 
     def test_the_page_decides_as_it_should_for_the_plugin_list(self):
-        self.decides("tests/plugin_list_page.js", "plug-in list page")
+        self.decides("tests/plugin_list_page.js", "plug-in list page", "tests/page_keeps_nothing.js")
 
 
 def bundle():

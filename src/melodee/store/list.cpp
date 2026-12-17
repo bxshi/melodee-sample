@@ -238,11 +238,11 @@ std::string folded(const std::string& name) { return juce::String::fromUTF8(name
 bool read_list(const std::string& json, List& out, std::string& why) {
     out = {};
     why.clear();
-    if (json.size() > most_bytes || nested_too_deep(json)) { why = "the list is not one: too large or too deeply nested"; return false; }
+    if (json.size() > most_bytes || nested_too_deep(json)) { why = "the list cannot be read: it is too large or too deeply nested"; return false; }
     const auto list = parse(json);
-    if (!list.isObject()) { why = "the list is not one: no JSON object"; return false; }
+    if (!list.isObject()) { why = "the list cannot be read"; return false; }
     uint64_t format = 0, serial = 0;
-    if (!whole(field(list, "format"), format) || format == 0) { why = "the list is not one: no format"; return false; }
+    if (!whole(field(list, "format"), format) || format == 0) { why = "the list says no format"; return false; }
     if (format > 1) { why = "Update Melodee to see this list"; return false; }
     if (!whole(field(list, "serial"), serial) || serial > uint64_t(INT64_MAX)) { why = "the list has no serial"; return false; }
     const auto* entries = field(list, "entries").getArray();

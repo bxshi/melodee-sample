@@ -48,6 +48,9 @@ std::string state_of(schwung::Manager& manager) { return manager.state_json(); }
 std::string state_of(store::Store& plugins) { return schwung::state_json(plugins.state()); }
 bool knows(schwung::Manager& manager, const std::string& id, bool installed_too) { return manager.knows(id, installed_too); }
 bool knows(store::Store& plugins, const std::string& id, bool) { return plugins.knows(id); } // what is installed is the list's
+// Removed as the page's question said it: of a plug-in, whether files added to its folder go too.
+bool removes(schwung::Manager& manager, const std::string& id, const Request&) { return manager.remove(id); }
+bool removes(store::Store& plugins, const std::string& id, const Request& request) { return plugins.remove(id, query_of(request, "takes_all") == "1"); }
 
 // A post that queues one job: 409 with the card away or the queue full.
 template <typename Side>
@@ -78,7 +81,7 @@ Reply side_request(Side& side, const Words& words, bool lent, const std::string&
     if (what == "install")
         return knows(side, id, false) ? queue(side, words, lent, true, [&] { return side.install(id); }, id) : refused(400, words.not_listed);
     if (what == "remove")
-        return knows(side, id, true) ? queue(side, words, lent, true, [&] { return side.remove(id); }, id) : refused(400, words.not_there);
+        return knows(side, id, true) ? queue(side, words, lent, true, [&] { return removes(side, id, request); }, id) : refused(400, words.not_there);
     return refused(404, "Not found");
 }
 

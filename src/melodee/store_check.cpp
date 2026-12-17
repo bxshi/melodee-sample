@@ -356,6 +356,35 @@ int store_check(const std::string& work_folder, const std::string& lists, const 
     load("melodee-poly", "Melodee Poly", "Ellic Studio - VST - Melodee Poly", true);
     check(get_more(Target::Instrument), "GET MORE for the instrument again");
     load("melodee-modules", "Melodee Modules", "Melodee Modules/Melodee Modules.clap", true);
+    // Over a plug-in in use, where that is asked first (the stock profile): the rows LOAD goes by are those of the listing it
+    // asked for, with a folder copied there since the last one, and the yes loads what was asked about, wherever its row is.
+    check(get_more(Target::Instrument) && cursor_to("Melodee Poly"), "Melodee Poly in hand, Melodee Modules in the slot");
+    const auto in_slot = [&] { return with([](Context& c) { return std::string(c.project.plugins[size_t(c.track().plugin)].path); }); };
+    const size_t rows_before = view().files.size();
+    write(plugins_at / "AAA - VST - Aardvark/plugin.json", R"({"name": "Aardvark", "isInstrument": true})");
+    const AppProfile profile = app_profile();
+    app_profile().stock_sequencer = true;
+    press(B::TopRight);
+    check(until([&](Context& c) { return c.ui.ask == UiState::Ask::ReplacePlugin; }, 10) && view().files.size() == rows_before + 1, "the question, once the folder is listed anew");
+    check(with([&](Context& c) { return c.ui.plugins_cursor < view().files.size() && view().files[c.ui.plugins_cursor].name == "Melodee Poly"; }), "its row in hand");
+    write(plugins_at / "AAA - VST - Abalone/plugin.json", R"({"name": "Abalone", "isInstrument": true})");
+    rack->relist();
+    check(until([&](Context&) { return view().files.size() == rows_before + 2; }, 10) && with([](Context& c) { return c.ui.ask == UiState::Ask::ReplacePlugin; }), "another folder above it meanwhile");
+    press(B::TopRight);
+    check(ends_with(in_slot(), "VST - Melodee Poly"), "the yes loads the one asked about (" + in_slot() + ")");
+    // The one asked about gone from the card by the yes: nothing replaced.
+    check(get_more(Target::Instrument) && cursor_to("Melodee Modules"), "Melodee Modules in hand");
+    press(B::TopRight);
+    check(until([&](Context& c) { return c.ui.ask == UiState::Ask::ReplacePlugin; }, 10), "asked again");
+    fs::rename(plugins_at / "Melodee Modules", card / "away");
+    rack->relist();
+    check(until([&](Context&) { const auto v = view(); return std::none_of(v.files.begin(), v.files.end(), named("Melodee Modules")); }, 10), "its folder gone meanwhile");
+    press(B::TopRight);
+    check(ends_with(in_slot(), "VST - Melodee Poly") && said() == "Not found", "nothing loaded (" + said() + ", " + in_slot() + ")");
+    fs::rename(card / "away", plugins_at / "Melodee Modules");
+    app_profile() = profile;
+    for (const char* name : {"AAA - VST - Aardvark", "AAA - VST - Abalone"}) fs::remove_all(plugins_at / name);
+    leave();
     check(get_more(Target::Effect, 0, 0), "GET MORE for the effect");
     load("neural-amp-modeler", "Neural Amp Modeler", "Neural Amp Modeler/NeuralAmpModeler.vst3", false);
     check(get_more(Target::Effect, 0, 0) && open_group(), "the GreasyCratez folder");
@@ -366,7 +395,7 @@ int store_check(const std::string& work_folder, const std::string& lists, const 
     fs::remove_all(card / "Melodee/Plugin Screens/Backspinz Panel");
     shop->refresh();
     check(get_more(Target::Effect, 0, 0) && open_group() && cursor_to("Backspinz"), "Backspinz in hand");
-    check(until([&](Context&) { return !plugin("backspinz").again.empty(); }, 10) && key_of("backspinz") == ModuleKey::Load && fact_of("backspinz") == "Panel missing", "its panel missing: LOAD in the list (" + fact_of("backspinz") + ")");
+    check(until([&](Context&) { return !plugin("backspinz").again.empty(); }, 10) && key_of("backspinz") == ModuleKey::Load && fact_of("backspinz") == "Its panel is missing", "its panel missing: LOAD in the list (" + fact_of("backspinz") + ")");
     press(B::WheelPush);
     check(key_of("backspinz", true) == ModuleKey::Again && says(lines_of("backspinz"), "Its panel is missing."), "INSTALL AGAIN once opened, and why (" + lines_of("backspinz") + ")");
     press(B::TopRight);
@@ -411,6 +440,57 @@ int store_check(const std::string& work_folder, const std::string& lists, const 
     check(with([](Context& c) { return ask_detail(c.project, c.ui, Pattern {}); }) == "The plug-in goes. Get more brings it back. Undo can't. Files you added go too.", "the question says files added go too");
     press(B::TopLeft);
 
+    // ---- The question said that files added stay, and the copy there has no record of its files by the yes: not removed.
+    const fs::path pd = plugins_at / "Ellic Studio - VST - Melodee PD";
+    const auto asked_of_files = [&] { return with([](Context& c) { return c.ui.ask == UiState::Ask::RemoveModule ? int(c.ui.ask_target) : -1; }); };
+    check(cursor_to("Melodee PD"), "Melodee PD in hand");
+    write(pd / "mine.txt", "mine");
+    press(B::TopMiddle);
+    check(asked_of_files() == int(RemoveAsks::Plugin), "files added stay");
+    fs::rename(pd / ".melodee-files", card / "record");
+    shop->refresh();
+    check(until([&](Context&) { return plugin("melodee-pd").takes_all; }, 20) && asked_of_files() == int(RemoveAsks::Plugin), "the card changes behind the question");
+    const auto jobs_before = state().lasts;
+    press(B::TopRight);
+    check(said() == "Card changed" && state().lasts == jobs_before && !state().working && state().queue.empty() && fs::exists(pd / "mine.txt"), "the yes removes nothing (" + said() + ")");
+    fs::rename(card / "record", pd / ".melodee-files");
+    shop->refresh();
+    check(until([&](Context&) { return !plugin("melodee-pd").takes_all && !state().refreshing(); }, 20), "its record back");
+    press(B::TopMiddle);
+    fs::remove(pd / ".melodee-files"); // not seen by the store yet: its own look refuses it
+    press(B::TopRight);
+    check(until([&](Context&) { return state().lasts > jobs_before && !state().working; }, 20) && said() == "Not removed" && fs::exists(pd / "mine.txt"), "nor does the store's job (" + said() + ")");
+    check(says(lines_of("melodee-pd"), "Not removed: Melodee PD. The card changed. Look again."), "and why (" + lines_of("melodee-pd") + ")");
+    press(B::TopMiddle);
+    check(asked_of_files() == int(RemoveAsks::PluginAndFiles), "asked again: files added go too");
+    press(B::TopRight);
+    check(until([&](Context&) { return !plugin("melodee-pd").installed; }, 20) && !fs::exists(pd), "then it goes");
+    leave();
+
+    // ---- Another list while the page is open: the group opened, and the plug-in opened, not in it.
+    check(get_more(Target::Effect, 0, 0) && open_group() && cursor_to("Bathhouse"), "Bathhouse in hand");
+    press(B::WheelPush);
+    serve("shop-3");
+    shop->refresh();
+    check(opened() && until([&](Context&) { return !plugin("bathhouse").in_catalog; }, 20), "a list with none of GreasyCratez's");
+    check(group() == 0 && !opened() && joined(rows()) == "Neural Amp Modeler" && with([](Context& c) { return c.ui.modules_cursor == 0 && c.ui.modules_count == 1; }), "back at the top (" + joined(rows()) + ")");
+    serve("shop-4");
+    shop->refresh();
+    check(until([&](Context&) { return rows().size() == 2; }, 20), "the folder back with the next list");
+    leave();
+    check(get_more(Target::Instrument) && cursor_to("Melodee PD"), "Melodee PD in hand");
+    press(B::WheelPush);
+    with([](Context& c) { c.ui.modules_scroll = 1; return 0; });
+    serve("shop-5");
+    shop->refresh();
+    check(opened() && until([&](Context&) { return rows().size() == 4; }, 20), "a list without it");
+    check(!opened() && with([](Context& c) { return c.ui.modules_count == 4 && c.ui.modules_scroll == 0; }), "its page closed, not another's shown");
+    press(B::WheelPush);
+    serve("shop-6");
+    shop->refresh();
+    check(until([&](Context&) { return rows().size() == 5; }, 20) && opened() && with([](Context& c) { const auto* m = c.module_in_hand(); return m && m->name == "Melodee Chip"; }), "one still listed stays open, on its own row");
+    press(B::TopLeft);
+
     // ---- The card pulled during an install: one row in the picker for both catalogs.
     control("zips=slow");
     check(cursor_to("MPC Plaits"), "MPC Plaits in hand");
@@ -422,10 +502,9 @@ int store_check(const std::string& work_folder, const std::string& lists, const 
     modules_at.clear();
     check(until([&](Context& c) { return !c.plugin_store_view->working && c.plugin_store_view->card.empty(); }, 20), "the job ends with the card");
     check(module_catalog_words(state()) == "No SD card in the MPC. Put one in to install plug-ins.", "the page says a card is needed (" + module_catalog_words(state()) + ")");
-    if (group() == 0 && cursor_to("MPC Plaits")) {
-        press(B::TopRight);
-        check(said() == "Needs a card" && state().queue.empty(), "INSTALL without a card: says so (" + said() + ")");
-    }
+    check(group() == 0 && cursor_to("MPC Plaits"), "its row still in hand");
+    press(B::TopRight);
+    check(said() == "Needs a card" && state().queue.empty(), "INSTALL without a card: says so (" + said() + ")");
     press(B::TopLeft);
     check(until([&](Context&) { const auto v = view(); return !v.looking && v.root.empty() && v.files.size() == 1 && v.files[0].more && v.files[0].why == "Needs a card"; }, 10),
           "no card: one Get more row, for both (" + joined(listed()) + ")");

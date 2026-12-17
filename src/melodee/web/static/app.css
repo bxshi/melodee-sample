@@ -249,8 +249,8 @@ button.quiet:hover { color: var(--text); filter: none; border-color: var(--dim);
 /* Five tabs in a 360 px phone's width, with room for a scrollbar. */
 @media (max-width: 380px) { .tabs { gap: 0; } .tabs a { padding: 0 5px; letter-spacing: .02em; } }
 
-/* Get more: Ellic Studio's plug-ins, Schwung's modules. The kinds as a row of pads, lit as the MPC's are when pressed; each a lane in
-   its kind's colour, with what it needs said on it before it is installed. */
+/* Get more: Ellic Studio's plug-ins, Schwung's modules. The kinds as a row of pads, lit as the MPC's are when pressed;
+   each a lane in its kind's colour, with what it needs said on it before it is installed. */
 .mod-head { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }
 .mod-head h1 { font-size: 38px; line-height: 1.15; font-weight: 600; margin: 0; letter-spacing: -.01em; }
 .catalog-line { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--sec); }
@@ -395,15 +395,16 @@ details.group[open] > summary::after { transform: translateY(0) rotate(-135deg);
   .kinds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .lanes li.mod { padding: 12px 12px 12px 18px; }
   .mod-acts, .mod .ask { margin-left: 0; }
+  .mod .ask { justify-content: flex-start; }
 }
 @media (max-width: 420px) {
-  .pad { padding: 10px 12px 8px; }
+  .pad { padding: 10px 4px 8px 8px; }
+  .pad-name { letter-spacing: .03em; }
   .pad-count { font-size: 22px; }
   .mod-tools { flex-wrap: wrap; }
   #update-all { width: 100%; }
   .mod-acts { flex: 0 1 auto; flex-wrap: wrap; }
 }
-@media (max-width: 380px) { .pad { padding: 10px 4px 8px 8px; } .pad-name { letter-spacing: .03em; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

@@ -1511,15 +1511,16 @@ void PluginRack::set_card(const std::string& top) {
     browse("");
 }
 
-void PluginRack::browse(const std::string& where, const std::string& row, int32_t row_id) {
-    ask_list({Job::Kind::Browse, 0, 0, where, 0, row_id, row}, where);
+uint32_t PluginRack::browse(const std::string& where, const std::string& row, int32_t row_id) {
+    return ask_list({Job::Kind::Browse, 0, 0, where, 0, row_id, row}, where);
 }
 
-void PluginRack::ask_list(Job job, std::string at) {
+uint32_t PluginRack::ask_list(Job job, std::string at) {
     const bool note_fx = job.kind == Job::Kind::NoteFxList;
+    uint32_t asked = 0;
     {
         std::lock_guard<std::mutex> held(lock);
-        job.generation = ++listing;
+        asked = job.generation = ++listing;
         if (at.empty()) at = listed_root.empty() ? root : listed_root;
         if (shown.root != root || shown.note_fx != note_fx || (!note_fx && shown.folder != at)) {
             View v;
@@ -1536,6 +1537,7 @@ void PluginRack::ask_list(Job job, std::string at) {
     }
     wake.notify_one();
     changed();
+    return asked;
 }
 
 void PluginRack::card_changed() {
@@ -1759,6 +1761,7 @@ void PluginRack::list(const std::string& at, const std::string& row, int32_t row
                         f.note_fx = k.note_fx; f.plugins = unsigned(k.classes.size());
                         if (!k.name.empty() && f.plugins <= 1) f.name = k.name;
                     }
+        v.listing = listing_job;
         shown = std::move(v);
     }
     changed();
@@ -1971,6 +1974,7 @@ void PluginRack::show_note_fx(const std::string& row, int32_t row_id) {
         if (!row.empty())
             for (size_t n = 0; n < v.files.size(); ++n)
                 if (v.files[n].path == row && v.files[n].id == row_id) v.came_from = int(n);
+        v.listing = listing_job;
         shown = std::move(v);
     }
     changed();

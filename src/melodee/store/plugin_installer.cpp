@@ -221,6 +221,25 @@ std::vector<fs::path> places(const Card& card, const Entry& e) {
     return out;
 }
 
+// All that is at `path`, a folder's entries below it: each file's size and time written.
+using Seen = std::map<std::string, std::pair<uintmax_t, fs::file_time_type>>;
+bool see(const fs::path& path, Seen& out) { // false where it cannot be read whole
+    const auto is = what_is(path);
+    if (is == Is::Nothing) return true;
+    if (is == Is::Unknown) return false;
+    auto& one = out[path.string()];
+    if (is == Is::File) {
+        std::error_code error, untimed;
+        one = {fs::file_size(path, error), fs::last_write_time(path, untimed)};
+        return !error && !untimed;
+    }
+    std::vector<fs::path> entries;
+    return list(path, entries) && std::all_of(entries.begin(), entries.end(), [&](const fs::path& e) { return see(e, out); });
+}
+bool see(const std::vector<fs::path>& paths, Seen& out) {
+    return std::all_of(paths.begin(), paths.end(), [&](const fs::path& path) { return see(path, out); });
+}
+
 bool is_kept(const std::string& path, const std::vector<std::string>& keep) {
     return std::any_of(keep.begin(), keep.end(), [&](const std::string& k) { return folded(k) == folded(path); });
 }
@@ -706,7 +725,7 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
         return false;
     }
     if (!is_folder(card.melodee)) {
-        why = "no card: " + card.melodee.string() + " is not there";
+        why = "no card: it has no Melodee folder";
         return false;
     }
     if (!make_below(card.melodee, card.plugins)) {
@@ -717,12 +736,14 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
     if (why = unfinished(card, entry); !why.empty()) return false;
 
     // 1. Where it goes: where a copy is, else where a removal left the user's files, else the list's folder.
+    const auto all = places(card, entry);
+    Seen before; // what the rest goes by: looked at again before anything is moved
+    const bool readable = see(all, before);
     const auto found = placed(card_path, entry);
     const auto left_over = [&](const fs::path& folder) { // no plug-in there: a removal's record, or nothing but what is kept
         std::vector<std::string> other;
         return is_folder(folder) && (read_record(folder, entry.id).whole || (others(folder, {}, entry.keep, {}, other) && other.empty()));
     };
-    const auto all = places(card, entry);
     fs::path live = found.state == OnCard::Absent ? all.front() : fs::path(found.folder);
     if (found.state == OnCard::Absent && is_gone(live) && left_over(all.back())) live = all.back();
     const auto named = live.lexically_relative(card.plugins).generic_string();
@@ -738,6 +759,11 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
         std::vector<std::string> other;
         const bool known = others(live, {}, entry.keep, {}, other);
         why = "Melodee/Plugins/" + named + (known && !other.empty() ? " holds " + other[0] + ", which is not the plug-in's. Move it away first" : " cannot be read");
+        return false;
+    }
+
+    if (!readable) {
+        why = "the folder of " + name_of(entry) + " on the card cannot be read";
         return false;
     }
 
@@ -815,6 +841,8 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
     if (!write_record(fresh, entry.id, zip.own_files(entry.keep)) || !mark(fresh, note.token) || (has_panel && !mark(fresh_panel, note.token))) return refuse("the card cannot be written");
     std::unique_lock<std::mutex> moving;
     if (!melodee::hold_plugin_folders(moving, &stop) || stop.load()) return refuse("stopped");
+    // The web page, the picker or a computer may have written there since: what came over would not be all of it.
+    if (Seen now; !see(all, now) || now != before) return refuse("the folder of " + name_of(entry) + " on the card changed meanwhile. Try again");
 
     // 4. The change, from here on finished whatever `stop` says.
     if (!begin_change(card, note, why, panel_why)) {
@@ -836,7 +864,7 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
     return true;
 }
 
-bool remove_plugin(const std::string& card_path, const Entry& entry, std::string& why, const std::atomic<bool>* stop) {
+bool remove_plugin(const std::string& card_path, const Entry& entry, std::string& why, const std::atomic<bool>* stop, bool all_go) {
     why.clear();
     const Card card(card_path);
     std::unique_lock<std::mutex> moving;
@@ -850,6 +878,10 @@ bool remove_plugin(const std::string& card_path, const Entry& entry, std::string
     const auto found = placed(card_path, entry);
     if (found.state == OnCard::Absent) {
         why = name_of(entry) + " is not installed";
+        return false;
+    }
+    if (!found.recorded && !all_go) {
+        why = "the card changed. Look again";
         return false;
     }
     const fs::path live = found.folder;

@@ -601,6 +601,8 @@ public:
     uint32_t plugin_panel_at = 0;
     unsigned plugin_view_seen = ~0u;
     std::vector<std::pair<std::string, int32_t>> plugin_rows_seen; // the MIDI FX list's rows as last seen: path and id
+    std::string plugin_asked; // the plug-in Ask::ReplacePlugin asks about: its path, and its id in a bundle of several
+    int32_t plugin_asked_id = 0;
     unsigned plugin_card_seen = 0; // the web page's changes to the card the picker has listed again for
     bool plugin_came_back = true; // false after going up (or a web page change), until the cursor lands on the row asked for
     // Where the plug-in list was left for each kind of slot (an instrument's, an effect's; a MIDI FX's has a list of its
@@ -634,7 +636,7 @@ public:
     const schwung::ModuleState* module_in_hand() const; // the row under the cursor, null none (a group's folder)
     void module_b3();             // INSTALL, UPDATE, INSTALL AGAIN or LOAD on the module in hand; OPEN a group; TRY AGAIN offline
     void module_remove();         // REMOVE: asked first (Ask::RemoveModule), refused while another needs it
-    void module_remove_asked();   // its yes
+    void module_remove_asked();   // its yes: "Card changed" where added files would go now and the question said they stay
     void module_try_again();      // the catalog fetched again
     std::string module_asked;     // the module REMOVE asks about, and whose it is
     uint8_t module_asked_of = 0;
@@ -644,7 +646,7 @@ public:
     bool module_loading_inside = false;            // that plain folder is the one listed
     unsigned module_loading_track = 0;             // the track in hand at the press: another by the time it is listed, none loads
     uint32_t module_loading_at = 0;
-    unsigned module_loading_seen = 0;
+    uint32_t module_loading_list = 0;              // that listing's number (PluginRack::browse()): no older rows are picked from
     // Prints (freeze plan F2a, shell/print_jobs.cpp): the engine (set by the app), the project's prints (PRNT, saved
     // and loaded with it), patterns of one track to print (a bit each; none: the one it plays), and their results
     // taken in, often, from the shell's tick.

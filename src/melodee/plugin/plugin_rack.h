@@ -188,8 +188,9 @@ public:
     void set_card(const std::string& top);
     // Another list than the one in view: its rows go at once, and view() is `looking` until the new ones are there.
     // "" the Plugins folder itself. With `row` (a listed plug-in's path, and its id in a bundle of several), the
-    // listing's came_from is where that row is now. A folder no longer there lists the Plugins folder.
-    void browse(const std::string& folder, const std::string& row = {}, int32_t row_id = 0);
+    // listing's came_from is where that row is now. A folder no longer there lists the Plugins folder. What it returns is
+    // this listing's number: the same folder's rows stay in view until View::listing is that one, or a later one.
+    uint32_t browse(const std::string& folder, const std::string& row = {}, int32_t row_id = 0);
     void browse_up();
     // The MIDI FX picker's list (plugin/note_fx_files.h): the plug-ins in the Plugins folder and the folders in it that
     // are MIDI FX or marked as one, filled in as each is opened once, and ALL PLUG-INS. `from_all`: came_from is its row.
@@ -219,6 +220,7 @@ public:
         std::string name;   // a device's own folder (plugin/plugin_kinds.h): as it is listed ("Schwung"); else empty
         std::string up;     // where BACK goes: the folder above, or from a device's folder at the top, Plugins
         std::vector<PluginFile> files;
+        uint32_t listing = 0; // the listing (browse()) its rows are of; 0: none yet
     };
     View view() const;
     unsigned changes() const { return change_count.load(std::memory_order_acquire); } // the view or a status moved
@@ -304,7 +306,7 @@ private:
     void screen_run();                              // the screen thread: draws the screen in view
     bool offer(unsigned entry, PluginHandle* handle);
     void push(Job job);
-    void ask_list(Job job, std::string at);         // a listing (Browse, NoteFxList): the only one whose rows are shown
+    uint32_t ask_list(Job job, std::string at);         // a listing (Browse, NoteFxList): the only one whose rows are shown
     void changed() { change_count.fetch_add(1, std::memory_order_acq_rel); }
     bool referenced(const Project& project, unsigned entry) const;
 

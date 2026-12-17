@@ -31,9 +31,7 @@ const seen = e => e.nodeType === 3 ? e.data : e.hidden ? ""
   : [e.placeholder, e.getAttribute("aria-label"), ...e.childNodes.map(seen)].filter(Boolean).join(" ");
 
 (async () => {
-  const refuses = {getItem() { throw new Error("no storage"); }, setItem() { throw new Error("no storage"); }};
-  const kept = localStorage;
-  globalThis.localStorage = refuses; // a browser that keeps nothing: the page works all the same
+  // At first a browser that keeps nothing (tests/page_keeps_nothing.js): the page works all the same.
   mpc = stateOf({modules: [effect({id: "amp", name: "Amp"}), plugin({name: hostile, author: hostile, description: hostile}),
                            effect({id: "bugz", name: "Bugz", subcategory: "GreasyCratez", author: "GreasyCratez"}), plugin({id: "pd", name: "PD"})]});
   document.dispatchEvent({type: "DOMContentLoaded"});
@@ -85,10 +83,39 @@ const seen = e => e.nodeType === 3 ? e.data : e.hidden ? ""
   asks("PD", false);
   row("PD").querySelector(".yes").click();
   await settle();
-  check(posts().pop() === "/store/remove?id=pd", "Remove (" + posts().pop() + ")");
+  check(posts().pop() === "/store/remove?id=pd&takes_all=1", "Remove, saying that added files go (" + posts().pop() + ")");
+  check(el("update-all").hidden && !row("PD").querySelector(".go").hidden && row("PD").querySelector(".go").textContent === "Update",
+        "an update of one copied there by hand: its own Update, no Update all");
+  const two = over => [plugin(Object.assign({installed: true, installed_version: "1.1.0"}, over)), plugin({id: "pd", name: "PD", installed: true, update: true, takes_all: true}),
+                       plugin({id: "chip", name: "Chip", installed: true, update: true})];
+  mpc = stateOf({modules: two()});
+  await poll();
+  check(!el("update-all").hidden && el("update-all").textContent === "Update all (1)", "Update all counts what it updates (" + el("update-all").textContent + ")");
   el("update-all").click();
   await settle();
   check(posts().pop() === "/store/update-all", "Update all (" + posts().pop() + ")");
+
+  // ---- The card changes while a removal is asked about: the question and its yes stay as they were, for the MPC to refuse.
+  row("Poly").querySelector(".rm").click();
+  mpc = stateOf({modules: two({takes_all: true})});
+  await poll();
+  asks("Poly", true);
+  row("Poly").querySelector(".yes").click();
+  await settle();
+  check(posts().pop() === "/store/remove?id=poly", "the yes says what was asked (" + posts().pop() + ")");
+  row("Poly").querySelector(".rm").click();
+  asks("Poly", false);
+  row("Poly").querySelector(".keep").click();
+
+  // ---- A result dismissed stays so, with nothing kept by the browser either.
+  mpc = stateOf({modules: two(), last: {do: "remove", id: "poly", ok: false, why: "the card changed. Look again"}});
+  await poll();
+  check(!el("last").hidden && el("last-words").textContent === "Not removed: Poly. The card changed. Look again.", "refused by the store, and why (" + el("last-words").textContent + ")");
+  el("last-close").click();
+  await poll();
+  mpc = stateOf({modules: two({again: "Its panel is missing"}), last: mpc.last});
+  await poll();
+  check(el("last").hidden, "dismissed: not shown again");
 
   // ---- A version not known is left unsaid.
   row("PD").querySelector(".more").click();
@@ -116,7 +143,7 @@ const seen = e => e.nodeType === 3 ? e.data : e.hidden ? ""
   check(!/module|catalog/i.test(seen(el("modules"))), "still neither word");
 
   // ---- The other side: remembered, its own list, an answer for the side left dropped.
-  globalThis.localStorage = kept;
+  keepAgain();
   held = true;
   await poll();
   const late = requests.filter(r => r.url === "/store/state" && !r.done);
@@ -134,6 +161,55 @@ const seen = e => e.nodeType === 3 ? e.data : e.hidden ? ""
   side("ellic").click();
   await settle();
   check(!!row("Poly") && !row("Fake") && el("from-file").hidden && localStorage.getItem("melodee.more") === "ellic", "and back");
+
+  // ---- A refusal that comes once the other side is shown: kept for its own, and shown there when it is chosen again.
+  mpc = stateOf();
+  await poll();
+  const answers = answer;
+  answer = r => r.method === "POST" ? null : answers(r);
+  row("Poly").querySelector(".go").click();
+  await settle();
+  const refusal = requests.filter(r => r.method === "POST" && !r.done);
+  check(refusal.length === 1, "an install not answered yet");
+  side("schwung").click();
+  await settle();
+  refusal[0].reply(409, {error: "The MPC is busy with other plug-ins: try again once the queue is done"});
+  await settle();
+  check(!!row("Fake") && el("last").hidden, "not said over Schwung's modules");
+  side("ellic").click();
+  await settle();
+  check(!el("last").hidden && /^The MPC is busy with other plug-ins/.test(el("last-words").textContent), "said on its own side (" + el("last-words").textContent + ")");
+  side("schwung").click();
+  await settle();
+  side("ellic").click();
+  await settle();
+  check(el("last").hidden, "once");
+  answer = answers;
+
+  // ---- The tab hidden: nothing asked until it is shown, then at once.
+  const asked = () => requests.filter(r => r.url === "/store/state").length;
+  let before = asked();
+  mpc = stateOf({job: {do: "install", id: "poly", step: "install", done: 0, total: 0}});
+  document.hidden = true;
+  dispatchWindow({type: "visibilitychange"});
+  await advance(60000);
+  check(asked() === before, "hidden: no polls (" + (asked() - before) + ")");
+  document.hidden = false;
+  dispatchWindow({type: "visibilitychange"});
+  await settle();
+  check(asked() === before + 1 && /Installing Poly/.test(el("job").textContent), "shown: asked at once");
+  before = asked();
+  await advance(3000);
+  check(asked() === before + 3, "and every second again while a job runs (" + (asked() - before) + ")");
+  held = true;
+  await advance(1000);
+  document.hidden = true; // while one is out: the last
+  dispatchWindow({type: "visibilitychange"});
+  held = false;
+  requests.filter(r => r.url === "/store/state" && !r.done).forEach(r => r.reply(200, mpc));
+  before = asked();
+  await advance(60000);
+  check(asked() === before, "hidden with one out: none after it (" + (asked() - before) + ")");
 
   print("plug-in list page: " + checks + " checks, " + failed + " failed");
 })().catch(e => { print("FAIL threw: " + e + "\n" + (e && e.stack)); print("plug-in list page: threw"); });

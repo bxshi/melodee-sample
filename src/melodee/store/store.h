@@ -60,6 +60,7 @@ struct StoreLimits {
     uint64_t reserve = 64ull << 20;    // left free on the card, as install_plugin() leaves it
     std::function<bool(int top)> mounted;   // as schwung::ManagerLimits::mounted
     std::function<uint64_t(int file)> room; // as schwung::ManagerLimits::room
+    std::chrono::milliseconds look_again {3000}; // between two looks at a card that could not be read
     std::string run = "/run";          // where signature_ok() writes: RAM, there already
 };
 
@@ -93,7 +94,12 @@ public:
     // Installs or updates the plug-in, after those its `needs` names by id. Queued whatever is on the card: a version
     // already there is installed again.
     bool install(const std::string& id);
-    bool remove(const std::string& id); // refused in `last` while an installed plug-in needs it, but one it needs itself
+    // Refused in `last` while an installed plug-in needs it, but one it needs itself. `all_go`: the question before it
+    // said that files added to its folder go too. Where it did not, and the copy there is by then one whose removal takes
+    // them (the state's takes_all), it is refused as well, nothing changed.
+    bool remove(const std::string& id, bool all_go = false);
+    // Each plug-in there of another version than the list's, but those copied there by hand (takes_all): what was added to
+    // one's folder cannot be told from its own files, so each of those is updated by itself, on its own UPDATE.
     bool update_all();
     // As schwung::Manager's: whether the page may name `id`, a plug-in of the list held; a card given, taken up or not yet.
     bool knows(const std::string& id) const;
@@ -106,7 +112,8 @@ public:
     //   list's group; latest: its version; installed_version: that version where the copy on the card is it, else empty;
     //   update: the copy is another version's, or one copied there by hand whose library differs; takes_all: a removal
     //   takes the files added to its folder too, so the question before it has to say so. needs: the other entries' ids in
-    //   the list's `needs`. size: its zip's. again: the copy on the card has no companion panel, and the list names one.
+    //   the list's `needs`. size: its zip's. again: the copy on the card has no companion panel, and the list names one
+    //   and where to get it.
     // last.ok with a `why`: done, with something to tell (the panel is missing, or is still the old one).
     schwung::ManagerState state();
     bool take_changed(); // plug-ins installed, updated or removed since: the rack looks again
@@ -120,11 +127,12 @@ private:
         enum class Kind : uint8_t { Refresh, Install, Remove, UpdateAll } kind = Kind::Refresh;
         std::string id;
         bool forced = true; // a refresh asked for (not one state() queued)
+        bool all_go = false; // a removal whose question said that added files go too
     };
     struct Text { std::string json, signature; };
     struct There { // a plug-in on the card
         Placed copy;
-        bool no_panel = false; // the list names a panel for it, and it is not on the card
+        bool no_panel = false; // the list has a panel for it, and it is not on the card
     };
 
     static const char* kind_name(Job::Kind kind);
@@ -169,7 +177,7 @@ private:
     bool fetch_zip(const Entry& entry, const std::string& url, const std::string& sha256, uint64_t size, const char* name,
                    uint64_t base, uint64_t total, std::string& why);
     bool have_panels() const; // the cache's panels.zip is the list's
-    bool remove_one(const std::string& id, std::string& why);
+    bool remove_one(const std::string& id, bool all_go, std::string& why);
     bool update_every(std::string& why);
 
     const char* const key;

@@ -158,7 +158,9 @@ void Context::choose_plugin(const PluginFile& file) {
     if (replacing && !replace_asked && !acts_at_once(UiState::Ask::ReplacePlugin, asks_before_undoable())) {
         // Another plug-in over one in use: its sound and settings go (undo brings them back); the stock profile asks first
         std::snprintf(ui.ask_name.data(), ui.ask_name.size(), "%s", project.plugins[size_t(entry)].name);
-        ask(*this, UiState::Ask::ReplacePlugin, int(ui.plugins_cursor));
+        plugin_asked = file.path;
+        plugin_asked_id = file.id;
+        ask(*this, UiState::Ask::ReplacePlugin, 0);
         return;
     }
     const bool held = entry >= 0; // the slot's own entry, or the track's; else one nothing uses

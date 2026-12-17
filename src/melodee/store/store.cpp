@@ -38,7 +38,6 @@ constexpr const char* panels_part = "panels.zip.part"; // until its SHA-256 is k
 
 constexpr uint64_t most_signature = 4096; // bytes; signature_ok() takes 64 and nothing else
 constexpr auto failed_again = std::chrono::minutes(1); // a list that would not come: asked for again after
-constexpr auto look_again = std::chrono::seconds(3); // a card that could not be read; after a fault too
 constexpr uint64_t unknown_room = std::numeric_limits<uint64_t>::max();
 constexpr const char* no_card = "no card: put one in (plug-ins are kept on it)";
 constexpr const char* other_file = "Not the file the list names";
@@ -176,6 +175,7 @@ bool Store::queue(Job job) {
     for (auto& queued : jobs)
         if (queued.kind == job.kind && queued.id == job.id) {
             queued.forced = queued.forced || job.forced;
+            queued.all_go = queued.all_go || job.all_go;
             return true;
         }
     if (jobs.size() >= most_jobs) return false;
@@ -186,7 +186,7 @@ bool Store::queue(Job job) {
 
 bool Store::refresh() { return queue({Job::Kind::Refresh, "", true}); }
 bool Store::install(const std::string& id) { return queue({Job::Kind::Install, id, true}); }
-bool Store::remove(const std::string& id) { return queue({Job::Kind::Remove, id, true}); }
+bool Store::remove(const std::string& id, bool all_go) { return queue({Job::Kind::Remove, id, true, all_go}); }
 bool Store::update_all() { return queue({Job::Kind::UpdateAll, "", true}); }
 
 bool Store::knows(const std::string& id) const {
@@ -218,7 +218,7 @@ void Store::run() {
             std::fprintf(stderr, "store: a step failed, and the store goes on\n");
             working = again = taking_up = false;
             settled.notify_all();
-            wake.wait_for(held, look_again);
+            wake.wait_for(held, limits.look_again);
         }
     }
 }
@@ -230,12 +230,12 @@ void Store::pass(std::unique_lock<std::mutex>& held) {
         return;
     }
     if (!current.empty() && !taken_up && Clock::now() >= look_again_at) {
-        look_again_at = Clock::now() + look_again;
         halt = false;
         halted_by.clear();
         held.unlock();
         const bool read = take_up();
         held.lock();
+        look_again_at = Clock::now() + limits.look_again;
         taken_up = read;
         return;
     }
@@ -303,10 +303,10 @@ void Store::follow_card(std::unique_lock<std::mutex>& held) {
         halted_by.clear();
         taking_up = true;
         taken_up = false;
-        look_again_at = Clock::now() + look_again;
         held.unlock();
         const bool read = take_up();
         held.lock();
+        look_again_at = Clock::now() + limits.look_again;
         taken_up = read;
         taking_up = false;
     }
@@ -345,7 +345,7 @@ void Store::work(const Job& job) {
     std::string why;
     bool ok = false;
     if (job.kind == Job::Kind::Install) ok = install_with_needs(job.id, why);
-    else if (job.kind == Job::Kind::Remove) ok = remove_one(job.id, why);
+    else if (job.kind == Job::Kind::Remove) ok = remove_one(job.id, job.all_go, why);
     else ok = update_every(why);
     if (!ok && halt) why = stopped_why();
     if (!halt) look_at_card();
@@ -510,12 +510,19 @@ void Store::hold(List next, Text text, std::time_t at, bool fetched) {
     }
 }
 
-// As the card's copy: what is shown when the internet is not there. Best effort.
+// As the card's copy: what is shown when the internet is not there. Written only where it is another than the card's;
+// the same one is only dated anew, as its time says when the list was last known to be the latest. Best effort.
 void Store::save_list() const {
     std::string unused;
     const int cache = open_cache(true, unused);
     if (cache < 0) return;
-    if (schwung::write_whole_at(cache, list_file, list_text.json)) schwung::write_whole_at(cache, signature_file, list_text.signature);
+    Text there;
+    if (schwung::read_small_at(cache, list_file, most_bytes, there.json) && there.json == list_text.json
+        && schwung::read_small_at(cache, signature_file, most_signature, there.signature) && there.signature == list_text.signature) {
+        struct timespec times[2] {};
+        times[0].tv_sec = times[1].tv_sec = list_at;
+        ::utimensat(cache, list_file, times, AT_SYMLINK_NOFOLLOW);
+    } else if (schwung::write_whole_at(cache, list_file, list_text.json)) schwung::write_whole_at(cache, signature_file, list_text.signature);
     ::close(cache);
 }
 
@@ -534,7 +541,7 @@ bool Store::have_list(std::string& why) {
 
 Store::There Store::look_at(const std::string& top, const Entry& entry) {
     There out {placed(top, entry, &sums), false};
-    if (out.copy.state != OnCard::Absent && !entry.panel.empty())
+    if (out.copy.state != OnCard::Absent && !entry.panel.empty() && !list.panels.url.empty()) // without the panels' zip, none to be had
         out.no_panel = !has_panel(top, entry);
     return out;
 }
@@ -740,7 +747,7 @@ bool Store::have_panels() const {
     return same;
 }
 
-bool Store::remove_one(const std::string& id, std::string& why) {
+bool Store::remove_one(const std::string& id, bool all_go, std::string& why) {
     const auto* entry = find(id);
     if (!entry) {
         why = held_list ? "It is not in the list" : "The list has not been read yet";
@@ -754,14 +761,14 @@ bool Store::remove_one(const std::string& id, std::string& why) {
     }
     step(id, "remove");
     const std::string top = card_top(why);
-    return !top.empty() && remove_plugin(top, *entry, why, &halt);
+    return !top.empty() && remove_plugin(top, *entry, why, &halt, all_go);
 }
 
 bool Store::update_every(std::string& why) {
     if (card_top(why).empty() || !have_list(why)) return false;
     std::vector<std::string> newer;
     for (const auto& [id, there] : places)
-        if (there.copy.state == OnCard::Other) newer.push_back(id);
+        if (there.copy.state == OnCard::Other && there.copy.recorded) newer.push_back(id);
     std::string failed, notes;
     for (const auto& id : newer) {
         std::string reason;

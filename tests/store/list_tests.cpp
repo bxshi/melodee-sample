@@ -159,6 +159,12 @@ void whole_list() {
     std::string why;
     CHECK(refused("{\"format\": 2, \"serial\": 1, \"entries\": []}", &why));
     CHECK_EQ(why, std::string("Update Melodee to see this list"));
+    CHECK(refused("<html>", &why));
+    CHECK_EQ(why, std::string("the list cannot be read"));
+    CHECK(refused("{\"serial\": 1, \"entries\": []}", &why));
+    CHECK_EQ(why, std::string("the list says no format"));
+    CHECK(refused("{\"format\": 1, \"serial\": 1, \"entries\": " + std::string(100, '[') + std::string(100, ']') + "}", &why));
+    CHECK_EQ(why, std::string("the list cannot be read: it is too large or too deeply nested"));
     CHECK(refused("{\"format\": 99, \"serial\": 1, \"entries\": []}", &why));
     CHECK_EQ(why, std::string("Update Melodee to see this list"));
     CHECK(refused("{\"format\": 0, \"serial\": 1, \"entries\": []}"));

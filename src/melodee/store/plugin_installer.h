@@ -68,14 +68,14 @@ Placed placed(const std::string& card, const Entry& entry, Sums* sums = nullptr)
 // named for the zip (the release's name, as in entry.url), a Mac's extras left out; it must come to the last name of
 // entry.folder. From the copy there into the new one are copied each entry.keep folder, whole, in place of what the
 // zip has of it, and every other file the zip does not ship, but those the old copy's record names: without a record
-// all of them, the old version's own too. A file written into the folder while an update runs, after that copy, goes
-// with the old version.
+// all of them, the old version's own too.
 // Refused, with `why`, and what is on the card untouched: an entry of the zip that is a link, has an absolute path,
 // "..", a name exFAT cannot hold or one starting ".melodee-", or is there twice; a zip without entry.library.path, or
 // with another library than the entry's; less room than the plug-in takes (entry.card at the least), what is copied
 // over, and 64 MiB; a folder there that is not the plug-in's and holds files that are not in `keep`; a file there
 // where the zip has a folder, or the other way round; a .melodee-files there that cannot be read; a change of the
-// plug-in left in doubt.
+// plug-in left in doubt; a file in the plug-in's folder written, added or gone since the install looked there first,
+// seen once the folders are its to move.
 // `panels`: the panels' zip, empty for none; only entry.panel's folder of it is used, in place of one already there.
 // The folders are moved with melodee::plugin_folders held (plugin/plugin_folders.h), waited for once all is unpacked.
 // `stop` set before the first rename, or during that wait: false, `why` "stopped", and what was unpacked is left for finish_interrupted()
@@ -86,11 +86,12 @@ bool install_plugin(const std::string& card, const Entry& entry, const std::stri
 
 // Removes the copy placed() finds, and the entry's panel. entry.keep folders with files in them stay and, where the
 // copy is `recorded`, so does every file the record does not name. Without a record all but `keep` goes: the question
-// before it is to say that files added to the folder go too. What stays is put in place as an update is, a folder of
+// before it is to say that files added to the folder go too. `all_go`: it did; false, it said they stay, and a copy
+// without a record by now is refused ("the card changed"). What stays is put in place as an update is, a folder of
 // copies (it needs that room on the card, and 4 MiB); empty folders go, also the one the plug-in was in
 // (GreasyCratez). Refused where the record is there and cannot be read. True with `why` as install_plugin().
 // melodee::plugin_folders is held throughout; `stop` set while it is waited for: false, `why` "stopped".
-bool remove_plugin(const std::string& card, const Entry& entry, std::string& why, const std::atomic<bool>* stop = nullptr);
+bool remove_plugin(const std::string& card, const Entry& entry, std::string& why, const std::atomic<bool>* stop = nullptr, bool all_go = true);
 
 // Finishes or undoes what a cut or a stop left (above). At a card's arrival; install_plugin() and remove_plugin() call
 // it first. Safe without a card, and again at any time no install runs. True where there was something of one.

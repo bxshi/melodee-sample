@@ -132,9 +132,12 @@ void do_asked(Context& c, UiState::Ask kind) {
     else if (kind == UiState::Ask::ClearTrack) clear_track(c, unsigned(ui.ask_target)); // Pad Bank held + Erase + pad
     else if (kind == UiState::Ask::DeleteFile) delete_asked(c);    // shell/delete_jobs.h: Erase in a browser
     else if (kind == UiState::Ask::RemoveModule) c.module_remove_asked(); // GET MORE's REMOVE (shell/module_jobs.cpp)
-    else if (kind == UiState::Ask::ReplacePlugin && c.plugins) { // the picker's row asked about, picked again
-        auto view = c.plugins->view();
-        if (const int row = c.plugin_row_seen(view.files, view.note_fx); row >= 0) { ui.plugin_replace = true; c.choose_plugin(view.files[size_t(row)]); }
+    else if (kind == UiState::Ask::ReplacePlugin && c.plugins) { // the plug-in asked about, wherever its row is by now
+        const auto view = c.plugins->view();
+        const auto file = std::find_if(view.files.begin(), view.files.end(), [&](const PluginFile& f) { return f.path == c.plugin_asked && f.id == c.plugin_asked_id; });
+        ui.plugin_replace = true;
+        if (file != view.files.end()) c.choose_plugin(*file);
+        else c.notice(ui::Icon::PlugBroken, "Not found"); // gone from the card meanwhile
         ui.plugin_replace = false;
     }
     else if (kind == UiState::Ask::InstallUpdate) begin_update(c, ui.ask_target == 0); // shell/update.h

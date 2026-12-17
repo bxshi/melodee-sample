@@ -167,7 +167,7 @@ std::string module_fact(const ManagerState& state, const ModuleState& module, bo
         if (state.last.kind == "install") return module.installed ? "Not updated" : "Not installed";
     }
     if (module.update) return "Update";
-    if (module.installed && state.plugin_list) return module.again.empty() ? "Installed" : "Panel missing"; // it loads all the same
+    if (module.installed && state.plugin_list) return module.again.empty() ? "Installed" : module.again; // its panel missing: it loads all the same
     if (module.installed) return !module.again.empty() ? "Install again" : module.in_catalog ? "Installed" : "From a file";
     if (module.support == Support::MoveOnly) return "Move only";
     if (module.support == Support::NotWorking) return "Can't run here";

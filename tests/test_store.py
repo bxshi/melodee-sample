@@ -198,8 +198,8 @@ def sign(openssl, private, path):
 
 def store_lists(openssl, private, lists, served):
     """The zips the stand-in GitHub serves, in `served`, and in `lists` the lists naming them, signed: one (serial 1),
-    two (serial 2: Good is 2.0.0), replaced (serial 3: what is served is not what it names), format (a newer format),
-    bad (serial 9, another list's signature)."""
+    two (serial 2: Good is 2.0.0), replaced (serial 3: what is served is not what it names), no-panels (serial 4: it
+    names no panels' zip), format (a newer format), bad (serial 9, another list's signature)."""
     def make(name, files):
         with zipfile.ZipFile(served / name, "w", zipfile.ZIP_STORED) as z:
             for path, data in files:
@@ -238,9 +238,9 @@ def store_lists(openssl, private, lists, served):
 
     panels = (served / "panels.zip").read_bytes()
 
-    def write(name, serial, listed, format=1):
+    def write(name, serial, listed, format=1, **more):
         text = json.dumps({"format": format, "serial": serial, "entries": listed, "panels": {
-            "url": "https://github.com/panels.zip", "sha256": hashlib.sha256(panels).hexdigest(), "size": len(panels)}}, indent=1)
+            "url": "https://github.com/panels.zip", "sha256": hashlib.sha256(panels).hexdigest(), "size": len(panels)}, **more}, indent=1)
         (lists / (name + ".json")).write_text(text)
         sign(openssl, private, lists / (name + ".json"))
 
@@ -251,14 +251,15 @@ def store_lists(openssl, private, lists, served):
     replaced[1]["size"] += 1
     next(e for e in replaced if e["id"] == "big")["size"] -= 1
     write("replaced", 3, replaced)
+    write("no-panels", 4, entries("good-2.zip"), panels={})
     write("format", 9, entries("good-1.zip"), format=2)
     write("bad", 9, entries("good-2.zip"))
     shutil.copy(lists / "one.json.sig", lists / "bad.json.sig")
 
 
 def shop_lists(openssl, private, lists, served):
-    """The lists --melodee-store reads, signed, in `lists`: shop-1, and shop-2 (serial 2, Melodee Poly 1.1.0), and their
-    zips in `served`: plug-ins in each shape the real list has, named as there. served/by-hand: Melodee Chip's files."""
+    """The lists --melodee-store reads, signed, in `lists`: shop-1, shop-2 (serial 2, Melodee Poly 1.1.0), shop-3 (none of
+    GreasyCratez's), shop-4 (all of shop-2), shop-5 (no Melodee PD) and shop-6 (all of shop-2 again), and their zips in `served`: plug-ins in each shape the real list has, named as there. served/by-hand: Melodee Chip's files."""
     # The start of an aarch64 library, which is all the picker reads of one; nothing here can be opened.
     elf = b"\x7fELF\2\1\1" + bytes(9) + (3).to_bytes(2, "little") + (183).to_bytes(2, "little") + bytes(44)
 
@@ -312,7 +313,12 @@ def shop_lists(openssl, private, lists, served):
         sign(openssl, private, lists / (name + ".json"))
 
     write("shop-1", 1, [poly, *rest])
-    write("shop-2", 2, [instrument("melodee-poly", "Melodee Poly", "Polysynth", version="1.1.0"), *rest])
+    newer = [instrument("melodee-poly", "Melodee Poly", "Polysynth", version="1.1.0"), *rest]
+    write("shop-2", 2, newer)
+    write("shop-3", 3, [e for e in newer if not e["group"]])
+    write("shop-4", 4, newer)
+    write("shop-5", 5, [e for e in newer if e["id"] != "melodee-pd"])
+    write("shop-6", 6, newer)
 
 
 class ListHandler(catalog_server.Handler):
@@ -372,7 +378,7 @@ class GetMoreTests(unittest.TestCase):
     def test_get_more(self):
         """The Get more row ending the main Plugins list, and where there is none; the instruments, the effects and the
         GreasyCratez folder; installs beside Schwung's; LOAD for each shape of plug-in; a missing panel; an update; REMOVE;
-        the card pulled; offline; Schwung's own list as it was."""
+        another list while the page is open; the card pulled; offline; Schwung's own list as it was."""
         openssl = find_openssl()
         if not openssl:
             self.skipTest("no openssl with -rawin (OpenSSL 3): set MELODEE_OPENSSL")

@@ -23,8 +23,11 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace melodee {
 const char* melodee_version() { return "test"; } // the build's own is in shell/update.cpp
@@ -80,6 +83,11 @@ bool wait_for(const std::function<bool()>& what, double seconds = 20) {
 }
 double seconds_since(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+// A file itself, not its name: another once it is written anew.
+ino_t file_of(const fs::path& path) {
+    struct stat about {};
+    return ::stat(path.c_str(), &about) == 0 ? about.st_ino : 0;
 }
 // How often a signature was checked since Melodee's tests began.
 size_t checks_run() {
@@ -163,7 +171,7 @@ struct Shop {
         return state().last;
     }
     ManagerState::Last install(const std::string& id) { return result([&] { return store.install(id); }); }
-    ManagerState::Last remove(const std::string& id) { return result([&] { return store.remove(id); }); }
+    ManagerState::Last remove(const std::string& id, bool all_go = false) { return result([&] { return store.remove(id, all_go); }); }
 };
 
 void test_sources() { // before any thread: it changes the environment
@@ -203,7 +211,16 @@ void test_list() {
     for (int n = 0; n < 20; ++n) shop.state();
     CHECK(shop.idle() && asked("/files/plugins.json") == before);
     const auto checked = checks_run();
+    const auto files = [&] { return std::pair(file_of(card.cache / "plugins.json"), file_of(card.cache / "plugins.json.sig")); };
+    const auto written = files();
+    fs::last_write_time(card.cache / "plugins.json", fs::last_write_time(card.cache / "plugins.json") - std::chrono::hours(48));
     CHECK(shop.refreshed() && asked("/files/plugins.json") == before + 1 && checks_run() == checked + 1);
+    CHECK(files() == written); // the same list: not written again, its time that of the last check
+    CHECK(fs::last_write_time(card.cache / "plugins.json") > fs::file_time_type::clock::now() - std::chrono::minutes(5));
+    for (const char* end : {"plugins.json", "plugins.json.sig"}) { // one of the two not as it was: both written
+        write(card.cache / end, "another");
+        CHECK(shop.refreshed() && read(card.cache / end) == read(served + "/" + end));
+    }
 }
 
 void test_offline() {
@@ -375,6 +392,12 @@ void test_panels() {
     fs::create_directories(copied.screens / "Echo Panel"); // a folder is not a panel
     CHECK(shop.ready(copied) && shop.plugin("echo").installed && !shop.plugin("echo").update && shop.plugin("echo").again == "Its panel is missing");
     CHECK(shop.install("echo").ok && shop.plugin("echo").again.empty() && read(copied.screens / "Echo Panel/screen.json") == "echo panel");
+
+    Card without("a list that has no panels to give");
+    write(without.plugins / "Group/Echo/echo.so", "echo one");
+    serve("no-panels");
+    Shop none;
+    CHECK(none.ready(without) && none.plugin("echo").installed && none.plugin("echo").again.empty());
 }
 
 void test_needs() {
@@ -394,9 +417,11 @@ void test_needs() {
     CHECK(shop.install("self").ok && shop.plugin("self").needed_by.empty() && shop.remove("self").ok);
 
     Card both("two updated that need a third");
-    write(both.plugins / "Chain/chain.so", "chain by hand");
-    write(both.plugins / "Link/link.so", "link by hand");
-    CHECK(shop.ready(both) && shop.plugin("chain").update && shop.plugin("link").update);
+    CHECK(shop.ready(both) && shop.install("chain").ok && shop.install("link").ok);
+    write(both.plugins / "Chain/chain.so", "chain zero");
+    write(both.plugins / "Link/link.so", "link zero");
+    fs::remove_all(both.plugins / "Good");
+    CHECK(shop.refreshed() && shop.plugin("chain").update && shop.plugin("link").update && !shop.plugin("good").installed);
     forget();
     CHECK(shop.result([&] { return shop.store.update_all(); }).ok && shop.plugin("good").installed && !shop.plugin("link").update);
     CHECK(asked("/files/good-1.zip") == 1);
@@ -420,14 +445,25 @@ void test_hand_copies() {
     auto echo = shop.plugin("echo"), good = shop.plugin("good");
     CHECK(echo.installed && echo.update && echo.takes_all && echo.installed_version.empty() && echo.folder == (card.plugins / "Echo").string());
     CHECK(good.installed && !good.update && good.takes_all && good.installed_version == "2.0.0");
+    // With no record of its files it is not one of Update all's: only updated by itself.
+    const auto before = tree(card.plugins);
     const auto last = shop.result([&] { return shop.store.update_all(); });
-    CHECK(last.ok && last.kind == "update_all");
+    CHECK(last.ok && last.kind == "update_all" && last.why.empty() && tree(card.plugins) == before && shop.plugin("echo").update);
+    CHECK(shop.install("echo").ok);
     echo = shop.plugin("echo");
     CHECK(echo.installed && !echo.update && !echo.takes_all && read(card.plugins / "Echo/echo.so") == "echo one" && !fs::exists(card.plugins / "Group"));
     CHECK(shop.plugin("good").takes_all); // not one to update: left alone
     // Copied there while Melodee runs: seen when the list is asked for again.
     write(card.plugins / "Big/big.so", "big");
     CHECK(!shop.plugin("big").installed && shop.refreshed() && shop.plugin("big").installed);
+
+    at = "a removal whose question said otherwise";
+    write(card.plugins / "Good/mine.txt", "mine");
+    const auto refused = shop.remove("good");
+    CHECK(!refused.ok && refused.why == "the card changed. Look again" && read(card.plugins / "Good/mine.txt") == "mine");
+    CHECK(shop.remove("good", true).ok && !fs::exists(card.plugins / "Good"));
+    write(card.plugins / "Echo/mine.txt", "mine"); // its files are recorded: what was added stays, whatever was said
+    CHECK(shop.remove("echo", true).ok && read(card.plugins / "Echo/mine.txt") == "mine" && !fs::exists(card.plugins / "Echo/echo.so"));
 }
 
 void test_card_goes() {
@@ -506,6 +542,24 @@ void test_refused_jobs() {
     CHECK(wait_for([&] { return patient.state().live && patient.idle(); }) && !patient.plugin("good").installed);
     readable = true;
     CHECK(wait_for([&] { return patient.plugin("good").installed; }, 8)); // nothing asked for it
+
+    at = "a card that is slow to say it cannot be read";
+    std::mutex times;
+    std::vector<std::chrono::steady_clock::time_point> began, ended;
+    limits.mounted = [&](int) {
+        { std::lock_guard<std::mutex> held(times); began.push_back(std::chrono::steady_clock::now()); }
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        std::lock_guard<std::mutex> held(times);
+        ended.push_back(std::chrono::steady_clock::now());
+        return false;
+    };
+    limits.look_again = std::chrono::milliseconds(100);
+    Shop slow(unreachable(), limits);
+    slow.store.set_card(late.path());
+    CHECK(wait_for([&] { std::lock_guard<std::mutex> held(times); return ended.size() >= 4; }, 5));
+    slow.store.stop();
+    for (size_t n = 1; n < ended.size(); ++n) CHECK(began[n] - ended[n - 1] >= std::chrono::milliseconds(90)); // left alone between two looks
+    limits.look_again = store::StoreLimits().look_again;
 
     Card unread("a list not read yet");
     Shop blind(unreachable());
