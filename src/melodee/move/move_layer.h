@@ -95,6 +95,7 @@ private:
     // What each pad plays straight away (direct_pads.cpp), worked out on the MIDI thread under the shell's lock after
     // every input and every pass of the lights.
     void publish_direct(const Context& c, const bindings::Where& w);
+    void end_handed(uint32_t value, uint32_t now); // a handed press a module's page took: its note ends
     void edit(uint32_t now, const std::function<void(Context&)>& job);
     void look(uint32_t now, const std::function<void(Context&)>& job); // the same, nothing kept for undo
     // The same as one undo step of the selected track's pattern (shell/undo_scope.h pattern_scope()), whatever page is
@@ -121,6 +122,7 @@ private:
     std::array<int8_t, move_surface::pads> sounding {}; // the shell pad (0-31) a Move pad holds down + 1, 0 none
     uint32_t page_pads = 0;    // the Move pads (a bit each) whose press went to a module's page alone (its keyboard)
     std::array<std::atomic<uint32_t>, move_surface::pads> direct {}; // valid | track << 16 | key, 0 none (direct_pads.cpp)
+    std::array<std::atomic<uint32_t>, move_surface::pads> handed {}; // what hand() played for a pad's press, until input() has it
     std::atomic<uint8_t> direct_response {1};
     std::atomic<uint64_t> processed_ns {0}; // the last control's stamp the MIDI thread has taken
     uint64_t other_ns = 0;                   // audio thread: the last control's stamp other than a pad

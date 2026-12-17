@@ -6567,6 +6567,7 @@ unsigned move_seq_jobs() {
 struct KnobPage : juce::AudioPluginInstance, ScreenSource {
     static inline std::atomic<unsigned> turned {0};
     static inline std::atomic<bool> pads {false}; // its keyboard open: the pads its keys
+    static inline std::atomic<int> notes_on {0}, notes_off {0}; // as the engine plays it
     KnobPage() : juce::AudioPluginInstance(BusesProperties().withOutput("Out", juce::AudioChannelSet::stereo())) {}
     static bool describe(const std::string& path, PluginFile& out) {
         if (path != "/tmp") return false; // the rack opens only what is there
@@ -6580,7 +6581,14 @@ struct KnobPage : juce::AudioPluginInstance, ScreenSource {
     void fillInPluginDescription(juce::PluginDescription& d) const override { d.name = getName(); }
     void prepareToPlay(double, int) override {}
     void releaseResources() override {}
-    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override { buffer.clear(); }
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override {
+        buffer.clear();
+        for (const auto meta : midi) {
+            const auto m = meta.getMessage();
+            if (m.isNoteOn()) ++notes_on;
+            else if (m.isNoteOff()) ++notes_off;
+        }
+    }
     double getTailLengthSeconds() const override { return 0; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
@@ -10013,6 +10021,19 @@ int move_jobs() {
             stage_go(c.ui, EngineKind::Plugin, StageKind::PluginScreen);
         });
         check(layer.where(now).screen == move::bindings::Screen::Canvas, "a module's own page: the Canvas");
+        {
+            const int octave = project().tracks[6].octave;
+            press(M::Up);
+            check(project().tracks[6].octave == octave + 1, "Plus on a module's page: the pads an octave up");
+            press(M::Down); press(M::Down);
+            check(project().tracks[6].octave == octave - 1, "Minus on a module's page: the pads an octave down");
+            press(M::Up);
+            shell.console(now, [](Context& c) { stage_go(c.ui, EngineKind::Plugin, StageKind::PluginEdit); });
+            press(M::Up);
+            check(project().tracks[6].octave == octave + 1, "Plus on the plug-in's values: the pads an octave up");
+            press(M::Down);
+            shell.console(now, [](Context& c) { stage_go(c.ui, EngineKind::Plugin, StageKind::PluginScreen); });
+        }
         turn(MoveInput::Kind::Wheel, 0, 1);
         check(layer.last_job() == "CanvasTurn", "the jog on a module's page: Schwung's jog");
         shifted([&] { turn(MoveInput::Kind::Wheel, 0, -1); });
@@ -10092,8 +10113,45 @@ int move_jobs() {
             shell.console(now, [&](Context& c) { on_page(c); c.plugins = rack.get(); rack->screen_view(view); });
             pad(2, false);
             ended("a pad held as a module's page that takes the pads opens, let go on it: its note ends");
+            // The same pads straight to the sound (move/direct_pads.cpp): on the module's page as on the Device View, unless
+            // its keyboard has them; one taken by the keyboard just after it went to the engine ends there.
             KnobPage::pads = false;
             layer.record = recorded;
+            std::array<int32_t, 2 * EngineHost::block> sound {};
+            auto blocks = [&] { for (int n = 0; n < 4; ++n) host.render(sound.data(), EngineHost::block, 1.0f); };
+            shell.console(now, [&](Context& c) { on_page(c); c.plugins = rack.get(); rack->screen_view(view);
+                c.send({Command::Type::Engine, 6, 0, uint16_t(EngineKind::Plugin), 0}); // the walk set the track's engine on the project alone
+                c.send({Command::Type::TrackPlugin, 6, 0, 0, 0});
+            });
+            blocks();
+            MoveLights seen;
+            layer.lights(seen, now);
+            MoveInput hit;
+            hit.kind = MoveInput::Kind::Pad; hit.index = 4; hit.down = true; hit.value = 100;
+            hit.timestamp_ns = uint64_t(now) * 1000000;
+            KnobPage::notes_on = KnobPage::notes_off = 0;
+            check(layer.hand(hit, host), "a pad on a module's page goes straight to the engine");
+            layer.input(hit, now); now += 5;
+            blocks();
+            check(KnobPage::notes_on == 1, "it plays the module one note");
+            MoveInput let = hit;
+            let.down = false; let.value = 0;
+            layer.input(let, now); now += 5;
+            blocks();
+            check(KnobPage::notes_off >= 1, "let go, the note ends");
+            now += 300;
+            hit.timestamp_ns = uint64_t(now) * 1000000;
+            KnobPage::notes_on = KnobPage::notes_off = 0;
+            check(layer.hand(hit, host), "the next press too");
+            KnobPage::pads = true; // the keyboard opens before the MIDI thread has the press
+            layer.input(hit, now); now += 5;
+            blocks();
+            check(KnobPage::notes_on == 1 && KnobPage::notes_off >= 1, "a pad the module's keyboard took after it sounded: its note ends");
+            layer.input(let, now); now += 5;
+            layer.lights(seen, now);
+            hit.timestamp_ns = uint64_t(now) * 1000000;
+            check(!layer.hand(hit, host), "the module's keyboard has the pads: none goes to the engine");
+            KnobPage::pads = false;
             shell.set_plugins(nullptr);
             plugin_kinds().pop_back();
         }

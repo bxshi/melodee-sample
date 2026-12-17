@@ -428,7 +428,7 @@ while Shift is held.
 
 | Control | On the Move | In Melodee | Status |
 | --- | --- | --- | --- |
-| Plus or Minus (Play, synth) | The octave | The same | done |
+| Plus or Minus (Play, synth) | The octave | The same, on a plug-in's and an effect's pages too | done |
 | Plus or Minus (Play, kit) | No job without 16 Pitches (Control Live's Drum mode: the next or previous 16 pads) | The next or previous 16 pads of the kit's 8 banks | done |
 | Copy held + Plus or Minus (Play, kit) | No job | The next or previous 16 pads, the pad picked to copy kept: Copy, a pad, Plus, a pad of another bank copies across banks | done |
 | Plus or Minus (16 Pitches) | The pitches' octave | The same | done |

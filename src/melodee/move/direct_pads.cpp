@@ -8,10 +8,12 @@
 #include "melodee/engine/engine_host.h"
 #include "melodee/model/sampler.h"
 #include "melodee/move/move_layer.h"
+#include "melodee/plugin/plugin_rack.h"
 #include "melodee/shell/context.h"
 #include "melodee/shell/features.h"
 #include "melodee/shell/pad_bank.h"
 #include "melodee/shell/pads_in_view.h"
+#include "melodee/shell/screen_view.h"
 #include "melodee/shell/shell.h"
 #include <algorithm>
 
@@ -22,12 +24,19 @@ using namespace bindings;
 namespace {
 constexpr uint32_t direct_valid = 1u << 31;
 
-// Whether a pad press now can only play a note: the Device View, nothing held that gives the pads another job,
+// Whether a module's own page has the pads for its keyboard (screen_key_pads), as Context::plugin_screen_pad() asks it.
+bool page_has_pads(const Context& c) {
+    const auto at = plugin_screen_place(c.project, c.ui);
+    return at.entry >= 0 && c.plugins && (c.plugins->screen_keys(unsigned(at.entry)) & screen_key_pads);
+}
+
+// Whether a pad press now can only play a note: the Device View or a module's page on it, nothing held that gives the pads another job,
 // no sheet over it, the selected track playing its pads plainly (no 16 Levels, chord, arp or Note Repeat).
 bool plain(const Context& c, const Where& w, uint16_t held) {
     const auto& ui = c.ui;
     const auto& t = c.project.tracks[ui.track % track_count];
-    if (ui.page != PageId::Stage || (w.screen != Screen::Play && w.screen != Screen::Loop)) return false;
+    if (ui.page != PageId::Stage || (w.screen != Screen::Play && w.screen != Screen::Loop && w.screen != Screen::Canvas)) return false;
+    if (w.screen == Screen::Canvas && page_has_pads(c)) return false;
     if (held & ~held::pad) return false;
     if (ui.shift || ui.erase || ui.seq_held || ui.mute_mode() || ui.sample_held || ui.copying != UiState::Copying::Off || ui.resample_pick
         || ui.ask != UiState::Ask::None || ui.menu || ui.exit_open || ui.name.open() || ui.colour_sheet || ui.levels_sheet
@@ -67,6 +76,13 @@ void MoveLayer::publish_direct(const Context& c, const Where& w) {
     direct_response.store(c.ui.settings.pad_response, std::memory_order_relaxed);
 }
 
+// A press a module's page took for its keyboard just after it went to the engine (its keyboard opened in between): the
+// track's note ends here, as nothing else lets it go.
+void MoveLayer::end_handed(uint32_t value, uint32_t now) {
+    if (!(value & direct_valid)) return;
+    look(now, [&](Context& c) { c.send({Command::Type::NoteOff, uint8_t((value >> 16) & 0xff), 0, uint16_t(value & 0xffff), 0}); });
+}
+
 bool MoveLayer::hand(const MoveInput& in, EngineHost& host) {
     using Kind = MoveInput::Kind;
     if (in.kind != Kind::Pad || !in.down) { // anything but a press or a pad let go may change what the pads do
@@ -80,7 +96,9 @@ bool MoveLayer::hand(const MoveInput& in, EngineHost& host) {
     if (!(value & direct_valid) || !in.value) return false;
     // The pad response (the shell applies it again to the same press).
     const uint8_t velocity = Settings::response_velocity(direct_response.load(std::memory_order_relaxed), in.value);
-    return host.hand_note((value >> 16) & 0xff, uint16_t(value & 0xffff), int16_t(velocity));
+    if (!host.hand_note((value >> 16) & 0xff, uint16_t(value & 0xffff), int16_t(velocity))) return false;
+    handed[in.index].store(value, std::memory_order_relaxed); // before the press reaches the MIDI thread (its queue orders it)
+    return true;
 }
 
 } // namespace melodee::move

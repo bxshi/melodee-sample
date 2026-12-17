@@ -148,7 +148,9 @@ Where MoveLayer::where_in(const Context& c) {
 // ---------------------------------------------------------------- input
 
 void MoveLayer::input(const MoveInput& e, uint32_t now) {
+    const uint32_t played = e.kind == MoveInput::Kind::Pad && e.down && e.index < handed.size() ? handed[e.index].exchange(0, std::memory_order_relaxed) : 0;
     if (page_input(e, now)) {
+        end_handed(played, now);
         processed_ns.store(e.timestamp_ns, std::memory_order_release);
         return;
     }

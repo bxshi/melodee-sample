@@ -5,6 +5,7 @@
 // the page reads them (the page and its undo see the press they know); else the shell's jobs, under its lock.
 // A job that returns false is not done yet (the plan's phase 2): the layer counts it (jobs_missing()).
 #include "melodee/move/move_layer.h"
+#include "melodee/pages/common.h"
 #include "melodee/pages/page.h"
 #include "melodee/pages/pages.h"
 #include "melodee/model/sampler.h"
@@ -632,7 +633,13 @@ bool MoveLayer::key_job(Job job, const Use& u, const Where& w, uint32_t now) {
         tap_unshifted(int(B::WheelPush), now);
         return true;
     case J::ShiftSteps: case J::ShiftLock: case J::Uppercase: return true; // Shift as it is
-    case J::Octave: case J::PadBank: case J::SliceStep:
+    case J::Octave: // on Stage the octave whatever its page: the MPC's − / + step a plug-in's or an effect's there
+        if (shell.view([](const Context& c) { return c.ui.page == PageId::Stage; })) {
+            look(now, [&](Context& c) { octave(c, u.control == Control::Minus ? -1 : 1); });
+            return true;
+        }
+        [[fallthrough]];
+    case J::PadBank: case J::SliceStep:
         tap_unshifted(int(u.control == Control::Minus || u.control == Control::Left ? B::Minus : B::Plus), now);
         return true;
     case J::PitchesOctave:
