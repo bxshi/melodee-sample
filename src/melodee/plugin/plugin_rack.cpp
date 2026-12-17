@@ -1949,7 +1949,7 @@ void PluginRack::load(const Job& job) {
         changed();
     };
     std::error_code missing;
-    if (!fs::exists(path, missing)) { fail("Not on the card"); return; }
+    if (!fs::exists(path, missing)) { fail(plugin_not_on_card); return; }
     if (!file.loadable()) { fail(file.folder ? "Not a plug-in" : file.why); return; }
     if (!job.note_fx && !insert_why(file).empty()) { fail(insert_why(file)); return; } // a device's MIDI FX, in a chain
     // And the other way: a device's synth or audio effect (its kind says it is no MIDI FX), in a MIDI FX slot. One whose

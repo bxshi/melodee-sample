@@ -318,8 +318,7 @@ void plugin_in_hand(Paint& p, const Snapshot& s, unsigned entry, bool bypass, bo
     bool ours = panel.entry == entry;
     if (ours && panel.status == PluginStatus::Ready && !bypass) { draw_plugin_sound(p, s, x, dy, w, sound ? bottom - dy : 0); return; } // its page, its sound
     icon(p, panel.status == PluginStatus::Failed || panel.status == PluginStatus::Crashed ? Icon::PlugBroken : Icon::Plug, x, dy + 4, 28, colour::dim, 1.4f);
-    juce::String state = !ours || panel.status == PluginStatus::Loading || panel.status == PluginStatus::None ? "OPENING"
-                       : panel.status == PluginStatus::Failed ? "WON'T OPEN" : panel.status == PluginStatus::Crashed ? "STOPPED" : "";
+    juce::String state = !ours || panel.status == PluginStatus::Loading || panel.status == PluginStatus::None ? "OPENING" : plugin_trouble(panel, false);
     if (state.isNotEmpty()) p.text(state, x + 38, dy + 10, w - 38, 16, caps_text(panel.status == PluginStatus::Loading || !ours ? colour::mid : colour::rec));
     else if (panel.rows > 1) page_dots(p, x + 38, dy + 18, int(std::min<unsigned>(panel.rows, 24)), int(panel.row), c);
 }

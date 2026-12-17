@@ -19,6 +19,9 @@
 namespace melodee {
 
 enum class PluginStatus : uint8_t { None, Loading, Ready, Failed, Crashed };
+// A Failed plug-in's error when its file is not on the card (a plug-in or a Schwung module removed, the project
+// kept): any kind, as the rack looks before it opens one. Shown NOT INSTALLED (pages/common.h plugin_trouble()).
+inline constexpr char plugin_not_on_card[] = "Not on the card";
 
 struct PluginPanelParam {
     bool used = false;

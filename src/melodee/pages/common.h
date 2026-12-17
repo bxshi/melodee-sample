@@ -123,6 +123,9 @@ void fx_in_hand(ui::Paint& p, const Snapshot& s, const Chain& chain, unsigned cu
 // A plug-in in hand, a chain's or a MIDI FX's: its own strip or its skin's down to the bottom, else its name, then its
 // state or its page; `sound`: its sound as it plays too (a MIDI FX has none).
 void plugin_in_hand(ui::Paint& p, const Snapshot& s, unsigned entry, bool bypass, bool sound, juce::Colour c, float y, float bottom);
+// Why a plug-in does not play, in a word or two: NOT INSTALLED (its file not on the card: removed), STOPPED, else on its
+// page (`page`, PANEL) MISSING LIBRARY or WON'T OPEN, in a slot's line WON'T OPEN. "": it plays, or is opening.
+juce::String plugin_trouble(const PluginPanel& panel, bool page);
 void effect_drawing(ui::Paint& p, const EffectSlot& slot, float x, float y, float w, float h, juce::Colour c);
 
 // Draws soft keys, header and knob strip; the page draws the picture.

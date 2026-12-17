@@ -49,6 +49,15 @@ void step_plugin_page(Context& c, unsigned entry, int way) {
     step_plugin_rows(c, entry, int(way > 0 ? panel.next_page : panel.prev_page) - int(panel.row));
 }
 
+juce::String plugin_trouble(const PluginPanel& panel, bool page) {
+    if (panel.status == PluginStatus::Crashed) return "STOPPED";
+    if (panel.status != PluginStatus::Failed) return {};
+    const auto error = juce::String::fromUTF8(panel.error);
+    if (error == plugin_not_on_card) return "NOT INSTALLED";
+    if (page && (error.contains("shared object") || error.contains(".so"))) return "MISSING LIBRARY";
+    return "WON'T OPEN";
+}
+
 void draw_plugin_view(Paint& p, const Snapshot& s, unsigned entry, float top) {
     const auto& panel = s.ui.plugin_panel;
     const float x = zone::pad, w = zone::width - 2 * zone::pad;
@@ -65,7 +74,7 @@ void draw_plugin_view(Paint& p, const Snapshot& s, unsigned entry, float top) {
         bool crashed = panel.status == PluginStatus::Crashed;
         auto error = juce::String::fromUTF8(panel.error);
         bool library = error.contains("shared object") || error.contains(".so");
-        juce::String cause = crashed ? "STOPPED" : library ? "MISSING LIBRARY" : "WON'T OPEN";
+        juce::String cause = plugin_trouble(panel, true);
         icon(p, Icon::PlugBroken, x + 2, top + 40, 40, colour::rec, 1.3f);
         icon(p, Icon::Warn, x + 56, top + 44, 13, colour::rec, 1.6f);
         p.text(cause, x + 74, top + 42, w - 74, 16, caps_text(colour::rec, type::body));

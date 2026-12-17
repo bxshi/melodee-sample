@@ -497,6 +497,29 @@ int schwung_nav_check(const std::string& modules, const std::string& code, const
     strip_clear("the MIDI FX on its page");
     shoot("midi-fx-strip");
 
+    // A module no longer on the card (removed, the project kept): its slot says so, NOT INSTALLED, on the FX page's line
+    // as on its page.
+    {
+        unsigned gone = 0;
+        with([&](Context& c) {
+            gone = entry_for(c.project, modules_at + "/audio_fx/gone", "gone");
+            c.open(PageId::Rack);
+            const unsigned n = page_chain(c.project, c.ui);
+            c.project.chain(n).slots[0] = {plugin_effect_kind, false, {int16_t(gone), 0, 0, 0, 0, 0}};
+            c.sync_chain(n);
+            c.sync_plugins();
+            c.ui.fx_panel = false;
+            c.ui.fx_cursor[UiState::cursor_of(n)] = 0;
+            return 0;
+        });
+        const bool failed_here = wait([&](Context& c) { return c.ui.plugin_panel.entry == gone && c.ui.plugin_panel.status == PluginStatus::Failed; });
+        check_found(failed_here && plugin_trouble(panel(), false) == "NOT INSTALLED" && plugin_trouble(panel(), true) == "NOT INSTALLED",
+                    "a module removed: NOT INSTALLED", [&] {
+                        return plugin_trouble(panel(), false).toStdString() + " / " + plugin_trouble(panel(), true).toStdString() + ", " + panel().error;
+                    });
+        shoot("missing-module");
+    }
+
     // The synth again (the test's fake-files) with a file cell on its first page's second set, on another track: a
     // pot on the file cell opens its list and scrolls it, the list stays while the pot moves, the file loads once a
     // second after the pot rests (the touch clock's), and the set in hand stays the second; B1 in such a list cancels
