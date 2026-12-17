@@ -885,9 +885,11 @@ public:
         load_ended = load;
         load_opened = opened;
     }
-    // The Set Overview's Play (shell/set_overview.h): the load it waits for, to play what it opens (0 none), and its file.
+    // The Set Overview's Play (shell/set_overview.h): the load it waits for (0 none), its file, and whether what it opens
+    // is still to be played (Play or Stop by hand on the open project meanwhile: not; the load still awaited).
     uint32_t overview_load = 0;
     std::string overview_load_path;
+    bool overview_play = false;
     bool save_internal = true; // stock_projects: the Save sheet's last place, Internal after a start, as the stock app's
     bool save_sample_internal = true; // stock_record: Save Sample's last place, Internal after a start
     bool mixdown_internal = true;     // stock_song: the song's mixdown's last place, Internal after a start

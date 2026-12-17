@@ -49,7 +49,7 @@ void go(Context& c, Way way, const std::string& path, const std::string& name, i
     if (c.store) {
         if (path.size() > 4 && !path.compare(path.size() - 4, 4, ".xpj")) c.notice(ui::Icon::Folder, "Opening " + notice_name(name)); // the MPC's own
         const uint32_t load = c.store->load(path);
-        if (way == Way::Play) { c.overview_load = load; c.overview_load_path = path; } // played once that load opens it
+        if (way == Way::Play) { c.overview_load = load; c.overview_load_path = path; c.overview_play = true; } // played once that load opens it
     }
     if (way == Way::Play) return; // the Overview stays, the pick where it is: played once in only if still its pad
     c.open(PageId::Stage);
@@ -206,12 +206,11 @@ void overview_preview(Context& c) {
     const auto v = view_of(c);
     const auto* e = overview_entry(v, picked(c));
     if (!e || e->kind != ProjectEntry::Kind::Project || e->path == c.project_path || !c.store) { // the open one: Play, Stop
-        c.overview_load = 0; // started or stopped by hand: Play's wait for it ends (its samples still loading or not)
-        c.overview_load_path.clear();
+        c.overview_play = false; // started or stopped by hand: Play's project not played when it is in (still awaited)
         if (c.host.playing()) c.stop(); else c.play();
         return;
     }
-    if (on_its_way(c, e->path)) return; // on its way already: played once it is in, not asked about again
+    if (on_its_way(c, e->path)) { c.overview_play = true; return; } // on its way already: played once it is in, not loaded again
     leave(c, Way::Play, e, -1);
 }
 
@@ -230,9 +229,11 @@ void overview_tick(Context& c) {
     const bool here = opened && ui.page == PageId::Overview;
     if (here && ui.loading) return; // its samples first
     const std::string path = std::move(c.overview_load_path);
+    const bool play = c.overview_play; // not started or stopped by hand meanwhile
     c.overview_load = 0;
     c.overview_load_path.clear();
-    if (!here) return; // as any load
+    c.overview_play = false;
+    if (!here || !play) return; // as any load
     const auto v = view_of(c);
     const auto* e = overview_entry(v, picked(c));
     if (e && e->path == path && !c.host.playing()) c.play(); // still the one picked

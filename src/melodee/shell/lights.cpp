@@ -90,7 +90,8 @@ void Shell::autosave_tick(uint32_t now) {
     f.recording = ui.recording || ui.rec_armed || host.recorder().state() != TakeRecorder::State::Idle
                || (context_.printer && context_.printer->busy()) || ui.print_sheet.printing
                || ui.auto_sheet.sampling || ui.auto_sheet.checking || (store_ && store_->exporting());
-    f.sheet = ui.ask != UiState::Ask::None || ui.name.open() || ui.exit_open || card_owns_controls(ui) || ui.update.phase != 0;
+    f.sheet = ui.ask != UiState::Ask::None || ui.name.open() || ui.exit_open || card_owns_controls(ui) || ui.update.phase != 0
+           || context_.held_leave.held(); // a way out waiting for a save (shell/ask.h): it decides once that save ends (a REVERT's question would otherwise open on what this wrote)
     f.loading = ui.loading || context_.samples_to_load < sample_slots;
     f.editing = (ui.page == PageId::Chop && ui.chop_take_at) || (ui.page == PageId::Record && !stock_record()) || context_.import_unsaved || ui.lesson; // a lesson's project is never saved; Chop saves between takes
     const bool stock = app_profile().stock_projects; // the MPC's own projects: only SAVE writes them; the background save

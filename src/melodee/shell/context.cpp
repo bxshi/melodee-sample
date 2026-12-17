@@ -102,6 +102,9 @@ void Context::send(const Command& command) {
 
 uint32_t Context::save_project_to(const std::string& path, bool replace) {
     if (!store || path.empty()) return 0;
+    // A REVERT waiting for the save on its way (shell/ask.h leave_saved()): nothing more is written until it is asked,
+    // so its yes brings back that save's file, not the changes it is to drop.
+    if (held_leave.kind == UiState::Ask::RevertProject) { notice(ui::Icon::Ban, "Still saving"); return 0; }
     const bool changed = dirty; // refused, changed again only if it was (fix round 1)
     if (!file_save_out()) // what is surely on the card, as this save is asked for (task 8F): back to it if it is refused
         save_anchor = {project_path, project.name, audio_sent_path, import_unsaved, ui.overview_new, changed};
@@ -261,7 +264,7 @@ unsigned Context::free_unused_samples() {
 uint32_t Context::save_project() { return save_project_to(project_path.empty() && store ? store->free_path("") : project_path); }
 
 void Context::save_and_say() {
-    save_project();
+    if (!save_project()) return; // none asked for (no card, or a REVERT waiting: said)
     if (plugins_late) notice(ui::Icon::Warn, "Plug-in was busy"); // saved, one not as it is now: SAVE again
     else notice(ui::Icon::Save, project.name[0] ? notice_name(project.name) : std::string("Saved"));
 }

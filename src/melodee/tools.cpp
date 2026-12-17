@@ -9193,6 +9193,20 @@ unsigned failed_saves() {
             check(b.ui().ask == Ask::LoadLoses && b.ui().ask_target == 3 && b.ui().page == PageId::Overview, "Autosave Off, the Set Overview's Back while a refused SAVE was on its way" + how + ": asked once it ended");
             b.no();
         }
+        // REVERT (TO SAVED) on the open project's row, `path` its file as listed.
+        auto revert = [](OverviewBench& b, const std::string& path) {
+            b.with([&](Context& c) {
+                ProjectStore::View v;
+                c.store->view(v);
+                sort_projects(v, c.ui.settings.project_sort);
+                for (size_t n = 0; n < v.entries.size(); ++n)
+                    if (v.entries[n].path == path) c.ui.project_cursor = uint16_t(n + 1);
+                c.ui.project_list = true;
+                c.ui.sheet_open = true;
+                c.ui.sheet_row = 1; // the open one's sheet: SAVE, REVERT, ...
+                project_page.push(c);
+            });
+        };
         { // Tail. REVERT (TO SAVED) on the open project while SAVE is on its way, a change after it: asked once that SAVE
           // has ended; refused, Mine keeps every change (its yes would open the file as it was before that SAVE).
             card.room();
@@ -9202,23 +9216,63 @@ unsigned failed_saves() {
             card.refuse();
             b.with([](Context& c) { c.save_and_say(); });
             b.edit(150);
-            b.with([&](Context& c) {
-                ProjectStore::View v;
-                c.store->view(v);
-                sort_projects(v, c.ui.settings.project_sort);
-                for (size_t n = 0; n < v.entries.size(); ++n)
-                    if (v.entries[n].path == mine) c.ui.project_cursor = uint16_t(n + 1);
-                c.ui.project_list = true;
-                c.ui.sheet_open = true;
-                c.ui.sheet_row = 1; // the open one's sheet: SAVE, REVERT, ...
-                project_page.push(c);
-            });
+            revert(b, mine);
             check(b.ui().ask == Ask::None, "REVERT while SAVE is on its way" + how + ": not asked yet");
             b.with([](Context& c) { ask_button(c, SurfaceButton::TopRight); });
             b.settle_all();
             check(b.path() == mine && b.tempo_now() == 150 && b.dirty() && bytes(mine) == file, "REVERT while a refused SAVE was on its way" + how + ": Mine open with every change, its file as it was");
             check(b.ui().ask == Ask::RevertProject, "REVERT while a refused SAVE was on its way" + how + ": asked once it ended");
             answer(b, B::TopLeft);
+        }
+        // Tail, round 2. Autosave on: SAVE on its way for longer than the background save waits, a knob turned after it,
+        // REVERT. While REVERT waits nothing saves the project again; its yes brings back what that SAVE wrote (or,
+        // refused, the file as it was), with no trace of the knob in the file or the project.
+        for (const bool refused : {false, true}) {
+            const std::string what = std::string("Autosave on, REVERT while a slow SAVE is on its way") + (refused ? ", refused" : "") + how;
+            card.room();
+            OverviewBench b(platform, root, true, true); // Mine's file at 120, the project at 140
+            b.with([](Context& c) { c.samples_to_load = sample_slots; }); // no library here: every slot counts as read
+            list(b);
+            if (refused) card.refuse();
+            b.with([](Context& c) { c.save_and_say(); }); // 140
+            b.edit(150);                                    // the knob
+            revert(b, mine);
+            check(b.ui().ask == Ask::None, what + ": not asked yet");
+            for (int n = 0; n < 4; ++n) { b.now += autosave_idle_ms + 100; b.tick(); } // the card not served: SAVE still on its way
+            check(b.with([](Context& c) { return c.saves_out.size(); }) == 1, what + ": no other save started meanwhile");
+            b.settle_all();
+            check(b.ui().ask == Ask::RevertProject, what + ": asked once it ended");
+            answer(b, B::TopRight);
+            b.settle_all();
+            const int want = refused ? 120 : 140;
+            check(b.tempo(mine) == want && b.tempo_now() == want && !b.dirty(), what + ", yes: the file and the project as that SAVE left them (" +
+                  std::to_string(b.tempo(mine)) + ", " + std::to_string(b.tempo_now()) + ")");
+        }
+        // Tail, round 2. REVERT goes back to the project's own file as it is when asked: SAVE AS over another project's
+        // file, refused, leaves Mine open (REVERT brings back Mine's file, not Other's); a project never saved has none
+        // (nothing asked, the refusal's words stay).
+        for (const bool saved : {true, false}) {
+            const std::string what = std::string("REVERT behind a refused SAVE AS over Other") + (saved ? "" : ", a project never saved") + how;
+            card.room();
+            OverviewBench b(platform, root, true, true);
+            if (!saved) { b.with([](Context& c) { c.new_project(); }); b.settle_all(); b.edit(140); }
+            const auto other_file = bytes(other);
+            list(b);
+            card.refuse();
+            b.with([&](Context& c) { c.save_project_to(other, true); }); // as REPLACE on SAVE AS's name taken
+            b.edit(150);
+            revert(b, other); // the open one's row now
+            b.settle_all();
+            if (saved) {
+                check(b.path() == mine && b.ui().ask == Ask::RevertProject, what + ": Mine open, asked");
+                answer(b, B::TopRight);
+                b.settle_all();
+                check(b.path() == mine && b.tempo_now() == 120 && !b.dirty() && bytes(other) == other_file, what + ", yes: Mine's file, Other's untouched");
+            } else {
+                check(b.ui().ask == Ask::None && b.path().empty() && b.tempo_now() == 150 && b.dirty() && said(b) == words,
+                      what + ": nothing to go back to, not asked, every change kept");
+                check(bytes(other) == other_file, what + ": Other's file untouched");
+            }
         }
         { // Fix round 1. A plug-in late at a new project's first save, the card refusing: LOAD waits for that save, then
           // asks as for a project never saved, not "stays as last saved".
@@ -9384,7 +9438,7 @@ unsigned failed_saves() {
         for (int n = 0; n < 3; ++n) { b.playing(); b.settle(); } // built, the audio thread running again
         check(b.path() == other && b.ui().loading && b.waits_for() != 0, "the Overview's Play: in, its samples loading, waited for");
         b.press(M::Play); // the open one now: started by hand
-        check(b.waits_for() == 0, "Play on it while its samples load: the wait for it ended");
+        check(!b.with([](Context& c) { return c.overview_play; }), "Play on it while its samples load: the wait to play it ended");
         check(b.playing() && b.ui().loading, "Play on it while its samples load: playing");
         b.press(M::Play);
         check(!b.playing(), "Play again while its samples load: stopped");
@@ -9392,6 +9446,30 @@ unsigned failed_saves() {
         b.settle_all();
         b.settle_all();
         check(!b.ui().loading && !b.playing(), "its samples in after Play and Play again: not started again");
+    }
+    { // Tail, round 2. Play by hand on the open project while another project's Play load is on its way: the wish to play
+      // that one ends, the load stays known: it comes in under the Overview, and Play on its pad meanwhile asks for no
+      // second load (it wants it played again).
+        RefusingCard card(false);
+        const fs::path root = card.top / "Projects";
+        ::setenv("MELODEE_PROJECTS", root.c_str(), 1);
+        const Platform platform(card.top / "sys", card.top / "proc");
+        const std::string mine = (root / "Mine.mldp").string(), other = (root / "Other.mldp").string();
+        OverviewBench b(platform, root, false, false);
+        b.overview();
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Play);
+        const uint32_t load = b.waits_for();
+        check(load != 0 && b.path() == mine, "the Overview's Play on Other: its load on its way");
+        b.tap_pad(b.pad_of(mine));
+        b.press(M::Play); // the open one, by hand
+        check(b.waits_for() == load && !b.with([](Context& c) { return c.overview_play; }), "Play on Mine meanwhile: Other's load still known, not to be played");
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Play);
+        check(b.waits_for() == load && b.with([](Context& c) { return c.overview_play; }), "Play on Other again while on its way: no second load, to be played");
+        b.settle_all();
+        b.settle_all();
+        check(b.path() == other && b.ui().page == PageId::Overview && b.waits_for() == 0, "Other in: under the Overview");
     }
     { // Tail. A pad picked while the save before the Overview's Play is on its way: Play's project opens (it was asked
       // for), the pick stays where the musician put it, and so it does not play.

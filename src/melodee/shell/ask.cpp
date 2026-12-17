@@ -63,6 +63,11 @@ void ask_leave(Context& c, const HeldLeave& leave, int target) {
 bool leave_now(Context& c, HeldLeave leave, bool ended) {
     const auto& settings = c.ui.settings;
     const bool revert = leave.kind == UiState::Ask::RevertProject; // REVERT: one question, whatever is so
+    if (revert) { // back to the project's own file as it is now (a SAVE AS refused: the one before it); none: not asked
+        leave.path = c.project_path;
+        leave.name = c.project.name;
+        if (leave.path.empty()) return false; // never saved: nothing to go back to (the refusal said why)
+    }
     const int target = revert ? 0 : c.project_path.empty() ? 2 : 3; // never saved; or left as it was last saved
     if (ended && c.save_refused && c.dirty) { // the card refused it (said why): leave without it, or stay; a lesson does not start
         if (!leave.lesson) ask_leave(c, leave, target);
