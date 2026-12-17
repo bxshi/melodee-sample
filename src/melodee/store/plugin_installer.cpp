@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/store/plugin_installer.h"
+#include "melodee/plugin/plugin_folders.h"
 #include "melodee/schwung/sha256.h"
 #include "melodee/shell/whole_file.h"
 #include <juce_core/juce_core.h>
@@ -648,6 +649,39 @@ bool begin_change(const Card& card, const Note& note, std::string& why, std::str
     return true;
 }
 
+// finish_interrupted(), melodee::plugin_folders held.
+bool finish_left(const std::string& card_path) {
+    const Card card(card_path);
+    // Each a folder, none a link.
+    if (!is_folder(card.melodee) || !is_folder(card.plugins) || !is_folder(card.work)) return false;
+    std::vector<fs::path> entries;
+    if (!list(card.work, entries)) return false;
+    const std::string json = ".json";
+    for (const auto& entry : entries) {
+        const auto name = entry.filename().string();
+        if (name.size() <= json.size() || name.compare(name.size() - json.size(), json.size(), json) != 0) continue;
+        Note note;
+        const auto id = name.substr(0, name.size() - json.size());
+        if (id_ok(id) && read_note(card, id, note)) finish_change(card, note);
+    }
+    // What no note names was never moved: unpacked, or a note half written. Where an old folder is there without one,
+    // the note was lost: nothing of it is touched.
+    for (const auto& entry : entries) {
+        const auto name = entry.filename().string();
+        const auto id = name.substr(0, name.find('.'));
+        if (id_ok(id) && name == id + json + ".new" && is_gone(note_at(card, id))) remove_tree(entry);
+    }
+    if (is_folder(card.work / "new") && list(card.work / "new", entries))
+        for (const auto& entry : entries) {
+            const auto name = entry.filename().string();
+            const auto id = name.substr(0, name.find('.'));
+            if (!id_ok(id) || (name != id && name != id + ".panel") || !is_gone(note_at(card, id))) continue;
+            if (is_gone(card.work / "old" / id) && is_gone(card.work / "old" / (id + ".panel"))) remove_tree(entry);
+        }
+    tidy(card);
+    return true;
+}
+
 } // namespace
 
 Placed placed(const std::string& card_path, const Entry& entry, Sums* sums) {
@@ -679,7 +713,7 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
         why = "the card cannot be written";
         return false;
     }
-    finish_interrupted(card_path);
+    finish_interrupted(card_path, &stop);
     if (why = unfinished(card, entry); !why.empty()) return false;
 
     // 1. Where it goes: where a copy is, else where a removal left the user's files, else the list's folder.
@@ -716,7 +750,8 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
     }
     std::string panel_why;
     const auto no_panel = [&](const std::string& reason) {
-        return name_of(entry) + " is installed, but its panel is missing" + (reason.empty() ? "" : ": " + reason);
+        const bool there = what_is(card.screens / entry.panel / "screen.json") == Is::File;
+        return name_of(entry) + " is installed, but its panel " + (there ? "was not updated" : "is missing") + (reason.empty() ? "" : ": " + reason);
     };
     const bool wants_panel = !entry.panel.empty() && !panels_path.empty();
     bool has_panel = wants_panel && panels.open(panels_path, panel_why) && panels.keep_folder(entry.panel, {}, panel_why);
@@ -778,11 +813,12 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
     cut("kept");
     if (!is_library(fresh / library_below(entry), entry.library)) return refuse(library_below(entry) + " in the zip is not the one the list names");
     if (!write_record(fresh, entry.id, zip.own_files(entry.keep)) || !mark(fresh, note.token) || (has_panel && !mark(fresh_panel, note.token))) return refuse("the card cannot be written");
-    if (stop.load()) return refuse("stopped");
+    std::unique_lock<std::mutex> moving;
+    if (!melodee::hold_plugin_folders(moving, &stop) || stop.load()) return refuse("stopped");
 
     // 4. The change, from here on finished whatever `stop` says.
     if (!begin_change(card, note, why, panel_why)) {
-        finish_interrupted(card_path);
+        finish_left(card_path);
         const auto now = placed(card_path, entry); // finished by it after all, where the card takes it again
         if (now.state != OnCard::Same || now.folder != live.string()) return false;
         why = unfinished(card, entry);
@@ -800,10 +836,15 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
     return true;
 }
 
-bool remove_plugin(const std::string& card_path, const Entry& entry, std::string& why) {
+bool remove_plugin(const std::string& card_path, const Entry& entry, std::string& why, const std::atomic<bool>* stop) {
     why.clear();
     const Card card(card_path);
-    finish_interrupted(card_path);
+    std::unique_lock<std::mutex> moving;
+    if (!melodee::hold_plugin_folders(moving, stop)) {
+        why = "stopped";
+        return false;
+    }
+    finish_left(card_path);
     if (sound(entry) && is_folder(card.plugins))
         if (why = unfinished(card, entry); !why.empty()) return false;
     const auto found = placed(card_path, entry);
@@ -863,7 +904,7 @@ bool remove_plugin(const std::string& card_path, const Entry& entry, std::string
     std::string panel_why;
     if (!begin_change(card, note, why, panel_why)) {
         why = name_of(entry) + " cannot be removed: " + why;
-        finish_interrupted(card_path);
+        finish_left(card_path);
         // Finished by it after all, where the card takes it again: seen on the card, which may have gone instead.
         const auto left = read_record(live, entry.id);
         if (!(is_gone(live) || (left.whole && left.files.empty())) || !is_folder(card.plugins)) return false;
@@ -876,36 +917,9 @@ bool remove_plugin(const std::string& card_path, const Entry& entry, std::string
     return end.plugin == Outcome::Done;
 }
 
-bool finish_interrupted(const std::string& card_path) {
-    const Card card(card_path);
-    // Each a folder, none a link.
-    if (!is_folder(card.melodee) || !is_folder(card.plugins) || !is_folder(card.work)) return false;
-    std::vector<fs::path> entries;
-    if (!list(card.work, entries)) return false;
-    const std::string json = ".json";
-    for (const auto& entry : entries) {
-        const auto name = entry.filename().string();
-        if (name.size() <= json.size() || name.compare(name.size() - json.size(), json.size(), json) != 0) continue;
-        Note note;
-        const auto id = name.substr(0, name.size() - json.size());
-        if (id_ok(id) && read_note(card, id, note)) finish_change(card, note);
-    }
-    // What no note names was never moved: unpacked, or a note half written. Where an old folder is there without one,
-    // the note was lost: nothing of it is touched.
-    for (const auto& entry : entries) {
-        const auto name = entry.filename().string();
-        const auto id = name.substr(0, name.find('.'));
-        if (id_ok(id) && name == id + json + ".new" && is_gone(note_at(card, id))) remove_tree(entry);
-    }
-    if (is_folder(card.work / "new") && list(card.work / "new", entries))
-        for (const auto& entry : entries) {
-            const auto name = entry.filename().string();
-            const auto id = name.substr(0, name.find('.'));
-            if (!id_ok(id) || (name != id && name != id + ".panel") || !is_gone(note_at(card, id))) continue;
-            if (is_gone(card.work / "old" / id) && is_gone(card.work / "old" / (id + ".panel"))) remove_tree(entry);
-        }
-    tidy(card);
-    return true;
+bool finish_interrupted(const std::string& card_path, const std::atomic<bool>* stop) {
+    std::unique_lock<std::mutex> moving;
+    return melodee::hold_plugin_folders(moving, stop) && finish_left(card_path);
 }
 
 } // namespace store

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #pragma once
+#include "melodee/net/fetch_asking.h"
 #include "melodee/net/https.h"
 #include "melodee/schwung/manager_state.h"
 #include "melodee/shell/update.h"
@@ -39,7 +40,8 @@
 //
 // A zip's length and SHA-256 are checked as it comes: another file than the list names is refused before anything of the
 // plug-in is touched. The room for it, for what it unpacks to and for `reserve` is checked before it is fetched. Where a
-// plug-in's panel cannot be fetched, the plug-in is installed without it, and the state's `last.why` says so.
+// plug-in's panel cannot be fetched, the plug-in is installed without it, and the state's `last.why` says so; a plug-in
+// there without its panel is to be installed again, which fetches it.
 namespace store {
 
 struct StoreSources {
@@ -75,8 +77,8 @@ public:
     void stop();
     bool running() const;
     // The service thread, each pass: the card's top folder, empty with no card or the card lent. Never waits. A new card
-    // is taken up on the store's thread: what a cut left on it finished, its list read, its plug-ins looked at. A card
-    // that goes, or another in its place, ends the running job and drops those queued for it.
+    // is taken up on the store's thread: what a cut left on it finished, its list read, its plug-ins looked at; one that
+    // cannot be read is tried again every few seconds. A card that goes, or another in its place, ends the running job and drops those queued for it.
     void set_card(const std::string& card_top);
     // Before the card is lent (the service thread): as set_card(""), then waits, `wait_ms` at the most, until nothing of
     // the store's is open on the card; what a fetch left there is removed then. True once let go. Called again, it waits
@@ -91,7 +93,7 @@ public:
     // Installs or updates the plug-in, after those its `needs` names by id. Queued whatever is on the card: a version
     // already there is installed again.
     bool install(const std::string& id);
-    bool remove(const std::string& id); // refused in `last` while an installed plug-in needs it
+    bool remove(const std::string& id); // refused in `last` while an installed plug-in needs it, but one it needs itself
     bool update_all();
     // Any thread, never waiting for the network or the card; asking queues a fetch of the list when it is due (5 minutes
     // old, never fetched, or a minute after one failed). As manager_state.h says, with these meanings:
@@ -100,9 +102,9 @@ public:
     //   modules: the list's plug-ins alone, support always Yes. type: sound_generator or audio_fx; subcategory: the
     //   list's group; latest: its version; installed_version: that version where the copy on the card is it, else empty;
     //   update: the copy is another version's, or one copied there by hand whose library differs; takes_all: a removal
-    //   takes the files added to its folder too, so the question before it has to say so. needs: the ids the list's
-    //   `needs` names; requires: its text, where it names none.
-    // last.ok with a `why`: done, with something to tell (the panel is missing).
+    //   takes the files added to its folder too, so the question before it has to say so. needs: the other entries' ids in
+    //   the list's `needs`. again: the copy on the card has no companion panel, and the list names one.
+    // last.ok with a `why`: done, with something to tell (the panel is missing, or is still the old one).
     schwung::ManagerState state();
     bool take_changed(); // plug-ins installed, updated or removed since: the rack looks again
 
@@ -116,14 +118,11 @@ private:
         std::string id;
         bool forced = true; // a refresh asked for (not one state() queued)
     };
-    // One try of a fetch: opened before it (false with why: not tried), closed after it, with its result.
-    struct Into {
-        std::function<bool(std::string& why)> open;
-        std::function<bool(const char*, size_t)> take;
-        std::function<void(uint64_t)> size;
-        std::function<void(const melodee::net::FetchResult&)> close;
-    };
     struct Text { std::string json, signature; };
+    struct There { // a plug-in on the card
+        Placed copy;
+        bool no_panel = false; // the list names a panel for it, and it is not on the card
+    };
 
     static const char* kind_name(Job::Kind kind);
     bool queue(Job job);
@@ -132,11 +131,11 @@ private:
     void run();
     void pass(std::unique_lock<std::mutex>& held);
     void follow_card(std::unique_lock<std::mutex>& held);
-    void take_up();
+    bool take_up(); // false: it could not be read
     void work(const Job& job);
     std::string stopped_why() const;
     void step(const std::string& id, const char* step, uint64_t done = 0, uint64_t total = 0);
-    melodee::net::FetchResult get(const std::string& url, unsigned timeout_s, unsigned idle_s, uint64_t most, const Into& into);
+    melodee::net::FetchResult get(const std::string& url, unsigned timeout_s, unsigned idle_s, uint64_t most, const melodee::net::Into& into);
     melodee::net::FetchResult get_text(const std::string& url, uint64_t most, std::string& text);
     void noted(const melodee::net::FetchResult& result);
 
@@ -150,11 +149,13 @@ private:
     bool due() const;        // lock held
     bool refreshing() const; // lock held
     bool fetch_list(bool forced); // false: the one held, if any, stays
-    bool read(const Text& text, List& out, std::string& why) const; // signature, then read_list(), then serial
+    bool signed_text(const Text& text) const;
+    bool read(const Text& text, List& out, std::string& why) const; // a signed text: read_list(), then serial
     void hold(List list, Text text, std::time_t at, bool fetched);
     void save_list() const;
     bool have_list(std::string& why);
-    void look_at_card();
+    bool look_at_card(); // false: it could not be read, or is going
+    There look_at(const std::string& top, const Entry& entry);
 
     const Entry* find(const std::string& id) const; // in the list held
     std::vector<std::string> needs_of(const Entry& entry) const;
@@ -187,12 +188,14 @@ private:
     // same card out and in again is followed too.
     std::string wanted, current;
     uint64_t wanted_turn = 0, current_turn = 0;
+    bool taken_up = false; // the one taken up has been read; else tried again at:
+    Clock::time_point look_again_at {};
     // The list held, and what of it is on the card: changed by the thread alone, with the lock held, so the thread reads
     // them without it.
     List list;
     Text list_text;
     bool held_list = false, live = false;
-    std::map<std::string, Placed> places; // by id; an id not there: nothing on the card
+    std::map<std::string, There> places; // by id; an id not there: nothing on the card
     Sums sums;                            // the thread's: the card's libraries, hashed once (placed())
     std::time_t list_at = 0;
     std::string list_error;

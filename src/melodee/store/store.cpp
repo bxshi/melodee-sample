@@ -14,7 +14,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <limits>
+#include <system_error>
 #include <utility>
 
 namespace store {
@@ -36,7 +38,7 @@ constexpr const char* panels_part = "panels.zip.part"; // until its SHA-256 is k
 
 constexpr uint64_t most_signature = 4096; // bytes; signature_ok() takes 64 and nothing else
 constexpr auto failed_again = std::chrono::minutes(1); // a list that would not come: asked for again after
-constexpr auto after_a_fault = std::chrono::seconds(3);
+constexpr auto look_again = std::chrono::seconds(3); // a card that could not be read; after a fault too
 constexpr uint64_t unknown_room = std::numeric_limits<uint64_t>::max();
 constexpr const char* no_card = "no card: put one in (plug-ins are kept on it)";
 constexpr const char* other_file = "Not the file the list names";
@@ -49,6 +51,10 @@ std::string joined(const std::vector<std::string>& items) {
     std::string out;
     for (const auto& item : items) out += (out.empty() ? "" : ", ") + item;
     return out;
+}
+bool has_panel(const std::string& top, const Entry& entry) {
+    std::error_code error;
+    return std::filesystem::is_regular_file(top + "/Melodee/Plugin Screens/" + entry.panel + "/screen.json", error);
 }
 void add_line(std::string& to, const std::string& more) {
     if (!more.empty()) to += (to.empty() ? "" : "; ") + more;
@@ -202,7 +208,7 @@ void Store::run() {
             std::fprintf(stderr, "store: a step failed, and the store goes on\n");
             working = again = taking_up = false;
             settled.notify_all();
-            wake.wait_for(held, after_a_fault);
+            wake.wait_for(held, look_again);
         }
     }
 }
@@ -213,8 +219,19 @@ void Store::pass(std::unique_lock<std::mutex>& held) {
         follow_card(held);
         return;
     }
+    if (!current.empty() && !taken_up && Clock::now() >= look_again_at) {
+        look_again_at = Clock::now() + look_again;
+        halt = false;
+        halted_by.clear();
+        held.unlock();
+        const bool read = take_up();
+        held.lock();
+        taken_up = read;
+        return;
+    }
     if (jobs.empty()) {
-        wake.wait(held);
+        if (current.empty() || taken_up) wake.wait(held);
+        else wake.wait_until(held, look_again_at);
         return;
     }
     const Job job = std::move(jobs.front());
@@ -275,19 +292,22 @@ void Store::follow_card(std::unique_lock<std::mutex>& held) {
         halt = false;
         halted_by.clear();
         taking_up = true;
+        taken_up = false;
+        look_again_at = Clock::now() + look_again;
         held.unlock();
-        take_up();
+        const bool read = take_up();
         held.lock();
+        taken_up = read;
         taking_up = false;
     }
     settled.notify_all();
 }
 
-void Store::take_up() {
+bool Store::take_up() {
     std::string why;
     const std::string top = card_top(why);
-    if (top.empty()) return;
-    if (finish_interrupted(top)) changed = true;
+    if (top.empty()) return false;
+    if (finish_interrupted(top, &halt)) changed = true;
     remove_downloads();
     const int cache = open_cache(false, why);
     Text text;
@@ -298,15 +318,12 @@ void Store::take_up() {
                 && schwung::read_small_at(cache, signature_file, most_signature, text.signature);
         ::close(cache);
     }
-    if (halt) return;
+    if (halt) return false;
     List cached;
-    there = there && read(text, cached, why);
-    if (there && (!held_list || cached.serial > list.serial)) {
-        hold(std::move(cached), std::move(text), written, false);
-        return;
-    }
-    if (held_list && !there) save_list(); // the card's is older, bad or missing: the one held is its from now on
-    look_at_card();
+    there = there && signed_text(text) && read(text, cached, why);
+    if (there && (!held_list || cached.serial > list.serial)) hold(std::move(cached), std::move(text), written, false);
+    else if (held_list && !there) save_list(); // the card's is older, bad or missing: the one held is its from now on
+    return look_at_card();
 }
 
 void Store::work(const Job& job) {
@@ -340,50 +357,25 @@ void Store::step(const std::string& id, const char* name, uint64_t done, uint64_
     doing.total = total;
 }
 
-FetchResult Store::get(const std::string& url, unsigned timeout_s, unsigned idle_s, uint64_t most, const Into& into) {
-    for (int tries = 0;; ++tries) {
-        std::string why;
-        if (!into.open(why)) return {FetchError::Write, 0, why};
-        const auto result = melodee::net::fetch(url, timeout_s, most, into.take, halt, into.size, idle_s);
-        into.close(result);
-        noted(result);
-        if (tries > 0 || !melodee::net::network_failure(result) || halt) return result;
-        // The internet asked for with nothing of the card's open, so a lend waits for nothing. Then once more.
+FetchResult Store::get(const std::string& url, unsigned timeout_s, unsigned idle_s, uint64_t most, const melodee::net::Into& into) {
+    return melodee::net::fetch_asking(url, timeout_s, idle_s, most, into, halt, [this](const FetchResult& result) { noted(result); }, [this] {
+        // The computer's internet, over USB; given `halt`, so a lend or stop() ends the wait.
         std::function<bool(const std::atomic<bool>&)> ask;
         {
             std::lock_guard<std::mutex> held(lock);
             ask = need;
         }
-        const bool there = !ask || ask(halt);
-        if (halt) return {FetchError::Stopped, 0, "stopped"};
-        if (!there) return result;
-    }
+        return !ask || ask(halt);
+    });
 }
 
 FetchResult Store::get_text(const std::string& url, uint64_t most, std::string& text) {
-    const auto open = [&](std::string&) {
-        text.clear();
-        return true;
-    };
-    const auto take = [&](const char* data, size_t n) {
-        text.append(data, n);
-        return true;
-    };
-    return get(url, limits.list_seconds, 0, most, {open, take, {}, [](const FetchResult&) {}});
+    return get(url, limits.list_seconds, 0, most, melodee::net::into_text(text));
 }
 
 void Store::noted(const FetchResult& result) {
     std::lock_guard<std::mutex> held(lock);
-    switch (result.error) {
-    case FetchError::None:
-    case FetchError::Http:
-    case FetchError::TooLarge:
-    case FetchError::Write: network_state = "online"; network_why.clear(); break;
-    case FetchError::NoNetwork: network_state = "offline"; network_why = result.why; break;
-    case FetchError::Certificate: network_state = "certificate"; network_why = result.why; break;
-    case FetchError::NoLibrary: network_state = "no_library"; network_why = result.why; break;
-    default: break; // stopped, or another fault: says nothing of the network
-    }
+    melodee::net::note_network(result, network_state, network_why);
 }
 
 // ---------------------------------------------------------------- the card
@@ -440,11 +432,9 @@ bool Store::refreshing() const {
            || std::any_of(jobs.begin(), jobs.end(), [](const Job& j) { return j.kind == Job::Kind::Refresh; });
 }
 
+bool Store::signed_text(const Text& text) const { return signature_ok(text.json, text.signature, key, limits.run); }
+
 bool Store::read(const Text& text, List& out, std::string& why) const {
-    if (!signature_ok(text.json, text.signature, key, limits.run)) {
-        why = "The list could not be checked";
-        return false;
-    }
     if (!read_list(text.json, out, why)) {
         why = sentence(why);
         return false;
@@ -467,13 +457,16 @@ bool Store::fetch_list(bool forced) {
     Text text;
     List came;
     std::string why;
-    for (int tries = 0; tries < 2; ++tries) {
+    bool checked = false;
+    for (int tries = 0; tries < 2 && !checked; ++tries) { // both fetched once more where the signature is not the list's
         auto result = get_text(sources.list, most_bytes, text.json);
         if (result.error == FetchError::None) result = get_text(sources.list + ".sig", most_signature, text.signature);
         why = result.error == FetchError::None ? "" : "The list could not be fetched: " + result.why;
-        if (halt || !why.empty() || signature_ok(text.json, text.signature, key, limits.run)) break; // else both once more
+        if (halt || !why.empty()) break;
+        checked = signed_text(text);
     }
-    const bool good = !halt && why.empty() && read(text, came, why);
+    if (!checked && why.empty()) why = "The list could not be checked";
+    const bool good = !halt && checked && read(text, came, why);
     if (halt) {
         std::lock_guard<std::mutex> held(lock);
         tried = false; // stopped: no attempt, asked for again when next due
@@ -486,11 +479,12 @@ bool Store::fetch_list(bool forced) {
         return false;
     }
     hold(std::move(came), std::move(text), std::time(nullptr), true);
+    look_at_card();
     if (!halt) save_list();
     return true;
 }
 
-// The list from now on, with what of it is on the card: both at once, for the state.
+// The list from now on; what of it is on the card is looked at next (look_at_card()).
 void Store::hold(List next, Text text, std::time_t at, bool fetched) {
     {
         std::lock_guard<std::mutex> held(lock);
@@ -504,7 +498,6 @@ void Store::hold(List next, Text text, std::time_t at, bool fetched) {
             list_error.clear();
         }
     }
-    look_at_card();
 }
 
 // As the card's copy: what is shown when the internet is not there. Best effort.
@@ -529,20 +522,31 @@ bool Store::have_list(std::string& why) {
     return false;
 }
 
-// The libraries are read here, without the lock; what was seen before is kept where the card is going.
-void Store::look_at_card() {
-    std::map<std::string, Placed> found;
+Store::There Store::look_at(const std::string& top, const Entry& entry) {
+    There out {placed(top, entry, &sums), false};
+    if (out.copy.state != OnCard::Absent && !entry.panel.empty())
+        out.no_panel = !has_panel(top, entry);
+    return out;
+}
+
+// The libraries are read here, without the lock; what was seen before is kept where the card cannot be read, or is going.
+bool Store::look_at_card() {
+    std::map<std::string, There> found;
     std::string why;
     const std::string top = card_top(why);
-    if (top.empty()) return;
+    if (top.empty()) return false;
     for (const auto& entry : list.entries) {
-        if (halt) return;
-        auto one = placed(top, entry, &sums);
-        if (one.state != OnCard::Absent) found.emplace(entry.id, std::move(one));
+        if (halt) return false;
+        auto one = look_at(top, entry);
+        if (one.copy.state != OnCard::Absent) found.emplace(entry.id, std::move(one));
     }
-    if (card_top(why).empty()) return;
+    // A folder that cannot be read looks like one that is not there.
+    std::error_code error;
+    const std::filesystem::directory_iterator plugins(top + "/Melodee/Plugins", error);
+    if ((error && error != std::errc::no_such_file_or_directory) || card_top(why).empty()) return false;
     std::lock_guard<std::mutex> held(lock);
     places = std::move(found);
+    return true;
 }
 
 // ---------------------------------------------------------------- the card's jobs
@@ -552,16 +556,14 @@ const Entry* Store::find(const std::string& id) const {
     return found == list.entries.end() ? nullptr : &*found;
 }
 
-// `needs` as ids, where every word of it ("good", "good, echo") is the id of another of the list's; none where it is
-// words for the musician.
+// The other entries' ids among the words of `needs` ("good, echo"); any other word is passed over.
 std::vector<std::string> Store::needs_of(const Entry& entry) const {
     std::vector<std::string> out;
     const char* const between = ", ";
     for (size_t from = entry.needs.find_first_not_of(between); from != std::string::npos;) {
         const size_t to = std::min(entry.needs.find_first_of(between, from), entry.needs.size());
         const std::string id = entry.needs.substr(from, to - from);
-        if (id == entry.id || !find(id)) return {};
-        out.push_back(id);
+        if (id != entry.id && find(id)) out.push_back(id);
         from = entry.needs.find_first_not_of(between, to);
     }
     return out;
@@ -569,10 +571,13 @@ std::vector<std::string> Store::needs_of(const Entry& entry) const {
 
 bool Store::on_card(const std::string& id) const { return places.count(id) != 0; }
 
+// The installed ones that need `id`, but those it needs itself: two that need each other could not be removed at all.
 std::vector<std::string> Store::needing(const std::string& id) const {
     std::vector<std::string> out;
+    const auto* needed = find(id);
+    const auto its = needed ? needs_of(*needed) : std::vector<std::string>();
     for (const auto& entry : list.entries) {
-        if (entry.needs.empty() || !on_card(entry.id)) continue;
+        if (entry.needs.empty() || !on_card(entry.id) || std::find(its.begin(), its.end(), entry.id) != its.end()) continue;
         const auto needs = needs_of(entry);
         if (std::find(needs.begin(), needs.end(), id) != needs.end()) out.push_back(entry.id);
     }
@@ -609,6 +614,11 @@ bool Store::install_with_needs(const std::string& id, std::string& why) {
             return false;
         }
         add_line(notes, why);
+        if (const std::string top = halt ? std::string() : card_top(why); !top.empty()) { // there for what comes after it
+            auto there = look_at(top, *each);
+            std::lock_guard<std::mutex> held(lock);
+            places[each->id] = std::move(there);
+        }
     }
     why = notes;
     return true;
@@ -642,7 +652,7 @@ bool Store::install_one(const Entry& entry, std::string& why) {
     const bool ok = install_plugin(top, entry, folder + zip_file, panel ? folder + panels_file : std::string(), halt, why);
     if (!halt) remove_downloads();
     if (ok && wants_panel && !panel)
-        add_line(why, entry.name + " is installed, but its panel is missing" + (panel_why.empty() ? "" : ": " + panel_why));
+        add_line(why, entry.name + " is installed, but its panel " + (has_panel(top, entry) ? "was not updated" : "is missing") + (panel_why.empty() ? "" : ": " + panel_why));
     return ok;
 }
 
@@ -654,7 +664,7 @@ bool Store::fetch_zip(const Entry& entry, const std::string& url, const std::str
     uint64_t done = 0;
     bool other = false; // not the file the list names: by the length said, by what came, or by its sum
     schwung::Sha256 sum;
-    Into into;
+    melodee::net::Into into;
     // Each try into a file opened for it in the card's folder (a card that goes takes it along), closed before the
     // network is asked for.
     into.open = [&](std::string& open_why) {
@@ -723,7 +733,7 @@ bool Store::have_panels() const {
 bool Store::remove_one(const std::string& id, std::string& why) {
     const auto* entry = find(id);
     if (!entry) {
-        why = "It is not in the list";
+        why = held_list ? "It is not in the list" : "The list has not been read yet";
         return false;
     }
     if (const auto by = needing(id); !by.empty()) {
@@ -734,14 +744,14 @@ bool Store::remove_one(const std::string& id, std::string& why) {
     }
     step(id, "remove");
     const std::string top = card_top(why);
-    return !top.empty() && remove_plugin(top, *entry, why);
+    return !top.empty() && remove_plugin(top, *entry, why, &halt);
 }
 
 bool Store::update_every(std::string& why) {
     if (card_top(why).empty() || !have_list(why)) return false;
     std::vector<std::string> newer;
     for (const auto& [id, there] : places)
-        if (there.state == OnCard::Other) newer.push_back(id);
+        if (there.copy.state == OnCard::Other) newer.push_back(id);
     std::string failed, notes;
     for (const auto& id : newer) {
         std::string reason;
@@ -788,17 +798,15 @@ schwung::ManagerState Store::state() {
         one.subcategory = entry.group;
         one.latest = entry.version;
         one.in_catalog = true;
-        if (!entry.needs.empty()) {
-            one.needs = needs_of(entry);
-            if (one.needs.empty()) one.requires = entry.needs;
-        }
+        one.needs = needs_of(entry);
         if (const auto there = places.find(entry.id); there != places.end()) {
-            const bool same = there->second.state == OnCard::Same;
+            const bool same = there->second.copy.state == OnCard::Same;
             one.installed = true;
             one.installed_version = same ? entry.version : std::string();
             one.update = !same;
-            one.folder = there->second.folder;
-            one.takes_all = !there->second.recorded;
+            one.folder = there->second.copy.folder;
+            one.takes_all = !there->second.copy.recorded;
+            if (there->second.no_panel) one.again = "Its panel is missing";
             one.needed_by = needing(entry.id);
         }
         out.modules.push_back(std::move(one));

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/plugin/plugin_files.h"
+#include "melodee/plugin/plugin_folders.h"
 #include "melodee/plugin/plugin_kinds.h"
 #include "melodee/model/card_folders.h"
 #include "melodee/shell/app_profile.h"
@@ -350,6 +351,7 @@ std::vector<std::string> unzip_plugins(const std::string& folder) {
         }
         // Each folder out of it takes the place of one of the same name (an older copy of that plug-in); a companion
         // screen goes to the card's Plugin Screens, where the rack looks for it.
+        const std::lock_guard<std::mutex> moving(plugin_folders);
         const fs::path screens = screens_beside(folder);
         auto place = [&](const fs::path& from) {
             std::vector<fs::path> out;

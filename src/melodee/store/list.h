@@ -24,8 +24,9 @@ struct Library {
 struct Entry {
     // type: "instrument" or "effect"; group: empty, or the folder the effect is listed in ("GreasyCratez"); url:
     // the release zip on GitHub, with its sha256 and size; card: bytes once unpacked; folder: relative to
-    // Melodee/Plugins; needs: text for the musician; panel: one folder name in Melodee/Plugin Screens, or empty
-    // (panels.url is the zip it comes in).
+    // Melodee/Plugins; needs: the ids of entries installed before it, separated by commas or spaces (a word that is no
+    // other entry's id is passed over: store.h); panel: one folder name in Melodee/Plugin Screens, or empty (panels.url
+    // is the zip it comes in).
     std::string id, name, about, author, type, group, version, licence, url, sha256, folder, needs, panel;
     uint64_t size = 0, card = 0;
     std::vector<std::string> keep; // folders relative to `folder` that an update leaves as the user has them

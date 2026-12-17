@@ -199,7 +199,8 @@ def store_lists(openssl, private, lists, served):
     make("good-1.zip", [("Good/good.so", "library one"), ("Good/plugin.json", "1")])
     make("good-2.zip", [("Good/good.so", "library two"), ("Good/plugin.json", "2")])
     make("echo.zip", [("Echo/echo.so", "echo one")])
-    make("chain.zip", [("Chain/chain.so", "chain")])
+    for id in ("chain", "link", "self", "ring-a", "ring-b"):
+        make(id + ".zip", [(f"{id.title()}/{id}.so", id)])
     make("big.zip", [("Big/big.so", "big"), ("Big/data", big)])
     make("roomy.zip", [("Roomy/roomy.so", "roomy")])
     make("panels.zip", [("Echo Panel/screen.json", "echo panel")])
@@ -220,7 +221,9 @@ def store_lists(openssl, private, lists, served):
         version = {"good-1.zip": ("library one", "1.0.0"), "good-2.zip": ("library two", "2.0.0")}[good]
         return [entry("good", version[0], url=good, version=version[1], needs="A MIDI keyboard"),
                 entry("echo", "echo one", folder="Group/Echo", type="effect", group="Group", panel="Echo Panel"),
-                entry("chain", "chain", needs="good"), entry("big", "big"), entry("roomy", "roomy", card=20 << 20),
+                entry("chain", "chain", needs="good, some text"), entry("link", "link", needs="good"),
+                entry("self", "self", needs="self"), entry("ring-a", "ring-a", needs="ring-b"), entry("ring-b", "ring-b", needs="ring-a"),
+                entry("big", "big"), entry("roomy", "roomy", card=20 << 20),
                 entry("missing", "missing")]
 
     panels = (served / "panels.zip").read_bytes()
@@ -237,7 +240,7 @@ def store_lists(openssl, private, lists, served):
     replaced = entries("good-2.zip")
     replaced[0]["sha256"] = "0" * 64
     replaced[1]["size"] += 1
-    replaced[3]["size"] -= 1
+    next(e for e in replaced if e["id"] == "big")["size"] -= 1
     write("replaced", 3, replaced)
     write("format", 9, entries("good-1.zip"), format=2)
     write("bad", 9, entries("good-2.zip"))
@@ -276,7 +279,10 @@ class StoreTests(unittest.TestCase):
             each.RequestHandlerClass = ListHandler
         server.start()
         self.addCleanup(server.stop)
-        env = dict(os.environ, MELODEE_OPENSSL=openssl, **server.environment())
+        counted = work / "openssl"  # the same, each run a line in openssl.runs
+        counted.write_text(f'#!/bin/sh\necho run >> "{work}/openssl.runs"\nexec "{openssl}" "$@"\n')
+        counted.chmod(0o755)
+        env = dict(os.environ, MELODEE_OPENSSL=str(counted), MELODEE_TEST_OPENSSL_RUNS=str(work / "openssl.runs"), **server.environment())
         if MAC:
             env.setdefault("MELODEE_CURL", "/usr/lib/libcurl.4.dylib")
         done = subprocess.run([str(binary), str(work / "lists"), str(work / "served"), str(work / "keys/key.pem"), str(work / "cards")],

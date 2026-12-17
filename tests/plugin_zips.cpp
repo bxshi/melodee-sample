@@ -3,12 +3,16 @@
 // Plug-in zips left in Melodee/Plugins (src/melodee/plugin/plugin_files.h, unzip_plugins()): where each folder of a
 // release goes. tests/test_plugin_zips.py builds and runs it: plugin_zips <an empty folder>.
 #include "melodee/plugin/plugin_files.h"
+#include "melodee/plugin/plugin_folders.h"
 #include <juce_core/juce_core.h>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -69,6 +73,18 @@ int main(int argc, char** argv) {
     fs::create_directories(plugins / "Effects");
     write_zip(plugins / "Effects/deep.zip", {"Deep Panel/screen.json"});
     CHECK(melodee::unzip_plugins((plugins / "Effects").string()) == Names {"Deep Panel"} && fs::exists(screens / "Deep Panel/screen.json"));
+
+    // While the plug-in store moves its folders (plugin_folders.h), nothing is put in place; after it, it is.
+    write_zip(plugins / "late.zip", {"Late/plugin.json"});
+    {
+        std::unique_lock<std::mutex> moving(melodee::plugin_folders);
+        std::thread other([&] { CHECK(melodee::unzip_plugins(plugins.string()) == Names {"Late"}); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        CHECK(!fs::exists(plugins / "Late") && fs::exists(plugins / ".unzipping-late"));
+        moving.unlock();
+        other.join();
+    }
+    CHECK(fs::exists(plugins / "Late/plugin.json"));
 
     for (const auto& entry : fs::directory_iterator(plugins)) CHECK(entry.path().filename().string()[0] != '.');
     if (failed) return 1;

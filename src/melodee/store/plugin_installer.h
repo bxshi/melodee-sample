@@ -77,9 +77,10 @@ Placed placed(const std::string& card, const Entry& entry, Sums* sums = nullptr)
 // where the zip has a folder, or the other way round; a .melodee-files there that cannot be read; a change of the
 // plug-in left in doubt.
 // `panels`: the panels' zip, empty for none; only entry.panel's folder of it is used, in place of one already there.
-// `stop` set before the first rename: false, `why` "stopped", and what was unpacked is left for finish_interrupted()
+// The folders are moved with melodee::plugin_folders held (plugin/plugin_folders.h), waited for once all is unpacked.
+// `stop` set before the first rename, or during that wait: false, `why` "stopped", and what was unpacked is left for finish_interrupted()
 // (the card may be going). After it, the change is finished.
-// True with `why` set: the plug-in is in, and its panel is not, or the change could not be finished.
+// True with `why` set: the plug-in is in, and its panel is missing or still the old one, or the change could not be finished.
 bool install_plugin(const std::string& card, const Entry& entry, const std::string& zip, const std::string& panels,
                     const std::atomic<bool>& stop, std::string& why);
 
@@ -88,10 +89,12 @@ bool install_plugin(const std::string& card, const Entry& entry, const std::stri
 // before it is to say that files added to the folder go too. What stays is put in place as an update is, a folder of
 // copies (it needs that room on the card, and 4 MiB); empty folders go, also the one the plug-in was in
 // (GreasyCratez). Refused where the record is there and cannot be read. True with `why` as install_plugin().
-bool remove_plugin(const std::string& card, const Entry& entry, std::string& why);
+// melodee::plugin_folders is held throughout; `stop` set while it is waited for: false, `why` "stopped".
+bool remove_plugin(const std::string& card, const Entry& entry, std::string& why, const std::atomic<bool>* stop = nullptr);
 
 // Finishes or undoes what a cut or a stop left (above). At a card's arrival; install_plugin() and remove_plugin() call
 // it first. Safe without a card, and again at any time no install runs. True where there was something of one.
-bool finish_interrupted(const std::string& card);
+// Holds melodee::plugin_folders; `stop` set while it is waited for: nothing is done, and it is false.
+bool finish_interrupted(const std::string& card, const std::atomic<bool>* stop = nullptr);
 
 } // namespace store

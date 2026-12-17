@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #pragma once
+#include "melodee/net/fetch_asking.h"
 #include "melodee/net/https.h"
 #include "melodee/schwung/archive.h"
 #include "melodee/schwung/catalog.h"
@@ -178,14 +179,6 @@ private:
     using Clock = std::chrono::steady_clock;
 
     struct Dropped { std::string path, top; }; // an upload, the card it was sent for
-    using Sink = std::function<bool(const char*, size_t)>;
-    // Where one try of a fetch goes: opened before it (false with why: not tried), closed after it, with its result.
-    struct Into {
-        std::function<bool(std::string& why)> open;
-        Sink take;
-        std::function<void(uint64_t)> size;
-        std::function<void(const melodee::net::FetchResult&)> close;
-    };
 
     bool queue(Job job);
     void change_card(const std::string& top); // lock held
@@ -198,7 +191,7 @@ private:
     void step(const std::string& id, const char* step, uint64_t done = 0, uint64_t total = 0);
     // A fetch, asking the network and trying once more where it failed for the network's sake (unless the hook says
     // there is none), into `into`, closed before the hook is asked.
-    melodee::net::FetchResult get(const std::string& url, unsigned timeout_s, unsigned idle_s, uint64_t most, const Into& into);
+    melodee::net::FetchResult get(const std::string& url, unsigned timeout_s, unsigned idle_s, uint64_t most, const melodee::net::Into& into);
     melodee::net::FetchResult get_text(const std::string& url, std::string& text); // a list, into memory
     // The card's top folder opened, where it is a mount of its own (-1 with why); the folder `parts` lead to below it,
     // each made where it is not there (with `make`), one at a time, never a chain made by path.

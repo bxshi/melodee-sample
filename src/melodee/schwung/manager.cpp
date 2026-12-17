@@ -528,38 +528,20 @@ void Manager::step(const std::string& id, const char* name, uint64_t done, uint6
     doing.total = total;
 }
 
-FetchResult Manager::get(const std::string& url, unsigned timeout_s, unsigned idle_s, uint64_t most, const Into& into) {
-    for (int tries = 0;; ++tries) {
-        std::string why;
-        if (!into.open(why)) return {FetchError::Write, 0, why};
-        auto result = melodee::net::fetch(url, timeout_s, most, into.take, halt, into.size, idle_s);
-        into.close(result);
-        noted(result);
-        if (tries > 0 || !network_failure(result) || halt) return result;
-        // The internet asked for (the computer's, over USB), with nothing of the card's open, so a lend waits for
-        // nothing; given `halt`, so a lend or stop() ends the wait. Then once more, unless there is none.
+FetchResult Manager::get(const std::string& url, unsigned timeout_s, unsigned idle_s, uint64_t most, const melodee::net::Into& into) {
+    return melodee::net::fetch_asking(url, timeout_s, idle_s, most, into, halt, [this](const FetchResult& result) { noted(result); }, [this] {
+        // The computer's internet, over USB; given `halt`, so a lend or stop() ends the wait.
         std::function<bool(const std::atomic<bool>&)> ask;
         {
             std::lock_guard<std::mutex> held(lock);
             ask = need;
         }
-        const bool there = !ask || ask(halt);
-        if (halt) return {FetchError::Stopped, 0, "stopped"};
-        if (!there) return result;
-    }
+        return !ask || ask(halt);
+    });
 }
 
 FetchResult Manager::get_text(const std::string& url, std::string& text) {
-    const Into into {[&](std::string&) {
-                         text.clear();
-                         return true;
-                     },
-                     [&](const char* data, size_t n) {
-                         text.append(data, n);
-                         return true;
-                     },
-                     {}, [](const FetchResult&) {}};
-    return get(url, limits.list_seconds, 0, limits.most_list, into);
+    return get(url, limits.list_seconds, 0, limits.most_list, melodee::net::into_text(text));
 }
 
 // ---------------------------------------------------------------- the card's folders
@@ -658,16 +640,7 @@ void Manager::remove_download() {
 
 void Manager::noted(const FetchResult& result) {
     std::lock_guard<std::mutex> held(lock);
-    switch (result.error) {
-    case FetchError::None:
-    case FetchError::Http:
-    case FetchError::TooLarge:
-    case FetchError::Write: network_state = "online"; network_why.clear(); break;
-    case FetchError::NoNetwork: network_state = "offline"; network_why = result.why; break;
-    case FetchError::Certificate: network_state = "certificate"; network_why = result.why; break;
-    case FetchError::NoLibrary: network_state = "no_library"; network_why = result.why; break;
-    default: break; // stopped, or another fault: says nothing of the network
-    }
+    melodee::net::note_network(result, network_state, network_why);
 }
 
 // ---------------------------------------------------------------- the catalog
@@ -885,7 +858,7 @@ bool Manager::download(const std::string& id, const std::string& url, const char
     int cache = -1, file = -1, write_error = 0;
     uint64_t done = 0, checked = 0, needed = 0, free_bytes = unknown_room;
     bool short_of_room = false;
-    Into into;
+    melodee::net::Into into;
     into.open = [&](std::string& open_why) {
         cache = open_cache(true, open_why);
         if (cache < 0) return false;

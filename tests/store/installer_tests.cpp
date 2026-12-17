@@ -6,6 +6,7 @@
 //   installer_tests ZIPS WORK
 //
 // ZIPS holds the zips the test made (test_store.py installer_zips()); WORK is an empty folder for the cards.
+#include "melodee/plugin/plugin_folders.h"
 #include "melodee/schwung/sha256.h"
 #include "melodee/store/plugin_installer.h"
 #include <sys/wait.h>
@@ -19,6 +20,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -600,6 +602,34 @@ void test_stop() {
     CHECK(tree(card.top) == before);
 }
 
+// Another that moves plug-in folders (unzip_plugins()) has them: nothing is moved meanwhile, and a stop ends the wait.
+void test_waits() {
+    Card card("while a zip's folders are moved");
+    std::string why;
+    CHECK(install(card, entry("one"), "one", why));
+    std::atomic<bool> stop {false}, ok {false}, done {false};
+    const auto during = [&](const std::function<bool()>& change, bool ended) { // `ended`: by a stop
+        std::unique_lock<std::mutex> moving(melodee::plugin_folders);
+        stop = ok = done = false;
+        std::thread other([&] { ok = change(); done = true; });
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        CHECK(!done && is_version(card.plugins / "Good", "one"));
+        if (ended) stop = true;
+        else moving.unlock();
+        other.join();
+        CHECK(ok == !ended && (!ended || why == "stopped"));
+    };
+    const auto update = [&] { return store::install_plugin(card.path(), entry("two"), zip("two"), {}, stop, why); };
+    const auto remove = [&] { return store::remove_plugin(card.path(), entry("two"), why, &stop); };
+    during(update, true);
+    CHECK(is_version(card.plugins / "Good", "one"));
+    during(remove, true);
+    CHECK(is_version(card.plugins / "Good", "one"));
+    during([&] { return store::finish_interrupted(card.path(), &stop) || (why = "stopped", false); }, true);
+    during(update, false);
+    CHECK(is_version(card.plugins / "Good", "two") && clean(card));
+}
+
 void test_no_card() {
     Card card("no card");
     std::string why;
@@ -848,6 +878,7 @@ int main(int argc, char** argv) {
     test_unreadable();
     test_refusals();
     test_stop();
+    test_waits();
     test_no_card();
     test_cuts();
     test_cuts_in_removals();

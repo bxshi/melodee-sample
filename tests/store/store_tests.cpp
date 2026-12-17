@@ -12,6 +12,7 @@
 #include "melodee/schwung/sha256.h"
 #include "melodee/store/store.h"
 #include <sys/stat.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -79,6 +80,11 @@ bool wait_for(const std::function<bool()>& what, double seconds = 20) {
 }
 double seconds_since(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+// How often a signature was checked since Melodee's tests began.
+size_t checks_run() {
+    const auto runs = read(std::getenv("MELODEE_TEST_OPENSSL_RUNS"));
+    return size_t(std::count(runs.begin(), runs.end(), '\n'));
 }
 // How often the servers were asked for `path` since the last forget().
 int asked(const std::string& path) {
@@ -181,21 +187,23 @@ void test_list() {
     CHECK(shop.ready(card));
     const auto now = shop.state();
     CHECK(now.live && now.catalog_error.empty() && now.network == "online" && now.catalog_at > 0 && now.catalog_age >= 0);
-    CHECK(now.modules.size() == 6 && !now.have_last && now.upload_most == 0);
+    CHECK(now.modules.size() == 10 && !now.have_last && now.upload_most == 0);
     for (const char* end : {"plugins.json", "plugins.json.sig"}) CHECK(!read(card.cache / end).empty() && read(card.cache / end) == read(served + "/" + end));
     CHECK(card.tidy());
     const auto good = shop.plugin("good"), echo = shop.plugin("echo"), chain = shop.plugin("chain");
     CHECK(good.name == "Good" && good.description == "A synth" && good.author == "Tests" && good.type == "sound_generator" && good.subcategory.empty());
     CHECK(good.latest == "1.0.0" && good.in_catalog && !good.installed && !good.update && !good.takes_all && good.installed_version.empty() && good.folder.empty());
-    CHECK(good.support == schwung::Support::Yes && good.requires == "A MIDI keyboard" && good.needs.empty());
+    CHECK(good.support == schwung::Support::Yes && good.requires.empty() && good.needs.empty());
     CHECK(echo.type == "audio_fx" && echo.subcategory == "Group");
-    CHECK(chain.needs == std::vector<std::string> {"good"} && chain.requires.empty());
+    CHECK(chain.needs == std::vector<std::string> {"good"} && chain.requires.empty()); // "good, some text"
+    CHECK(shop.plugin("self").needs.empty() && shop.plugin("ring-a").needs == std::vector<std::string> {"ring-b"});
     // Kept: not fetched again by looking, only when asked.
     const int before = asked("/files/plugins.json");
     CHECK(before >= 1);
     for (int n = 0; n < 20; ++n) shop.state();
     CHECK(shop.idle() && asked("/files/plugins.json") == before);
-    CHECK(shop.refreshed() && asked("/files/plugins.json") == before + 1);
+    const auto checked = checks_run();
+    CHECK(shop.refreshed() && asked("/files/plugins.json") == before + 1 && checks_run() == checked + 1);
 }
 
 void test_offline() {
@@ -206,7 +214,7 @@ void test_offline() {
     shop.store.set_network([&](const std::atomic<bool>&) { ++wanted; return false; });
     CHECK(shop.ready(card));
     const auto now = shop.state();
-    CHECK(!now.live && now.network == "offline" && now.modules.size() == 6 && now.catalog_at > 0 && wanted >= 1);
+    CHECK(!now.live && now.network == "offline" && now.modules.size() == 10 && now.catalog_at > 0 && wanted >= 1);
     CHECK_SAYS(now.catalog_error, "could not be fetched");
     const auto last = shop.install("good");
     CHECK(!last.ok && last.kind == "install" && last.id == "good" && !fs::exists(card.plugins / "Good") && card.tidy());
@@ -226,9 +234,10 @@ void test_refused_lists() {
     CHECK(shop.ready(card));
     serve("bad");
     forget();
-    CHECK(shop.refreshed());
+    const auto checked = checks_run();
+    CHECK(shop.refreshed() && checks_run() == checked + 2);
     auto now = shop.state();
-    CHECK(!now.live && now.modules.size() == 6 && shop.plugin("good").latest == "1.0.0");
+    CHECK(!now.live && now.modules.size() == 10 && shop.plugin("good").latest == "1.0.0");
     CHECK(now.catalog_error == "The list could not be checked");
     CHECK(asked("/files/plugins.json") == 2 && asked("/files/plugins.json.sig") == 2); // both once more, then bad
     CHECK(read(card.cache / "plugins.json") == read(lists + "/one.json"));
@@ -347,8 +356,25 @@ void test_panels() {
     const auto last = shop.install("echo");
     CHECK(last.ok && shop.plugin("echo").installed && !fs::exists(bare.screens / "Echo Panel") && bare.tidy());
     CHECK_SAYS(last.why, "its panel is missing");
+    auto echo = shop.plugin("echo");
+    CHECK(echo.again == "Its panel is missing" && !echo.update && echo.installed_version == "1.0.0" && shop.plugin("good").again.empty());
     fs::rename(served + "/panels.away", served + "/panels.zip");
     CHECK(shop.install("echo").ok && shop.state().last.why.empty() && fs::exists(bare.screens / "Echo Panel/screen.json"));
+    CHECK(shop.plugin("echo").again.empty());
+
+    at = "a panel that cannot be fetched again, the old one there";
+    fs::rename(served + "/panels.zip", served + "/panels.away");
+    fs::remove(bare.cache / "panels.zip");
+    const auto kept = shop.install("echo");
+    CHECK(kept.ok && shop.plugin("echo").again.empty() && read(bare.screens / "Echo Panel/screen.json") == "echo panel");
+    CHECK_SAYS(kept.why, "its panel was not updated");
+    fs::rename(served + "/panels.away", served + "/panels.zip");
+
+    Card copied("copied there by hand without its panel");
+    write(copied.plugins / "Group/Echo/echo.so", "echo one");
+    fs::create_directories(copied.screens / "Echo Panel"); // a folder is not a panel
+    CHECK(shop.ready(copied) && shop.plugin("echo").installed && !shop.plugin("echo").update && shop.plugin("echo").again == "Its panel is missing");
+    CHECK(shop.install("echo").ok && shop.plugin("echo").again.empty() && read(copied.screens / "Echo Panel/screen.json") == "echo panel");
 }
 
 void test_needs() {
@@ -362,6 +388,21 @@ void test_needs() {
     CHECK(!refused.ok && shop.plugin("good").installed);
     CHECK_SAYS(refused.why, "Chain");
     CHECK(shop.remove("chain").ok && shop.remove("good").ok);
+    at = "two that need each other, and one that needs itself";
+    CHECK(shop.install("ring-a").ok && shop.plugin("ring-a").installed && shop.plugin("ring-b").installed);
+    CHECK(shop.remove("ring-a").ok && shop.remove("ring-b").ok);
+    CHECK(shop.install("self").ok && shop.plugin("self").needed_by.empty() && shop.remove("self").ok);
+
+    Card both("two updated that need a third");
+    write(both.plugins / "Chain/chain.so", "chain by hand");
+    write(both.plugins / "Link/link.so", "link by hand");
+    CHECK(shop.ready(both) && shop.plugin("chain").update && shop.plugin("link").update);
+    forget();
+    CHECK(shop.result([&] { return shop.store.update_all(); }).ok && shop.plugin("good").installed && !shop.plugin("link").update);
+    CHECK(asked("/files/good-1.zip") == 1);
+    CHECK(shop.ready(card));
+
+    at = "a plug-in another needs, not installed";
     serve("replaced"); // good does not install there: nor what needs it
     CHECK(shop.refreshed());
     const auto last = shop.install("chain");
@@ -455,6 +496,20 @@ void test_refused_jobs() {
     unmounted.store.set_card(card.path());
     CHECK(!unmounted.install("good").ok && tree(card.top) == before);
     CHECK_SAYS(unmounted.state().last.why, "no card");
+
+    Card late("a card that cannot be read at first");
+    write(late.plugins / "Good/good.so", "library one");
+    std::atomic<bool> readable {false};
+    limits.mounted = [&](int) { return readable.load(); };
+    Shop patient(sources(), limits);
+    patient.store.set_card(late.path());
+    CHECK(wait_for([&] { return patient.state().live && patient.idle(); }) && !patient.plugin("good").installed);
+    readable = true;
+    CHECK(wait_for([&] { return patient.plugin("good").installed; }, 8)); // nothing asked for it
+
+    Card unread("a list not read yet");
+    Shop blind(unreachable());
+    CHECK(blind.ready(unread) && !blind.remove("good").ok && blind.state().last.why == "The list has not been read yet");
 
     Card empty("a card without a Melodee folder");
     fs::remove(empty.top / "Melodee");
