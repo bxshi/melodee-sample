@@ -3519,16 +3519,22 @@ user's side: [Get more plug-ins](guide/plug-ins.md#get-more-plug-ins).
   `Melodee/Plugins/.melodee-store/` and renamed into place; a change cut by a
   pulled card is finished or undone when the card is back. `.melodee-files`
   in the plug-in's folder names the files the install put there: an update
-  and a removal leave the others. A copy without that record (copied by hand)
-  is removed whole but for the list's `keep` folders, and the question before
-  it says so (`takes_all`). Panels go to `Melodee/Plugin Screens/`.
+  and a removal leave the others. Once an install has unpacked, the plug-in's
+  folder is looked at again with the folders' lock held: anything written,
+  added or gone there since is a refusal, nothing changed. A copy without
+  that record (copied by hand) is removed whole but for the list's `keep`
+  folders, and the question before it says so (`takes_all`). The yes carries what the question said: where that
+  was that added files stay, and the copy there has no record by then, the
+  store refuses. Update all leaves copies without a record out; each has its
+  own UPDATE. Panels go to `Melodee/Plugin Screens/`.
 - **On the MPC.** The Plugins list ends with a Get more row for an instrument
   or an effect slot, none for MIDI FX; it opens GET MORE
   (`pages/modules_page.cpp`) on this list (`UiState::modules_source`), the
   GreasyCratez effects in a folder of their own.
 - **The page's routes** (`web/schwung_routes.*`, `store_request()`): GET
   `/store/state`; POST `/store/refresh`, `/store/install?id=`,
-  `/store/remove?id=`, `/store/update-all`. They are answered by the code
+  `/store/remove?id=`, `/store/update-all`. A removal whose question said
+  that added files go too says `&takes_all=1`. They are answered by the code
   that answers `/schwung/`, with the same codes, behind the same checks (who
   may ask, the PIN, the host, X-Melodee on posts). There is no upload and no
   setting. The state has two fields Schwung's has not, `takes_all` and

@@ -113,19 +113,35 @@ the plug-ins for that slot. GreasyCratez's effects are in the
   the plug-in's folder stay.
 - **B2** (**REMOVE**) removes the plug-in from the card, once you confirm.
   The question says whether files you added stay or go too. They go with a
-  plug-in you copied to the card yourself.
+  plug-in you copied to the card yourself. If the question says they stay
+  and the card changes before you confirm, so that they would go, nothing
+  is removed: the MPC says **Card changed** or **Not removed**. Press **B2**
+  again.
 - **B1** (**BACK**) goes back.
 
 **In the browser**, open **http://melodee.local** and click **Get more**,
 then **Ellic Studio**. Search, or click **Instruments**, **Effects**,
 **GreasyCratez**, **Installed** or **Updates** to narrow the list.
 **Install**, **Update** and **Remove** do the same as on the MPC, and
-**Update all** installs every update. Load the plug-in on the MPC, from the
-plug-in picker.
+**Update all** installs the updates, except for plug-ins you copied to the
+card yourself: click **Update** on each of those. Load the plug-in on the
+MPC, from the plug-in picker.
 
 If a row says **Its panel is missing**, the effect works without its own
 screen. Click **Install again** to download the panel; on the MPC, push the
 encoder on the plug-in and press **B3** (**INSTALL AGAIN**).
+
+**An update of a plug-in in use.** A moment after the update Melodee opens
+the plug-in again, with its settings, and the header shows its name and
+**RELOADED**. While it opens, a track that plays it is silent, and an effect
+lets the sound through unchanged.
+
+**A removed plug-in in use.** The open project goes on playing the plug-in
+until it has to open again, for example when you load the project again.
+Then its slot stays and shows **NOT INSTALLED**: an instrument is silent, an
+effect lets the sound through unchanged. The project keeps the plug-in's
+settings. Install the plug-in again and load the project again to have it
+back.
 
 Without the internet the list is the one the MPC last read, and says how old
 it is.

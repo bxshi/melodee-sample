@@ -14,7 +14,7 @@ Plug-ins from ellicstudio.com, found, installed and loaded on the MPC itself, wi
   slot, so the row is not there.
 - GreasyCratez's effects are in a **GreasyCratez** folder in the effects list.
 - Keys are GET MORE's: Push reads about a plug-in, B3 INSTALL / UPDATE / LOAD, B2 REMOVE, B1 BACK.
-- melodee.local shows the same list, beside Schwung's.
+- melodee.local shows the same list in its **Get more** tab, under **Ellic Studio**, beside **Schwung**.
 - The song plays on throughout. Nothing loads by itself.
 
 ## Goals
@@ -23,6 +23,9 @@ Plug-ins from ellicstudio.com, found, installed and loaded on the MPC itself, wi
 - An update keeps the folders the list says are the user's (`keep`: Melodee Modules' `Modules` and `SysEx`).
 - A GreasyCratez effect comes with its panel.
 - A copy directly in `Melodee/Plugins` is updated where it is, since projects name a plug-in by its path.
+- Files the user added to a plug-in's folder stay through an update and a removal, where an install's record
+  (`.melodee-files`) tells them from the plug-in's own.
+- A plug-in in use opens again after its update, with its state. An instrument's track is silent meanwhile.
 
 ## Non-goals
 
@@ -66,12 +69,33 @@ list cannot bring back an old version.
 1. Download the zip to the card, length and SHA-256 checked as it comes.
 2. Unpack into a hidden folder beside the destination. Links, absolute paths, `..` and names exFAT cannot hold are
    refused.
-3. Copy the `keep` folders from the old version into the new one.
-4. Rename the old folder aside, the new one into place, then remove the old one. At the next start or card, whatever a
-   cut left is finished: no folder in place puts the old one back; both there removes the old one.
-5. The panel goes to `Melodee/Plugin Screens` the same way, after the effect.
+3. Copy into the new one, from the old version, the `keep` folders and every other file the old version's record does
+   not name and the new one does not ship. Without a record (a copy made by hand) that is every file the new version
+   does not ship, the old version's own too.
+4. Write `.melodee-files` into the new folder: the plug-in's id and the files this install puts there.
+5. With the lock on the plug-in folders held, look at the plug-in's folder once more. Anything written, added or gone
+   there since step 2 began: refused, nothing changed.
+6. Rename the old folder aside, the new one into place, then remove the old one. The old folder going aside is the point
+   of no return. A cut before it leaves the old version; after it the change goes forward to the new version, at the
+   next start or card.
+7. The panel goes to `Melodee/Plugin Screens` in the same change: its old folder aside before the plug-in's, its new one
+   into place after the plug-in's.
+
+The rack sees the plug-in's library change and opens a plug-in in use again, with its state.
 
 The MPC downloads from GitHub, as it does for Schwung's modules. Nothing about the user or the device is sent.
+
+## Updating all, and removing
+
+Update all takes the copies with a record. One copied there by hand has none, so what was added to it cannot be told from
+its own files: it shows UPDATE and is updated by itself.
+
+A removal leaves the `keep` folders that have files in them and, where there is a record, every file it does not name. A
+copy without a record goes whole but for `keep`, and the question says that added files go too. The yes carries what the
+question said. Where it said that they stay and the copy has no record by then, nothing is removed.
+
+A project open with a removed plug-in goes on playing it until it has to open again. Then the slot stays, NOT INSTALLED,
+with its state kept.
 
 ## Left to the builder
 

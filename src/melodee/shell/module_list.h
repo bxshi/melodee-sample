@@ -64,7 +64,8 @@ std::string module_mb(uint64_t bytes);
 // known; "Installing" where it is not, never "0 of 0"), "Installing", "Removing".
 std::string module_job_words(const schwung::ManagerState::Job& job, bool plugin_list = false);
 // The words at a row's right: its job's step, "Queued" ("Removing next"), how its last job ended where it failed, else
-// "Update", "Installed", "Move only", "Can't run here"; "" for one only to install. `dim`: it runs nowhere here.
+// "Update", "Installed" (a plug-in without its panel: "Its panel is missing"), "Move only", "Can't run here"; "" for one
+// only to install. `dim`: it runs nowhere here.
 std::string module_fact(const schwung::ManagerState& state, const schwung::ModuleState& module, bool& dim);
 // How far its download is (0..1) while one runs, 1 for its other steps, -1 no job of it running.
 float module_progress(const schwung::ManagerState& state, const schwung::ModuleState& module);
