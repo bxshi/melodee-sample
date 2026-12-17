@@ -2596,6 +2596,56 @@ void test_kept_notes_bound() {
     plugin.reset();
 }
 
+// Issue 3 of the final review, a module with many values: its values read back (a preset picked on its card since)
+// are asked 32 to a block, each block's worth waiting 100 ms. Its audio thread stuck (a block a second long), a state
+// read still ends by its 200 ms, not 100 ms for each 32 values.
+void test_state_bounded_many_values() {
+    const auto* kind = melodee::plugin_kind("SCHWUNG");
+    CHECK(kind != nullptr);
+    if (!kind) return;
+    const std::string dir = slow_synth("many-slow");
+    {
+        std::ifstream in(dir + "/module.json");
+        std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::string more;
+        for (int n = 0; n < 200; ++n)
+            more += "{\"key\": \"p" + std::to_string(n) + "\", \"name\": \"P" + std::to_string(n) + "\", \"type\": \"float\", \"min\": 0, \"max\": 1},";
+        const std::string list = "\"chain_params\": [";
+        if (auto at = json.find(list); at != std::string::npos) json.insert(at + list.size(), more);
+        std::ofstream(dir + "/module.json") << json;
+    }
+    melodee::PluginFile file;
+    file.path = dir;
+    CHECK(kind->describe(file.path, file) && file.instrument == 1);
+    std::string why;
+    auto plugin = kind->open(file, 44100.0, 128, why);
+    CHECK(plugin && why.empty());
+    if (!plugin) { std::cerr << "many values: " << why << '\n'; return; }
+    plugin->prepareToPlay(44100.0, 128);
+    CHECK(plugin->getParameters().size() > 200);
+    juce::AudioProcessorParameter* preset = nullptr;
+    for (auto* p : plugin->getParameters())
+        if (p->getName(32) == "Preset") preset = p;
+    CHECK(preset != nullptr);
+    if (!preset) return;
+    juce::AudioBuffer<float> buffer(2, 128);
+    juce::MidiBuffer midi;
+    preset->setValueNotifyingHost(0.05f);
+    std::thread([&] { plugin->processBlock(buffer, midi); }).join(); // as the rack's audio thread: the preset set
+    midi.addEvent(juce::MidiMessage::noteOn(1, 60, uint8_t(1)), 0);    // velocity 1: a second in its block
+    std::thread stuck([&] { plugin->processBlock(buffer, midi); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    juce::MemoryBlock out;
+    const auto start = std::chrono::steady_clock::now();
+    plugin->getStateInformation(out);
+    const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    stuck.join();
+    CHECK(took < 0.3);
+    CHECK(out.toString().contains("\"values\""));
+    std::cout << "state read, 200 values, its audio thread stuck: " << took << " s\n";
+}
+
+
 // Issues 3 and 8 of the final review: a module's state read (a save, an autosave, a freeze, a copy) while another
 // thread holds the module: its pages starting, waiting a second and a half on a value they asked it for (the file
 // FAKE_PAGE_STALL names, tests/schwung/fake_module/dsp.c), then a preset set that takes it a second. The read waits
@@ -2701,6 +2751,7 @@ int main(int argc, char** argv) {
     test_module_input();
     test_kept_notes_bound();
     test_state_held();
+    test_state_bounded_many_values();
     test_module_fork();
     test_module_pages_shown();
     test_schwung_display();

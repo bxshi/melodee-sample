@@ -33,11 +33,14 @@ public:
     // Any thread but the audio thread: each key's answer, by the next block (`wait` at most for each block's worth),
     // or asked here while no block runs. An answer missing (no answer in time): nullopt; "" the module said nothing,
     // or its answer was too long to take (over 64 KB, Schwung's own limit): then `too_long`, where given, says so.
+    // `last`: nothing asked or waited for past it, whatever the keys (a state read by a time): those left missing.
     std::vector<std::optional<std::string>> get(LoadedModule& module, const std::vector<std::string>& keys, std::chrono::milliseconds wait,
-                                                 std::vector<bool>* too_long = nullptr);
-    std::optional<std::string> get(LoadedModule& module, const std::string& key, std::chrono::milliseconds wait, bool* too_long = nullptr) {
+                                                 std::vector<bool>* too_long = nullptr,
+                                                 std::chrono::steady_clock::time_point last = std::chrono::steady_clock::time_point::max());
+    std::optional<std::string> get(LoadedModule& module, const std::string& key, std::chrono::milliseconds wait, bool* too_long = nullptr,
+                                   std::chrono::steady_clock::time_point last = std::chrono::steady_clock::time_point::max()) {
         std::vector<bool> longer;
-        auto answer = get(module, std::vector<std::string> {key}, wait, too_long ? &longer : nullptr)[0];
+        auto answer = get(module, std::vector<std::string> {key}, wait, too_long ? &longer : nullptr, last)[0];
         if (too_long) *too_long = !longer.empty() && longer[0];
         return answer;
     }

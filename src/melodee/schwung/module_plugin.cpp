@@ -250,7 +250,7 @@ public:
         }
         // A preset picked since (on its card, set in its block; or on its pages, a state loaded, not yet drawn): every
         // value read back first, so the values kept are those it plays with that preset, and the preset kept is that one.
-        if ((preset_sent.exchange(false, std::memory_order_acq_rel) || stale) && !read_back(left_of(until, std::chrono::milliseconds(100))))
+        if ((preset_sent.exchange(false, std::memory_order_acq_rel) || stale) && !read_back(until))
             preset_sent.store(true, std::memory_order_release);
         auto* kept = new juce::DynamicObject();
         auto* values = new juce::DynamicObject();
@@ -260,7 +260,7 @@ public:
         if (!module->preset_param.empty()) kept->setProperty("preset", module->preset);
         if (instrument) {
             bool too_long = false;
-            const auto state = calls.get(*module, "state", left_of(until), &too_long);
+            const auto state = calls.get(*module, "state", std::chrono::milliseconds(200), &too_long, until);
             const char* then = known_state.empty() ? "saved without it" : "the last kept is saved";
             if (state && !state->empty()) known_state = *state;
             else if (too_long) say(said_large, "is over 64 KB", then);
@@ -963,10 +963,6 @@ private:
         if (instrument) return BusesProperties().withOutput("Out", juce::AudioChannelSet::stereo());
         return BusesProperties().withInput("In", juce::AudioChannelSet::stereo()).withOutput("Out", juce::AudioChannelSet::stereo());
     }
-    // What is left of the time to `until`, `most` at most.
-    static std::chrono::milliseconds left_of(Clock::time_point until, std::chrono::milliseconds most = std::chrono::milliseconds(200)) {
-        return std::clamp(std::chrono::duration_cast<std::chrono::milliseconds>(until - Clock::now()), std::chrono::milliseconds(0), most);
-    }
     // Its values as the project keeps them, from what its parameters hold (no call into it): its state where it cannot
     // be asked and none was ever kept.
     std::string values_only() {
@@ -994,13 +990,14 @@ private:
         return module->preset_count;
     }
     // Every value, its preset and the preset's name, as the module now has them (after a preset, a state): asked of
-    // it, shown and kept. Under `busy`. False: not every one answered in time (`wait` for each block's worth).
-    bool read_back(std::chrono::milliseconds wait = std::chrono::milliseconds(100)) {
+    // it, shown and kept. Under `busy`. False: not every one answered in time (100 ms for each block's worth, none
+    // past `last`).
+    bool read_back(Clock::time_point last = Clock::time_point::max()) {
         stale = false;
         std::vector<std::string> keys;
         for (const auto& p : module->params) keys.push_back(p.key);
         if (!module->preset_name_param.empty()) keys.push_back(module->preset_name_param);
-        const auto answers = calls.get(*module, keys, wait);
+        const auto answers = calls.get(*module, keys, std::chrono::milliseconds(100), nullptr, last);
         bool all = answers.size() == keys.size();
         for (size_t n = 0; n < keys.size() && n < answers.size(); ++n) {
             all = all && answers[n];

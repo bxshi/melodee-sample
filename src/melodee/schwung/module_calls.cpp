@@ -115,13 +115,18 @@ bool ModuleCalls::set(LoadedModule& module, const std::string& key, const std::s
 }
 
 std::vector<std::optional<std::string>> ModuleCalls::get(LoadedModule& module, const std::vector<std::string>& keys,
-                                                         std::chrono::milliseconds wait, std::vector<bool>* too_long) {
+                                                         std::chrono::milliseconds wait, std::vector<bool>* too_long,
+                                                         Clock::time_point last) {
     std::vector<std::optional<std::string>> out;
     out.reserve(keys.size());
     if (too_long) too_long->assign(keys.size(), false);
     std::lock_guard<std::mutex> one(producers);
     for (size_t first = 0; first < keys.size(); first += reads_a_block) {
         const size_t count = std::min<size_t>(reads_a_block, keys.size() - first);
+        if (Clock::now() >= last) { // its time is up: the rest not asked
+            out.resize(out.size() + count);
+            continue;
+        }
         read_keys_length = 0;
         for (size_t n = 0; n < count; ++n) {
             copy_into(read_keys.data() + read_keys_length, key_size, keys[first + n]);
@@ -137,7 +142,7 @@ std::vector<std::optional<std::string>> ModuleCalls::get(LoadedModule& module, c
             answered = true;
         } else {
             read_state.store(1, std::memory_order_release);
-            const auto until = Clock::now() + wait;
+            const auto until = std::min(Clock::now() + wait, last);
             while (read_state.load(std::memory_order_acquire) != 3) {
                 if (Clock::now() >= until) {
                     int expected = 1;
