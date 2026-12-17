@@ -67,6 +67,19 @@ own the first time: **Project 1**, **Project 2** and so on.
 - To keep an earlier state, press **SHIFT** + **B1** (**SAVE AS**) before
   you go on.
 
+If the card can't take the save (it is full, locked or taken out), nothing
+is lost:
+
+- The project stays open with its changes and the header stays
+  **UNSAVED**. A notice says why, such as **Unsaved · card full**, and the
+  Project page says it in full.
+- The background save tries again every ten seconds.
+- **NEW**, **LOAD** and the Exit screen go on only once the project is
+  saved. If the card refuses, **NEW** and **LOAD** ask: **B3** leaves
+  without the changes, **B1** stays. On the Exit screen, **POWER OFF** and
+  **MPC APP** then say **DISCARDS**: press one again to leave without saving.
+- Make room on the card, then press **B1** (**SAVE**).
+
 To save only when you choose, turn **Autosave** off: on the Project page,
 press **SHIFT** + **B2** (**AUTOSAVE**). With **SHIFT** held, the key's
 light is lit while Autosave is on. The setting is the same for every project.
