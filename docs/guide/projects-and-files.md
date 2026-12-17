@@ -71,12 +71,13 @@ If the card can't take the save (it is full, locked or taken out), nothing
 is lost:
 
 - The project stays open with its changes and the header stays
-  **UNSAVED**. A notice says why, such as **Unsaved · card full**, and the
+  **UNSAVED**. A project with no changes stays saved as it was. A notice says why, such as **Unsaved · card full**, and the
   Project page says it in full.
 - The background save tries again every ten seconds.
 - **NEW**, **LOAD** and the Exit screen go on only once the project is
-  saved. If the card refuses, **NEW** and **LOAD** ask: **B3** leaves
-  without the changes, **B1** stays. On the Exit screen, **POWER OFF** and
+  saved. A **SAVE** still on its way is waited for too, even with
+  Autosave off, before anything is asked. If the card refuses, **NEW** and
+  **LOAD** ask: **B3** leaves without the changes, **B1** stays. On the Exit screen, **POWER OFF** and
   **MPC APP** then say **DISCARDS**: press one again to leave without saving.
 - Make room on the card, then press **B1** (**SAVE**).
 

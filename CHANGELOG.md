@@ -36,7 +36,7 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 
 ### Fixed
 
-- A save the card refuses (card full, locked or taken out) no longer loses your changes. The project stays open and **UNSAVED**, a notice says why (**Unsaved · card full**), and the background save tries again. **NEW**, **LOAD** and the Exit screen wait until the project is saved; if the card refuses, they ask, so you can leave without saving or stay.
+- A save the card refuses (card full, locked or taken out) no longer loses your changes. The project stays open and **UNSAVED**, a notice says why (**Unsaved · card full**), and the background save tries again. **NEW**, **LOAD** and the Exit screen wait until the project is saved, or until a **SAVE** still on its way has ended, even with Autosave off; if the card refuses, they ask, so you can leave without saving or stay. A project with no changes stays saved as it was.
 - A track that is the input's source, with **MONITOR** on, can be muted. Before, it kept playing through the input with **Mute** on **Audio**, and with another track soloed. A take still records it while it is muted (issue 199).
 - **FOLLOW** set to Next, Previous or Any no longer skips an empty clip that has a follow action of its own: the clip stays silent for as long as its **AFTER** says. Putting the follow action on all tracks includes the empty clips that the scene keeps (issue 190).
 - The pad of the scene that plays blinks when you launch it again, until it restarts (issue 195).
