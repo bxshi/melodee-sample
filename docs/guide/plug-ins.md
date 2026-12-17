@@ -16,7 +16,9 @@ read a `Plugins` folder at the top level of the card: move its contents into
 plug-ins there.
 
 The plug-in picker opens on `Melodee/Plugins` (the header says
-**PLUGINS**), and after that on the folder and row you left it on. Press
+**PLUGINS**), and after that on the folder and row you left it on. Instruments
+and effects each remember their own folder, and the MIDI FX list has its own
+list. After a restart the picker starts at the top again. Press
 **B1** (**BACK**) to go up a folder, as far as the top of the card, to load
 a plug-in kept anywhere else on the card. At the top of the card the header
 says **CARD** and **B1** reads **CANCEL**.
@@ -407,9 +409,8 @@ computer.
   shows the catalog as the MPC last read it, and how old it is.
 
 Modules need the internet to be found and installed, not to play. A module
-that uses the internet itself, such as internet radio, needs it while it
-plays. Webstream's YouTube and SoundCloud search does not work on the MPC,
-which has no Python: it says "timed out".
+that uses the internet itself, such as Radio Garden, needs the computer's
+internet while it plays.
 
 **Install from a file**, under the list, takes a module's archive
 (`.tar.gz` or `.tgz`) you downloaded on the computer: drop it on the page or
@@ -491,6 +492,13 @@ module's knobs. Synths and audio effects run at 44.1 kHz: at 48 or 96 kHz
 Melodee converts them, as it does Open MPC plug-ins. MIDI effects run at
 Melodee's own rate.
 
+A module that listens to the input, such as Belt-In or Smack-In, hears the
+source you chose on Record (**Mic**, **Rear**, or **USB**, left or right) at
+the gain set there (see [Kits and sampling](kits-and-sampling.md)). It does
+this only while Settings > AUDIO > **Sample rate** is 44.1 kHz: at 48 or 96 kHz
+it hears silence. With **Resample** or a track as the source it hears silence
+too, and the effects on the input are not in what it hears.
+
 Big synths made for the Move, such as Helm, Vial and Surge XT, can use most
 of the MPC's power: if the sound breaks up, play fewer notes or
 [freeze the track](tracks.md#freeze-a-track).
@@ -522,17 +530,28 @@ User Library find it in `Melodee/Schwung/UserData/UserLibrary`.
 - **Can't run here**: a few modules show this on their row, with the
   reason, for example one that crashes Melodee, needs a part of the Move the
   MPC does not have, or needs a newer Schwung than Melodee carries. The tab
-  does not install them.
+  does not install them. Structor, StreamRTSP, AirPlay and Webstream are
+  among them. The MPC has no Avahi, which AirPlay needs, and no Python, which
+  Webstream needs for every search and every play. So YouTube, SoundCloud,
+  archive.org, Freesound and crate digging in Webstream do not work on the
+  MPC. Radio Garden does; it needs the computer's internet.
 
 ### When a module does not load
 
 The picker shows a module that cannot load dimmed, with the reason. A
 module that does not open shows **WON'T OPEN** on its page, with the
-reason.
+reason. A slot whose module is no longer on the card shows **NOT INSTALLED**,
+on the FX page, the MIDI FX page and the module's own page. **WON'T OPEN** is
+for a module that is there but does not open.
+
+- **NOT INSTALLED**: the module's folder is not on the card, for example it
+  was removed, or the card is another one. Put it back, or install it again
+  (see [Install a module](#install-a-module)), then load the project again.
+  The slot keeps its settings meanwhile.
 
 - **Not enough memory for it**: a module is copied into the MPC's memory
   as it loads, and Melodee keeps 300 MB free. Most modules are small; Radio
-  Garden takes about 133 MB, Webstream about 356 MB. Remove modules or
+  Garden takes about 133 MB. Remove modules or
   plug-ins the project does not need, then pick it again.
 - **Schwung's folder is not set up**: Melodee could not set up the folder
   modules read from as it started, and opens no module. Switch the MPC off

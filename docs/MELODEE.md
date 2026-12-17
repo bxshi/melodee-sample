@@ -3262,8 +3262,9 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   1.10.0, the Schwung whose code Melodee carries; `not_working` lists
   modules found not to work on the MPC, with the reason the tab shows:
   structor (it crashes Melodee), streamrtsp (its phone must be on the
-  device's own network) and airplay (it needs the Move's AirPlay helper and
-  Avahi, which the MPC lacks). `tools/schwung_check.py` runs the catalog's
+  device's own network), airplay (it needs the Move's AirPlay helper and
+  Avahi, which the MPC lacks) and webstream (it needs Python for every
+  search and every play, which the MPC lacks). `tools/schwung_check.py` runs the catalog's
   modules in the build image. An upload goes to `manager-cache/upload-<n>.tar.gz` and installs
   alone, without what it needs.
 - **The installer** (`schwung/installer.*`, `archive.*`): a new version is
@@ -3299,7 +3300,7 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   the rest linked to the card. Refused with "Not enough memory for it"
   where MemAvailable is less than the copy and 300 MB
   (`memory_reserve`), or `/run` less than the copy and 16 MB. Radio
-  Garden takes about 133 MB, Webstream about 356 MB. A module with
+  Garden takes about 133 MB. A module with
   programs of its own, or libraries it opens itself, is told its RAM copy
   as its folder. SIGPIPE is ignored from the first copy on, so a module
   writing to a program that has gone gets EPIPE.
@@ -3346,8 +3347,7 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
 - **Not covered.** As for every plug-in, a module's values take no undo
   and no Motion. Schwung's My Presets names a preset on Schwung's own
   keyboard (encoder, push, B1 cancels), not Melodee's naming screen. The
-  MPC has no Python: Webstream's YouTube and SoundCloud search, which runs
-  it, times out.
+  MPC has no Python: Webstream, which needs it, is listed as not working.
 - **On the MPC** (2026-12-17): a four-note chord takes about 80 % of the
   audio time in Helm, 60 % in Vial, 37 % in Surge XT. A module removed
   while a project uses it plays on until the project is closed; opened

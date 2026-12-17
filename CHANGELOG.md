@@ -21,7 +21,11 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
   - They are in the plug-in picker's **Schwung** folder: synths as instruments, audio effects in effect chains, MIDI effects in the MIDI FX list.
   - Their own pages and **My Presets** work with the MPC's controls. The project keeps each module's settings.
   - Modules and everything they save are in `Melodee/Schwung` on the card.
-  - Tools and overtake modules are Move only, and the tab says which few others cannot run on the MPC, and why.
+  - Tools and overtake modules are Move only, and the tab says which few others cannot run on the MPC, and why: Structor, StreamRTSP, AirPlay and Webstream. Radio Garden runs, with the computer's internet.
+  - A module that listens to the input hears the source chosen on Record (Mic, Rear or USB) at its gain, at 44.1 kHz only. With Resample or a track as the source it hears silence.
+  - A slot whose module is no longer on the card says **NOT INSTALLED**; **WON'T OPEN** is for a module that is there but does not open. Install it again and load the project again.
+  - The plug-in picker opens where you last left it for instruments, effects and MIDI FX, each with its own folder. After a restart it starts at the top.
+  - A module that starts a program of its own, such as Radio Garden, is meant to no longer make the sound drop out. Not yet confirmed on the MPC.
 
 ### Changed
 
