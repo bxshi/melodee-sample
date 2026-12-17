@@ -241,7 +241,13 @@ void Context::switch_to(const Project& next, const PatternBank& bank, const std:
     const auto files_cursor = ui.files_cursor, files_count = ui.files_count;
     const auto files_drive = ui.files_drive;
     const auto project_cursor = ui.project_cursor, project_rows = ui.project_rows; // the Project list's, as it was left
+    // The Set Overview's Play (shell/set_overview.h): the project it opened comes in under the Overview, the pad still
+    // picked, and is played once it is in (overview_tick). Left meanwhile: as any load.
+    const bool overview_play = ui.overview_play && ui.page == PageId::Overview;
+    const auto overview_page = ui.overview_page;
+    const auto overview_pick = ui.overview_pick;
     ui = UiState {};
+    if (overview_play) { ui.page = PageId::Overview; ui.overview_page = overview_page; ui.overview_pick = overview_pick; ui.overview_play = true; }
     ui.pots = keep;
     ui.held_pads = pads_down;
     ui.settings = settings;

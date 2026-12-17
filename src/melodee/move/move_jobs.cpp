@@ -330,7 +330,10 @@ bool MoveLayer::track_job(Job job, const Use& u, const Where& w, uint32_t now) {
     switch (job) {
     case J::SelectTrack:
         look(now, [&](Context& c) {
-            if (c.ui.page == PageId::Overview) overview_enter(c); // the project picked opened, as Back does
+            if (c.ui.page == PageId::Overview) { // the project picked opened, as Back does; its question open: answered first
+                if (c.ui.ask == UiState::Ask::None) overview_enter(c, int(t));
+                return;
+            }
             if (c.ui.page == PageId::Patterns || c.ui.page == PageId::Scenes || c.ui.page == PageId::Project) c.open(PageId::Stage);
             c.select_track(t);
             if (!c.track().used()) offer_new_track(c);
@@ -573,9 +576,12 @@ bool MoveLayer::key_job(Job job, const Use& u, const Where& w, uint32_t now) {
     case J::Back: case J::LeaveChop:
         look(now, [&](Context& c) {
             if (c.ui.tracks_shown != UiState::TracksShown::None) { c.ui.tracks_shown = UiState::TracksShown::None; return; } // the tracks first
-            if (c.ui.page == PageId::Overview) { overview_enter(c); return; } // the project picked opened
             if (c.ui.ask != UiState::Ask::None || c.ui.menu || c.ui.name.open() || c.ui.history || c.ui.colour_sheet
                 || c.ui.options != UiState::Options::None || c.ui.exit_open) return; // a sheet: its B1 below (the Exit sheet's: stay)
+            if (c.ui.page == PageId::Overview) { // Delete's question: no (BACK NO); else the project picked opened
+                if (c.ui.overview_asks >= 0) c.ui.overview_asks = -1; else overview_enter(c);
+                return;
+            }
             c.back();
         });
         if (w.screen == Screen::List || w.screen == Screen::Typing) tap_unshifted(int(B::TopLeft), now); // a sheet's B1: back, cancel

@@ -19,6 +19,7 @@
 #include "melodee/plugin/plugin_rack.h"
 #include "melodee/plugin/plugin_users.h"
 #include "melodee/plugin/screen_source.h"
+#include "melodee/plugin/timed_state.h"
 #include <juce_audio_processors_headless/juce_audio_processors_headless.h>
 #include "melodee/shell/zoom_view.h"
 #include "melodee/shell/device_view.h"
@@ -27,6 +28,7 @@
 #include "melodee/shell/mute_mode.h"
 #include "melodee/shell/project_store.h"
 #include "melodee/shell/project_samples.h"
+#include "melodee/shell/set_overview.h"
 #include "drivers/platform.h"
 #include "melodee/engine/arp.h"
 #include "melodee/shell/workflow.h"
@@ -4284,6 +4286,21 @@ const MovePreview move_previews[] {
          for (unsigned n = 0; n < s.projects.entries.size(); ++n) s.projects.entries[n].pad = int(n);
          s.ui.overview_pick = 2; s.ui.overview_asks = 2;
      }},
+    // The Overview's way out with changes that would go (Autosave Off): the Project list's LOAD question over it (Back or
+    // Play on another project's pad), and its NEW question (Back on an empty pad).
+    {"move-overview-load-asked", "projectlist", [](Shell&, Snapshot& s) {
+         s.ui.page = PageId::Overview;
+         for (unsigned n = 0; n < s.projects.entries.size(); ++n) s.projects.entries[n].pad = int(n);
+         for (unsigned n = 0; n < s.projects.entries.size(); ++n) // another project than the one open
+             if (s.projects.entries[n].kind == ProjectEntry::Kind::Project && s.projects.entries[n].path != s.project_path) { s.ui.overview_pick = int16_t(n); break; }
+         const auto* e = overview_entry(s.projects, s.ui.overview_pick);
+         std::snprintf(s.ui.ask_name.data(), s.ui.ask_name.size(), "%s", e ? e->name.c_str() : "Other");
+         s.ui.ask = UiState::Ask::LoadLoses; s.ui.ask_target = 3; s.dirty = true;
+     }},
+    {"move-overview-new-asked", "projectlist", [](Shell&, Snapshot& s) {
+         s.ui.page = PageId::Overview; s.ui.overview_pick = 30;
+         s.ui.ask = UiState::Ask::NewProject; s.ui.ask_target = 3; s.dirty = true;
+     }},
 };
 
 // --melodee-move-preview DIR [NAME...]: every preview state (the MPC's previews' and move_previews') as the Move
@@ -8056,6 +8073,338 @@ unsigned plugin_add_steps() {
     return failed;
 }
 
+// A stand-in whose state is never read whole by its time (plugin/timed_state.h), as a Schwung module's page that waits on
+// the network: every save with it on a track is late (Context::plugins_late).
+struct LateState final : KnobPage, TimedState {
+    static bool describe(const std::string& path, PluginFile& out) {
+        static const std::string kind = ".late-state";
+        if (path.size() < kind.size() || path.compare(path.size() - kind.size(), kind.size(), kind) != 0) return false;
+        out.path = out.library = path; out.name = "Late State"; out.instrument = 1;
+        return true;
+    }
+    static std::unique_ptr<juce::AudioPluginInstance> open(const PluginFile&, double, int, std::string&) { return std::make_unique<LateState>(); }
+    StateRead stateBy(juce::MemoryBlock&, std::chrono::steady_clock::time_point, bool) override { return StateRead::Late; }
+};
+
+// The Move's controls on a ProjectFileBench: "Mine" open (tempo 120 in its file), "Other" (100) and the folder "Set"
+// beside it; autosave and the open project's changes (tempo 140) as given.
+struct OverviewBench : ProjectFileBench {
+    using M = move_surface::Button;
+    move::MoveLayer layer;
+    std::array<int32_t, 2 * EngineHost::block> out {};
+    OverviewBench(const Platform& p, const std::filesystem::path& r, bool autosave, bool changed) : ProjectFileBench(p, r), layer(*shell) {
+        shell->load_engine(); // what it sends the engine marks the project changed: saved again, as it is
+        with([&](Context& c) { c.ui.settings.autosave = autosave; c.save_project(); });
+        settle();
+        if (changed) edit(140);
+    }
+    void send(MoveInput in) { in.timestamp_ns = uint64_t(now) * 1000000; layer.input(in, now); now += 20; layer.tick(now); }
+    void key(M k, bool down) { send(move_key(k, down)); }
+    void press(M k) { key(k, true); key(k, false); }
+    void pad(unsigned n, bool down) {
+        MoveInput in; in.kind = MoveInput::Kind::Pad; in.index = uint8_t(n); in.down = down; in.value = down ? 100 : 0;
+        send(in);
+    }
+    void tap_pad(int n) { pad(unsigned(n), true); pad(unsigned(n), false); }
+    void step(unsigned n, bool down) {
+        MoveInput in; in.kind = MoveInput::Kind::Step; in.index = uint8_t(n); in.down = down; in.value = down ? 100 : 0;
+        send(in);
+    }
+    void wheel(int delta) { MoveInput in; in.kind = MoveInput::Kind::Wheel; in.delta = delta; send(in); }
+    void overview() { now += 400; key(M::Shift, true); step(0, true); step(0, false); key(M::Shift, false); settle_all(); } // Shift + Step 1
+    bool playing() { for (int n = 0; n < 4; ++n) host->render(out.data(), EngineHost::block, 1.0f); return host->playing(); }
+    void settle_all() { for (int n = 0; n < 4; ++n) { settle(); playing(); } } // the card, the shell and the engine caught up
+    void yes() { wheel(1); press(M::WheelPush); settle_all(); } // the wheel onto the verb, its push
+    void no() { press(M::Back); settle_all(); }                   // a sheet's Back: its B1, cancel
+    int pad_of(const std::string& file) {
+        ProjectStore::View v;
+        store->view(v);
+        for (const auto& e : v.entries) if (e.path == file) return e.pad;
+        return -1;
+    }
+    UiState ui() { return with([](Context& c) { return c.ui; }); }
+    bool dirty() { return with([](Context& c) { return c.dirty; }); }
+    int tempo_now() { return with([](Context& c) { return c.project.tempo / 10; }); }
+    std::string drawn(bool asked) { // the Move's screen as drawn now (`asked` false: the same without the question)
+        auto s = std::make_unique<Snapshot>();
+        shell->snapshot(*s, now);
+        if (!asked) s->ui.ask = UiState::Ask::None;
+        melodee::move_screens::Screen screen;
+        melodee::move_screens::draw(screen, *s);
+        std::string bits;
+        for (int y = 0; y < melodee::move_screens::height; ++y)
+            for (int x = 0; x < melodee::move_screens::width; ++x) bits += screen.get(x, y) ? '1' : '0';
+        return bits;
+    }
+};
+
+// The Set Overview (Ableton Move's Shift + Step 1) never drops unsaved changes. Every way out of it that opens another
+// project or makes a new one (Back or a track button with its pad picked, Play on it, Back on an empty pad) does as the
+// Project list's LOAD and NEW: the open project saved first where autosave is on, the Project list's question where
+// its changes would go (Autosave Off, no file yet, a save that came late). No leaves the project, its changes and the
+// Overview as they were; yes goes on with what was asked. The open project's own pad and a folder ask nothing. All of it
+// through the Move's own controls, on real files.
+unsigned overview_unsaved() {
+    namespace fs = std::filesystem;
+    using M = move_surface::Button;
+    using Ask = UiState::Ask;
+    unsigned failed = 0;
+    auto check = [&](bool ok, const std::string& what) {
+        if (!ok) { std::printf("MOVE_JOBS failed: the Set Overview, %s\n", what.c_str()); ++failed; }
+    };
+    const fs::path top = fs::temp_directory_path() / ("melodee-overview-unsaved-" + std::to_string(::getpid()));
+    const fs::path root = top / "Projects";
+    std::error_code error;
+    fs::remove_all(top, error);
+    const char* env = std::getenv("MELODEE_PROJECTS");
+    const std::string env_before = env ? env : "";
+    ::setenv("MELODEE_PROJECTS", root.c_str(), 1);
+    const Platform platform(top / "sys", top / "proc"); // no card of its own
+    const std::string mine = (root / "Mine.mldp").string(), other = (root / "Other.mldp").string();
+    // What stays while the question is open, or once it is answered No: the Overview, "Mine" with its changes, its file
+    // as it was saved, nothing playing.
+    auto unchanged = [&](OverviewBench& b, const std::string& what, Ask asked) {
+        const auto u = b.ui();
+        check(u.ask == asked, what + ": " + (asked == Ask::None ? "no question" : "asked"));
+        check(u.page == PageId::Overview, what + ": the Overview stays");
+        check(b.path() == mine && b.dirty() && b.tempo_now() == 140, what + ": Mine still open, its changes unsaved");
+        check(b.tempo(mine) == 120, what + ": Mine's file as it was saved");
+        check(!b.playing(), what + ": nothing playing");
+    };
+
+    { // Autosave Off, changes: Back with another project's pad picked.
+        OverviewBench b(platform, root, false, true);
+        b.overview();
+        check(b.ui().page == PageId::Overview, "Shift + Step 1: the Overview");
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Back);
+        b.settle_all();
+        unchanged(b, "Back on Other, Autosave Off", Ask::LoadLoses);
+        check(b.ui().ask_target == 3, "Back on Other: the Project list's question, Mine stays as last saved");
+        check(b.with([](Context& c) { return ask_title(c.project, c.ui); }) == "Load Other?", "Back on Other: asks to load Other");
+        check(b.drawn(true) != b.drawn(false), "Back on Other: the question drawn on the Move's screen");
+        b.no();
+        unchanged(b, "Back on Other, No", Ask::None);
+        check(b.ui().overview_pick == b.pad_of(other), "No: Other still picked");
+        b.press(M::Back);
+        b.settle_all();
+        check(b.ui().ask == Ask::LoadLoses, "Back on Other again: asked again");
+        b.yes();
+        check(b.ui().ask == Ask::None && b.path() == other && b.tempo_now() == 100, "Back on Other, yes: Other open");
+        check(b.ui().page == PageId::Stage && !b.playing(), "Back on Other, yes: on Play (Stage), not playing");
+        check(b.tempo(mine) == 120, "Back on Other, yes: Mine's changes left behind, its file as it was saved");
+    }
+    { // Autosave Off, changes: a track button with another project's pad picked (opens it, as Back does).
+        OverviewBench b(platform, root, false, true);
+        b.overview();
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Row2);
+        b.settle_all();
+        unchanged(b, "a track button on Other, Autosave Off", Ask::LoadLoses);
+        b.no();
+        unchanged(b, "a track button on Other, No", Ask::None);
+        b.press(M::Row2);
+        b.settle_all();
+        b.yes();
+        check(b.path() == other && b.ui().page == PageId::Stage && !b.playing(), "a track button on Other, yes: Other open on Play, not playing");
+    }
+    { // Autosave Off, changes: Play with another project's pad picked (opens it and plays it, the Overview staying).
+        OverviewBench b(platform, root, false, true);
+        b.overview();
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Play);
+        b.settle_all();
+        unchanged(b, "Play on Other, Autosave Off", Ask::LoadLoses);
+        b.no();
+        unchanged(b, "Play on Other, No", Ask::None);
+        b.press(M::Play);
+        b.settle_all();
+        check(b.ui().ask == Ask::LoadLoses, "Play on Other again: asked again");
+        b.yes();
+        b.settle_all();
+        check(b.path() == other && b.tempo_now() == 100, "Play on Other, yes: Other open");
+        check(b.ui().page == PageId::Overview && b.ui().overview_pick == b.pad_of(other), "Play on Other, yes: the Overview stays, Other picked");
+        check(b.playing(), "Play on Other, yes: Other playing");
+        check(b.tempo(mine) == 120, "Play on Other, yes: Mine's changes left behind");
+    }
+    { // Autosave Off, changes: Back on an empty pad (a new project, there at its first save).
+        OverviewBench b(platform, root, false, true);
+        b.overview();
+        b.tap_pad(30);
+        b.press(M::Back);
+        b.settle_all();
+        unchanged(b, "Back on an empty pad, Autosave Off", Ask::NewProject);
+        check(b.ui().ask_target == 3, "Back on an empty pad: the Project list's NEW question, Mine stays as last saved");
+        check(b.drawn(true) != b.drawn(false), "Back on an empty pad: the question drawn on the Move's screen");
+        check(b.ui().overview_new < 0, "Back on an empty pad, asked: the pad not taken yet");
+        b.no();
+        unchanged(b, "Back on an empty pad, No", Ask::None);
+        check(b.ui().overview_pick == 30 && b.ui().overview_new < 0, "Back on an empty pad, No: the pad still picked, not taken");
+        b.press(M::Back);
+        b.settle_all();
+        b.yes();
+        check(b.path().empty() && b.ui().page == PageId::Stage && b.ui().overview_new == 30, "Back on an empty pad, yes: a new project on Play, for pad 31");
+        check(!b.playing(), "Back on an empty pad, yes: not playing");
+        check(b.tempo(mine) == 120, "Back on an empty pad, yes: Mine's changes left behind");
+        b.with([&](Context& c) { c.save_project_to(b.at("Fresh")); c.store->list(""); });
+        b.settle_all();
+        check(b.pad_of(b.at("Fresh")) == 30, "Back on an empty pad, yes: the new project takes pad 31 at its first save");
+    }
+    { // Autosave Off, changes: Delete's question answered by Back, the options' LOAD, a folder, the open project's own pad.
+        OverviewBench b(platform, root, false, true);
+        b.overview();
+        const int at = b.pad_of(other);
+        b.tap_pad(at);
+        b.key(M::Delete, true); b.tap_pad(at); b.key(M::Delete, false);
+        check(b.ui().overview_asks == at, "Delete held + Other's pad: asked");
+        b.press(M::Back);
+        b.settle_all();
+        check(b.ui().overview_asks < 0 && fs::exists(other), "Back while Delete asks: no, Other kept");
+        unchanged(b, "Back while Delete asks", Ask::None);
+        // Its options (Shift + its pad): the Project list's sheet, whose LOAD asks as the Project list does.
+        b.now += 400; // apart from the last Shift: no Shift lock
+        b.key(M::Shift, true); b.tap_pad(at); b.key(M::Shift, false);
+        b.settle_all();
+        check(b.ui().page == PageId::Project && b.ui().sheet_open, "Shift + Other's pad: its options");
+        b.press(M::WheelPush);
+        b.settle_all();
+        check(b.ui().ask == Ask::LoadLoses && b.path() == mine && b.dirty(), "the options' LOAD: asked");
+        b.no();
+        check(b.ui().ask == Ask::None && b.path() == mine && b.dirty() && b.tempo_now() == 140, "the options' LOAD, No: Mine still open, unsaved");
+        b.overview();
+        check(b.ui().page == PageId::Overview, "Shift + Step 1 from the options: the Overview again");
+        // A folder: in, nothing asked.
+        b.tap_pad(b.pad_of((root / "Set").string()));
+        b.press(M::Back);
+        b.settle_all();
+        check(b.with([](Context& c) { return c.project_folder; }) == "Set", "Back on a folder: in");
+        check(b.ui().overview_pick < 0, "Back on a folder: nothing picked in it (Mine is not there)");
+        unchanged(b, "Back on a folder", Ask::None);
+        // Back with nothing picked there: Play, nothing asked.
+        b.now += 600; // apart from the last Back: no double press
+        b.press(M::Back);
+        b.settle_all();
+        check(b.ui().ask == Ask::None && b.ui().page == PageId::Stage && b.path() == mine && b.dirty(), "Back in a folder, nothing picked: Play, nothing asked");
+        // The open project's own pad: Play, nothing asked, its changes kept.
+        b.with([](Context& c) { c.project_folder.clear(); });
+        b.overview();
+        b.tap_pad(b.pad_of(mine));
+        b.press(M::Back);
+        b.settle_all();
+        check(b.ui().ask == Ask::None && b.ui().page == PageId::Stage, "Back on Mine's own pad: Play, nothing asked");
+        check(b.path() == mine && b.dirty() && b.tempo_now() == 140, "Back on Mine's own pad: its changes kept");
+    }
+    { // Autosave on, changes: saved first, then on, nothing asked.
+        OverviewBench b(platform, root, true, true);
+        b.overview();
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Back);
+        b.settle_all();
+        check(b.ui().ask == Ask::None && b.path() == other && b.tempo_now() == 100 && b.ui().page == PageId::Stage, "Back on Other, Autosave on: Other open, nothing asked");
+        check(b.tempo(mine) == 140, "Back on Other, Autosave on: Mine's file holds its changes");
+        check(!b.playing(), "Back on Other, Autosave on: not playing");
+    }
+    {
+        OverviewBench b(platform, root, true, true);
+        b.overview();
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Play);
+        b.settle_all();
+        b.settle_all();
+        check(b.ui().ask == Ask::None && b.path() == other && b.ui().page == PageId::Overview, "Play on Other, Autosave on: Other open, nothing asked, the Overview stays");
+        check(b.playing(), "Play on Other, Autosave on: playing");
+        check(b.tempo(mine) == 140, "Play on Other, Autosave on: Mine's file holds its changes");
+    }
+    {
+        OverviewBench b(platform, root, true, true);
+        b.overview();
+        b.tap_pad(30);
+        b.press(M::Back);
+        b.settle_all();
+        check(b.ui().ask == Ask::None && b.path().empty() && b.ui().page == PageId::Stage && b.ui().overview_new == 30, "Back on an empty pad, Autosave on: a new project for pad 31, nothing asked");
+        check(b.tempo(mine) == 140, "Back on an empty pad, Autosave on: Mine's file holds its changes");
+        check(!b.playing(), "Back on an empty pad, Autosave on: not playing");
+    }
+    { // No changes: nothing asked.
+        OverviewBench b(platform, root, false, false);
+        b.overview();
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Play);
+        b.settle_all();
+        b.settle_all();
+        check(b.ui().ask == Ask::None && b.path() == other && b.ui().page == PageId::Overview && b.playing(), "no changes, Play on Other: playing, nothing asked");
+        b.with([](Context& c) { c.stop(); });
+        b.playing();
+        b.tap_pad(b.pad_of(mine));
+        b.press(M::Back);
+        b.settle_all();
+        check(b.ui().ask == Ask::None && b.path() == mine && b.ui().page == PageId::Stage, "no changes, Back on Mine: open, nothing asked");
+        b.overview();
+        b.tap_pad(30);
+        b.press(M::Back);
+        b.settle_all();
+        check(b.ui().ask == Ask::None && b.path().empty() && b.ui().overview_new == 30, "no changes, Back on an empty pad: a new project, nothing asked");
+        // A project with no file yet, and changes: they would go, so asked (never saved).
+        b.edit(90);
+        b.overview();
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Back);
+        b.settle_all();
+        check(b.ui().ask == Ask::LoadLoses && b.ui().ask_target == 2 && b.path().empty(), "never saved, changes, Back on Other: asked");
+    }
+    { // Autosave on, changes, a plug-in whose state comes late: the save before leaving is late, so asked as with Autosave
+      // Off; yes makes the new project on the pad picked.
+        const fs::path file = top / "late.late-state";
+        std::ofstream(file) << "x";
+        register_plugin_kind({"LATE", LateState::describe, LateState::open});
+        OverviewBench b(platform, root, true, true);
+        auto rack = std::make_unique<PluginRack>(*b.host, "overview-late-");
+        unsigned entry = 0;
+        b.with([&](Context& c) { // as choose_plugin() puts one on a track
+            c.plugins = rack.get();
+            c.select_track(6);
+            entry = unsigned(free_plugin_entry(c.project));
+            std::snprintf(c.project.plugins[entry].path, plugin_path_length, "%s", file.c_str());
+            c.track().plugin = uint8_t(entry);
+            c.send({Command::Type::TrackPlugin, 6, 0, 0, int16_t(entry)});
+            c.load_sound(6, EngineKind::Plugin, 0);
+            c.sync_plugins();
+            c.select_track(0);
+            c.dirty = true;
+        });
+        bool ready = false;
+        for (int n = 0; n < 600 && !ready; ++n) {
+            ready = b.with([&](Context& c) { c.plugins_tick(c.now); return c.plugins->status(entry) == PluginStatus::Ready; });
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        check(ready, "a late save: the stand-in open");
+        b.overview();
+        b.tap_pad(30);
+        b.press(M::Back);
+        b.settle_all();
+        check(b.ui().ask == Ask::NewProject && b.ui().ask_target == 3, "a late save, Back on an empty pad: asked");
+        check(b.ui().page == PageId::Overview && b.path() == mine && b.dirty(), "a late save, asked: the Overview, Mine still open and unsaved");
+        b.no();
+        check(b.ui().ask == Ask::None && b.ui().page == PageId::Overview && b.path() == mine && b.dirty(), "a late save, No: as it was");
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Back);
+        b.settle_all();
+        check(b.ui().ask == Ask::LoadLoses && b.ui().ask_target == 3 && b.path() == mine, "a late save, Back on Other: asked");
+        b.no();
+        b.tap_pad(30);
+        b.press(M::Back);
+        b.settle_all();
+        b.yes();
+        check(b.ui().page == PageId::Stage && b.path().empty() && b.ui().overview_new == 30, "a late save, yes: the new project for pad 31, on Play");
+        check(!b.playing(), "a late save, yes: not playing");
+        b.with([](Context& c) { c.plugins = nullptr; });
+        rack.reset();
+    }
+    if (env_before.empty()) ::unsetenv("MELODEE_PROJECTS"); else ::setenv("MELODEE_PROJECTS", env_before.c_str(), 1);
+    fs::remove_all(top, error);
+    return failed;
+}
+
 // --melodee-move-jobs: the Move layer (melodee/move/) on a real shell: Ableton Move's controls, as the Move sends
 // them, do what docs/MOVE_CONTROLS.md says, and nothing reached here is a job the layer does not do yet.
 int move_jobs() {
@@ -8541,7 +8890,7 @@ int move_jobs() {
         check(ui().settings.main_volume == was, "turned back");
     }
     // The Set Overview (Shift + Step 1): a pad picks, Plus and Minus page, Back with an empty pad picked makes a new
-    // project there (last: the walk's project goes).
+    // project there (last: the walk's project goes, its changes never saved, so asked first; overview_unsaved()).
     shifted([&] { tap_step(0); });
     check(ui().page == PageId::Overview, "Shift + Step 1: the Set Overview");
     pad(3, true); pad(3, false);
@@ -8553,6 +8902,9 @@ int move_jobs() {
     check(layer.last_job() == "PickProject", "the wheel walks the projects");
     shell.console(now, [](Context& c) { c.ui.overview_pick = 3; });
     press(M::Back);
+    check(ui().ask == UiState::Ask::NewProject && ui().page == PageId::Overview, "Back on an empty pad, changes never saved: asked first");
+    turn(MoveInput::Kind::Wheel, 0, 1);
+    press(M::WheelPush);
     check(ui().page == PageId::Stage && ui().overview_new == 3, "Back on an empty pad: a new project, there at its first save");
     check(layer.jobs_missing() == 0, "every job reached is done");
     if (layer.jobs_missing()) std::printf("MOVE_JOBS missing: %u, last %s\n", layer.jobs_missing(), layer.last_missing().c_str());
@@ -8568,6 +8920,7 @@ int move_jobs() {
     failed += move_seq_jobs();
     failed += move_navigation();
     failed += project_file_jobs();
+    failed += overview_unsaved();
     std::printf("MOVE_JOBS failed=%u\n", failed);
     return failed ? 1 : 0;
 }

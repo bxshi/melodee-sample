@@ -740,6 +740,11 @@ struct UiState {
     uint16_t overview_page = 0;
     int16_t overview_pick = -1, overview_asks = -1, overview_new = -1;
     bool overview_play = false;
+    // The way out of it the open question asks about (the Project list's LOAD or NEW question, asked first): open the
+    // project (0), open it and play it (1), a new project (2); -1 none. With the pad picked and the track button's
+    // track (-1 none), as they were when it was asked.
+    int8_t overview_way = -1, overview_way_track = -1;
+    int16_t overview_way_pad = -1;
     // Workflow (shell/workflow.h): the row in hand.
     uint8_t workflow_row = 0;
     // The Device View (shell/device_view.h): the item of the selected track in focus (the track, ARP, CHORD, its

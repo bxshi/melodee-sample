@@ -3,8 +3,12 @@
 // The Set Overview (shell/set_overview.h).
 #include "melodee/shell/set_overview.h"
 #include "melodee/engine/engine_host.h"
+#include "melodee/shell/app_profile.h"
+#include "melodee/shell/ask.h"
 #include "melodee/shell/context.h"
+#include "melodee/shell/new_track.h"
 #include <algorithm>
+#include <cstdio>
 
 namespace melodee {
 
@@ -17,6 +21,54 @@ ProjectStore::View view_of(const Context& c) {
 int picked(const Context& c) { return c.ui.overview_pick; }
 unsigned page_first(const Context& c) { return unsigned(c.ui.overview_page) * overview_pads; }
 std::string folder_of(const std::string& relative, const std::string& name) { return relative.empty() ? name : relative + "/" + name; }
+
+// The ways out of the Overview that leave the open project (UiState::overview_way).
+enum class Way : int8_t { Open, Play, New };
+
+// The track button's track, in the project now open (Stage's new-track sheet where it is empty).
+void select(Context& c, int track) {
+    if (track < 0) return;
+    c.select_track(unsigned(track) % track_count);
+    if (!c.track().used()) offer_new_track(c);
+}
+
+// The way out, gone on with: the open project saved first, or asked about (its yes). `path` and `name` the project to
+// open (Open, Play); `pad` the one picked, which a new project takes at its first save. A project loaded comes on the
+// track it was saved on, so the track button selects only in a new one.
+void go(Context& c, Way way, const std::string& path, const std::string& name, int pad, int track, bool kit = false) {
+    if (way == Way::New) {
+        c.start_new_project(kit, false); // saved first already, or left as it was saved (asked)
+        c.ui.overview_new = int16_t(pad);
+        c.open(PageId::Stage);
+        select(c, track);
+        return;
+    }
+    if (c.store) {
+        if (path.size() > 4 && !path.compare(path.size() - 4, 4, ".xpj")) c.notice(ui::Icon::Folder, "Opening " + notice_name(name)); // the MPC's own
+        c.store->load(path);
+    }
+    if (way == Way::Play) { c.ui.overview_pick = int16_t(pad); c.ui.overview_play = true; return; } // the Overview stays
+    c.open(PageId::Stage);
+}
+
+// Every way out that leaves the open project for another (`e`) or a new one (Back, a track button, Play), as the Project
+// list's LOAD and NEW: saved first where autosave is on; its question first where the changes would go (Autosave Off, no
+// file yet) or the save came late (a plug-in busy), the Overview staying under it until it is answered.
+void leave(Context& c, Way way, const ProjectEntry* e, int track) {
+    const int pad = c.ui.overview_pick;
+    const bool loses = leaving_loses_changes(c.ui.settings.autosave, c.dirty, c.project_path);
+    if (!loses && c.save_before_leaving()) { go(c, way, e ? e->path : std::string(), e ? e->name : std::string(), pad, track); return; }
+    const int target = loses && c.project_path.empty() ? 2 : 3; // never saved; or left as it was last saved
+    if (way == Way::New) ask(c, UiState::Ask::NewProject, target);
+    else {
+        c.load_asked = e->path;
+        std::snprintf(c.ui.ask_name.data(), c.ui.ask_name.size(), "%s", e->name.c_str());
+        ask(c, UiState::Ask::LoadLoses, target);
+    }
+    c.ui.overview_way = int8_t(way);
+    c.ui.overview_way_pad = int16_t(pad);
+    c.ui.overview_way_track = int8_t(track);
+}
 } // namespace
 
 const ProjectEntry* overview_entry(const ProjectStore::View& v, int pad) {
@@ -31,8 +83,8 @@ void overview_open(Context& c) {
     const auto v = view_of(c);
     c.ui.overview_asks = -1;
     c.ui.overview_pick = -1;
-    for (const auto& e : v.entries)
-        if (e.kind == ProjectEntry::Kind::Project && e.path == c.project_path) c.ui.overview_pick = int16_t(e.pad);
+    for (const auto& e : v.entries) // a folder just gone into is listed later: the last one's pads are not its own
+        if (v.folder == c.project_folder && e.kind == ProjectEntry::Kind::Project && e.path == c.project_path) c.ui.overview_pick = int16_t(e.pad);
     if (c.ui.overview_pick >= 0) c.ui.overview_page = uint16_t(unsigned(c.ui.overview_pick) / overview_pads);
     if (c.ui.page != PageId::Overview) c.open(PageId::Overview);
 }
@@ -73,7 +125,7 @@ void overview_page_step(Context& c, int way) {
     c.notice(ui::Icon::Pads, "Pads " + std::to_string(page_first(c) + 1) + "-" + std::to_string(page_first(c) + overview_pads));
 }
 
-void overview_enter(Context& c) {
+void overview_enter(Context& c, int track) {
     const auto v = view_of(c);
     const auto* e = overview_entry(v, picked(c));
     c.ui.overview_asks = -1;
@@ -83,16 +135,9 @@ void overview_enter(Context& c) {
         overview_open(c);
         return;
     }
-    if (e) {
-        if (e->path != c.project_path && c.store) { if (e->mpc()) c.notice(ui::Icon::Folder, "Opening " + notice_name(e->name)); c.store->load(e->path); }
-        c.open(PageId::Stage);
-        return;
-    }
-    if (picked(c) < 0) { c.open(PageId::Stage); return; } // nothing picked: Back, as from any page
-    const int16_t pad = c.ui.overview_pick; // an empty pad: a new project, on that pad from its first save
-    if (!c.start_new_project()) return; // asked first: the open project's save was late
-    c.ui.overview_new = pad;
-    c.open(PageId::Stage);
+    if (e && e->path != c.project_path && c.store) { leave(c, Way::Open, e, track); return; } // another project
+    if (e || picked(c) < 0) { c.open(PageId::Stage); select(c, track); return; } // the open one, or nothing picked: Back
+    leave(c, Way::New, nullptr, track); // an empty pad: a new project, on that pad from its first save
 }
 
 void overview_options(Context& c) {
@@ -161,8 +206,7 @@ void overview_preview(Context& c) {
         if (c.host.playing()) c.stop(); else c.play();
         return;
     }
-    c.store->load(e->path);
-    c.ui.overview_play = true;
+    leave(c, Way::Play, e, -1);
 }
 
 void overview_tick(Context& c) {
@@ -172,6 +216,17 @@ void overview_tick(Context& c) {
     if (!e || e->path != c.project_path) return; // still on its way
     c.ui.overview_play = false;
     if (!c.host.playing()) c.play();
+}
+
+bool overview_yes(Context& c, UiState::Ask kind, bool kit) {
+    auto& ui = c.ui;
+    const int way = ui.overview_way;
+    ui.overview_way = -1;
+    if (way < 0 || kind != (Way(way) == Way::New ? UiState::Ask::NewProject : UiState::Ask::LoadLoses)) return false;
+    const std::string path = std::move(c.load_asked);
+    c.load_asked.clear();
+    go(c, Way(way), path, ui.ask_name.data(), ui.overview_way_pad, ui.overview_way_track, kit);
+    return true;
 }
 
 } // namespace melodee

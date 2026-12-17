@@ -9,6 +9,7 @@
 #include "melodee/shell/looper_jobs.h"
 #include "melodee/plugin/plugin_rack.h"
 #include "melodee/shell/project_store.h"
+#include "melodee/shell/set_overview.h"
 #include "melodee/shell/step_edit.h"
 #include "melodee/shell/stock_song.h"
 #include "melodee/shell/track_copy.h"
@@ -45,6 +46,7 @@ void begin_update(Context& c, bool save) {
 // B3 on a question, or what undo restores done at once (D1-A): the job asked about.
 void do_asked(Context& c, UiState::Ask kind) {
     auto& ui = c.ui;
+    if (overview_yes(c, kind)) return; // the Set Overview's way out, asked first (shell/set_overview.h)
     if (kind == UiState::Ask::EraseKeyEvents) erase_key_events(c, int(ui.ask_target));
     else if (kind == UiState::Ask::EraseLane) c.clear_lane(int(ui.ask_target));
     else if (kind == UiState::Ask::ResetSettings) c.reset_settings();
@@ -115,6 +117,7 @@ std::string gone_text(Context& c, UiState::Ask kind, int target) {
 } // namespace
 
 void ask(Context& c, UiState::Ask kind, int target) {
+    c.ui.overview_way = -1; // a question of its own: the Set Overview's, if it is one, says so after (shell/set_overview.h)
     if (acts_at_once(kind, asks_before_undoable())) { // D1-A: done, and undo brings it back
         c.ui.ask_target = target;
         const std::string gone = gone_text(c, kind, target);
@@ -140,6 +143,7 @@ bool ask_button(Context& c, SurfaceButton button) {
     if (ui.ask == UiState::Ask::Flatten && button == B::WheelPush) return true; // the wheel sets the tail: no key under it
     if (button == B::WheelPush) button = ui.ask_pick == 2 ? B::TopRight : B::TopLeft; // the key the wheel highlights
     if (button == B::TopLeft) { // Cancel (LATER on the update question: asked again when the card is returned)
+        ui.overview_way = -1;    // the Set Overview's way out not taken: it stays as it was
         if (ui.ask == UiState::Ask::InstallUpdate && c.updates) c.updates->decline();
         if (ui.ask == UiState::Ask::Rechop) c.chop_pending = nullptr; // the slices stay as they are
         if (ui.ask == UiState::Ask::MissingSamples && c.store) { c.store->settle_missing(false); c.kit_from.clear(); } // ABORT: the open project stays
@@ -159,7 +163,7 @@ bool ask_button(Context& c, SurfaceButton button) {
     }
     if (button == B::TopMiddle && ui.ask == UiState::Ask::NewProject && !app_profile().stock_projects) { // KIT: a new project with the factory kit on track 1 (the stock app has No and Yes only)
         ui.ask = UiState::Ask::None;
-        c.start_new_project(true, ui.ask_target != 3);
+        if (!overview_yes(c, UiState::Ask::NewProject, true)) c.start_new_project(true, ui.ask_target != 3);
         return true;
     }
     if (button != B::TopRight) return true;                                  // the rest wait
