@@ -577,6 +577,9 @@ public:
     std::vector<std::pair<std::string, int32_t>> plugin_rows_seen; // the MIDI FX list's rows as last seen: path and id
     unsigned plugin_card_seen = 0; // the web page's changes to the card the picker has listed again for
     bool plugin_came_back = true; // false after going up (or a web page change), until the cursor lands on the row asked for
+    // Where the plug-in list was left for each kind of slot (an instrument's, an effect's; a MIDI FX's has a list of its
+    // own): each opens in its own, never in another kind's folder, where nothing would fit it. "" the Plugins folder.
+    std::array<std::string, 2> plugin_folders {};
     // Prints (freeze plan F2a, shell/print_jobs.cpp): the engine (set by the app), the project's prints (PRNT, saved
     // and loaded with it), patterns of one track to print (a bit each; none: the one it plays), and their results
     // taken in, often, from the shell's tick.

@@ -96,11 +96,18 @@ int Context::plugin_row_seen(const std::vector<PluginFile>& files, bool note_fx)
 
 void Context::open_plugin_picker(UiState::PluginTarget target, unsigned chain, unsigned slot) {
     if (!plugins) { notice(ui::Icon::PlugBroken, "No plug-ins"); return; }
+    using Target = UiState::PluginTarget;
+    const auto left = plugins->view();
+    if (!left.note_fx && ui.plugin_target != Target::NoteFx) plugin_folders[ui.plugin_target == Target::Effect] = left.folder;
     aim_plugin(target, chain, slot);
-    ui.plugin_back = target == UiState::PluginTarget::Instrument ? PageId::Stage : ui.page; // an instrument: Stage's B1 EDIT once loaded
-    const bool other = target == UiState::PluginTarget::NoteFx || plugins->view().note_fx;
-    if (target == UiState::PluginTarget::NoteFx) plugins->browse_note_fx();
-    else plugins->browse(plugins->view().folder); // where the picker was left, listed afresh, on the row it was on
+    ui.plugin_back = target == Target::Instrument ? PageId::Stage : ui.page; // an instrument: Stage's B1 EDIT once loaded
+    bool other = target == Target::NoteFx || left.note_fx;
+    if (target == Target::NoteFx) plugins->browse_note_fx();
+    else { // where this kind's list was left, listed afresh, on the row it was on
+        const std::string& folder = plugin_folders[target == Target::Effect];
+        plugins->browse(folder);
+        other = other || folder != left.folder;
+    }
     if (other) { plugin_list_asked(); plugin_came_back = true; } // another list than the one left
     if (ui.page != PageId::Plugins) ui.plugin_from = ui.page;
     open(PageId::Plugins);

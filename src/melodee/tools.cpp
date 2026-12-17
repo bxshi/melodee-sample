@@ -7781,6 +7781,16 @@ unsigned note_fx_plugins() {
     busy(); with([](Context& c) { c.open_plugin_picker(UiState::PluginTarget::Effect, 7, 0); return 0; });
     check(rows() == all_rows && with([](Context& c) { return c.ui.plugins_cursor == 1; }), "the same list again: its rows stay");
     ready(all_rows);
+    // Each kind of slot opens its list where that kind's was left, never in another's folder, where nothing would fit
+    // it: an effect's left in a folder; an instrument's then at its top; the effect's again in its folder.
+    with([](Context& c) { c.ui.plugins_cursor = 0; return 0; });
+    press(B::WheelPush); listed("Inner");
+    with([](Context& c) { c.open(PageId::Stage); c.open_plugin_picker(UiState::PluginTarget::Instrument); return 0; });
+    listed(all_rows);
+    check(with([](Context& c) { return c.ui.plugins_cursor == 0; }), "an instrument's list after an effect's folder: at its top");
+    with([](Context& c) { c.open(PageId::Rack); c.open_plugin_picker(UiState::PluginTarget::Effect, 7, 0); return 0; });
+    listed("Inner");
+    press(B::TopLeft); listed(all_rows); // up, as it was
 
     // A mark the card does not take: said.
     press(B::TopLeft);
