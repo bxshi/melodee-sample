@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/schwung/module_host.h"
+#include "melodee/schwung/module_fork.h"
 #include "melodee/model/input_config.h"
 #include <juce_core/juce_core.h>
 #include <dlfcn.h>
@@ -329,6 +330,9 @@ void* open_library(const ModuleInfo& info, std::string& folder, std::string& sta
         return nullptr;
     }
     device().lock_code();
+    // Its forks shared, where its code was read (module_fork.h): a program it starts costs the audio nothing.
+    link_map* map = nullptr;
+    if (dlinfo(opened, RTLD_DI_LINKMAP, &map) == 0 && map) trust_forks(map->l_ld, staged);
     return opened;
 }
 

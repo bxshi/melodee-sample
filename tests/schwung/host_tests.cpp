@@ -9,6 +9,7 @@
 #include "melodee/schwung/canvas_page.h"
 #include "melodee/schwung/device.h"
 #include "melodee/schwung/midi_fx.h"
+#include "melodee/schwung/module_fork.h"
 #include "melodee/schwung/module_host.h"
 #include "melodee/schwung/module_plugin.h"
 #include "melodee/schwung/mpc_device.h"
@@ -37,6 +38,8 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <set>
 #include <memory>
 #include <string>
@@ -1844,6 +1847,48 @@ void test_sound_clock() {
     schwung::use_device(tests_device());
 }
 
+// A module that starts a program (module_fork.h): its library's fork() is Melodee's. One whose code was never read,
+// the C library's fork, as before: a child that execs a shell, and one that runs on without (its memory its own: what
+// it writes is not the parent's). One read: shared until the child execs, on a thread of its own and on the first,
+// the parent's stack as it was though the child wrote over it, the child's status as it ended. QuickJS's os.exec()'s:
+// shared.
+void test_module_fork() {
+    auto found = schwung::scan_modules("build/test-modules");
+    CHECK(found.size() == 1);
+    if (found.empty()) return;
+    const auto info = found[0];
+    const unsigned before = schwung::shared_forks();
+    for (const bool read : {false, true}) {
+        if (read) schwung::forks_read(info.dsp);
+        std::string error;
+        auto loaded = schwung::LoadedModule::load(info, error);
+        CHECK(loaded && error.empty());
+        if (!loaded) return;
+        auto on_thread = [&](const char* how) { // as a module's own thread starts its programs
+            std::string answer;
+            std::thread([&] { loaded->set_now("fork", how); answer = loaded->get_now("fork"); }).join();
+            return answer;
+        };
+        CHECK(on_thread("exec") == "7 1");
+        loaded->set_now("fork", "exec");
+        CHECK(loaded->get_now("fork") == "7 1");
+        if (!read) {
+            CHECK(on_thread("stay") == "3 1");
+            CHECK(schwung::shared_forks() == before);
+        } else {
+            CHECK(schwung::shared_forks() == before + 2);
+        }
+    }
+    const pid_t page = melodee_page_fork();
+    if (page == 0) {
+        execl("/bin/sh", "sh", "-c", "exit 5", static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    int status = 0;
+    CHECK(page > 0 && waitpid(page, &status, 0) == page && WIFEXITED(status) && WEXITSTATUS(status) == 5);
+    CHECK(schwung::shared_forks() == before + 3);
+}
+
 // The input the app hears, on the page a module reads (module_input_heard(), as MelodeeApp::render() hands it once a
 // block where the device leaves it to the app: the MPC's): the stand-in synth playing its input through, through the
 // plug-in kind, gives back each frame of it, block after block, whole and in order; the microphone's two sides
@@ -2366,6 +2411,7 @@ int main(int argc, char** argv) {
     test_midi_fx_clock();
     test_sound_clock();
     test_module_input();
+    test_module_fork();
     test_module_pages_shown();
     test_schwung_display();
     test_schwung_pages();

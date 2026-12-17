@@ -103,6 +103,12 @@ build/obj/quickjs/%.o: $(QUICKJS)/%.c
 build/obj/melodee/schwung/%.o: CPPFLAGS += -isystem $(QUICKJS)
 build/obj/melodee/schwung/schwung_pages.o: src/melodee/schwung/host.js
 LDLIBS += -Wl,--export-dynamic-symbol=schwung_move_info
+# A module's fork() (src/melodee/schwung/module_fork.h): Melodee's, which a module's library finds before the C
+# library's (shared until the child execs, for a library whose code was read; else the C library's); QuickJS's
+# os.exec() its own, its child's setuid() and setgid() the kernel's.
+LDLIBS += -Wl,--defsym=fork=melodee_module_fork -Wl,--export-dynamic-symbol=fork
+build/obj/quickjs/quickjs-libc.o: QUICKJS_CFLAGS += -Dfork=melodee_page_fork -Dsetuid=melodee_child_setuid -Dsetgid=melodee_child_setgid
+build/obj/quickjs/quickjs-libc.o: Makefile
 # On the MPC that screen code (shared/, shadow/, host/) and its licence come in the binary, packed as the plug-in support
 # pack is (tools/schwung_pack.py) and unpacked into RAM when a module first wants it (src/melodee/schwung/mpc_device.cpp).
 # Melodee's own main() alone uses it: an app built here with APP_DIR, and melodee-move, leave it out (its symbols null).

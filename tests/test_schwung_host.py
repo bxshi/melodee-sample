@@ -18,7 +18,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 OBJ = ROOT / "build/obj"
-HOST = ["device", "module_host", "module_calls", "module_plugin", "midi_fx", "schwung_display", "canvas_page",
+HOST = ["device", "module_host", "module_fork", "module_calls", "module_plugin", "midi_fx", "schwung_display", "canvas_page",
         "schwung_pages", "mpc_device", "private_view"]
 QUICKJS = ["quickjs", "dtoa", "libregexp", "libunicode", "cutils", "quickjs-libc"]
 JUCE = ["juce_core", "juce_core_CompilationTime", "juce_core_zlib", "juce_events", "juce_audio_basics",
@@ -91,10 +91,11 @@ class SchwungHostTests(unittest.TestCase):
             folder = Path(temp)
             stand_ins(folder)
             tests = folder / "host-tests"
-            # Every object of the host, as the binary has them; schwung_move_info exported for the modules.
+            # Every object of the host, as the binary has them; schwung_move_info and Melodee's fork() exported for the
+            # modules, as the Makefile links them.
             subprocess.run([cxx, *FLAGS, str(ROOT / "tests/schwung/host_tests.cpp"), *[str(OBJ / o) for o in OBJECTS + GRAPHICS],
-                            *libraries, "-Wl,--export-dynamic-symbol=schwung_move_info", "-ldl", "-pthread", "-lrt",
-                            "-lm", "-o", str(tests)], check=True)
+                            *libraries, "-Wl,--export-dynamic-symbol=schwung_move_info", "-Wl,--defsym=fork=melodee_module_fork",
+                            "-Wl,--export-dynamic-symbol=fork", "-ldl", "-pthread", "-lrt", "-lm", "-o", str(tests)], check=True)
             result = subprocess.run([str(tests), str(CODE)], cwd=folder, capture_output=True, text=True, timeout=600,
                                     env={**os.environ, "HOME": temp})
             print(result.stdout.splitlines()[-1] if result.stdout else "", flush=True)

@@ -22,7 +22,13 @@
  * set_param("pipe") writes to a pipe whose reader is gone, get_param("pipe")
  * the errno it got. With FAKE_MODULE_THRU set in its environment, it plays
  * the audio input instead, as a module that takes the line in reads it (the
- * host's mapped page, at audio_in_offset), each frame as it is. Its
+ * host's mapped page, at audio_in_offset), each frame as it is.
+ * set_param("fork", "exec") starts a program as Webstream does (fork(),
+ * then execl() of a shell that exits 7), "stay" forks a child that runs on
+ * without one (as Osirus's emulator) and ends with 3; each child first
+ * writes over a buffer on the stack it was forked from, the "stay" one a
+ * global too. get_param("fork"): the child's exit status, then 1 if the
+ * parent's buffer and global were as before, else 0. Its
  * square's period is 100 frames (441 Hz at 44.1 kHz), or FAKE_PERIOD's when
  * built with it: a new build of it copied onto the card sounds as one.
  */
@@ -33,6 +39,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #ifndef FAKE_PERIOD
@@ -86,6 +93,29 @@ typedef struct {
 } fake_t;
 
 static const host_api_v1_t *host;
+
+/* set_param("fork"): what the last child ended with, and whether the parent's memory was its own. */
+static int fork_status = -1, fork_kept = -1;
+static volatile int fork_written = 0;
+static void fork_child(int execs) {
+    volatile unsigned char kept[4096];
+    for (int n = 0; n < (int)sizeof kept; ++n) kept[n] = (unsigned char)(n * 7);
+    pid_t pid = fork();
+    if (pid == 0) {
+        for (int n = 0; n < (int)sizeof kept; ++n) kept[n] = 0xee;
+        if (execs) {
+            execl("/bin/sh", "sh", "-c", "exit 7", (char *)NULL);
+            _exit(127);
+        }
+        fork_written = 1;
+        _exit(fork_written == 1 ? 3 : 4);
+    }
+    int status = 0;
+    fork_status = pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    fork_kept = !fork_written; /* read once the child has ended */
+    for (int n = 0; n < (int)sizeof kept; ++n)
+        if (kept[n] != (unsigned char)(n * 7)) fork_kept = 0;
+}
 
 /* Its library opened: FAKE_MODULE_LOADED names a file made then, so a test can tell that none was. */
 __attribute__((constructor)) static void opened(void) {
@@ -161,6 +191,7 @@ static void set_param(void *instance, const char *key, const char *val) {
         for (const char *at = val; n < (int)sizeof packets && at[0] && at[1] && sscanf(at, "%2x", &byte) == 1; at += 2) packets[n++] = (uint8_t)byte;
         fake->midi_out = host && host->midi_send_external ? host->midi_send_external(packets, n) : -1;
     }
+    else if (!strcmp(key, "fork")) fork_child(!strcmp(val, "exec"));
     else if (!strcmp(key, "pipe")) { /* a write to a pipe whose reader is gone, as to a helper program that ended */
         int ends[2];
         fake->pipe_error = -1;
@@ -192,6 +223,7 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
     if (!strcmp(key, "midi_out")) return snprintf(buf, (size_t)buf_len, "%d", fake->midi_out);
     if (!strcmp(key, "dir")) return snprintf(buf, (size_t)buf_len, "%s", fake->dir);
     if (!strcmp(key, "pipe")) return snprintf(buf, (size_t)buf_len, "%d", fake->pipe_error);
+    if (!strcmp(key, "fork")) return snprintf(buf, (size_t)buf_len, "%d %d", fork_status, fork_kept);
     if (!strcmp(key, "state")) { /* "searched" as a JSON string: any text a page was answered */
         char text[2 * sizeof fake->searched];
         size_t n = 0;
