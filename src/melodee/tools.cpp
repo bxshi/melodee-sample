@@ -8352,6 +8352,123 @@ unsigned overview_unsaved() {
         b.settle_all();
         check(b.ui().ask == Ask::LoadLoses && b.ui().ask_target == 2 && b.path().empty(), "never saved, changes, Back on Other: asked");
     }
+    { // Round 2: a job done at once under the Overview's question (Delete held + a track button: that track cleared,
+      // ask(ClearTrack) done at once) leaves the question the Overview's: LOAD after Play still plays it there.
+        OverviewBench b(platform, root, false, true);
+        b.overview();
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Play);
+        b.settle_all();
+        check(b.ui().ask == Ask::LoadLoses, "Play on Other, then Delete + a track button: asked first");
+        b.key(M::Delete, true); b.press(M::Row1); b.key(M::Delete, false);
+        b.settle_all();
+        check(b.ui().ask == Ask::LoadLoses, "Delete + a track button under the question: the question still open");
+        b.yes();
+        b.settle_all();
+        check(b.path() == other && b.ui().page == PageId::Overview && b.playing(), "Delete + a track button, then yes: Other plays, the Overview stays");
+    }
+    { // The same under NEW: yes still makes the new project for the pad picked.
+        OverviewBench b(platform, root, false, true);
+        b.overview();
+        b.tap_pad(30);
+        b.press(M::Back);
+        b.settle_all();
+        b.key(M::Delete, true); b.press(M::Row1); b.key(M::Delete, false);
+        b.settle_all();
+        check(b.ui().ask == Ask::NewProject, "Delete + a track button under NEW: the question still open");
+        b.yes();
+        check(b.path().empty() && b.ui().page == PageId::Stage && b.ui().overview_new == 30, "Delete + a track button, then NEW: the new project for pad 31");
+    }
+    { // Round 2: Play, LOAD, then Play again (or Back) on that pad before it is in: not asked about again.
+        OverviewBench b(platform, root, false, true);
+        b.overview();
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Play);
+        b.settle_all();
+        b.wheel(1); b.press(M::WheelPush); // LOAD: Other on its way, not in yet
+        b.press(M::Play);
+        check(b.ui().ask == Ask::None, "Play again before Other is in: not asked again");
+        b.settle_all();
+        b.settle_all();
+        check(b.path() == other && b.ui().page == PageId::Overview && b.playing(), "Play again before Other is in: it plays once in, the Overview staying");
+    }
+    {
+        OverviewBench b(platform, root, false, true);
+        b.overview();
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Play);
+        b.settle_all();
+        b.wheel(1); b.press(M::WheelPush);
+        b.now += 600;
+        b.press(M::Back);
+        check(b.ui().ask == Ask::None, "Back before Other is in: not asked again");
+        b.settle_all();
+        check(b.path() == other && b.ui().page == PageId::Stage && !b.playing(), "Back before Other is in: Other open on Play, not playing");
+    }
+    { // Round 2: leaving the Overview before a Play load is in: it comes in as any load, not played, and the Overview
+      // opened again plays nothing.
+        OverviewBench b(platform, root, false, false);
+        b.overview();
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Play);
+        b.overview(); // Shift + Step 1 again: closed (the load lands meanwhile)
+        b.settle_all();
+        check(b.path() == other && b.ui().page != PageId::Overview && !b.playing(), "left before Other is in: Other open, not playing");
+        b.overview();
+        b.settle_all();
+        check(b.ui().page == PageId::Overview && !b.playing(), "the Overview again: nothing plays");
+    }
+    { // Round 2: a load that fails leaves nothing to play: the open project does not play unasked later.
+        OverviewBench b(platform, root, false, false);
+        b.overview();
+        std::ofstream(other, std::ios::binary | std::ios::trunc) << "not a project";
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Play);
+        b.settle_all();
+        b.settle_all();
+        check(b.path() == mine && !b.ui().overview_play && !b.playing(), "Play on a project that cannot load: Mine open, nothing to play");
+        b.overview();
+        b.overview(); // closed, opened again: Mine picked
+        b.settle_all();
+        check(b.ui().page == PageId::Overview && !b.playing(), "the Overview again after a failed load: nothing plays");
+    }
+    { // Round 2: the Overview closed (Shift + Step 1) under its question. Play's yes cannot play there any more: the
+      // question closes as No. LOAD from Back and NEW still do what was asked.
+        OverviewBench b(platform, root, false, true);
+        b.overview();
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Play);
+        b.settle_all();
+        check(b.ui().ask == Ask::LoadLoses, "Play on Other: asked");
+        b.overview();
+        b.settle_all();
+        check(b.ui().ask == Ask::None && b.ui().page != PageId::Overview, "Play's question, the Overview closed: closed as No");
+        check(b.path() == mine && b.dirty() && b.tempo_now() == 140 && !b.playing(), "Play's question closed as No: Mine as it was, nothing playing");
+    }
+    {
+        OverviewBench b(platform, root, false, true);
+        b.overview();
+        b.tap_pad(b.pad_of(other));
+        b.press(M::Back);
+        b.settle_all();
+        b.overview();
+        b.settle_all();
+        check(b.ui().ask == Ask::LoadLoses, "Back's question, the Overview closed: still asked");
+        b.yes();
+        check(b.path() == other && b.ui().page == PageId::Stage && !b.playing(), "Back's question answered after Shift + Step 1: Other open on Play");
+    }
+    {
+        OverviewBench b(platform, root, false, true);
+        b.overview();
+        b.tap_pad(30);
+        b.press(M::Back);
+        b.settle_all();
+        b.overview();
+        b.settle_all();
+        check(b.ui().ask == Ask::NewProject, "NEW's question, the Overview closed: still asked");
+        b.yes();
+        check(b.path().empty() && b.ui().page == PageId::Stage && b.ui().overview_new == 30, "NEW answered after Shift + Step 1: the new project for pad 31");
+    }
     { // Autosave on, changes, a plug-in whose state comes late: the save before leaving is late, so asked as with Autosave
       // Off; yes makes the new project on the pad picked.
         const fs::path file = top / "late.late-state";

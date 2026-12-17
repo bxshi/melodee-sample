@@ -83,6 +83,7 @@ void overview_open(Context& c) {
     const auto v = view_of(c);
     c.ui.overview_asks = -1;
     c.ui.overview_pick = -1;
+    c.ui.overview_play = false; // a Play whose project never came in plays nothing now
     for (const auto& e : v.entries) // a folder just gone into is listed later: the last one's pads are not its own
         if (v.folder == c.project_folder && e.kind == ProjectEntry::Kind::Project && e.path == c.project_path) c.ui.overview_pick = int16_t(e.pad);
     if (c.ui.overview_pick >= 0) c.ui.overview_page = uint16_t(unsigned(c.ui.overview_pick) / overview_pads);
@@ -112,6 +113,7 @@ void overview_wheel(Context& c, int delta) {
     c.ui.overview_pick = int16_t(next);
     c.ui.overview_page = uint16_t(unsigned(next) / overview_pads);
     c.ui.overview_asks = -1;
+    c.ui.overview_play = false; // another picked, as a pad picks it: Play's project, still on its way, not played
     if (const auto* e = overview_entry(v, next)) c.notice(ui::Icon::Folder, notice_name(e->name));
 }
 
@@ -133,6 +135,11 @@ void overview_enter(Context& c, int track) {
         c.project_folder = folder_of(v.folder, e->name);
         c.ui.overview_page = 0;
         overview_open(c);
+        return;
+    }
+    if (e && e->path != c.project_path && c.ui.overview_play) { // Play's, on its way (yes given): opened on Play, not played
+        c.ui.overview_play = false;
+        c.open(PageId::Stage);
         return;
     }
     if (e && e->path != c.project_path && c.store) { leave(c, Way::Open, e, track); return; } // another project
@@ -206,10 +213,17 @@ void overview_preview(Context& c) {
         if (c.host.playing()) c.stop(); else c.play();
         return;
     }
+    if (c.ui.overview_play) return; // on its way already (yes given): played once it is in, not asked about again
     leave(c, Way::Play, e, -1);
 }
 
 void overview_tick(Context& c) {
+    auto& ui = c.ui;
+    if (ui.overview_way == int8_t(Way::Play) && ui.page != PageId::Overview && ui.ask == UiState::Ask::LoadLoses) {
+        ui.overview_way = -1; // Play's question, the Overview closed: its yes could not play there, so No
+        ui.ask = UiState::Ask::None;
+        c.load_asked.clear();
+    }
     if (!c.ui.overview_play || c.ui.loading) return;
     const auto v = view_of(c);
     const auto* e = overview_entry(v, picked(c));
@@ -221,10 +235,11 @@ void overview_tick(Context& c) {
 bool overview_yes(Context& c, UiState::Ask kind, bool kit) {
     auto& ui = c.ui;
     const int way = ui.overview_way;
+    if (way < 0 || kind != (Way(way) == Way::New ? UiState::Ask::NewProject : UiState::Ask::LoadLoses)) return false; // not its question
     ui.overview_way = -1;
-    if (way < 0 || kind != (Way(way) == Way::New ? UiState::Ask::NewProject : UiState::Ask::LoadLoses)) return false;
     const std::string path = std::move(c.load_asked);
     c.load_asked.clear();
+    if (Way(way) == Way::Play && ui.page != PageId::Overview) return true; // the Overview closed: it cannot play there, No
     go(c, Way(way), path, ui.ask_name.data(), ui.overview_way_pad, ui.overview_way_track, kit);
     return true;
 }

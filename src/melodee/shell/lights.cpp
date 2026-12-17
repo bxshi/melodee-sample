@@ -315,7 +315,10 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
                     if (!loaded->stock) // issue 90: samples moved before it kept copies, looked for on the card
                         if (auto missing = missing_samples(context_.project); !missing.empty()) store_->relink(loaded->path, std::move(missing));
                 }
-            } else if (!loaded->note.empty()) context_.notice(glyph, loaded->note);
+            } else { // not opened: the Set Overview's Play has nothing to play (shell/set_overview.h)
+                context_.ui.overview_play = false;
+                if (!loaded->note.empty()) context_.notice(glyph, loaded->note);
+            }
             if (context_.kit_from == loaded->path && loaded->missing.empty()) context_.kit_from.clear(); // asked: kept for RESOLVE
         }
         for (const auto& m : store_->take_moves()) if (m.from == context_.project_path) context_.file_moved(m.to); // after a load: it may name the old path

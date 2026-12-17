@@ -117,8 +117,7 @@ std::string gone_text(Context& c, UiState::Ask kind, int target) {
 } // namespace
 
 void ask(Context& c, UiState::Ask kind, int target) {
-    c.ui.overview_way = -1; // a question of its own: the Set Overview's, if it is one, says so after (shell/set_overview.h)
-    if (acts_at_once(kind, asks_before_undoable())) { // D1-A: done, and undo brings it back
+    if (acts_at_once(kind, asks_before_undoable())) { // D1-A: done, and undo brings it back; a question open stays as it is
         c.ui.ask_target = target;
         const std::string gone = gone_text(c, kind, target);
         const unsigned pushes = c.edits.pushes;
@@ -126,6 +125,7 @@ void ask(Context& c, UiState::Ask kind, int target) {
         if (c.edits.pushes != pushes && !gone.empty()) c.undo_notice(ui::Icon::Trash, gone); // something went: what, with the undo keys
         return;
     }
+    c.ui.overview_way = -1; // the question replaced: the Set Overview's, if this is one, says so after (shell/set_overview.h)
     c.ui.ask = kind;
     c.ui.ask_target = target;
     c.ui.ask_pick = 0; // the wheel starts on CANCEL
