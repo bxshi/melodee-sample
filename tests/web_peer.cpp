@@ -9,6 +9,7 @@
 // The page takes port 80, or 8080 where that is held (web_app.h); here on loopback, where 127.0.0.1 may ask, 127.0.0.2
 // may not, and 127.0.0.3 not yet (Asker::Checking: the MPC checks whether it is the computer after all). Exits 77 where
 // it gets neither port.
+#include "melodee/net/page_access.h"
 #include "melodee/web/web_app.h"
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -134,6 +135,69 @@ int main(int argc, char** argv) {
     reply = ask("127.0.0.2", port, upload("refused.txt", 5), "hello", took);
     CHECK(status_is(reply, 403));
     CHECK(!fs::exists(card / "refused.txt"));
+
+    // Over a network (Asker::Pin): the PIN's page, and nothing else of it before the PIN.
+    uint64_t now = 1000;
+    melodee::net::PageAccess access([&] { return now; }), before([&] { return now; });
+    app.only_from([](uint32_t) { return Asker::Pin; });
+    auto get = [&](const std::string& path, const std::string& cookie = {}) {
+        return ask("127.0.0.2", port, "GET " + path + " HTTP/1.1\r\nHost: melodee.local\r\n"
+                   + (cookie.empty() ? "" : "Cookie: " + cookie + "\r\n") + "\r\n", "", took);
+    };
+    auto enter = [&](const std::string& pin) {
+        return ask("127.0.0.2", port, "POST /pin HTTP/1.1\r\nHost: melodee.local\r\nX-Melodee: 1\r\nContent-Length: "
+                   + std::to_string(pin.size()) + "\r\n\r\n", pin, took);
+    };
+    auto pin_page = [](const std::string& text) {
+        return status_is(text, 401) && text.find("text/html") != std::string::npos && text.find("inputmode=\"numeric\"") != std::string::npos;
+    };
+    const std::string pin_words = "{\"error\":\"Enter the PIN shown on the MPC\"}";
+    CHECK(status_is(get("/"), 403) && status_is(enter("123456"), 403)); // no PIN to ask for: refused
+    app.use_access(&access);
+    for (auto path : {"/", "/files", "/docs/quickstart"}) CHECK(pin_page(get(path)));
+    for (auto path : {"/status", "/list?path=", "/file?path=asked.txt", "/plugins", "/mirror", "/app.js", "/modules.js", "/schwung/state", "/nothing"}) {
+        reply = get(path);
+        CHECK(status_is(reply, 401) && reply.find(pin_words) != std::string::npos);
+    }
+    CHECK(get("/").find(access.pin()) == std::string::npos);
+    reply = ask("127.0.0.2", port, upload("refused.txt", uint64_t(100) << 20), "", took);
+    CHECK(status_is(reply, 401) && took < 3 && !fs::exists(card / "refused.txt") && !fs::exists(card / ".melodee-upload.part"));
+    CHECK(status_is(ask("127.0.0.2", port, "POST /delete?path=asked.txt HTTP/1.1\r\nHost: localhost\r\nX-Melodee: 1\r\nContent-Length: 0\r\n\r\n", "", took), 401));
+    CHECK(fs::exists(card / "asked.txt"));
+    const std::string wrong = access.pin() == "000000" ? "000001" : "000000";
+    CHECK(status_is(enter(std::string(17, '1')), 400));
+    for (int i = 0; i < 5; ++i) {
+        reply = enter(wrong);
+        CHECK(status_is(reply, 401) && reply.find("Set-Cookie") == std::string::npos);
+    }
+    reply = enter(access.pin());
+    CHECK(status_is(reply, 429) && reply.find("Too many wrong PINs. Try again in a minute") != std::string::npos);
+    now += 60000;
+    reply = enter(access.pin());
+    const std::string mark = "\r\nSet-Cookie: melodee=";
+    const size_t at = reply.find(mark);
+    CHECK(status_is(reply, 200) && at != std::string::npos);
+    const std::string token = at == std::string::npos ? "" : reply.substr(at + mark.size(), 32);
+    CHECK(reply.find(mark + token + "; Path=/; HttpOnly; SameSite=Strict\r\n") != std::string::npos);
+    CHECK(status_is(get("/status", "melodee=" + token), 200) && get("/status", "melodee=" + token).find("\"version\":\"test\"") != std::string::npos);
+    CHECK(status_is(ask("127.0.0.2", port, "POST /upload?path=&name=in.txt HTTP/1.1\r\nHost: localhost\r\nX-Melodee: 1\r\nCookie: melodee=" + token
+                        + "\r\nContent-Length: 5\r\n\r\n", "hello", took), 200) && fs::exists(card / "in.txt"));
+    // A cookie from before a restart: the PIN's page again, no error.
+    std::string old;
+    CHECK(before.enter(before.pin(), old) == melodee::net::PageAccess::Entry::In);
+    CHECK(pin_page(get("/", "melodee=" + old)));
+    access.renew(); // NEW PIN
+    CHECK(pin_page(get("/", "melodee=" + token)) && status_is(get("/status", "melodee=" + token), 401));
+    app.only_from([](uint32_t) { return Asker::Yes; }); // back on the cable: no PIN, and the PIN's page still open gets on
+    CHECK(status_is(get("/status"), 200) && status_is(enter("123456"), 200));
+
+    // Who is asked for it (asker_for()): nobody on the MPC itself, everyone else while there is a network.
+    int asked_cable = 0;
+    const auto cable = [&](uint32_t) { ++asked_cable; return Asker::Checking; };
+    for (bool network : {true, false}) CHECK(asker_for(address("127.0.0.1"), network, cable) == Asker::Yes);
+    CHECK(asker_for(address("192.168.1.9"), true, cable) == Asker::Pin && asker_for(address("192.168.155.2"), true, cable) == Asker::Pin);
+    CHECK(asker_for(0, true, cable) == Asker::Pin && asked_cable == 0);
+    CHECK(asker_for(address("192.168.155.2"), false, cable) == Asker::Checking && asked_cable == 1);
 
     // No rule (melodee-move, where nothing else reaches the page): whoever reaches it.
     app.only_from({});

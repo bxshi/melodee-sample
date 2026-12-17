@@ -28,7 +28,7 @@ WEB_OBJECTS = OBJECTS + ["melodee/web/schwung_routes.o", "melodee/web/web_server
                          "melodee/ui/font_data.o"]
 QUICKJS = [f"quickjs/{n}.o" for n in ("quickjs", "dtoa", "libregexp", "libunicode", "cutils")]
 PEER_OBJECTS = WEB_OBJECTS + ["melodee/web/web_app.o", "melodee/web/card_files.o", "melodee/web/mdns.o",
-                              "melodee/plugin/plugin_files.o"]
+                              "melodee/net/page_access.o", "melodee/plugin/plugin_files.o"]
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "the server uses Linux socket calls")

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #pragma once
+#include "melodee/net/page_access.h"
 #include "melodee/web/mdns.h"
 #include "melodee/web/schwung_routes.h"
 #include "melodee/web/web_server.h"
@@ -52,8 +53,14 @@ struct Facts {
 };
 
 // Who asks, as only_from()'s rule answers: one the page answers; one refused; one refused for now, as the MPC checks
-// whether it is the computer after all (net/usb_lease.h Peer::Checking): told to try again in a moment.
-enum class Asker { Yes, No, Checking };
+// whether it is the computer after all (net/usb_lease.h Peer::Checking): told to try again in a moment; or one on a
+// network, answered once it gave the PIN the MPC shows (net/page_access.h).
+enum class Asker { Yes, No, Checking, Pin };
+
+// The rule with a network in it: while there is one (the USB-C port is a USB host, or a USB Ethernet adapter is online)
+// everyone but the MPC itself is asked for the PIN, whatever the address: a home network can have the MPC's own range.
+// Else the computer's cable decides, as `cable` says.
+Asker asker_for(uint32_t peer, bool network, const std::function<Asker(uint32_t)>& cable);
 
 class WebApp {
 public:
@@ -70,9 +77,12 @@ public:
     // Any thread: who may ask (Request::peer, as the MPC's lease says: net/usb_lease.h may_ask()); anyone else is
     // refused (403) before any route, page or upload body. Unset (melodee-move, the tests): whoever reaches it.
     void only_from(std::function<Asker(uint32_t peer)> rule);
+    // Any thread: the PIN and the sessions, for whom the rule answers Pin; it outlives the page. null: they are refused.
+    void use_access(net::PageAccess* pins) { access = pins; }
 
 private:
     Reply handle(const Request& request, const Body& body);
+    bool ask_pin(const Request& request, const Body& body, Reply& reply); // true: `reply` is the answer, no session yet
     Reply status();
     Reply plugins();
     Reply mirror(); // /mirror: on to Screen Mirror's own page at its port, or why there is none
@@ -93,6 +103,7 @@ private:
     std::string note;
     std::atomic<bool> rescan {false}, files_changed {false};
     std::atomic<schwung::Manager*> manager {nullptr};
+    std::atomic<net::PageAccess*> access {nullptr};
     std::function<Asker(uint32_t)> allowed; // under `lock`; empty: anyone
     bool closing = false; // under `lock`
 };

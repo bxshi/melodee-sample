@@ -5,6 +5,7 @@
 #include "melodee/web/web_bundle.h"
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/shell/update.h"
+#include <arpa/inet.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <chrono>
@@ -113,6 +114,85 @@ void WebApp::only_from(std::function<Asker(uint32_t)> rule) {
     allowed = std::move(rule);
 }
 
+Asker asker_for(uint32_t peer, bool network, const std::function<Asker(uint32_t)>& cable) {
+    if ((ntohl(peer) >> 24) == 127) return Asker::Yes;
+    return network ? Asker::Pin : cable(peer);
+}
+
+namespace {
+const char* const pin_words = "Enter the PIN shown on the MPC";
+const char* const wait_words = "Too many wrong PINs. Try again in a minute";
+
+// The PIN's page. It carries its style and script: the bundle is behind the PIN. Colours as app.css has them.
+const char* const pin_page = R"html(<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Melodee</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #17141F; color: #F3EEF8; color-scheme: dark;
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+form { width: min(340px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 14px; padding: 24px; background: #221E2C; border-radius: 14px; }
+label { font-size: 18px; font-weight: 500; }
+p { margin: 0; color: #9A93A8; font-size: 14px; }
+input { width: 100%; padding: 12px; font: 500 30px/1.2 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .2em; text-align: center;
+  color: inherit; background: #17141F; border: 1px solid #5A5468; border-radius: 10px; }
+button { padding: 13px; font: inherit; font-weight: 600; color: #17141F; background: #FF7A5C; border: 0; border-radius: 10px; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid #BFE3FF; outline-offset: 2px; }
+#say { min-height: 1.5em; color: #FFC145; }
+</style></head><body>
+<form id="form"><label for="pin">Enter the PIN shown on the MPC</label><p>Settings, SYSTEM, NETWORK</p>
+<input id="pin" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength="6" required autofocus>
+<button id="go">Open</button><p id="say" role="alert"></p></form>
+<script>
+const form = document.getElementById("form"), pin = document.getElementById("pin"), go = document.getElementById("go"), say = document.getElementById("say");
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  go.disabled = true; say.textContent = "";
+  try {
+    const reply = await fetch("/pin", {method: "POST", headers: {"X-Melodee": "1"}, body: pin.value});
+    if (reply.ok) { location.reload(); return; }
+    const told = await reply.json().catch(() => ({}));
+    say.textContent = reply.status === 401 ? "Wrong PIN" : told.error || "Failed";
+  } catch (error) { say.textContent = "The MPC stopped answering"; }
+  go.disabled = false; pin.select();
+});
+</script></body></html>
+)html";
+} // namespace
+
+bool WebApp::ask_pin(const Request& request, const Body& body, Reply& reply) {
+    net::PageAccess* pins = access.load();
+    if (!pins) { reply = fail(403, "Only the computer joined to the MPC by its cable"); return true; }
+    if (request.method == "POST" && request.path == "/pin") {
+        char text[16];
+        if (request.length == 0 || request.length > sizeof text) { reply = fail(400, pin_words); return true; }
+        // Its few bytes come together; one that sends them slowly does not hold the page from the others for long.
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        size_t have = 0;
+        while (have < request.length) {
+            const long got = body(text + have, size_t(request.length) - have);
+            if (got <= 0 || (have += size_t(got), have < request.length && std::chrono::steady_clock::now() > end)) {
+                reply = fail(400, pin_words);
+                return true;
+            }
+        }
+        std::string token;
+        switch (pins->enter(std::string(text, have), token)) {
+        case net::PageAccess::Entry::Wrong: reply = fail(401, pin_words); return true;
+        case net::PageAccess::Entry::Wait: reply = fail(429, wait_words); return true;
+        case net::PageAccess::Entry::In: break;
+        }
+        reply = {200, "application/json; charset=utf-8", "{}"};
+        reply.cookie = "melodee=" + token + "; Path=/; HttpOnly; SameSite=Strict";
+        return true;
+    }
+    const auto cookies = request.headers.find("cookie");
+    if (cookies != request.headers.end() && pins->known(cookies->second)) return false;
+    const bool page = request.method != "POST" && bundled(request.path).type.rfind("text/html", 0) == 0;
+    reply = page ? Reply {401, "text/html; charset=utf-8", pin_page} : fail(401, pin_words);
+    return true;
+}
+
 Reply WebApp::handle(const Request& request, const Body& body) {
     std::function<Asker(uint32_t)> rule;
     {
@@ -122,8 +202,12 @@ Reply WebApp::handle(const Request& request, const Body& body) {
     const Asker asker = rule ? rule(request.peer) : Asker::Yes;
     if (asker == Asker::Checking)
         return fail(403, "Checking that this is the computer joined to the MPC by its cable: try again in a moment");
-    if (asker != Asker::Yes) return fail(403, "Only the computer joined to the MPC by its cable");
+    if (asker == Asker::Pin) {
+        if (Reply reply; ask_pin(request, body, reply)) return reply;
+    } else if (asker != Asker::Yes) return fail(403, "Only the computer joined to the MPC by its cable");
     const bool get = request.method == "GET" || request.method == "HEAD";
+    // The PIN's page, open since before the cable was back: no PIN any more, so its Open gets on.
+    if (request.method == "POST" && request.path == "/pin") return {200, "application/json; charset=utf-8", "{}"};
     if (Reply reply; modules_request(manager.load(), current().card_lent, request, body, reply)) return reply;
     if (get && request.path == "/status") return status();
     if (get && request.path == "/plugins") return plugins();
