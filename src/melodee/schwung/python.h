@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #pragma once
+#include "melodee/schwung/sha256.h"
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -38,11 +39,6 @@ constexpr uint64_t python_on_card = 42'959'609;
 bool needs_python(const std::string& id);
 // Whether `folder` (a module's) holds the Python this Melodee puts there.
 bool has_python(const std::string& folder);
-
-// SHA-256, lower-case hex: of `n` bytes; of what the open file `fd` holds from where it is (empty, with `why`, where it
-// cannot be read).
-std::string sha256_hex(const void* data, size_t n);
-std::string sha256_of(int fd, std::string& why);
 
 // What preparing it takes in RAM at the most, for mpc_device.h fits_in_memory(): measured with Webstream 0.5.1, the
 // release's copy 27.4 MB, its parts kept 34.4, the zip 10.8, yt-dlp 11.0, the program at its largest 52 (resident).

@@ -2,8 +2,10 @@
 # Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 """Ellic Studio's plug-in list: reading it and checking its signature (src/melodee/store/list.h), by
 tests/store/list_tests.cpp against the site's own list (tests/store/plugins.json and .sig, a copy of the site's
-src/data/plugin-list/) and a key made here. Built with the host's c++ against JUCE's core (compiled once into
-build/store-host/), so it runs on the Mac and on Linux without the device's objects or Docker.
+src/data/plugin-list/) and a key made here; and installing, updating and removing a plug-in's folder, with a cut at
+each step (src/melodee/store/plugin_installer.h), by tests/store/installer_tests.cpp with zips made here. Built with
+the host's c++ against JUCE's core (compiled once into build/store-host/), so it runs on the Mac and on Linux
+without the device's objects or Docker.
 
 The signature checks need an openssl with -rawin (OpenSSL 3): $MELODEE_OPENSSL, else the first of `openssl` and
 Homebrew's openssl@3 that has it. macOS's own is LibreSSL and has not."""
@@ -14,6 +16,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 JUCE = ROOT / "build/deps/JUCE/modules"
@@ -22,6 +25,7 @@ DEFINES = ["-DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1", "-DJUCE_STANDALONE_APPLIC
            "-DJUCE_WEB_BROWSER=0", "-DNDEBUG"]
 FLAGS = ["-std=c++17", "-O1", "-pthread", "-Wall", "-Wextra", "-Werror", "-I" + str(ROOT / "src"), "-I" + str(JUCE), *DEFINES]
 SOURCES = ["src/melodee/store/list.cpp", "tests/store/list_tests.cpp"]
+INSTALLER_SOURCES = ["src/melodee/store/plugin_installer.cpp", "src/melodee/store/list.cpp", "tests/store/installer_tests.cpp"]
 MAC = platform.system() == "Darwin"
 LINK = ["-lz", "-framework", "Cocoa", "-framework", "IOKit", "-framework", "Security", "-framework", "Carbon"] if MAC \
     else ["-ldl", "-lrt"]
@@ -94,6 +98,68 @@ class ListTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("all checks passed", done.stdout)
         self.assertEqual(list(run.iterdir()), [], "openssl's folder is removed")
+
+
+def installer_zips(folder):
+    """The zips installer_tests.cpp installs: two versions of the plug-in Good, panels, and ones to refuse."""
+    def make(name, entries):
+        with zipfile.ZipFile(folder / (name + ".zip"), "w", zipfile.ZIP_DEFLATED) as z:
+            for entry, data in entries:
+                z.writestr(entry, data)
+
+    def version(v, top="Good/"):
+        return [(top + "lib/good.so", "library " + v), (top + "plugin.json", v), (top + f"only-{v}.txt", v),
+                (top + "Modules/factory.mmod", "factory " + v), (top + "SysEx/", "")]
+
+    def link(name, to):
+        info = zipfile.ZipInfo(name)
+        info.create_system = 3
+        info.external_attr = 0o120777 << 16
+        return info, to
+
+    two = version("two")
+    make("one", version("one") + [("__MACOSX/Good/._plugin.json", "mac"), ("Good/._plugin.json", "mac"), ("Good/.DS_Store", "mac")])
+    make("two", two)
+    make("flat", version("one", top=""))
+    for v in ("one", "two"):
+        make("panels-" + v, [("Good Panel/", ""), ("Good Panel/screen.json", "panel " + v), (f"Good Panel/{v}.txt", v),
+                             ("Other Panel/screen.json", "other")])
+    make("panel-dotdot", [("Good Panel/screen.json", "bad"), ("Good Panel/../../out.txt", "out")])
+    # The bad entry last: nothing may have been written before it is seen.
+    make("dotdot", two + [("Good/../../../../out.txt", "out")])
+    make("absolute", two + [("/out.txt", "out")])
+    make("link", two + [link("Good/link", "lib/good.so")])
+    make("colon", two + [("Good/a:b.txt", "x")])
+    make("backslash", two + [("Good/a\\b.txt", "x")])
+    make("trailing-dot", two + [("Good/a./b.txt", "x")])
+    make("no-library", two[1:])
+    make("other-library", [("Good/lib/good.so", "library six")] + two[1:])
+    make("other-folder", version("two", top="Bad/"))
+    make("twice", two + [("Good/PLUGIN.json", "x")])
+    make("file-and-folder", two + [("Good/plugin.json/x", "x")])
+    make("big", [("Good/lib/big.bin", bytes(128 << 20))] + two)
+    (folder / "garbage.zip").write_bytes(b"no zip at all" * 100)
+    # An entry's data damaged, the directory whole.
+    make("damaged", [("Good/data.txt", os.urandom(50000).hex())] + two)
+    data = bytearray((folder / "damaged.zip").read_bytes())
+    data[1000:40000] = bytes(39000)
+    (folder / "damaged.zip").write_bytes(data)
+
+
+class InstallerTests(unittest.TestCase):
+    def test_installer(self):
+        if not JUCE.is_dir():
+            self.skipTest("JUCE is not in build/deps")
+        work = Path(tempfile.mkdtemp(prefix="melodee-store-"))
+        self.addCleanup(shutil.rmtree, work, True)
+        binary, zips, cards = work / "installer_tests", work / "zips", work / "cards"
+        zips.mkdir()
+        cards.mkdir()
+        installer_zips(zips)
+        subprocess.run(["c++", *FLAGS, *[str(ROOT / s) for s in INSTALLER_SOURCES], *juce_objects(), *LINK, "-o", str(binary)], check=True)
+        done = subprocess.run([str(binary), str(zips), str(cards)], capture_output=True, text=True, timeout=600)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("all checks passed", done.stdout)
 
 
 if __name__ == "__main__":

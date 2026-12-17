@@ -46,6 +46,13 @@ struct List {
 // keep under folder, with no absolute path, "..", or name the card's exFAT cannot hold in them.
 bool read_list(const std::string& json, List& out, std::string& why);
 
+// What read_list() takes an id, a path and a name by, for what installs an entry too (plugin_installer.h). id_ok():
+// lower-case letters, digits and dashes. path_ok(): relative, each name in it one exFAT can hold, none "." or "..".
+// folded(): a name as exFAT compares it, without regard to case.
+bool id_ok(const std::string& id);
+bool path_ok(const std::string& path);
+std::string folded(const std::string& name);
+
 // Whether `signature` (the 64 raw bytes of an Ed25519 signature) is of `json` under the public key `key_pem`. Runs
 // `openssl pkeyutl -verify -pubin -rawin`, as base/install/sd-update.sh does: it writes the three to a new folder
 // (mode 0700) in `run_folder`, which must exist, and removes it afterwards. $MELODEE_OPENSSL, where set, names the

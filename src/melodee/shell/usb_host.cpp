@@ -99,7 +99,7 @@ namespace {
 // at start, so the row's Off is true, and again at exit, so SSH and the stock app find the gadget bound.
 UsbHost::UsbHost() {
     std::string mode = read_usb_mode();
-    if (mode == "on" || mode == "otg")
+    if (mode == "on" || mode == "otg" || gadget_network_out()) // out: it stopped between the two
         usb_host_set("off");
 }
 
@@ -167,6 +167,7 @@ std::string UsbHost::usb_host_set(const std::string& mode) {
     // Unbind the gadget (the dwc3 refuses a role change while bound). Bound again below.
     std::string found = find_gadget();
     if (!found.empty()) gadget = found;
+    std::string error;
     auto bind = [&] { return !gadget.empty() && write_line(fs::path(gadget) / "UDC", usb_gadget); };
     if (!gadget.empty() && read_line(fs::path(gadget) / "UDC") == usb_gadget)
         write_line(fs::path(gadget) / "UDC", "");
@@ -174,7 +175,15 @@ std::string UsbHost::usb_host_set(const std::string& mode) {
     // Allow 200 ms for the unbind to take effect
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
+    // Its network interface must not outlive the device it hangs on: listing the interfaces would then stop firmware
+    // 1.3's kernel (drivers/usb_gadget.h). No switch when it will not go.
+    if (mode == "on" && !gadget_take_network_out(error)) {
+        bind();
+        return "ERR " + error;
+    }
+
     if (!write_usb_mode(mode)) {
+        gadget_put_network_back(error);
         bind();
         return "ERR role couldn't be changed";
     }
@@ -184,6 +193,7 @@ std::string UsbHost::usb_host_set(const std::string& mode) {
 
     // Confirm that the kernel applied the requested role
     if (read_usb_mode() != mode) {
+        if (read_usb_mode() != "on") gadget_put_network_back(error);
         bind();
         return "ERR role couldn't be changed";
     }
@@ -194,6 +204,9 @@ std::string UsbHost::usb_host_set(const std::string& mode) {
         bind();
         return "OK on";
     }
+
+    // The computer's link again, as it was; audio and MIDI are bound below whether or not it came back.
+    gadget_put_network_back(error);
 
     // Back to a device: dwc3 adds its UDC again only once its gadget side is up, which can be after
     // `mode` already reads `device`. Bind until it takes, and say so when it never does.

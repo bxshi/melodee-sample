@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+#pragma once
+#include "melodee/store/list.h"
+#include <atomic>
+#include <cstdint>
+#include <string>
+
+// The list's plug-ins on the card: what is there, and installing, updating and removing one, each a step the card can
+// lose power after. `card` is the card's top folder: plug-ins are in <card>/Melodee/Plugins, their companion panels in
+// <card>/Melodee/Plugin Screens. Both are made where missing, never Melodee itself or anything above it: a card that
+// has gone leaves its mount point, the MPC's own storage. One thread, one call at a time, never the audio thread.
+//
+// The work is done in Melodee/Plugins/.melodee-store (a dot first: the plug-in picker passes it by):
+//   new/<id>, new/<id>.panel    the new version and its panel, unpacked; its own names until they are moved into place
+//   old/<id>, old/<id>.panel    what they replace, or what is being removed
+//   <id>.json                   the note: which folders the change is of. There from before the first rename until
+//                               the change is done, so a new/<id> no note names was never moved, and can go.
+// Each step is on the card (syncfs) before the next relies on it. A change is of two folders, the plug-in's and its
+// panel's, and is made by renames: the panel's old folder aside, the plug-in's old folder aside, the new plug-in into
+// place, the new panel into place. The plug-in's own folder going aside is the point of no return: a change cut before
+// it is undone, one cut after it is finished, by finish_interrupted(). The install itself ends through the same code.
+//
+// exFAT keeps no journal: a power cut inside a rename can leave a folder under both names, sharing what it holds
+// (removing one damages the other), or under neither. So a file .melodee-change, holding the note's token, is in the
+// new folder before it is moved into place, and in a folder being removed before it is set aside: two folders are
+// known to be two, and the old one removed, only where one has it and the other has not. What cannot be told apart (a
+// rename torn, a plug-in copied there by hand after a cut, a note that cannot be read) is left as it is, nothing
+// removed, and every change of that plug-in is refused, `why` saying what to do; other plug-ins are not held up.
+//
+// MELODEE_STORE_CUT=<step> (the tests) ends the process at a step, as a pulled card would: unpacked, kept, noted,
+// panel-aside, aside, placed, panel, dropped, unmarked; removing:<n> once the n-th entry it removes is gone
+// (removing:<n>:reverse takes each folder's entries last name first).
+namespace store {
+
+enum class OnCard : uint8_t { Absent, Same, Other }; // Other: there, not this version's library
+struct Placed {
+    OnCard state = OnCard::Absent;
+    std::string folder; // absolute; empty where Absent
+};
+// The plug-in's copy on the card: at entry.folder, else directly in Plugins under its last name (copied there by
+// hand). Same: its library has the entry's size and SHA-256 (read only where the size is right). Other: the folder
+// holds any .so or .clap, at any depth, but not that library, or it cannot be read. Absent: no folder, or one holding
+// neither (what remove_plugin() leaves).
+Placed placed(const std::string& card, const Entry& entry);
+
+// Installs or updates the plug-in from `zip`, whose SHA-256 the caller has checked. An update goes where placed() finds
+// the copy; a new install at entry.folder, taking over what a removal left there. The zip's layout is plugin_files.h
+// unzip_plugins()'s: one top folder, else a folder named for the zip (the release's name, as in entry.url), a Mac's
+// extras left out; it must come to the last name of entry.folder. Each entry.keep folder is copied whole from the copy
+// there into the new one, in place of what the zip has of it; everything else of the old one goes.
+// Refused, with `why`, and what is on the card untouched: an entry of the zip that is a link, has an absolute path, "..",
+// or a name exFAT cannot hold, or is there twice; a zip without entry.library.path, or with another library than the
+// entry's; less room than the plug-in takes (entry.card at the least) and 64 MiB; a folder there that holds no
+// plug-in but files that are not in `keep`; a change of the plug-in left in doubt.
+// `panels`: the panels' zip, empty for none; only entry.panel's folder of it is used, in place of one already there.
+// `stop` set before the first rename: false, `why` "stopped", and what was unpacked is left for finish_interrupted()
+// (the card may be going). After it, the change is finished.
+// True with `why` set: the plug-in is in, and its panel is not, or the change could not be finished.
+bool install_plugin(const std::string& card, const Entry& entry, const std::string& zip, const std::string& panels,
+                    const std::atomic<bool>& stop, std::string& why);
+
+// Removes the copy placed() finds, and the entry's panel. entry.keep folders with files in them stay (as a folder
+// holding copies of them alone, put in place as an update is: it needs that room on the card, and 4 MiB), empty ones go, and so
+// does the folder the plug-in was in (GreasyCratez) once it is empty. True with `why` as install_plugin().
+bool remove_plugin(const std::string& card, const Entry& entry, std::string& why);
+
+// Finishes or undoes what a cut or a stop left (above). At a card's arrival; install_plugin() and remove_plugin() call
+// it first. Safe without a card, and again at any time no install runs.
+void finish_interrupted(const std::string& card);
+
+} // namespace store

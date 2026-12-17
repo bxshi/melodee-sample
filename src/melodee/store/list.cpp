@@ -76,7 +76,7 @@ std::string shown(std::string text, size_t most) {
 // A whole number from 0 up, as JSON writes one (7 or 7.0); not a string, a fraction, a negative or beyond 2^53.
 bool whole(const juce::var& value, uint64_t& out) {
     if (value.isInt() || value.isInt64()) {
-        const auto number = int64_t(value);
+        const auto number = juce::int64(value); // not int64_t: on Linux it is another type, and the cast ambiguous
         if (number < 0) return false;
         out = uint64_t(number);
         return true;
@@ -88,13 +88,6 @@ bool whole(const juce::var& value, uint64_t& out) {
     return true;
 }
 
-// Letters, digits and dashes, in lower case: an id is also a name in a URL and in the state.
-bool id_ok(const std::string& id) {
-    if (id.empty() || id.size() > most_id) return false;
-    for (unsigned char c : id)
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false;
-    return true;
-}
 // One name exFAT can hold (and the card's Linux driver as well): not empty, "." or "..", no control character, none
 // of / \ : * ? " < > |, not ending in a space or a dot, at most 255 UTF-16 units.
 bool name_ok(const std::string& name) {
@@ -109,17 +102,6 @@ bool name_ok(const std::string& name) {
         if ((c & 0xc0) != 0x80) units += c >= 0xf0 ? 2 : 1; // a four-byte character is two units
     }
     return units <= 255;
-}
-// A path of such names, relative: no leading or trailing '/', no empty part.
-bool path_ok(const std::string& path) {
-    if (path.empty() || path.size() > most_path) return false;
-    size_t from = 0;
-    for (;;) {
-        const auto slash = path.find('/', from);
-        if (!name_ok(path.substr(from, slash == std::string::npos ? std::string::npos : slash - from))) return false;
-        if (slash == std::string::npos) return true;
-        from = slash + 1;
-    }
 }
 // Where a release zip is: GitHub's, in characters a URL and a request line carry as they are.
 bool url_ok(const std::string& url) {
@@ -197,9 +179,6 @@ void read_panels(const juce::var& value, decltype(List::panels)& out) {
     out = std::move(panels);
 }
 
-// A name as exFAT compares it: without regard to case.
-std::string folded(const std::string& name) { return juce::String::fromUTF8(name.data(), int(name.size())).toLowerCase().toStdString(); }
-
 // A folder made for one check, and gone after it, whatever happened.
 class PrivateFolder {
 public:
@@ -237,6 +216,24 @@ private:
 };
 
 } // namespace
+
+bool id_ok(const std::string& id) {
+    if (id.empty() || id.size() > most_id) return false;
+    for (unsigned char c : id)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false;
+    return true;
+}
+bool path_ok(const std::string& path) {
+    if (path.empty() || path.size() > most_path) return false;
+    size_t from = 0;
+    for (;;) {
+        const auto slash = path.find('/', from);
+        if (!name_ok(path.substr(from, slash == std::string::npos ? std::string::npos : slash - from))) return false;
+        if (slash == std::string::npos) return true;
+        from = slash + 1;
+    }
+}
+std::string folded(const std::string& name) { return juce::String::fromUTF8(name.data(), int(name.size())).toLowerCase().toStdString(); }
 
 bool read_list(const std::string& json, List& out, std::string& why) {
     out = {};
