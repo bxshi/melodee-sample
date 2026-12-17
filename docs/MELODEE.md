@@ -3820,8 +3820,9 @@ MPC itself gives a PIN first (`net/page_access.*`, `web_app.h`
 and another at each start. `POST /pin` answers with a session cookie; five
 wrong ones close it for a minute; NEW PIN ends every session. Screen
 Mirror's stream asks the same rule (base `set_mirror_access()`), again each
-second while it is open. File sharing and SSH stay on the USB-C cable's
-network.
+second while it is open. File sharing stays on the USB-C cable's
+network, and so does SSH on firmware 1.3 (not tried on 1.4, whose kernel
+leaves `usb0` there while the port is a host).
 
 Uploads need the card on the MPC (not mounted on a computer). The server
 (`web/web_server.*`) serves one request at a time and refuses a Host that is

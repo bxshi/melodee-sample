@@ -73,6 +73,7 @@ std::string ScreenReader::page_name(PageId page) {
     case PageId::Punch: return "Pad FX";
     case PageId::SettingsPage: return "Setup";
     case PageId::System: return "System";
+    case PageId::Network: return "Network";
     case PageId::PadFx: return "Pad effects";
     case PageId::TimeCorrect: return "Quantize";
     case PageId::StepEdit: return "Step edit";

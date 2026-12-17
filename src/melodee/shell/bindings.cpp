@@ -1626,7 +1626,7 @@ std::array<Binding, 3> base_bindings(const Project& project, const UiState& ui, 
         if (!count) return {};
         return {Binding {Kind::MidiRow, int16_t(row), 0, int(count) - 1, int(midi_row_choice(ui.settings, track, row))}, Binding {}, Binding {}};
     }
-    case PageId::System: return {};
+    case PageId::System: case PageId::Network: return {};
     case PageId::UsbDevice: { // K1 where the main mix plays, K2 the device's out level, K3 its in gain (Settings rows)
         auto row = [&](unsigned r) { return Binding {Kind::SettingRow, int16_t(r), 0, int(ui.settings.choices(r)) - 1, int(ui.settings.choice(r))}; };
         return {row(Settings::UsbDevOut), row(Settings::UsbDevLevel), row(Settings::UsbDevGain)};

@@ -329,6 +329,11 @@ void bindings() {
     UiState ui;
     Pattern pattern;
     ui.stage_sub[0] = 2; // a MIDI track's Stage B1 CC: its three controllers
+    for (PageId page : {PageId::System, PageId::Network}) { // pages with no cards: a knob turned there changes nothing
+        UiState none;
+        none.page = page;
+        for (const auto& binding : page_bindings(project, none, pattern)) CHECK(binding.kind == Binding::Kind::None);
+    }
     auto stage = page_bindings(project, ui, pattern);
     CHECK(stage[0].kind == Binding::Kind::Param && stage[0].id == midi_track::Cc1);
     CHECK(stage[0].at(0) == 0 && stage[0].at(127) == 127 && stage[0].at(64) == 64);
