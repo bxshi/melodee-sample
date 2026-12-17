@@ -123,9 +123,9 @@ bool write_whole_at(int folder, const std::string& name, const std::string& text
     const int file = ::openat(folder, part.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
     if (file < 0) return false;
     int error = 0;
-    const bool ok = write_all(file, text.data(), text.size(), error) && ::close(file) == 0;
-    if (!ok) ::close(file);
-    if (ok && ::renameat(folder, part.c_str(), folder, name.c_str()) == 0) return true;
+    const bool wrote = write_all(file, text.data(), text.size(), error);
+    const bool closed = ::close(file) == 0; // once, whatever it says: its number may be another thread's file after
+    if (wrote && closed && ::renameat(folder, part.c_str(), folder, name.c_str()) == 0) return true;
     ::unlinkat(folder, part.c_str(), 0);
     return false;
 }

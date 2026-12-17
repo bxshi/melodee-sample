@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cerrno>
 #include <climits>
 #include <cstdint>
 #include <cstdio>
@@ -64,6 +65,34 @@ extern "C" int fsync(int fd) {
         synced.emplace_back(path, size_t(length));
     }
     static const auto real = reinterpret_cast<int (*)(int)>(::dlsym(RTLD_NEXT, "fsync"));
+    return real(fd);
+}
+
+// This program's close() too: while `fail_close` is set, the next file in a manager-cache folder written beside its
+// place (a .part) is closed and said not to be, as a card error may (EIO): the number is free from there, so a close
+// of it again before anything has it is counted in `closed_twice`.
+std::atomic<bool> fail_close {false};
+std::atomic<int> closed_twice {0};
+thread_local int failed_close = -1;
+extern "C" int close(int fd) {
+    static const auto real = reinterpret_cast<int (*)(int)>(::dlsym(RTLD_NEXT, "close"));
+    if (fd >= 0 && fd == failed_close) {
+        failed_close = -1;
+        if (::fcntl(fd, F_GETFD) < 0) ++closed_twice; // nothing has it: closed again
+    }
+    char link[64], path[PATH_MAX];
+    std::snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    if (fail_close.load() && fd >= 0) {
+        const auto length = ::readlink(link, path, sizeof path - 1);
+        const std::string name(path, length > 0 ? size_t(length) : 0);
+        if (name.find("/manager-cache/") != std::string::npos && name.size() > 5 && name.compare(name.size() - 5, 5, ".part") == 0
+            && fail_close.exchange(false)) {
+            real(fd);
+            failed_close = fd;
+            errno = EIO;
+            return -1;
+        }
+    }
     return real(fd);
 }
 
@@ -1813,6 +1842,28 @@ void test_catalog_fetched() {
 // Installing, needs first; removing, refused while needed; the release asset when there is no release.json; an update
 // cut part-way, the network hook's answers; update all; an uploaded archive; a success with a reason; and without a
 // card, nothing at all.
+// Issue 7 of the final review: a copy of the catalog into the manager's cache whose close() fails (a card error) is
+// closed once, never again (its number may be another thread's file by then), and the copy is not kept.
+void test_close_once() {
+    const fs::path card = fresh_card("close-card"), cache = card / "Melodee/Schwung/manager-cache";
+    get(plain_site + "/clear");
+    schwung::Manager manager(schwung::schwung_sources(), test_limits());
+    manager.set_view([](const std::string& top) { return top.empty() ? top : top + "/Melodee/Schwung"; });
+    closed_twice = 0;
+    fail_close = true;
+    manager.start();
+    CHECK(manager.running());
+    if (!manager.running()) { fail_close = false; return; }
+    manager.set_card(card.string());
+    CHECK(wait_until([&] { return bool(state_of(manager)["catalog"]["live"]) && !fail_close; }));
+    manager.stop();
+    CHECK(!fail_close && closed_twice == 0);
+    if (closed_twice) std::cerr << "a cache copy closed again after its close failed: " << closed_twice << " time(s)\n";
+    fail_close = false;
+    std::error_code e;
+    for (const auto& f : fs::directory_iterator(cache, e)) CHECK(f.path().extension() != ".part"); // none left beside
+}
+
 void test_manager_jobs() {
     get(plain_site + "/clear");
     control("fake=good");
@@ -2240,6 +2291,7 @@ int main(int argc, char** argv) {
         handshake_site = handshake;
         test_fetch();
         test_catalog_fetched();
+        test_close_once();
         test_manager_jobs();
         test_card_comes_and_goes();
         test_limits_and_room();
