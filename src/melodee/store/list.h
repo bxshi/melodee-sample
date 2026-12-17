@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Ellic Studio's plug-in list as ellicstudio.com serves it (/releases/list/plugins.json, signed with Melodee's
+// release key, the signature beside it as plugins.json.sig): the plug-ins whose release zips Melodee can install.
+// Text in, values out: no network and no card here. Every byte comes from the internet, so read_list() is only to be
+// called on text signature_ok() has accepted, and still takes nothing on trust: an entry whose url, hash, id or
+// names could do harm (a path out of Melodee/Plugins, a name the card cannot hold, a link that is not GitHub's) is
+// left out whole.
+namespace store {
+
+// What a list is read to at the most: its entries (the rest is left out) and its text in bytes (a longer one is
+// refused before it is parsed).
+constexpr size_t most_entries = 4096, most_bytes = 8 << 20;
+
+struct Library {
+    std::string path, sha256; // path: in Melodee/Plugins, inside the entry's folder
+    uint64_t size = 0;        // of the main library; with sha256, how an installed copy is known to be this version
+};
+struct Entry {
+    // type: "instrument" or "effect"; group: empty, or the folder the effect is listed in ("GreasyCratez"); url:
+    // the release zip on GitHub, with its sha256 and size; card: bytes once unpacked; folder: relative to
+    // Melodee/Plugins; needs: text for the musician; panel: one folder name in Melodee/Plugin Screens, or empty
+    // (panels.url is the zip it comes in).
+    std::string id, name, about, author, type, group, version, licence, url, sha256, folder, needs, panel;
+    uint64_t size = 0, card = 0;
+    std::vector<std::string> keep; // folders relative to `folder` that an update leaves as the user has them
+    Library library;
+};
+struct List {
+    int64_t serial = 0; // a list with a lower one than the one held is not used
+    std::vector<Entry> entries;
+    // The zip the panels are in; empty where the list's is missing or bad (the entries stay).
+    struct { std::string url, sha256; uint64_t size = 0; } panels;
+};
+
+// False with `why` when `json` is no list of a format Melodee reads: not JSON, no `entries`, no `serial`, or a
+// `format` newer than 1 ("Update Melodee to see this list"). Hostile input of any shape is safe. Otherwise true, and
+// `out` holds the entries that passed: ids unique and made of lower-case letters, digits and dashes (the first of an
+// id is kept), a url on https://github.com/, 64-digit hashes, folder and library.path under Melodee/Plugins and
+// keep under folder, with no absolute path, "..", or name the card's exFAT cannot hold in them.
+bool read_list(const std::string& json, List& out, std::string& why);
+
+// Whether `signature` (the 64 raw bytes of an Ed25519 signature) is of `json` under the public key `key_pem`. Runs
+// `openssl pkeyutl -verify -pubin -rawin`, as base/install/sd-update.sh does: it writes the three to a new folder
+// (mode 0700) in `run_folder`, which must exist, and removes it afterwards. $MELODEE_OPENSSL, where set, names the
+// program instead of "openssl" (the tests'). False for anything but a clean pass: a bad or empty signature, no
+// openssl, no room to write.
+bool signature_ok(const std::string& json, const std::string& signature, const char* key_pem, const std::string& run_folder);
+
+} // namespace store
