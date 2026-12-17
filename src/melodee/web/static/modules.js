@@ -5,7 +5,8 @@
 // jobs: install, update, remove, and on Schwung's side a module's archive sent from the computer and a module's
 // settings. Anyone can write to the catalog, so every word of either goes in as text (textContent), never as markup, and
 // the one link made from it is to a module's repository on GitHub. The state is asked every second while a job runs,
-// every ten seconds otherwise, and not at all while the tab is hidden; each poll changes only what changed in it (a link or button keeps the keyboard's focus).
+// every ten seconds otherwise, and not at all while the tab is hidden; each poll changes only what changed in it (a link
+// or button keeps the keyboard's focus).
 // tests/modules_page.js and tests/plugin_list_page.js check what it decides.
 "use strict";
 (() => {
