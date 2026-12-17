@@ -14,7 +14,6 @@ Plug-ins from ellicstudio.com, found, installed and loaded on the MPC itself, wi
   slot, so the row is not there.
 - GreasyCratez's effects are in a **GreasyCratez** folder in the effects list.
 - Keys are GET MORE's: Push reads about a plug-in, B3 INSTALL / UPDATE / LOAD, B2 REMOVE, B1 BACK.
-- A pack (Melodee Sample Engines) is one row. Its B3, once installed, opens its folder in the picker.
 - melodee.local shows the same list, beside Schwung's.
 - The song plays on throughout. Nothing loads by itself.
 
@@ -28,6 +27,8 @@ Plug-ins from ellicstudio.com, found, installed and loaded on the MPC itself, wi
 ## Non-goals
 
 - The signed `.mmod` set: not in the list.
+- Melodee Sample Engines: not in the list (Kerem, 2026-12-17: "we don't need that since we have schwung itself"). The
+  website keeps it.
 - Plug-ins whose source and licence are not confirmed.
 - Any change to how Schwung's modules install.
 
@@ -54,7 +55,7 @@ Melodee's release key. Both are made on Kerem's Mac and committed to the site: t
 
 Each entry: `id`, `name`, `about`, `author`, `type` (`instrument` or `effect`), `group` (empty or `GreasyCratez`),
 `version`, `licence`, `url` and `sha256` and `size` of its release zip on GitHub, `card` (bytes unpacked), `folder`
-(in `Melodee/Plugins`), `pack`, `keep`, `needs`, `library` (path, size, SHA-256 of its main library: how an installed
+(in `Melodee/Plugins`), `keep`, `needs`, `library` (path, size, SHA-256 of its main library: how an installed
 copy is known to be this version), and `panel` (`folder`, and the zip it is in).
 
 The list carries `format` and `serial`. A list with a lower `serial` than the one held is refused, so an old signed

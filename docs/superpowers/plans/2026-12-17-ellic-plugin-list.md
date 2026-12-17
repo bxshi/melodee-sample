@@ -54,17 +54,17 @@
 { "format": 1, "serial": 1, "panels": { "url": "", "sha256": "", "size": 0 },
   "entries": [ { "id": "melodee-poly", "name": "Melodee Poly", "about": "Polysynth", "author": "Ellic Studio",
     "type": "instrument", "group": "", "version": "1.0.0", "licence": "AGPL-3.0-only", "url": "https://github.com/…",
-    "sha256": "", "size": 0, "card": 0, "folder": "Ellic Studio - VST - Melodee Poly", "pack": false, "keep": [],
+    "sha256": "", "size": 0, "card": 0, "folder": "Ellic Studio - VST - Melodee Poly", "keep": [],
     "needs": "", "library": { "path": "", "size": 0, "sha256": "" }, "panel": "" } ] }
 ```
 
 `folder` and `library.path` are below `Melodee/Plugins`; `panel` is a folder of the panels' zip, empty for none.
 
-- [ ] **Step 1:** Failing tests of `buildList(plugins, effects, panels, zips)`: `folder` equals `pluginLayout()`'s (below `GreasyCratez/` for effects); `library` is the largest `.so` or `.clap` in the layout; `type` comes from the entry's `kind` (`Instrument…` → `instrument`, else `effect`); `melodee-sample-engines` has `pack: true`; an entry without a zip is left out; a zip with another SHA-256 throws.
+- [ ] **Step 1:** Failing tests of `buildList(plugins, effects, panels, zips)`: `folder` equals `pluginLayout()`'s (below `GreasyCratez/` for effects); `library` is the largest `.so` or `.clap` in the layout; `type` comes from the entry's `kind` (`Instrument…` → `instrument`, else `effect`); `melodee-sample-engines` is left out, by a `list: false` on its entry in `src/data/melodee-plugins.ts` (the website's own pages keep it); an entry without a zip is left out; a zip with another SHA-256 throws.
 - [ ] **Step 2:** `pnpm test`: fails, no such module. Implement `buildList()`, reusing `pluginLayout`, `inFolder` and `panelOf`.
 - [ ] **Step 3:** The command: zips from `--from DIR`, else downloaded to ignored `.cache/plugin-zips/`; `serial` is the committed list's plus one when its content changed; signs with `--key PATH` through OpenSSL 3 and verifies with the public key `sync-releases.mjs` holds before writing.
 - [ ] **Step 4:** `sync-releases.mjs --plugins` copies both files to `DIR/list/` after verifying them; test that a list with one byte changed is not copied.
-- [ ] **Step 5:** `pnpm test` passes; make the real list: 7 + 77 entries. Commit `feat: a signed plug-in list for Melodee on the MPC`. Not pushed.
+- [ ] **Step 5:** `pnpm test` passes; make the real list: 6 + 77 entries. Commit `feat: a signed plug-in list for Melodee on the MPC`. Not pushed.
 
 ### Task 2: Reading the list (Melodee)
 
@@ -77,7 +77,6 @@ struct Library { std::string path, sha256; uint64_t size = 0; };
 struct Entry {
     std::string id, name, about, author, type, group, version, licence, url, sha256, folder, needs, panel;
     uint64_t size = 0, card = 0;
-    bool pack = false;
     std::vector<std::string> keep;
     Library library;
 };
@@ -86,7 +85,7 @@ bool read_list(const std::string& json, List& out, std::string& why);
 bool signature_ok(const std::string& json, const std::string& signature, const char* key_pem, const std::string& run_folder);
 ```
 
-- [ ] **Step 1:** Failing tests: the real list reads to 84 entries; `format` 2 is refused with `why` "Update Melodee to see this list"; an entry is left out when its `folder`, `library.path`, `keep` or `panel` is absolute, has `..`, or a name exFAT cannot hold, when its `url` is not `https://github.com/`, or its `sha256` is not 64 hex digits; a list over 4096 entries is cut there; broken JSON is refused.
+- [ ] **Step 1:** Failing tests: the real list reads to 83 entries; `format` 2 is refused with `why` "Update Melodee to see this list"; an entry is left out when its `folder`, `library.path`, `keep` or `panel` is absolute, has `..`, or a name exFAT cannot hold, when its `url` is not `https://github.com/`, or its `sha256` is not 64 hex digits; a list over 4096 entries is cut there; broken JSON is refused.
 - [ ] **Step 2:** Failing signature tests with a key made by the test: good, one byte changed, another key, an empty signature, no `openssl` on the path (false, never true).
 - [ ] **Step 3:** Implement. `signature_ok()` runs `openssl pkeyutl -verify -pubin -rawin` by `posix_spawnp`, as `sd-update.sh` does; only exit status 0 is true.
 - [ ] **Step 4:** `python3 -m unittest tests.test_store -v` passes on the Mac. Commit `feat(store): read the signed plug-in list`.
@@ -132,7 +131,7 @@ Work goes on in `Melodee/Plugins/.melodee-store/` (hidden: the picker passes it 
 
 **Interfaces:** `PluginFile::store` (the main list's row, beside `more`); `UiState::modules_source` (`uint8_t`: 0 Schwung, 1 Ellic Studio) and `modules_group` (`uint8_t`: 0 the top, 1 GreasyCratez); `Context::store` (`store::Store*`) and `store_view`; `module_rows(state, kind, group)`, the groups' rows told apart by `ModuleState::subcategory`.
 
-- [ ] **Step 1:** Failing check `--melodee-store`, on `get_more_check.cpp`'s pattern: the row is last in the main list for an instrument and an effect, absent for a MIDI FX slot and where there is no store; instruments list 6 and effects list Neural Amp Modeler and the GreasyCratez folder, with the test's own list; Push on the folder lists its effects, B1 goes back to the folder's row; B3 installs, then LOAD puts it in the slot; on a pack LOAD opens its folder in the picker; UPDATE; B2 asks, then removes; Schwung's Get more still lists only Schwung's.
+- [ ] **Step 1:** Failing check `--melodee-store`, on `get_more_check.cpp`'s pattern: the row is last in the main list for an instrument and an effect, absent for a MIDI FX slot and where there is no store; instruments list 5 and effects list Neural Amp Modeler and the GreasyCratez folder, with the test's own list; Push on the folder lists its effects, B1 goes back to the folder's row; B3 installs, then LOAD puts it in the slot; UPDATE; B2 asks, then removes; Schwung's Get more still lists only Schwung's.
 - [ ] **Step 2:** Implement. One Get more row where there is no card, not two. Words that say "module" say "plug-in" for this source.
 - [ ] **Step 3:** The check, `test_get_more.py` and `test_layout.py` pass. Draw the page to PNG and look at it: nothing under 11 px, no text cut. Commit `feat(store): Get more plug-ins in the plug-in picker`.
 
@@ -145,4 +144,4 @@ Work goes on in `Melodee/Plugins/.melodee-store/` (hidden: the picker passes it 
 - [ ] **Step 1:** Failing route tests: the state; 202 queued; 400 for an unknown id; 409 without a card; a post without `X-Melodee` refused.
 - [ ] **Step 2:** The tab gets a switch, **Ellic Studio** and **Schwung**, first one first; file upload and settings stay with Schwung.
 - [ ] **Step 3:** Guide: "Get more plug-ins", for the MPC and the browser, under the plug-ins page's install section. Changelog line. Commit `feat(store): Ellic Studio's plug-ins on melodee.local`.
-- [ ] **Step 4:** With Kerem's yes for the Docker build and for putting the list online: full `./build.sh`, then on the MPC install, load, update and remove one instrument, one GreasyCratez effect with its panel, and the pack; update and remove one while a track plays it (Review Focus 3). Delete what the check left on the card.
+- [ ] **Step 4:** With Kerem's yes for the Docker build and for putting the list online: full `./build.sh`, then on the MPC install, load, update and remove one instrument and one GreasyCratez effect with its panel; update and remove one while a track plays it (Review Focus 3). Delete what the check left on the card.
