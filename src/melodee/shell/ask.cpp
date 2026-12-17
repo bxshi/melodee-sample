@@ -38,6 +38,7 @@ void begin_update(Context& c, bool save) {
     if (save && c.dirty && !v.root.empty() && app_profile().stock_projects) u.after_save = int32_t(c.autosave_temp()); // the stock app's temp project
     else if (save && c.dirty && !v.root.empty() && !stock_project_path(c.project_path)) { // an .xpj: only SAVE writes it
         u.after_save = int32_t(c.save_project());
+        if (!u.after_save) u.after_save = int32_t(c.latest_save_out()); // none started now (REVERT waits): after the one on its way
         if (c.plugins_late) { // a plug-in busy: asked again, as with changes that would go; INSTALL then goes as it is
             u.phase = 0;
             u.after_save = 0;
