@@ -37,7 +37,7 @@ sys.path.insert(0, str(ROOT / "tests/schwung"))
 from catalog_server import CatalogServer  # noqa: E402
 
 OBJ = ROOT / "build/obj"
-OBJECTS = [f"melodee/schwung/{n}.o" for n in ("catalog", "archive", "installer", "module_host", "device", "manager")] \
+OBJECTS = [f"melodee/schwung/{n}.o" for n in ("catalog", "archive", "installer", "module_host", "module_fork", "device", "manager")] \
     + ["melodee/net/https.o", "melodee/shell/update.o", "juce_core.o", "juce_core_CompilationTime.o", "juce_core_zlib.o"]
 INCLUDES = ["src", "base/src", "build/deps/JUCE/modules"]
 DEFINES = ["-DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1", "-DJUCE_STANDALONE_APPLICATION=1", "-DJUCE_USE_CURL=0",
