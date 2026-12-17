@@ -6,7 +6,7 @@ src/data/plugin-list/) and a key made here; and installing, updating and removin
 each step (src/melodee/store/plugin_installer.h), by tests/store/installer_tests.cpp with zips made here; and the
 store's thread (src/melodee/store/store.h), by tests/store/store_tests.cpp against Schwung's tests' stand-in servers
 (tests/schwung/catalog_server.py) with lists signed here. Built with the host's c++ against JUCE's core (compiled once
-into build/store-host/), so it runs on the Mac and on Linux without the device's objects or Docker. And the list in
+into build/store-host-*/), so it runs on the Mac and on Linux without the device's objects or Docker. And the list in
 GET MORE on a real shell, by build/melodee's --melodee-store (src/melodee/store_check.cpp): where build/melodee runs, or
 with $MELODEE_BINARY another build of it.
 
@@ -32,7 +32,7 @@ import catalog_server  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
 from test_schwung_manager import make_archives  # noqa: E402
 JUCE = ROOT / "build/deps/JUCE/modules"
-CACHE = ROOT / "build/store-host"
+CACHE = ROOT / f"build/store-host-{platform.system().lower()}-{platform.machine()}"  # the Mac and the build image share build/
 DEFINES = ["-DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1", "-DJUCE_STANDALONE_APPLICATION=1", "-DJUCE_USE_CURL=0",
            "-DJUCE_WEB_BROWSER=0", "-DNDEBUG"]
 FLAGS = ["-std=c++17", "-O1", "-pthread", "-Wall", "-Wextra", "-Werror", "-I" + str(ROOT / "src"), "-I" + str(JUCE), *DEFINES]
@@ -57,7 +57,7 @@ def find_openssl():
 
 
 def juce_objects():
-    """JUCE's core, compiled once (a minute) and kept in build/store-host/."""
+    """JUCE's core, compiled once (a minute) and kept in build/store-host-*/."""
     CACHE.mkdir(parents=True, exist_ok=True)
     units = [("juce_core/juce_core.mm" if MAC else "juce_core/juce_core.cpp", ["c++"]),
              ("juce_core/juce_core_CompilationTime.cpp", ["c++"])] \
