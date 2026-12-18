@@ -86,6 +86,9 @@ void give_name_servers(const std::string& servers);
 // Where the view must be shown for a module to load: view_at; the tests, where they cannot show it, name the view
 // itself.
 void set_view_place(const std::string& place);
+// main(), when show_at() fails: its reason, added to the message each module is listed with ("Schwung's folder is not
+// set up: <why>"), so the module's row says why.
+void set_view_failure(const std::string& why);
 // The device use_mpc() gives use_device() (the tests give it themselves).
 Device mpc_device();
 

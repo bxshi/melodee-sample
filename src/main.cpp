@@ -38,8 +38,10 @@ int main(int argc, char** argv) {
             // that gave its own device (melodee-move) keeps it.
             if (schwung::use_mpc()) {
                 std::string why;
-                if (!schwung::show_at(schwung::view_folder(), schwung::view_at, why))
+                if (!schwung::show_at(schwung::view_folder(), schwung::view_at, why)) {
                     std::cerr << "melodee: Schwung's folders not shown to modules: " << why << '\n';
+                    schwung::set_view_failure(why);
+                }
             }
             auto app = std::make_unique<MelodeeApp>(); // Large: keep it off the stack.
             return run_app(*app, options);

@@ -39,6 +39,7 @@ std::mutex card_lock;
 std::string card_top; // as set_card() last had it
 bool card_whole = false; // its folders read whole by show_card(): the same card again is not laid out again
 std::string view_place = view_at; // where the view must be shown (set_view_place(): the tests')
+std::string view_failure; // why show_at() did not show it (set_view_failure())
 
 std::string folder_on(const std::string& top) { return top.empty() ? top : top + "/Melodee/Schwung"; }
 
@@ -198,7 +199,11 @@ bool view_shown() {
 // Device::held_back: no module's library is opened unless the view is shown at /data/UserData. Not shown, what a
 // module's own code writes there (Schwung's folder, UserLibrary) would reach internal storage (on some MPCs another
 // app's folders).
-std::string held_back() { return view_shown() ? std::string() : "Schwung's folder is not set up"; }
+std::string held_back() {
+    if (view_shown()) return {};
+    std::lock_guard<std::mutex> held(card_lock);
+    return "Schwung's folder is not set up" + (view_failure.empty() ? std::string() : ": " + view_failure);
+}
 
 // What a module running no program of its own is told is its folder: its folder on the card as Schwung names it
 // (schwung_folder/modules/<kind>/<id>, through the view), so the paths it makes are a Schwung module's; else where it
@@ -329,6 +334,11 @@ void give_name_servers(const std::string& servers) {
 void set_view_place(const std::string& place) {
     std::lock_guard<std::mutex> held(card_lock);
     view_place = place;
+}
+
+void set_view_failure(const std::string& why) {
+    std::lock_guard<std::mutex> held(card_lock);
+    view_failure = why;
 }
 
 Device mpc_device() {
