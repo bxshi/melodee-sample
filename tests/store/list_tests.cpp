@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -122,8 +123,8 @@ std::string quoted(const std::string& text) { return "\"" + text + "\""; }
 void real_list(const fs::path& fixtures, const std::string& run) {
     const auto json = slurp(fixtures / "plugins.json");
     const auto list = read_ok(json);
-    CHECK_EQ(list.entries.size(), size_t(83));
-    CHECK_EQ(list.serial, int64_t(1));
+    CHECK_EQ(list.entries.size(), size_t(84));
+    CHECK_EQ(list.serial, int64_t(2));
     CHECK(list.panels.url.rfind("https://github.com/", 0) == 0);
     CHECK_EQ(list.panels.sha256.size(), size_t(64));
     CHECK(list.panels.size > 0);
@@ -134,6 +135,9 @@ void real_list(const fs::path& fixtures, const std::string& run) {
     CHECK_EQ(list.entries[0].id, std::string("melodee-poly"));
     CHECK_EQ(list.entries[0].type, std::string("instrument"));
     CHECK_EQ(list.entries[0].folder, std::string("Ellic Studio - VST - Melodee Poly"));
+    const auto roto = std::find_if(list.entries.begin(), list.entries.end(), [](const store::Entry& e) { return e.id == "rotomatic"; });
+    CHECK(roto != list.entries.end()); // a MIDI FX, one .clap from its maker's release
+    if (roto != list.entries.end()) CHECK(roto->type == "midi-fx" && store::single_file(*roto));
     CHECK_EQ(list.entries[0].library.size, uint64_t(133536));
     bool modules = false, backspinz = false;
     for (const auto& e : list.entries) {

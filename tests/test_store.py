@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 """Ellic Studio's plug-in list: reading it and checking its signature (src/melodee/store/list.h), by
-tests/store/list_tests.cpp against the site's own list (tests/store/plugins.json and .sig, a copy of the site's
+tests/store/list_tests.cpp against the site's own list (tests/store/plugins.json and .sig.hex, a copy of the site's
 src/data/plugin-list/) and a key made here; and installing, updating and removing a plug-in's folder, with a cut at
 each step (src/melodee/store/plugin_installer.h), by tests/store/installer_tests.cpp with zips made here; and the
 store's thread (src/melodee/store/store.h), by tests/store/store_tests.cpp against Schwung's tests' stand-in servers
@@ -93,8 +93,9 @@ class ListTests(unittest.TestCase):
     def fixtures(self):
         folder = self.work / "fixtures"
         folder.mkdir(exist_ok=True)
-        for name in ("plugins.json", "plugins.json.sig"):
-            shutil.copy(ROOT / "tests/store" / name, folder / name)
+        shutil.copy(ROOT / "tests/store/plugins.json", folder / "plugins.json")
+        # The signature is kept as hex: the repository holds no binary files (base/tools/check_private_files.py).
+        (folder / "plugins.json.sig").write_bytes(bytes.fromhex((ROOT / "tests/store/plugins.json.sig.hex").read_text()))
         for name in ("key", "other-key"):
             make_key(self.openssl, folder, name)
         (folder / "message.json").write_bytes(b'{"format": 1, "serial": 5, "entries": []}\n')

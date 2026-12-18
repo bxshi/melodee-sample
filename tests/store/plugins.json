@@ -1,6 +1,6 @@
 {
  "format": 1,
- "serial": 1,
+ "serial": 2,
  "panels": {
   "url": "https://github.com/keremimo/greasycratez-panels/releases/download/v0.1.0/GreasyCratez-Panels-0.1.0.zip",
   "sha256": "09f6cb262fc9eef72a4a57d89115bea2b723960e533ac1308b993e429645e51a",
@@ -145,6 +145,29 @@
     "path": "Neural Amp Modeler/NeuralAmpModeler.vst3/Contents/aarch64-linux/NeuralAmpModeler.so",
     "size": 1120864,
     "sha256": "d244f70f54c4acd89fa4470c30bf5876d9d2dff1d9c97f830041890fdef204a2"
+   },
+   "panel": ""
+  },
+  {
+   "id": "rotomatic",
+   "name": "Rotomatic",
+   "about": "Marbles bounce in a spinning polygon and play notes",
+   "author": "Bruderklang",
+   "type": "midi-fx",
+   "group": "",
+   "version": "0.2.1",
+   "licence": "Freeware",
+   "url": "https://github.com/Bruderklang/rotomatic-clap/releases/download/v0.2.1/RotomaticMidiFx.clap",
+   "sha256": "aaf9f4302ea07399a7ecc9de6202f69ea6ab55143063d5d6f208ddb48e168115",
+   "size": 855496,
+   "card": 855496,
+   "folder": "Bruderklang - CLAP - Rotomatic",
+   "keep": [],
+   "needs": "",
+   "library": {
+    "path": "Bruderklang - CLAP - Rotomatic/RotomaticMidiFx.clap",
+    "size": 855496,
+    "sha256": "aaf9f4302ea07399a7ecc9de6202f69ea6ab55143063d5d6f208ddb48e168115"
    },
    "panel": ""
   },
