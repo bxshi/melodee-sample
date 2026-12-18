@@ -49,9 +49,11 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 - **Roll shows where the cursor is** on its ruler at every zoom, as bar, beat and step (issue 198).
 - **Type names without T9.** Pad 8 (**T9**) on the Name sheet switches T9 off. Tap a key again to go through its letters, as on a phone; letters typed this way are never changed to a word.
 - **The PRINT sheet on a plug-in or keygroup track is on Record's B3.** Before, **SAMPLE RECORD** opened it at once.
+- **File sharing is off until you turn it on**, in **SETTINGS** > **SYSTEM** > **FILE SHARING** (firmware 1.3.0.12). While it is on, anyone on the connected computer can change every file on the card. It is off after this update too, even if you used it before.
 
 ### Fixed
 
+- The web page refuses a change sent by another website open in the computer's browser, by the page it names (`Origin`). It already needed a header that only Melodee's page sends.
 - **USB HOST** on firmware 1.3: the MPC no longer restarts by itself while USB HOST is On (issue 170).
 - A save the card refuses (card full, locked or taken out) no longer loses your changes. The project stays open and **UNSAVED**, a notice says why (**Unsaved · card full**), and the background save tries again. **NEW**, **LOAD**, **REVERT** and the Exit screen wait until the project is saved, or until a **SAVE** still on its way has ended, even with Autosave off; if the card refuses, they ask, so you can leave without saving or stay. A project with no changes stays saved as it was.
 - **POWER OFF** and **MPC APP** on the Exit screen work over an empty track's track types and its plug-in list. Before, only **STAY** answered there.

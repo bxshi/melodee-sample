@@ -7004,17 +7004,17 @@ void device_rates() {
         b.mirror = true; b.mirror_fps = 60; b.reset_factory();
         CHECK(!b.mirror && b.mirror_size == 3 && b.mirror_fps == 30);
     }
-    // File sharing: on until turned off, kept and read back; a file from before the row reads as on.
+    // File sharing: off until turned on, kept and read back; the line from before 1.0.0 is not read, so it starts off.
     {
         Settings a;
-        CHECK(a.file_sharing && a.value_text(Settings::FileSharingRow) == "On" && std::string(Settings::row_name(Settings::FileSharingRow)) == "File sharing");
+        CHECK(!a.file_sharing && a.value_text(Settings::FileSharingRow) == "Off" && std::string(Settings::row_name(Settings::FileSharingRow)) == "File sharing");
         a.step(Settings::FileSharingRow, 1);
-        CHECK(!a.file_sharing && a.value_text(Settings::FileSharingRow) == "Off" && a.text().find("\nfile_sharing=0\n") != std::string::npos);
+        CHECK(a.file_sharing && a.value_text(Settings::FileSharingRow) == "On" && a.text().find("\nfile_sharing_on=1\n") != std::string::npos);
         Settings b;
-        b.read(a.text()); CHECK(!b.file_sharing);
+        b.read(a.text()); CHECK(b.file_sharing);
         Settings c;
-        c.read("screen_mirror=1\n"); CHECK(c.file_sharing);
-        b.reset_factory(); CHECK(b.file_sharing);
+        c.read("screen_mirror=1\nfile_sharing=1\n"); CHECK(!c.file_sharing);
+        b.reset_factory(); CHECK(!b.file_sharing);
     }
     // Screensaver (shell/screensaver.h): Off until picked, kept and read back; it waits the minutes after the last
     // control and never while busy; the logo stays on the screen and counts its bounces.

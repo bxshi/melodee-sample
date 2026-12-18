@@ -211,8 +211,10 @@ struct Settings {
     // (base drivers/mirror_stream.h), shown at melodee.local/mirror (web/web_app.h); no rebind.
     bool mirror = false;
     // File sharing: the card as a network drive (SMB) for the computer on USB-C, at smb://melodee.local, while it is
-    // the MPC's (base drivers/file_share.h). On unless turned off; off closes the computer's connection.
-    bool file_sharing = true;
+    // the MPC's (base drivers/file_share.h). Off until turned on: a guest may write the whole card; off closes the
+    // computer's connection. Kept as file_sharing_on: the file_sharing line before 1.0.0 was written whether or not
+    // anyone chose it, so it is not read and sharing starts off once.
+    bool file_sharing = false;
     // Screensaver (shell/screensaver.h): the minutes the controls rest before the logo bounces over the screen, one
     // of screensaver::minutes; 0 Off.
     uint8_t screensaver = 0;
@@ -624,7 +626,7 @@ struct Settings {
             << "\nsilence_db=" << sampling.silence_db()
             << "\naudio_rate=" << audio_rate << "\naudio_periods=" << int(audio_periods) << "\nusb_volume=" << int(usb_full) << "\nusb_direct=" << int(usb_direct) << "\nusb_out=" << int(usb_submixes) << "\ndirect_level=" << int(direct_level)
             << "\nscreen_mirror=" << int(mirror) << "\nmirror_size=" << int(mirror_size) << "\nmirror_fps=" << int(mirror_fps)
-            << "\nfile_sharing=" << int(file_sharing) << "\nscreensaver=" << int(screensaver) << "\nscreensaver_art=" << int(saver_cover) << "\nshelf_order=" << int(shelf_order)
+            << "\nfile_sharing_on=" << int(file_sharing) << "\nscreensaver=" << int(screensaver) << "\nscreensaver_art=" << int(saver_cover) << "\nshelf_order=" << int(shelf_order)
             << "\nscale_keys=" << int(scale_keys) << '\n';
         if (stock_levels_scale) out << "stock_levels_scale=" << int(stock_levels_scale) << '\n';
         if (stock_levels_origin != 3) out << "stock_levels_origin=" << int(stock_levels_origin) << '\n';
@@ -740,7 +742,7 @@ struct Settings {
             else if (key == "direct_level") direct_level = uint8_t(std::clamp(value, 0, int(direct_levels.size()) - 1));
             else if (key == "audio_periods") { audio_periods = uint8_t(std::clamp(value, 2, 8)); audio_periods = buffers[size_t(buffer_index())]; }
             else if (key == "screen_mirror") mirror = value != 0;
-            else if (key == "file_sharing") file_sharing = value != 0;
+            else if (key == "file_sharing_on") file_sharing = value != 0;
             else if (key == "usb_device") { // usb_device=OUT,LEVEL,GAIN,NAME, newest first
                 int o = 2, l = 0, g = 0, used = 0;
                 if (std::sscanf(line.c_str() + eq + 1, "%d,%d,%d,%n", &o, &l, &g, &used) < 3 || !used) continue;

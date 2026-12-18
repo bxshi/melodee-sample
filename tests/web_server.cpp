@@ -64,6 +64,12 @@ int main() {
     check(!host_allowed("") && !host_allowed("evil.example") && !host_allowed("evil.example:8080")
           && !host_allowed("192.168.155.1.evil.example") && !host_allowed("melodee.local.evil.example")
           && !host_allowed(".local"), "host_allowed refuses names");
+    check(origin_allowed("", "melodee.local") && origin_allowed("http://melodee.local", "melodee.local")
+          && origin_allowed("http://MELODEE.local:8080", "melodee.local:8080") && origin_allowed("https://192.168.155.1", "192.168.155.1"),
+          "origin_allowed takes no Origin and the page's own");
+    check(!origin_allowed("null", "melodee.local") && !origin_allowed("http://evil.example", "melodee.local")
+          && !origin_allowed("http://melodee.local", "melodee.local:8080") && !origin_allowed("http://melodee.local.evil.example", "melodee.local")
+          && !origin_allowed("http://melodee.local", ""), "origin_allowed refuses other sites and null");
     // A computer sharing its internet reaches the MPC at the address it leased there (net/usb_lease.h), by number or
     // by melodee.local, which answers it with that address.
     check(host_allowed("192.168.2.5") && host_allowed("192.168.2.5:80") && host_allowed("10.42.0.17:8080")
@@ -229,6 +235,12 @@ int main() {
     check(status_is(r, 405), "OPTIONS is refused");
     r = ask(port, "POST /plugin?name=a.zip HTTP/1.1\r\n" + host + "Content-Length: 10\r\n\r\n", 10);
     check(status_is(r, 403), "POST without X-Melodee is refused");
+    r = ask(port, "POST /plugin?name=a.zip HTTP/1.1\r\n" + host + "X-Melodee: 1\r\nOrigin: http://evil.example\r\nContent-Length: 10\r\n\r\n", 10);
+    check(status_is(r, 403), "POST from another site's page is refused");
+    r = ask(port, "POST /plugin?name=a.zip HTTP/1.1\r\n" + host + "X-Melodee: 1\r\nOrigin: null\r\nContent-Length: 10\r\n\r\n", 10);
+    check(status_is(r, 403), "POST from a null Origin is refused");
+    r = ask(port, "POST /status HTTP/1.1\r\n" + host + "X-Melodee: 1\r\nOrigin: http://192.168.155.1:8080\r\nContent-Length: 0\r\n\r\n");
+    check(status_is(r, 200), "POST from the page's own Origin is answered");
     r = ask(port, "POST /plugin?name=a.zip HTTP/1.1\r\n" + host + "X-Melodee: 1\r\nTransfer-Encoding: chunked\r\n\r\n");
     check(status_is(r, 411), "chunked is refused");
     r = ask(port, "POST /plugin?name=a.zip HTTP/1.1\r\n" + host + "X-Melodee: 1\r\n\r\n");

@@ -237,7 +237,7 @@ private:
     std::atomic<uint32_t> audio_wanted {44100u | 3u << 20}; // rate | periods << 20
     uint32_t screen_lead_us = 0; // set_screen_lead()
     std::atomic<uint32_t> mirror_wanted {3u << 1}; // on | size << 1 | 60 fps << 4: off, 1280 x 960, 30 fps
-    std::atomic<bool> usb_full {true}, usb_direct {true}, usb_submixes {false}, file_sharing_wanted {true};
+    std::atomic<bool> usb_full {true}, usb_direct {true}, usb_submixes {false}, file_sharing_wanted {false};
     std::atomic<float> direct_gain {1.0f};
     std::atomic<uint8_t> dev_out {2};
     std::atomic<float> dev_out_gain {1.0f}, dev_in_gain {1.0f}, in_gain {1.0f};
