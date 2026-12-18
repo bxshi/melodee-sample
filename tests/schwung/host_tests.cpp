@@ -2126,6 +2126,11 @@ void test_mpc_device() {
                    other = fs::absolute("build/test-mpc-other");
     for (const auto& folder : {run, card, other}) fs::remove_all(folder);
     setenv("MELODEE_SCHWUNG_RUN", run.c_str(), 1);
+    // user_data_alias() of the tests': as long as /data/UserData, a link to the view (use_mpc() makes it on the MPC).
+    const fs::path alias = "/tmp/mld-alias";
+    setenv("MELODEE_SCHWUNG_ALIAS", alias.c_str(), 1);
+    fs::remove(alias);
+    fs::create_symlink(run / "view", alias);
     auto pipes_end_it = [] { // a write to a pipe with no reader would end the process (the default)
         struct sigaction now {};
         sigaction(SIGPIPE, nullptr, &now);
@@ -2147,7 +2152,9 @@ void test_mpc_device() {
     std::ofstream(module / "settings-schema.json") << R"({"items": [{"key": "token", "label": "Token", "type": "password"}]})";
     schwung::use_device(schwung::mpc_device());
     CHECK(fs::path(schwung::schwung_folder).parent_path() == schwung::user_data_at); // the alias stands for it
-    CHECK(std::string(schwung::device().user_data_alias) == schwung::user_data_alias_at && !schwung::device().held_back);
+    CHECK(std::string(schwung::device().user_data_alias) == alias.string() && schwung::device().held_back().empty());
+    CHECK(schwung::schwung_path(alias.string() + "/schwung/shared/x.mjs") == schwung::schwung_path("/data/UserData/schwung/shared/x.mjs")
+          && schwung::schwung_path("/data/UserData/UserLibrary/a") == alias.string() + "/UserLibrary/a");
     // Every field the MPC gives, as it gives it: the app starts the manager (on_card) and asks usb0 for a lease by it.
     {
         const auto& d = schwung::device();
@@ -2289,7 +2296,7 @@ void test_mpc_device() {
     }
     // A module with no program of its own, its libraries named by its code, is told its folder as Schwung names it:
     // through the view, to the card.
-    const std::string told = (own / "modules/sound_generators/fake").string();
+    const std::string told = (alias / "schwung/modules/sound_generators/fake").string();
     CHECK(first && first->get_now("dir") == told && fs::equivalent(told, found[0].dir));
     auto second = schwung::LoadedModule::load(found[0], error); // a second track: the same copy
     CHECK(second && !fs::exists(run / "stage/2") && second->get_now("dir") == told);

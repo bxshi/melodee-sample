@@ -75,10 +75,14 @@ bool alias_user_data(std::string& bytes) {
     return any;
 }
 
-std::string schwung_path(const std::string& path) {
+std::string schwung_path(const std::string& named) {
     const std::string folder = schwung_folder;
+    // A path as a module's rewritten code names it (alias_user_data()): the one it stands for.
+    const char* alias = device().user_data_alias;
+    const std::string path = alias && under_folder(named, alias)
+                                 ? user_data_at + named.substr(std::char_traits<char>::length(alias))
+                                 : named;
     if (!under_folder(path, folder)) {
-        const char* alias = device().user_data_alias;
         return alias && under_folder(path, user_data_at) ? alias + path.substr(std::char_traits<char>::length(user_data_at)) : path;
     }
     const std::string rest = path.substr(folder.size()); // "" or "/…"
