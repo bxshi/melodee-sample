@@ -107,6 +107,12 @@ LDLIBS += -Wl,--export-dynamic-symbol=schwung_move_info
 # library's (shared until the child execs, for a library whose code was read; else the C library's); QuickJS's
 # os.exec() its own, its child's setuid() and setgid() the kernel's.
 LDLIBS += -Wl,--defsym=fork=melodee_module_fork -Wl,--export-dynamic-symbol=fork
+# The C library's calls that open, make, remove, rename or link by a path: Melodee's own (src/melodee/schwung/
+# data_guard.h), exported so a module's library finds them first; on the MPC they refuse /data/UserData.
+GUARDED_CALLS := open open64 __open_2 __open64_2 openat openat64 __openat_2 __openat64_2 creat creat64 fopen fopen64 \
+	freopen freopen64 opendir mkdir mkdirat rmdir unlink unlinkat rename renameat renameat2 symlink symlinkat link linkat \
+	truncate chdir
+LDLIBS += $(foreach guarded,$(GUARDED_CALLS),-Wl,--export-dynamic-symbol=$(guarded))
 build/obj/quickjs/quickjs-libc.o: QUICKJS_CFLAGS += -Dfork=melodee_page_fork -Dsetuid=melodee_child_setuid -Dsetgid=melodee_child_setgid
 build/obj/quickjs/quickjs-libc.o: Makefile
 # On the MPC that screen code (shared/, shadow/, host/) and its licence come in the binary, packed as the plug-in support

@@ -586,7 +586,6 @@ void schwung_modules(const std::string& builds) {
     fs::copy_file(fs::path(builds) / "dsp.so", module / "dsp.so");
     fs::copy_file(fs::path(builds) / "module.json", module / "module.json");
     fs::create_directories(schwung::view_folder());
-    schwung::set_view_place(schwung::view_folder()); // as if shown at Schwung's folder (tests/test_schwung_view.py)
     schwung::set_card(card.string());
     auto project = std::make_unique<Project>();
     auto bank = std::make_unique<PatternBank>();
@@ -1262,7 +1261,6 @@ void schwung_midi_fx(const std::string& builds) {
     fs::copy_file(fs::path(builds) / "midi_fx.json", arp / "module.json");
     fs::copy_file(fs::path(builds) / "dsp.so", synth / "dsp.so");
     fs::copy_file(fs::path(builds) / "module.json", synth / "module.json");
-    schwung::set_view_place(schwung::view_folder());
     schwung::set_card(card.string());
     {
         auto host = std::make_unique<EngineHost>();

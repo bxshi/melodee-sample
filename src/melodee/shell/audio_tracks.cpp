@@ -3,7 +3,6 @@
 #include "melodee/shell/audio_tracks.h"
 #include "melodee/engine/engine_host.h"
 #include "melodee/engine/stream_pager.h"
-#include "melodee/schwung/private_view.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -282,7 +281,7 @@ void AudioTracks::drain() {
             return;
         }
         std::error_code error;
-        schwung::make_folders(take_job.folder, error);
+        std::filesystem::create_directories(take_job.folder, error);
         take_job.take = next_take(take_job.folder, take_job.take);
         take_part = (fs::path(take_job.folder) / audio_take_name(take_job.take)).string() + ".part";
         take_rate = ring.rate();
@@ -349,7 +348,7 @@ void AudioTracks::write_loop() {
     done.loop = write_from;
     done.rate = write_rate;
     std::error_code error;
-    schwung::make_folders(done.job.folder, error);
+    std::filesystem::create_directories(done.job.folder, error);
     done.job.take = next_take(done.job.folder, done.job.take);
     const std::string path = (fs::path(done.job.folder) / audio_take_name(done.job.take)).string(), part = path + ".part";
     const size_t frames = std::min(write_left.size(), write_right.size());

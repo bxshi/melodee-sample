@@ -56,9 +56,31 @@ const Device& device() { return current(); }
 
 bool device_given() { return given_one; }
 
+namespace {
+// Whether `path` is `folder` or in it, part by part (/data/UserData2 is not in /data/UserData).
+bool under_folder(const std::string& path, const std::string& folder) {
+    return path.compare(0, folder.size(), folder) == 0 && (path.size() == folder.size() || path[folder.size()] == '/');
+}
+} // namespace
+
+bool alias_user_data(std::string& bytes) {
+    const char* alias = device().user_data_alias;
+    const size_t length = std::char_traits<char>::length(user_data_at);
+    if (!alias || std::char_traits<char>::length(alias) != length) return false;
+    bool any = false;
+    for (size_t at = bytes.find(user_data_at); at != std::string::npos; at = bytes.find(user_data_at, at + length)) {
+        bytes.replace(at, length, alias);
+        any = true;
+    }
+    return any;
+}
+
 std::string schwung_path(const std::string& path) {
     const std::string folder = schwung_folder;
-    if (path.compare(0, folder.size(), folder) != 0 || (path.size() > folder.size() && path[folder.size()] != '/')) return path;
+    if (!under_folder(path, folder)) {
+        const char* alias = device().user_data_alias;
+        return alias && under_folder(path, user_data_at) ? alias + path.substr(std::char_traits<char>::length(user_data_at)) : path;
+    }
     const std::string rest = path.substr(folder.size()); // "" or "/…"
     auto under = [&](const char* part) {
         const std::string named = std::string("/") + part;

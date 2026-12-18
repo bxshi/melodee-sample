@@ -3372,10 +3372,17 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   (exFAT holds none), and a name the card cannot hold refuses the install
   with the name, the old version untouched.
 - **The view** (`schwung/private_view.*`). Modules name
-  `/data/UserData/schwung` and folders beside it in their code. In a mount
-  namespace of Melodee's own, made in `main()` before the first thread,
-  `/data/UserData` is a folder in RAM (`/run/melodee-schwung/view`): the
-  real one is never read or written. In it `schwung/` (RAM) holds links:
+  `/data/UserData/schwung` and folders beside it in their code. Nothing of
+  `/data` is used for them: as a module's libraries, programs and scripts
+  are copied into RAM, and as its pages are read, each `/data/UserData` in
+  them is made `/run/melodee-d` (the same length, so nothing else moves;
+  `alias_user_data()`), a link to a folder in RAM
+  (`/run/melodee-schwung/view`). What still names `/data/UserData` (a path
+  put together as a module runs) is refused in Melodee's process with
+  EACCES and said in the log (`schwung/data_guard.*`: Melodee's own
+  `open`, `fopen`, `mkdir` ... exported before the C library's). A mount
+  namespace of Melodee's own, made in `main()`, serves the modules' name
+  servers alone. In the view `schwung/` (RAM) holds links:
   `shared/`, `shadow/` and `host/` to Schwung's screen code (carried in the
   binary, `tools/schwung_pack.py`, unpacked into
   `/run/melodee-schwung/root` when first wanted); `modules`, `presets`, the
@@ -3386,8 +3393,7 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
   `Melodee/Schwung/UserData` are links there; `breakbeat-samples` is a
   folder in RAM of links (Breakbeat makes links, exFAT holds none);
   `move-anything` is a link to `schwung`. What a module makes under a new
-  name is in RAM, gone at the next start. Not shown, no module opens
-  ("Schwung's folder is not set up", `Device::held_back`). The view holds
+  name is in RAM, gone at the next start. The view holds
   no reference to the card, so lending it lets go as before; the manager
   lets go first (`release_card()`, up to 10 s).
 - **Running from RAM.** The card is `noexec`: as a module loads, its ELF

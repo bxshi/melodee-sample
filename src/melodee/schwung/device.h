@@ -35,9 +35,11 @@ struct Device {
     // left as named), and a module's pages are not shown.
     std::string (*code_root)() = nullptr;
     // Why no module may be opened now ("" when they may): each is still listed, with this as why it cannot load, and
-    // no library is opened while it says so. The MPC's: while its view is not shown where modules name Schwung's
-    // folder (mpc_device.h), as their own paths would reach internal storage.
+    // no library is opened while it says so.
     std::string (*held_back)() = nullptr;
+    // Where user_data_at is for modules on this device: a path of the same length (the MPC's: in RAM, leading to the
+    // card), which alias_user_data() puts in its place in a module's code as it is read. Null: user_data_at itself.
+    const char* user_data_alias = nullptr;
     // Opened elsewhere than where it is: `library` is what dlopen() gets, `folder` what the module is told is its own.
     // Null: where it is. False with `why`: not opened. Each `library` staged is handed back once with unstage(): when
     // the module did not load after all, or when it is closed. The library itself stays open (never dlclose()d: a
@@ -96,10 +98,15 @@ void use_device(const Device& device);
 const Device& device(); // every function set
 bool device_given();    // whether use_device() was called: a product gave its own (melodee-move's Move)
 
-// Schwung's folder, as its code and its modules name it.
+// Schwung's folder, as its code and its modules name it, and the folder it is in (modules name folders beside it too).
 constexpr const char* schwung_folder = "/data/UserData/schwung";
+constexpr const char* user_data_at = "/data/UserData";
+// `bytes` (a module's library, program, script or page) with each user_data_at in it replaced by the device's
+// user_data_alias, byte for byte (the same length: nothing else in it moves). False: none there, or no alias.
+bool alias_user_data(std::string& bytes);
 // A path as Schwung names it, where it is on this device: under schwung_folder, shared/, shadow/ and host/ lead to
-// code_root() and the rest to data_root() (each where it is set); any other path as it is.
+// code_root() and the rest to data_root() (each where it is set); another under user_data_at to user_data_alias (where
+// set); any other path as it is.
 std::string schwung_path(const std::string& path);
 
 } // namespace schwung

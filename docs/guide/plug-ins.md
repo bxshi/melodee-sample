@@ -700,10 +700,6 @@ for a module that is there but does not open.
   Garden takes about 133 MB, Webstream about 390 MB. Remove modules or
   plug-ins the project does not need (a module loaded on two tracks is
   copied once), then pick it again.
-- **Schwung's folder is not set up**: Melodee could not set up the folder
-  modules read from as it started, and opens no module. Switch the MPC off
-  and on. If it still says so, report it with the text after the colon
-  (see [Troubleshooting](exit-and-troubleshooting.md#troubleshooting)).
 - **Needs Schwung's v2 API**: the module is made for an older Schwung. Look
   for a newer version of it.
 - **No dsp library**: the module's folder lacks its sound code. Install it

@@ -4,6 +4,7 @@
 #include "melodee/schwung/module_host.h"
 #include "melodee/schwung/module_plugin.h"
 #include "melodee/schwung/private_view.h"
+#include "melodee/schwung/data_guard.h"
 #include "melodee/plugin/plugin_support.h"
 #include <algorithm>
 #include <csignal>
@@ -13,6 +14,7 @@
 #include <elf.h>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <set>
 #include <string>
@@ -35,11 +37,16 @@ std::string run() {
     return given && *given ? given : run_folder;
 }
 
+// user_data_alias(): MELODEE_SCHWUNG_ALIAS in the tests, if it is as long as user_data_at.
+std::string alias_given() {
+    const char* given = std::getenv("MELODEE_SCHWUNG_ALIAS");
+    const std::string alias = given && *given ? given : user_data_alias_at;
+    return alias.size() == std::char_traits<char>::length(user_data_at) ? alias : user_data_alias_at;
+}
+
 std::mutex card_lock;
 std::string card_top; // as set_card() last had it
 bool card_whole = false; // its folders read whole by show_card(): the same card again is not laid out again
-std::string view_place = view_at; // where the view must be shown (set_view_place(): the tests')
-std::string view_failure; // why show_at() did not show it (set_view_failure())
 
 std::string folder_on(const std::string& top) { return top.empty() ? top : top + "/Melodee/Schwung"; }
 
@@ -183,37 +190,40 @@ bool lay_out(const fs::path& from, const fs::path& to, const std::set<fs::path>&
     return !e;
 }
 
-// Whether what is at the view's place now is the view (show_at() showed it there, and nothing has covered it since),
-// looked at each time rather than taken from show_at()'s answer. The whole of /data/UserData, not Schwung's folder
-// alone: modules name folders beside it too.
-bool view_shown() {
-    std::string place;
-    {
-        std::lock_guard<std::mutex> held(card_lock);
-        place = view_place;
-    }
-    std::error_code e;
-    return fs::equivalent(place, view_folder(), e);
-}
-
-// Device::held_back: no module's library is opened unless the view is shown at /data/UserData. Not shown, what a
-// module's own code writes there (Schwung's folder, UserLibrary) would reach internal storage (on some MPCs another
-// app's folders).
-std::string held_back() {
-    if (view_shown()) return {};
-    std::lock_guard<std::mutex> held(card_lock);
-    return "Schwung's folder is not set up" + (view_failure.empty() ? std::string() : ": " + view_failure);
-}
-
 // What a module running no program of its own is told is its folder: its folder on the card as Schwung names it
-// (schwung_folder/modules/<kind>/<id>, through the view), so the paths it makes are a Schwung module's; else where it
+// (schwung_folder/modules/<kind>/<id> as user_data_alias() has it, through the view), so the paths it makes are a Schwung module's; else where it
 // is.
 std::string told_folder(const ModuleInfo& info) {
     const std::string root = modules_root();
     const fs::path inside = fs::path(info.dir).lexically_relative(root);
-    if (root.empty() || inside.empty() || *inside.begin() == ".." || !view_shown()) return info.dir;
-    std::lock_guard<std::mutex> held(card_lock);
-    return (fs::path(view_place) / fs::path(schwung_folder).filename() / "modules" / inside).string();
+    if (root.empty() || inside.empty() || *inside.begin() == "..") return info.dir;
+    return (fs::path(user_data_alias()) / fs::path(schwung_folder).filename() / "modules" / inside).string();
+}
+
+// A module's code read as text by what runs it (Python, JavaScript, Lua, shell; its data files, which a module may write
+// back, are left on the card): copied and rewritten (alias_in()) where it names /data/UserData. 8 MB at the most.
+bool names_user_data(const fs::path& file) {
+    static const std::set<std::string> code {".py", ".js", ".mjs", ".lua", ".sh"};
+    std::error_code e;
+    if (!code.count(file.extension().string()) || fs::file_size(file, e) > (uintmax_t(8) << 20) || e) return false;
+    std::ifstream in(file, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return text.find(user_data_at) != std::string::npos;
+}
+
+// The copy at `file` with each /data/UserData in it made user_data_alias() (alias_user_data()), written in place;
+// false: it could not be read or written.
+bool alias_in(const fs::path& file) {
+    std::string bytes;
+    {
+        std::ifstream in(file, std::ios::binary);
+        if (!in) return false;
+        bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    if (!alias_user_data(bytes)) return true;
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    out.write(bytes.data(), std::streamsize(bytes.size()));
+    return bool(out);
 }
 
 bool stage(const ModuleInfo& info, std::string& library, std::string& folder, std::string& why) {
@@ -242,7 +252,7 @@ bool stage(const ModuleInfo& info, std::string& library, std::string& folder, st
     for (auto it = fs::recursive_directory_iterator(from, e); !e && it != fs::recursive_directory_iterator(); it.increment(e)) {
         if (it->is_symlink(e) || !it->is_regular_file(e)) continue;
         const Made made = made_of(it->path());
-        if (made == Made::Data) continue;
+        if (made == Made::Data && !names_user_data(it->path())) continue;
         const fs::path inside = it->path().lexically_relative(from);
         const uintmax_t size = it->file_size(e);
         const auto time = it->last_write_time(e).time_since_epoch().count();
@@ -271,6 +281,14 @@ bool stage(const ModuleInfo& info, std::string& library, std::string& folder, st
         }
         fs::remove_all(to, e);
         if (!lay_out(from, to, copied, holding, why)) { fs::remove_all(to, e); return false; }
+        // /data/UserData in what was copied (libraries, programs, scripts) made user_data_alias(), the same length:
+        // what a module opens by those paths is the view's, in RAM and on the card, never internal storage.
+        for (const auto& inside : copied)
+            if (!alias_in(to / inside)) {
+                why = "Could not copy it into RAM: " + (to / inside).string();
+                fs::remove_all(to, e);
+                return false;
+            }
         // Its secrets/ (keys typed on the page, installer.h Setting) linked even where there is none yet: one saved
         // once it is laid out is read through the copy too.
         if (!fs::exists(fs::symlink_status(to / "secrets", e))) {
@@ -331,14 +349,9 @@ void give_name_servers(const std::string& servers) {
     said = why;
 }
 
-void set_view_place(const std::string& place) {
-    std::lock_guard<std::mutex> held(card_lock);
-    view_place = place;
-}
-
-void set_view_failure(const std::string& why) {
-    std::lock_guard<std::mutex> held(card_lock);
-    view_failure = why;
+const char* user_data_alias() {
+    static const std::string alias = alias_given();
+    return alias.c_str();
 }
 
 Device mpc_device() {
@@ -347,7 +360,7 @@ Device mpc_device() {
     d.data_root = data_root;
     d.modules_root = modules_root;
     d.code_root = code_root;
-    d.held_back = held_back;
+    d.user_data_alias = user_data_alias();
     d.stage = stage;
     d.unstage = unstage;
     d.midi_fx = true; // a track's MIDI FX slots take its MIDI effects
@@ -381,6 +394,15 @@ bool use_mpc() {
     e.clear();
     std::string why;
     if (!make_view(view_folder(), code_place(), why)) std::fprintf(stderr, "schwung: %s\n", why.c_str());
+    // user_data_alias() a link to the view, in RAM; what is there already (a link from an earlier run) replaced only if
+    // it is a link.
+    const fs::path alias = user_data_alias();
+    if (fs::is_symlink(fs::symlink_status(alias, e))) fs::remove(alias, e);
+    e.clear();
+    fs::create_symlink(view_folder(), alias, e);
+    if (e) std::fprintf(stderr, "schwung: no link %s: %s\n", alias.c_str(), e.message().c_str());
+    // From here no path under /data/UserData is opened, made or removed by Melodee or a module in it (data_guard.h).
+    guard_user_data(true);
     return true;
 }
 

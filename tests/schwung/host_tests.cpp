@@ -13,6 +13,7 @@
 #include "melodee/schwung/module_fork.h"
 #include "melodee/schwung/module_host.h"
 #include "melodee/schwung/module_plugin.h"
+#include "melodee/schwung/data_guard.h"
 #include "melodee/schwung/mpc_device.h"
 #include "melodee/schwung/private_view.h"
 #include "melodee/schwung/schwung_display.h"
@@ -2145,7 +2146,8 @@ void test_mpc_device() {
     std::ofstream(module / "presets/one.json") << "{}";
     std::ofstream(module / "settings-schema.json") << R"({"items": [{"key": "token", "label": "Token", "type": "password"}]})";
     schwung::use_device(schwung::mpc_device());
-    CHECK(fs::path(schwung::schwung_folder).parent_path() == schwung::view_at); // the view holds Schwung's folder
+    CHECK(fs::path(schwung::schwung_folder).parent_path() == schwung::user_data_at); // the alias stands for it
+    CHECK(std::string(schwung::device().user_data_alias) == schwung::user_data_alias_at && !schwung::device().held_back);
     // Every field the MPC gives, as it gives it: the app starts the manager (on_card) and asks usb0 for a lease by it.
     {
         const auto& d = schwung::device();
@@ -2235,24 +2237,10 @@ void test_mpc_device() {
     CHECK(found.size() == 1);
     if (found.size() != 1) return;
     std::string error;
-    // Schwung's folder not the view (show_at() could not show it, so a module's own paths would reach whatever is
-    // there): each module still listed, with why it cannot load, and its library never opened.
     const fs::path mark = run / "opened";
     setenv("FAKE_MODULE_LOADED", mark.c_str(), 1);
-    schwung::set_view_place(other.string());
-    {
-        const auto* kind = melodee::plugin_kind("SCHWUNG");
-        melodee::PluginFile file;
-        file.path = module.string();
-        CHECK(kind && kind->describe(module.string(), file) && file.why == "Schwung's folder is not set up" && !file.loadable());
-        CHECK(kind && kind->folders("").size() == 1);
-        std::string why;
-        CHECK(kind && !kind->open(file, 44100.0, 128, why) && why == "Schwung's folder is not set up");
-        CHECK(!schwung::LoadedModule::load(found[0], error) && error == "Schwung's folder is not set up");
-        CHECK(!fs::exists(mark) && !fs::exists(run / "stage") && !mapped((module / "dsp.so").string()));
-        CHECK(!there(schwung / "presets") && !there(schwung / "UserData/UserLibrary")); // none loaded
-    }
-    schwung::set_view_place(view.string()); // shown: /data/UserData is the view
+    // A module's own script naming /data/UserData: copied into RAM with the alias in its place, the card's left as it is.
+    std::ofstream(module / "tool.py") << "open('/data/UserData/schwung/x')\n";
     error.clear();
     auto first = schwung::LoadedModule::load(found[0], error);
     CHECK(first && error.empty() && fs::exists(mark)); // the mark: made when a library is opened
@@ -2271,6 +2259,18 @@ void test_mpc_device() {
           && !there(schwung / "UserData/war_bells_loop.wav"));
     unsetenv("FAKE_MODULE_LOADED");
     const fs::path copy = run / "stage/1";
+    auto text_of = [](const fs::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    CHECK(fs::is_regular_file(copy / "tool.py") && !fs::is_symlink(copy / "tool.py")
+          && text_of(copy / "tool.py") == "open('" + std::string(schwung::user_data_alias()) + "/schwung/x')\n"
+          && text_of(module / "tool.py") == "open('/data/UserData/schwung/x')\n");
+    // What still names /data/UserData is refused once guarded; nothing else is.
+    CHECK(schwung::in_user_data("/data/UserData") && schwung::in_user_data("//data/./UserData/schwung/x")
+          && schwung::in_user_data("/data/x/../UserData/y") && !schwung::in_user_data("/data/UserData2")
+          && !schwung::in_user_data("/data/TempProjects") && !schwung::in_user_data("data/UserData")
+          && !schwung::in_user_data("/data/UserData/.."));
     CHECK(fs::is_regular_file(copy / "dsp.so") && !fs::is_symlink(copy / "dsp.so") && mapped((copy / "dsp.so").string()));
     CHECK(fs::is_directory(copy / "lib") && !fs::is_symlink(copy / "lib") && !fs::is_symlink(copy / "lib/libextra.so")
           && fs::file_size(copy / "lib/libextra.so") == fs::file_size(module / "lib/libextra.so"));
@@ -2479,7 +2479,6 @@ void test_mpc_device() {
           && fs::is_directory(scratch / "UserData/breakbeat-samples"));
     schwung::set_card("");
     CHECK(card_kept());
-    schwung::set_view_place(schwung::view_at);
     unsetenv("MELODEE_SCHWUNG_RUN");
     schwung::use_device(tests_device());
 }

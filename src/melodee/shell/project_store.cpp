@@ -24,7 +24,6 @@
 #include "melodee/shell/notice.h"
 #include "melodee/shell/whole_file.h"
 #include "melodee/ui/shades.h"
-#include "melodee/schwung/private_view.h"
 #include "runtime/app.h"
 #include <algorithm>
 #include <cstdlib>
@@ -125,7 +124,7 @@ void copy_factory_temp() {
     std::error_code error;
     if (!from || !fs::is_regular_file(fs::path(from) / "Temp-Project.xpj", error)) return;
     for (const fs::path& dir : {fs::path(temp_data).parent_path(), fs::path(temp_data)})
-        if (!fs::is_directory(dir, error) && schwung::make_folders(dir, error)) fs::permissions(dir, fs::perms(0755), error);
+        if (!fs::is_directory(dir, error) && std::filesystem::create_directories(dir, error)) fs::permissions(dir, fs::perms(0755), error);
     auto copy = [&](const fs::path& source, const fs::path& target) {
         const auto mode = fs::status(source, error).permissions();
         if (fs::copy_file(source, target, fs::copy_options::overwrite_existing, error)) fs::permissions(target, mode, error);
@@ -713,7 +712,7 @@ void ProjectStore::service(Hardware& hardware) { service(hardware.platform); }
 void ProjectStore::service(const Platform& platform) {
     // The root: $MELODEE_PROJECTS, else Melodee/Projects on the first card, looked for every few seconds.
     if (++ticks % 600 == 1) {
-        auto storage = schwung::as_on_disk(platform.storage());
+        auto storage = platform.storage();
         std::string found = projects_root(storage);
         const StorageSpace* card = first_card(storage);
         uint64_t free_bytes = card ? card->free_bytes : 0;
@@ -894,7 +893,7 @@ void import_mpc(LoadedProject& l, const std::string& root) {
         const fs::path from = fs::path(root) / (stem + ".mldp");
         const fs::path folder = audio_folder(from.string());
         std::error_code error;
-        schwung::make_folders(folder, error);
+        std::filesystem::create_directories(folder, error);
         for (const auto& [take, file] : report.takes) {
             std::error_code e;
             if (!fs::copy_file(file, folder / audio_take_name(take), fs::copy_options::overwrite_existing, e)) ++report.missing;
@@ -927,7 +926,7 @@ void copy_prints(const fs::path& from, const fs::path& to) {
         auto source = folder_of(from, tail);
         if (!fs::is_directory(source, error)) continue;
         auto target = folder_of(to, tail);
-        schwung::make_folders(target, error);
+        std::filesystem::create_directories(target, error);
         for (const auto& entry : fs::directory_iterator(source, error)) {
             std::error_code e;
             if (!entry.is_regular_file(e) || entry.path().extension() == ".part") continue;
@@ -1029,7 +1028,7 @@ bool ProjectStore::collect_samples(const Request& r) {
     const fs::path folder(project_samples_folder(r.path));
     std::error_code error;
     const bool made = !fs::exists(folder, error);
-    schwung::make_folders(folder, error);
+    std::filesystem::create_directories(folder, error);
     if (error) { publish_message("Could not copy the samples"); return false; }
     if (made) std::ofstream(folder / samples_folder_mark); // Melodee's own: files no slot names may go
     unsigned failed = 0;
@@ -1108,7 +1107,7 @@ bool ProjectStore::save_stock(const Request& r) {
     };
     save_into_mpc_project(document, map, *before, *before_patterns, *after, *after_patterns, report, frames,
                           [this](const std::string& path) { return stock_sample_name(path); }, stock_new_sequence_bpm(), wav_seconds, &states);
-    if (!fs::is_directory(data, error) && schwung::make_folders(data, error)) fs::permissions(data, fs::perms(0755), error);
+    if (!fs::is_directory(data, error) && std::filesystem::create_directories(data, error)) fs::permissions(data, fs::perms(0755), error);
     error.clear();
     // Every sample the project lists, in its data folder under the name the list gives it: a WAV file put on a pad
     // from where it was, else the project's own copy (its data folder before, or the temp project's).
@@ -1201,7 +1200,7 @@ void ProjectStore::run(Request& r) {
             break;
         }
         // Write beside it, then put it in place, so a pulled card never leaves half a project.
-        schwung::make_folders(fs::path(r.path).parent_path(), error);
+        std::filesystem::create_directories(fs::path(r.path).parent_path(), error);
         // Issue 90: its samples copied in first; one that cannot be: the project names the files where they are.
         // One with none of its own over another project (issue 183): that one's samples go.
         const bool clears = r.replace && samples_folder_made(project_samples_folder(r.path));
@@ -1421,7 +1420,7 @@ void ProjectStore::remember(const std::string& path) {
 bool ProjectStore::write_temp(xpj::Document& document, const std::string& copy_all_from, const std::vector<MpcSave::Copy>& copy,
                               bool start_again) {
     std::error_code error;
-    schwung::make_folders(temp_data, error);
+    std::filesystem::create_directories(temp_data, error);
     error.clear();
     const bool fresh = !stock_open || stock_open->path.empty();
     if (!copy_all_from.empty() || start_again) { // another project, or a new one: the folder starts again

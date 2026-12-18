@@ -102,14 +102,17 @@ bool ends_with(const std::string& text, const char* end) {
     return text.size() >= n && text.compare(text.size() - n, n, end) == 0;
 }
 
-// The source of `name` with its seams in; false where it has none (read as quickjs-libc reads it).
+// The source of `name` with its seams in, and each /data/UserData in it made the device's user_data_alias
+// (alias_user_data(), device.h); false where neither changes it (read as quickjs-libc reads it).
 bool seamed_source(const std::string& name, std::string& source) {
     bool any = false;
     for (const auto& s : seams) any = any || ends_with(name, s.file);
-    if (!any) return false;
+    if (!any && !device().user_data_alias) return false;
     std::ifstream in(name, std::ios::binary);
     if (!in) return false;
     source.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    const bool aliased = alias_user_data(source);
+    if (!any) return aliased;
     std::string out = source;
     for (const auto& s : seams) {
         if (!ends_with(name, s.file)) continue;
@@ -304,6 +307,7 @@ struct CanvasBindings {
         std::ifstream in(path, std::ios::binary);
         if (!in) { std::perror(path.c_str()); return JS_FALSE; }
         std::string source((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        alias_user_data(source); // a module's own paths, as its library's are (device.h)
         static int loads = 0;
         std::string name = path + "#" + std::to_string(++loads);
         JSValue value = JS_Eval(context, source.c_str(), source.size(), name.c_str(),
