@@ -812,7 +812,7 @@ schwung::ManagerState Store::state() {
         one.name = entry.name;
         one.description = entry.about;
         one.author = entry.author;
-        one.type = entry.type == "instrument" ? "sound_generator" : "audio_fx";
+        one.type = entry.type == "instrument" ? "sound_generator" : entry.type == "midi-fx" ? "midi_fx" : "audio_fx";
         one.subcategory = entry.group;
         one.latest = entry.version;
         one.in_catalog = true;

@@ -229,6 +229,7 @@ void ids_and_fields() {
     CHECK(left_out({{"id", std::string("\"") + std::string(101, 'a') + "\""}}));
     // type
     CHECK(kept({{"type", "\"instrument\""}}));
+    CHECK(kept({{"type", "\"midi-fx\""}}));
     CHECK(left_out({{"type", "\"midi_fx\""}}));
     CHECK(left_out({{"type", "\"\""}}));
     CHECK(left_out({{"type", "\"Effect\""}}));
@@ -288,6 +289,23 @@ void urls_and_hashes() {
     CHECK(left_out({{"library", "null"}}));
     CHECK(left_out({{"library", "\"x\""}}));
     CHECK(left_out({{"library", "{}"}}));
+    // A release of one file: the library itself, by name, size and hash.
+    const auto one_file = [&](const std::string& url, const std::string& path, const std::string& size, const std::string& sha) {
+        auto changes = library(path, size, sha);
+        changes.push_back({"url", quoted("https://github.com/o/r/releases/download/v1/" + url)});
+        changes.push_back({"folder", "\"Vendor - CLAP - Name\""});
+        changes.push_back({"sha256", good_sha});
+        changes.push_back({"size", "5"});
+        return changes;
+    };
+    const std::string clap_path = "\"Vendor - CLAP - Name/x.clap\"";
+    CHECK(kept(one_file("x.clap", clap_path, "5", good_sha)));
+    CHECK(left_out(one_file("y.clap", clap_path, "5", good_sha)));
+    CHECK(left_out(one_file("x.clap", "\"Vendor - CLAP - Name/in/x.clap\"", "5", good_sha)));
+    CHECK(left_out(one_file("x.clap", clap_path, "6", good_sha)));
+    CHECK(left_out(one_file("x.clap", clap_path, "5", quoted(std::string(64, 'c')))));
+    const auto zipped = read_ok(list_json({entry_json("z")})).entries;
+    CHECK(zipped.size() == 1 && !store::single_file(zipped[0]));
 }
 
 // Names the card cannot hold, and paths that leave their folder.

@@ -203,6 +203,28 @@ void test_install() {
     CHECK(store::placed(grouped.path(), entry("one", "Group/Good")).folder == (grouped.plugins / "Group/Good").string());
 }
 
+void test_single_file() {
+    Card card("a release of one file");
+    const std::string library = "library one";
+    store::Entry e;
+    e.id = "solo";
+    e.name = "Solo";
+    e.url = "https://github.com/x/y/releases/download/v1/Solo.clap";
+    e.folder = "Vendor - CLAP - Solo";
+    e.library.path = e.folder + "/Solo.clap";
+    e.size = e.library.size = library.size();
+    e.sha256 = e.library.sha256 = schwung::sha256_hex(library.data(), library.size());
+    CHECK(store::single_file(e) && !store::single_file(entry("one")));
+    const auto download = fs::path(work) / "download.zip"; // as the store names what it fetched, whatever it is
+    write(download, library);
+    std::string why;
+    CHECK(store::install_plugin(card.path(), e, download.string(), {}, go, why));
+    CHECK(why.empty());
+    CHECK(read(card.plugins / e.library.path) == library && clean(card));
+    CHECK(store::placed(card.path(), e).state == store::OnCard::Same);
+    fs::remove(download);
+}
+
 void test_update() {
     Card card("update");
     std::string why;
@@ -932,6 +954,7 @@ int main(int argc, char** argv) {
     zips = argv[1];
     work = argv[2];
     test_install();
+    test_single_file();
     test_update();
     test_copied_by_hand();
     test_panel();

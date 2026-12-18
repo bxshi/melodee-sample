@@ -127,6 +127,15 @@ bool version_ok(const std::string& version) {
     return true;
 }
 
+} // namespace
+
+bool single_file(const Entry& e) {
+    const auto name = e.url.substr(e.url.rfind('/') + 1);
+    return !(name.size() > 4 && folded(name.substr(name.size() - 4)) == ".zip");
+}
+
+namespace {
+
 // One entry, or false where anything in it is not to be trusted.
 bool read_entry(const juce::var& value, Entry& e) {
     if (!value.isObject()) return false;
@@ -141,7 +150,7 @@ bool read_entry(const juce::var& value, Entry& e) {
     e.licence = shown(licence, most_version);
     e.needs = shown(needs, most_free_text);
     if (e.name.find_first_not_of(' ') == std::string::npos) return false;
-    if (!optional_text(value, "type", e.type) || (e.type != "instrument" && e.type != "effect")) return false;
+    if (!optional_text(value, "type", e.type) || (e.type != "instrument" && e.type != "effect" && e.type != "midi-fx")) return false;
     if (!optional_text(value, "group", e.group) || (!e.group.empty() && !name_ok(e.group))) return false;
     if (!optional_text(value, "version", e.version) || !version_ok(e.version)) return false;
     if (!optional_text(value, "url", e.url) || !url_ok(e.url)) return false;
@@ -153,6 +162,10 @@ bool read_entry(const juce::var& value, Entry& e) {
     if (!library.isObject() || !optional_text(library, "path", e.library.path) || !optional_text(library, "sha256", e.library.sha256)) return false;
     if (!sha256_ok(e.library.sha256) || !whole(field(library, "size"), e.library.size)) return false;
     if (!path_ok(e.library.path) || e.library.path.size() <= e.folder.size() + 1 || e.library.path.compare(0, e.folder.size() + 1, e.folder + "/") != 0)
+        return false;
+    // One file for a release: it is the library, under its own name, and the library's hash and size are the file's.
+    if (single_file(e) && (e.url.substr(e.url.rfind('/') + 1) != e.library.path.substr(e.folder.size() + 1) ||
+                           e.library.size != e.size || e.library.sha256 != e.sha256))
         return false;
     const auto& keep = field(value, "keep");
     if (!keep.isVoid()) {

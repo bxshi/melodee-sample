@@ -326,6 +326,7 @@ bool mac_extra(const std::string& entry) { return entry.rfind("__MACOSX/", 0) ==
 struct Zip {
     struct Item { int index; std::string path; bool folder; uint64_t size; }; // path: in the zip, no '/' at its end
     std::unique_ptr<juce::ZipFile> file;
+    std::string plain; // open_file()'s
     std::vector<Item> items;
 
     bool open(const std::string& path, std::string& why) {
@@ -365,6 +366,20 @@ struct Zip {
         }
         if (items.empty()) why = "the zip cannot be read, or is empty";
         return !items.empty();
+    }
+
+    // A release that is one file: that file alone, as `name`, as if a zip held only it. Its SHA-256 was checked
+    // when it came.
+    bool open_file(const std::string& path, const std::string& name, std::string& why) {
+        std::error_code error;
+        const auto size = fs::file_size(path, error);
+        if (error || size == 0) {
+            why = "the download cannot be read, or is empty";
+            return false;
+        }
+        plain = path;
+        items = {{-1, name, false, uint64_t(size)}};
+        return true;
     }
 
     // Only what is in the top folder `name`, its path from there. `named`: the zip's own name, for one that does not
@@ -449,7 +464,8 @@ struct Zip {
 
 private:
     bool write(const Item& item, const fs::path& to, const std::atomic<bool>& stop, std::string& why) {
-        const std::unique_ptr<juce::InputStream> in(file->createStreamForEntry(item.index));
+        const std::unique_ptr<juce::InputStream> in(item.index < 0 ? new juce::FileInputStream(juce::File(juce::String(plain)))
+                                                                   : file->createStreamForEntry(item.index));
         const int fd = ::open(to.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
         if (fd < 0) {
             why = item.path + " cannot be written to the card: " + std::strerror(errno);
@@ -769,7 +785,9 @@ bool install_plugin(const std::string& card_path, const Entry& entry, const std:
 
     // 2. The zips read and checked whole, and room for what they hold, before anything is written.
     Zip zip, panels;
-    if (!zip.open(zip_path, why) || !zip.keep_folder(last_part(entry), zip_name(entry), why)) return false;
+    if (single_file(entry) ? !zip.open_file(zip_path, fs::path(entry.library.path).filename().string(), why)
+                           : !zip.open(zip_path, why) || !zip.keep_folder(last_part(entry), zip_name(entry), why))
+        return false;
     if (!zip.has_file(library_below(entry))) {
         why = "the zip holds no " + library_below(entry);
         return false;

@@ -22,8 +22,9 @@ struct Library {
     uint64_t size = 0;        // of the main library; with sha256, how an installed copy is known to be this version
 };
 struct Entry {
-    // type: "instrument" or "effect"; group: empty, or the folder the effect is listed in ("GreasyCratez"); url:
-    // the release zip on GitHub, with its sha256 and size; card: bytes once unpacked; folder: relative to
+    // type: "instrument", "effect" or "midi-fx"; group: empty, or the folder the effect is listed in
+    // ("GreasyCratez"); url: the release zip on GitHub, or the plug-in's one file there (single_file()), with its
+    // sha256 and size; card: bytes once unpacked; folder: relative to
     // Melodee/Plugins; needs: the ids of entries installed before it, separated by commas or spaces (a word that is no
     // other entry's id is passed over: store.h); panel: one folder name in Melodee/Plugin Screens, or empty (panels.url
     // is the zip it comes in).
@@ -47,6 +48,10 @@ struct List {
 // on https://github.com/, 64-digit hashes, folder and library.path under Melodee/Plugins and keep under folder, with
 // no absolute path, "..", or name the card's exFAT cannot hold in them.
 bool read_list(const std::string& json, List& out, std::string& why);
+
+// Whether an entry's url is its library alone, not a zip: a release that is one .clap or .so. read_list() takes one
+// only where the file's name is library.path's, directly in folder, with the library's size and SHA-256.
+bool single_file(const Entry& e);
 
 // What read_list() takes an id, a path and a name by, for what installs an entry too (plugin_installer.h). id_ok():
 // lower-case letters, digits and dashes. path_ok(): relative, each name in it one exFAT can hold, none "." or "..".
