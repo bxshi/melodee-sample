@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 """Melodee's tests that need its shell (the core's own are core/tests), built for the host."""
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import subprocess
@@ -38,12 +39,13 @@ class MelodeeTests(unittest.TestCase):
             compile = [os.environ.get("CXX", "c++"), "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
                        "-I" + str(ROOT / "src"), "-I" + str(ROOT / "core/src"), "-I" + str(ROOT / "base/src"),
                        "-I" + str(ROOT / "sdk/sample-plugin-sdk/include"), "-I" + str(ROOT / "sdk/sample-plugin-sdk/host/include")]
-            objects = []
-            for s in filter(stock, SOURCES):
-                objects.append(str(Path(temp) / (Path(s).stem + ".o")))
-                subprocess.run([*compile, *STOCK_FLAGS, "-c", source(s), "-o", objects[-1]], check=True)
-            subprocess.run([*compile, str(ROOT / "tests/melodee.cpp"),
-                            *[source(s) for s in SOURCES if not stock(s)], *objects, "-o", str(binary)], check=True)
+            # Each source to an object of its own, as many at once as there are cores, then one link.
+            units = [(str(ROOT / "tests/melodee.cpp"), [])] + [(source(s), STOCK_FLAGS if stock(s) else []) for s in SOURCES]
+            objects = [str(Path(temp) / (str(i) + "_" + Path(unit).stem + ".o")) for i, (unit, _) in enumerate(units)]
+            with ThreadPoolExecutor(os.cpu_count() or 2) as pool:
+                list(pool.map(lambda job: subprocess.run([*compile, *job[0][1], "-c", job[0][0], "-o", job[1]], check=True),
+                              zip(units, objects)))
+            subprocess.run([*compile, *objects, "-o", str(binary)], check=True)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("melodee ok", result.stdout)
