@@ -375,7 +375,7 @@ int store_check(const std::string& work_folder, const std::string& lists, const 
     // The one asked about gone from the card by the yes: nothing replaced.
     check(get_more(Target::Instrument) && cursor_to("Melodee Modules"), "Melodee Modules in hand");
     press(B::TopRight);
-    check(until([&](Context& c) { return c.ui.ask == UiState::Ask::ReplacePlugin; }, 10), "asked again");
+    check(until([&](Context& c) { return c.ui.ask == UiState::Ask::ReplacePlugin; }), "asked again (" + said() + ")");
     fs::rename(plugins_at / "Melodee Modules", card / "away");
     rack->relist();
     check(until([&](Context&) { const auto v = view(); return std::none_of(v.files.begin(), v.files.end(), named("Melodee Modules")); }, 10), "its folder gone meanwhile");
