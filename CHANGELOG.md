@@ -2,6 +2,13 @@
 
 Changes in Melodee for the Akai MPC Sample. Install and update steps, and the notes of earlier versions, are on the [releases page](https://github.com/keremimo/melodee-sample/releases).
 
+## 1.0.1 (2026-12-18)
+
+### Fixed
+
+- **Schwung modules use only the card.** Modules have `/data/UserData` written into their code, which is the MPC's internal storage. Melodee now rewrites those paths in the module's copy in RAM, so everything a module reads and writes is in `Melodee/Schwung` on the card. Anything that still names `/data/UserData` is refused. Nothing of `/data` is covered, linked or used for modules any more.
+- Modules no longer stay unloaded with **Schwung's folder is not set up**.
+
 ## 1.0.0 (2026-12-17)
 
 ### Added
