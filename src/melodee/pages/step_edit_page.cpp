@@ -38,6 +38,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <vector>
 
 namespace melodee {
@@ -553,7 +554,29 @@ void insert(Context& c) {
             if (e.tick < p.length) kept.push_back(e); // the last step's notes fall off the end
         }
         p.events = std::move(kept);
-        for (auto& m : p.motion) if (m.tick >= at) m.tick = std::min<uint32_t>(m.tick + q, p.length - 1);
+        // Its Motion moves too and what is past the end by then falls off; of a lane's line that went over it one point stays
+        // there, as it is at the end.
+        std::vector<MotionPoint> in;
+        std::map<unsigned, MotionPoint> before; // each lane's last point so far
+        for (const MotionPoint& was : p.motion) {
+            MotionPoint m = was;
+            if (m.tick >= at) m.tick += q;
+            const auto lane = before.find(was.param << 8 | was.pad);
+            if (m.within(p.length)) {
+                in.push_back(m);
+                if (!m.lock()) before.insert_or_assign(was.param << 8 | was.pad, m);
+            } else if (!m.lock() && was.within(p.length) && lane != before.end()) {
+                const MotionPoint a = lane->second;
+                before.erase(lane); // the next one: its line, if it has one, ends here
+                if (!a.ramp || a.tick >= p.length) continue;
+                MotionPoint end = a;
+                end.tick = p.length;
+                end.value = int16_t(Pattern::ramp_value(a.tick, a.value, m.tick, m.value, p.length));
+                in.push_back(end);
+            }
+        }
+        p.motion = std::move(in);
+        p.sort_motion();
     });
     c.sync_pattern(ui.track, c.track().pattern);
     c.notice(ui::Icon::Plus, "Step " + std::to_string(caret + 1) + " inserted");

@@ -7168,6 +7168,46 @@ unsigned save_as_jobs() {
     return failed;
 }
 
+// Step Edit's INSERT (Shift + B3): Motion that moves past the clip's end goes, as notes do, at most one point a lane stays there.
+unsigned step_insert_jobs() {
+    unsigned failed = 0;
+    auto check = [&](bool ok, const std::string& what) {
+        if (!ok) { std::printf("MOVE_JOBS failed: edits, %s\n", what.c_str()); ++failed; }
+    };
+    auto host = std::make_unique<EngineHost>();
+    auto shell = std::make_unique<Shell>(*host);
+    starter_project(shell->project(), shell->patterns());
+    uint32_t now = 1000;
+    auto with = [&](auto&& what) { return shell->console(now += 5, what); };
+    const auto insert_at = [&](unsigned step) {
+        with([&](Context& c) { c.open(PageId::StepEdit); c.ui.step_cursor = int16_t(step); c.ui.shift = true; step_edit_page.soft(c, 2); c.ui.shift = false; });
+        return with([](Context& c) { return c.pattern(); });
+    };
+    for (bool ramp : {false, true}) {
+        const std::string how = ramp ? "INSERT, a line: " : "INSERT, steps: ";
+        const Pattern was = with([&](Context& c) {
+            auto& p = c.pattern();
+            p = Pattern {}; p.free = false; p.length = c.project.bar_ticks();
+            const uint32_t q = p.q();
+            for (auto [tick, value] : {std::pair<uint32_t, int> {0, 10}, {p.length / 2, 40}, {p.length - q, 60}, {p.length - q / 2, 90}, {p.length - 2, 100}}) {
+                MotionPoint m; m.tick = tick; m.param = 71; m.value = int16_t(value); m.ramp = ramp; p.motion.push_back(m);
+            }
+            p.sort_motion();
+            return p;
+        });
+        const Pattern now_is = insert_at(4);
+        const auto late = std::count_if(now_is.motion.begin(), now_is.motion.end(), [&](const MotionPoint& m) { return m.tick + now_is.q() > now_is.length; });
+        check(late <= 1, how + "one point of the lane at most at the end: " + std::to_string(late));
+        for (size_t n = 1; n < now_is.motion.size(); ++n) check(now_is.motion[n].tick != now_is.motion[n - 1].tick, how + "no two points on one tick");
+        check(std::all_of(now_is.motion.begin(), now_is.motion.end(), [&](const MotionPoint& m) { return m.within(now_is.length); }), how + "none past the end");
+        for (uint32_t tick = was.length / 2 + was.q(); tick < was.length; tick += 37)
+            check(std::abs(now_is.lane_value(tick, 71, 0, -1) - was.lane_value(tick - was.q(), 71, 0, -1)) <= 1, how + "what was there is heard a step later, at " + std::to_string(tick));
+        with([](Context& c) { c.undo(); });
+        check(with([](Context& c) { return c.pattern(); }) == was, how + "undone");
+    }
+    return failed;
+}
+
 // The Move's pattern, sequencing and sound jobs (the 2026-12-11 audit, builder A), pressed as the Move sends them:
 // Loop held the whole pattern, Loop Mode's long keys, Delete + a step, a held step one undo step, a note track's step
 // held + pad, Repeat and the arp one rate and never both on, Copy across a kit's banks, Delete and Shift + Delete on
@@ -11125,6 +11165,7 @@ int move_jobs() {
     failed += move_layout();
     failed += project_file_jobs();
     failed += save_as_jobs();
+    failed += step_insert_jobs();
     failed += overview_unsaved();
     failed += failed_saves();
     failed += new_track_wheel();
