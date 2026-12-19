@@ -6883,6 +6883,64 @@ unsigned project_file_jobs() {
         mixed.samples.edit(0) = SampleRef {};
         check(!samples_in_project_now(mixed, b.at("New")), "a sample in a folder made by hand: as named");
     }
+    { // A name whose file is gone but whose folder of loops, takes, prints or samples is there belongs to that folder:
+      // nothing in it is written over, by a rename, a move, a copy or a save under a new name.
+        Bench b(platform, root);
+        const auto folder = [&](const std::string& name) {
+            fs::create_directories(root / name, error);
+            std::ofstream(root / name / "1.wav") << "not the project's";
+        };
+        const auto kept = [&](const std::string& name) {
+            std::ifstream in(root / name / "1.wav");
+            std::string words;
+            std::getline(in, words);
+            return words == "not the project's";
+        };
+        for (const char* name : {"Night Loops", "Late Audio", "Set/Mine Prints", "Other copy Samples", "Set/Dawn Audio"}) folder(name);
+        fs::create_directories(root / "Mine Loops", error);
+        std::ofstream(root / "Mine Loops" / "1.wav") << "its own";
+        for (const char* name : {"Night", "Late"}) {
+            b.rename(b.at("Mine"), name);
+            b.settle();
+            check(fs::exists(b.at("Mine"), error) && !fs::exists(b.at(name), error) && !b.message().empty(), std::string("renamed to ") + name + ", whose folder is there: refused and said");
+        }
+        check(kept("Night Loops") && kept("Late Audio"), "a refused rename: the folders as they were");
+        b.with([&](Context& c) { c.store->duplicate(b.at("Other")); c.store->list(""); });
+        b.settle();
+        check(kept("Other copy Samples") && !fs::exists(b.at("Other copy"), error) && fs::exists(b.at("Other copy 2"), error), "a copy: the next number");
+        b.move(b.at("Mine"), "Set");
+        b.settle();
+        check(kept("Set/Mine Prints") && !fs::exists(b.at("Set/Mine"), error) && fs::exists(b.at("Set/Mine 2"), error) && fs::exists(root / "Set/Mine 2 Loops/1.wav", error),
+              "moved: the next number, its own folders with it");
+        fs::create_directories(root / "Set/Mine 2 Audio", error);
+        std::ofstream(root / "Set/Mine 2 Audio" / "1.wav") << "its own";
+        b.save_as("Dawn");
+        check(kept("Set/Dawn Audio") && !fs::exists(b.at("Set/Dawn"), error) && fs::exists(b.at("Set/Dawn 2"), error), "saved under a new name: the next number, " + b.path());
+    }
+    { // A project deleted takes its folders with it. The open project plays a sample in one of them: it stays, at the question
+      // and at its yes.
+        Bench b(platform, root);
+        const fs::path its = root / "Other Samples" / "Tom.wav";
+        fs::create_directories(its.parent_path(), error);
+        std::ofstream(its.parent_path() / samples_folder_mark);
+        std::ofstream(its) << "a sound";
+        const auto yes = [&] {
+            b.with([&](Context& c) { c.ui.notice[0] = 0; c.load_asked = b.at("Other"); project_ask_yes(c, UiState::Ask::DeleteProject); });
+            b.settle();
+            return b.with([](Context& c) { return std::string(c.ui.notice); });
+        };
+        const std::string was = b.sample();
+        const auto play = [&](const std::string& path) { b.with([&](Context& c) { std::snprintf(c.project.samples.edit(c.project.tracks[5].pads[0].sample).path, sizeof(SampleRef::path), "%s", path.c_str()); }); };
+        play(its.string());
+        std::string said = yes();
+        check(said == "In use" && fs::exists(its, error) && fs::exists(b.at("Other"), error), "deleted while the open project plays its sample: refused: " + said);
+        play((root / "OTHER samples" / "TOM.wav").string()); // the same file on a card
+        said = yes();
+        check(said == "In use" && fs::exists(b.at("Other"), error), "the same in other letters: " + said);
+        play(was);
+        yes();
+        check(!fs::exists(b.at("Other"), error) && !fs::exists(its, error), "nothing played from it: deleted, its folders with it");
+    }
     { // A kit or a bank file whose samples moved since it was saved (its project renamed, say): looked for on the card, as
       // on opening a project. All there: no search. Found nowhere: named as it was, and said.
         enum class From { Kit, Bank, Banks };

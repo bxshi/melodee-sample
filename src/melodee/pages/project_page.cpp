@@ -27,6 +27,8 @@
 #include "melodee/pages/project_sheet.h"
 #include "melodee/pages/pages.h"
 #include "melodee/shell/ask.h"
+#include "melodee/shell/delete_jobs.h"
+#include "melodee/shell/device_places.h"
 #include "melodee/shell/key_pick.h"
 #include "melodee/shell/project_store.h"
 #include "melodee/shell/sample_lists.h"
@@ -272,9 +274,10 @@ void act(Context& c, Action action) {
         return;
     }
     if (action == Delete) {
+        if (project_in_use(c, e->path)) { c.notice(ui::Icon::Ban, "In use"); return; } // its folders go with it (shell/delete_jobs.h)
         c.load_asked = e->path;
         std::snprintf(c.ui.ask_name.data(), c.ui.ask_name.size(), "%s", e->name.c_str());
-        ask(c, UiState::Ask::DeleteProject, 0);
+        ask(c, UiState::Ask::DeleteProject, same_on_card(e->path, c.project_path)); // 1: the open one
         return;
     }
     switch (action) {
@@ -514,8 +517,9 @@ void project_ask_yes(Context& c, UiState::Ask kind) {
     c.load_asked.clear();
     if (path.empty() || !c.store) return;
     if (kind == UiState::Ask::DeleteProject) {
+        if (project_in_use(c, path)) { c.notice(ui::Icon::Ban, "In use"); return; } // taken up since the question
         c.store->remove(path);
-        if (path == c.project_path) c.file_gone(); // still open, but no longer on the card
+        if (same_on_card(path, c.project_path)) c.file_gone(); // still open, but no longer on the card
     } else if (kind == UiState::Ask::RevertProject) {
         c.store->load(path); // switch_to() clears dirty
         c.notice(ui::Icon::Undo, "Reverted to saved");

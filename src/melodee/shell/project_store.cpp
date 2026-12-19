@@ -347,8 +347,7 @@ SaveRefusal ProjectStore::refuse_save(const Request& r, size_t bytes) {
 }
 
 bool ProjectStore::taken(const std::string& path) const {
-    std::error_code error;
-    if (fs::exists(path, error)) return true;
+    if (project_there(path)) return true;
     const std::string name = lower(path); // a card's names are the same in capitals
     std::lock_guard<std::mutex> guard(lock);
     for (const auto& p : making) if (lower(p) == name) return true;
@@ -785,17 +784,12 @@ void ProjectStore::service(const Platform& platform) {
     }
 }
 
-// A project's loops (docs/LOOPER.md) sit beside it in "<name> Loops", its prints (freeze plan F2a, model/print.h)
-// in "<name> Prints", its audio tracks' takes (freeze plan F3, model/audio_track.h) in "<name> Audio" and its samples
-// (issue 90, shell/project_samples.h) in "<name> Samples"; those
-// folders belong to the project, are not listed, and go wherever the project goes.
 namespace {
-constexpr const char* project_folders[] {" Loops", " Prints", " Audio", " Samples"}; // and its samples (issue 90)
-fs::path folder_of(const fs::path& project, const char* tail) { return project.parent_path() / (project.stem().string() + tail); }
+// A project's own folder (shell/project_samples.h project_tails), its file beside it.
 bool is_loops_folder(const fs::path& dir, const char* extension) {
     auto name = dir.filename().string();
     std::error_code error;
-    for (std::string tail : project_folders)
+    for (std::string tail : project_tails)
         if (name.size() > tail.size() && !name.compare(name.size() - tail.size(), tail.size(), tail) &&
             fs::exists(dir.parent_path() / (name.substr(0, name.size() - tail.size()) + extension), error))
             return true;
@@ -906,14 +900,15 @@ void import_mpc(LoadedProject& l, const std::string& root) {
     if (report.missing) { l.note = std::to_string(report.missing) + " samples missing"; l.note_glyph = ui::Icon::Wav; }
     else if (report.over_limit || report.regions_left_out || report.steps_left_out || report.songs_left_out) { l.note = "Some left out"; l.note_glyph = ui::Icon::Warn; }
 }
+// A project's folders go where its file went. One that is there already is another's: left as it is (the callers take a
+// name that has none, project_there()).
 void carry_loops(const fs::path& from, const fs::path& to, bool copy) {
-    for (const char* tail : project_folders) {
+    for (const char* tail : project_tails) {
         std::error_code error;
-        auto source = folder_of(from, tail);
+        auto source = project_folder_of(from, tail);
         if (!fs::is_directory(source, error)) continue;
-        auto target = folder_of(to, tail);
-        if (!std::strcmp(tail, " Samples") && fs::exists(target, error) && !samples_folder_made(target.string())) continue; // made by hand: left alone
-        fs::remove_all(target, error);
+        auto target = project_folder_of(to, tail);
+        if (fs::exists(target, error)) continue;
         if (copy) fs::copy(source, target, fs::copy_options::recursive, error);
         else fs::rename(source, target, error);
     }
@@ -923,9 +918,9 @@ void carry_loops(const fs::path& from, const fs::path& to, bool copy) {
 void copy_prints(const fs::path& from, const fs::path& to) {
     for (const char* tail : {" Prints", " Audio"}) {
         std::error_code error;
-        auto source = folder_of(from, tail);
+        auto source = project_folder_of(from, tail);
         if (!fs::is_directory(source, error)) continue;
-        auto target = folder_of(to, tail);
+        auto target = project_folder_of(to, tail);
         std::filesystem::create_directories(target, error);
         for (const auto& entry : fs::directory_iterator(source, error)) {
             std::error_code e;
@@ -1314,8 +1309,8 @@ void ProjectStore::run(Request& r) {
     case Request::Kind::Remove:
         if (overview_in_use()) keep_pad(r.path, -1);
         fs::remove(r.path, error);
-        for (const char* tail : project_folders) // a samples folder only when Melodee made it (shell/project_samples.h)
-            if (std::strcmp(tail, " Samples") || samples_folder_made(folder_of(r.path, tail).string())) fs::remove_all(folder_of(r.path, tail), error);
+        for (const char* tail : project_tails) // a samples folder only when Melodee made it (shell/project_samples.h)
+            if (std::strcmp(tail, " Samples") || samples_folder_made(project_folder_of(r.path, tail).string())) fs::remove_all(project_folder_of(r.path, tail), error);
         lists_moved(r.path, {});
         break;
     case Request::Kind::Find:
@@ -1343,6 +1338,7 @@ void ProjectStore::run(Request& r) {
         std::string name(r.bytes.begin(), r.bytes.end());
         auto target = fs::path(r.path).parent_path() / (name + extension);
         if (fs::exists(target, error)) { publish_message("A project has that name"); return; }
+        if (project_there(target)) { publish_message("A folder has that name"); return; } // "<name> Loops" and the like, without a project
         fs::rename(r.path, target, error);
         if (error) { publish_message("Could not rename"); return; }
         if (const auto pads = read_pads(fs::path(r.path).parent_path()); overview_in_use() && pads.count(fs::path(r.path).filename().string())) { // its pad kept
@@ -1364,7 +1360,7 @@ void ProjectStore::run(Request& r) {
         fs::path target;
         for (unsigned n = 1; n < 1000; ++n) {
             target = dir / (stem + (n == 1 ? std::string() : " " + std::to_string(n)) + extension);
-            if (!fs::exists(target, error)) break;
+            if (!project_there(target)) break;
         }
         fs::rename(r.path, target, error);
         if (error) { publish_message("Could not move"); return; }

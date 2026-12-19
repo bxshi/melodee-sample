@@ -231,7 +231,7 @@ bool ask_words(const Snapshot& s, AskWords& words) {
     case Ask::DeleteProject: // the Project list's DELETE, or Erase on its row (pages/project_page.cpp)
         sheet.icon = Icon::Trash;
         sheet.title = "Delete " + juce::String::fromUTF8(s.ui.ask_name.data()) + "?";
-        sheet.lines = {"Its file goes from the card.", "Undo can't bring it back."};
+        sheet.lines = {s.ui.ask_target == 1 ? "It is open. Its takes go too." : "Its samples and takes go too.", "Undo can't bring it back."};
         sheet.chip = juce::String::fromUTF8(s.ui.ask_name.data()).toUpperCase();
         sheet.chip_colour = colour::sec;
         verb = "DELETE";

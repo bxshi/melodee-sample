@@ -10,6 +10,7 @@
 #include "melodee/shell/xpj_upgrade.h"
 #include "melodee/ui/icon.h"
 #include "surface/midi.h"
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -267,7 +268,7 @@ private:
     SaveRefusal refusal_of(const std::string& path, size_t bytes) const; // service thread: a write to `path` failed
     SaveRefusal refuse_save(const Request& r, size_t bytes); // service thread: said on the Project page, and why
     SaveRefusal stock_refusal = SaveRefusal::Unknown;        // service thread: why save_stock() last returned false
-    bool taken(const std::string& path) const;                   // there already, or about to be: not a free name
+    bool taken(const std::string& path) const;                   // there already (project_there()), or about to be: not a free name
     void moved(const std::string& from, const std::string& to);  // service thread: a project's file has another path
     void follow_moves(Request& r);                               // service thread: asked before the shell knew of a move
     void run(Request& request);

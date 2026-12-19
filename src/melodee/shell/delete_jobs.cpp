@@ -6,11 +6,13 @@
 #include "melodee/shell/ask.h"
 #include "melodee/shell/context.h"
 #include "melodee/shell/device_places.h"
+#include "melodee/shell/project_samples.h"
 #include "melodee/shell/sample_library.h"
 #include "melodee/shell/sample_lists.h"
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <vector>
 
 namespace melodee {
 namespace fs = std::filesystem;
@@ -25,17 +27,17 @@ std::string owned_folder(const std::string& path) {
     return tail ? (file.parent_path() / (file.stem().string() + tail)).string() : std::string();
 }
 
-// A sample slot of the open project plays `path`, something in it, or something in its data folder.
-bool sample_in_use(const Context& c, const std::string& path) {
-    const std::string data = owned_folder(path);
+// A sample slot of the open project plays one of these paths, or something in one.
+bool slot_plays(const Context& c, const std::vector<std::string>& paths) {
     for (const auto& ref : c.project.samples) {
         if (!ref.used()) continue;
         std::string file = ref.path;
         part_of_file(ref.path, &file); // "<file>#<pad>": a pad of a program (shell/sample_lists.h)
-        if (path_within(file, path) || (!data.empty() && path_within(file, data))) return true;
+        for (const auto& path : paths) if (!path.empty() && within_on_card(file, path)) return true;
     }
     return false;
 }
+bool sample_in_use(const Context& c, const std::string& path) { return slot_plays(c, {path, owned_folder(path)}); }
 
 bool plugin_in_use(const Context& c, const std::string& path) {
     for (const auto& ref : c.project.plugins)
@@ -49,6 +51,12 @@ void ask_delete(Context& c, const std::string& path, const std::string& name, De
     ask(c, UiState::Ask::DeleteFile, int(what));
 }
 } // namespace
+
+bool project_in_use(const Context& c, const std::string& path) {
+    std::vector<std::string> folders;
+    for (const char* tail : project_tails) folders.push_back(project_folder_of(path, tail).string());
+    return slot_plays(c, folders);
+}
 
 bool samples_erase(Context& c) {
     if (!c.library) return false;

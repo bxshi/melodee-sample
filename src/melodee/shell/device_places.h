@@ -39,6 +39,13 @@ inline bool path_within(const std::string& path, const std::string& folder) {
     if (folder.empty() || path.size() < folder.size() || path.compare(0, folder.size(), folder)) return false;
     return path.size() == folder.size() || path[folder.size()] == '/' || folder.back() == '/';
 }
+// The same on a card, whose names are the same in other letters (A to Z).
+inline std::string card_letters(std::string path) {
+    for (auto& c : path) if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+    return path;
+}
+inline bool same_on_card(const std::string& a, const std::string& b) { return a.size() == b.size() && card_letters(a) == card_letters(b); }
+inline bool within_on_card(const std::string& path, const std::string& folder) { return path_within(card_letters(path), card_letters(folder)); }
 // The place `path` is in, the innermost where one holds another; nullptr: in none.
 inline const DevicePlace* place_of(const std::string& path) {
     const DevicePlace* found = nullptr;

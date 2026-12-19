@@ -329,7 +329,7 @@ std::string ask_detail(const Project& project, const UiState& ui, const Pattern&
     if (ui.ask == UiState::Ask::Unfreeze) return "Its sound plays live again; prints stay until what made them changes.";
     if (ui.ask == UiState::Ask::DeleteFile) return "It goes from the card. Undo can't bring it back.";
     if (ui.ask == UiState::Ask::RemoveModule) { const auto lines = module_remove_lines(RemoveAsks(ui.ask_target)); return lines[0] + " " + lines[1]; }
-    if (ui.ask == UiState::Ask::DeleteProject) return "Its file goes from the card. Undo can't bring it back.";
+    if (ui.ask == UiState::Ask::DeleteProject) return std::string(ui.ask_target == 1 ? "It is open. Its takes go too." : "Its samples and takes go too.") + " Undo can't bring it back.";
     if (ui.ask == UiState::Ask::RevertProject) return "Changes since the last save go. Undo can't bring them back.";
     if (ui.ask == UiState::Ask::LoadLoses) return ui.ask_target == 2 ? "This project was never saved. Its changes are lost." : "This project stays as last saved. Its changes are lost.";
     if (ui.ask == UiState::Ask::ReplaceProject) return ui.ask_target ? "It is the open project." : "The project with that name goes. Undo can't bring it back.";

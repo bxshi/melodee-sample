@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // The Set Overview (shell/set_overview.h).
+#include "melodee/shell/delete_jobs.h"
 #include "melodee/shell/set_overview.h"
 #include "melodee/engine/engine_host.h"
 #include "melodee/shell/app_profile.h"
@@ -176,6 +177,7 @@ void overview_delete(Context& c, unsigned pad) {
     const int at = int(page_first(c) + pad % overview_pads);
     const auto* e = overview_entry(v, at);
     if (!e || e->kind != ProjectEntry::Kind::Project) { c.notice(ui::Icon::Ban, "No project"); return; }
+    if (project_in_use(c, e->path)) { c.ui.overview_asks = -1; c.notice(ui::Icon::Ban, "In use"); return; } // its folders go with it (shell/delete_jobs.h)
     if (c.ui.overview_asks != at) { c.ui.overview_asks = int16_t(at); c.notice(ui::Icon::Trash, "Delete " + notice_name(e->name) + "? Again"); return; }
     if (!c.store) return;
     c.store->remove(e->path);
