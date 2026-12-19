@@ -2,6 +2,19 @@
 
 Changes in Melodee for the Akai MPC Sample. Install and update steps, and the notes of earlier versions, are on the [releases page](https://github.com/keremimo/melodee-sample/releases).
 
+## 1.0.3 (2026-12-19)
+
+### Fixed
+
+- **A renamed, moved or copied project leaves other folders alone.** A project's loops, prints, audio takes and samples are in folders beside it, for example `Night Loops`. When only such a folder was left, without its project, a rename to **Night** deleted what was in it. A rename now says **A folder has that name**. A move, a copy or a new save takes the next free number.
+- **A project in use is not deleted.** Deleting a project deletes its folders of samples and takes too. When the open project plays a sample from one of them, Melodee now says **In use**. The question names what goes.
+- **Audio takes recorded onto the song stay in the song.** Any change between **STOP** and the end of writing the file could leave an empty clip without a notice. The take now goes into its clip whatever is done meanwhile, and undo and redo keep it. When there is no clip left for it, Melodee says **Take not kept**.
+- **Pad FX recorded into the song move with the bars.** Bars placed or erased on all tracks moved the clips, the markers and the tempo, but not the Pad FX. Pad FX in erased bars are erased with them, and one that lies across the cut is cut there.
+- **Erased song bars leave one marker and one tempo point on a bar.** Two could end up on the bar of the cut. The one that comes after the erased bars stays.
+- **A clip that SEQ RECORD writes into the song is written to its end.** Bars placed or erased meanwhile stopped it without a notice. Melodee now says **Take running**, and the song stays as it is.
+- **INSERT keeps Motion at the clip's end in order.** Points that moved past the end were all put on the clip's last moment. They now go, as notes do, and a line ends at the value it has there.
+- **FLATTEN keeps its result.** It could say **A15 changed** and drop a finished render of a pad that nobody had changed.
+
 ## 1.0.2 (2026-12-19)
 
 ### Fixed
