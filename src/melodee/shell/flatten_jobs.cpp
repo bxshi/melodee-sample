@@ -97,7 +97,12 @@ std::string stock_extract_path(const std::string& base) {
 }
 
 bool same_bytes(const PadSound& a, const PadSound& b) { return std::memcmp(&a, &b, sizeof(a)) == 0; } // model copies, as undo compares them
-bool same_bytes(const Chain& a, const Chain& b) { return std::memcmp(&a, &b, sizeof(a)) == 0; }
+// By its values: a copy need not have the byte after them.
+bool same_effects(const Chain& a, const Chain& b) {
+    return a.size == b.size && std::equal(a.slots.begin(), a.slots.end(), b.slots.begin(), [](const EffectSlot& x, const EffectSlot& y) {
+        return x.kind == y.kind && x.bypass == y.bypass && x.params == y.params && x.key == y.key;
+    });
+}
 } // namespace
 
 void Context::flatten_pad(const std::string& save_as) {
@@ -310,7 +315,7 @@ void Context::flatten_landed() {
             dirty = true;
             continue;
         }
-        if (!same_bytes(track.pads[k], flatten_from.sound) || !same_bytes(track.pad_fx.at[k], flatten_from.chain)) {
+        if (!same_bytes(track.pads[k], flatten_from.sound) || !same_effects(track.pad_fx.at[k], flatten_from.chain)) {
             ref = SampleRef {};
             char label[4];
             pad_label(k, label);

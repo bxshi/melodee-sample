@@ -7145,6 +7145,20 @@ unsigned save_as_jobs() {
         with([&](Context& c) { c.project.samples.edit(c.pad().sample % sample_slots).frames = frames; });
         const PadSound after = with([](Context& c) { return c.pad(); });
         check(std::memcmp(&before, &after, sizeof(before)) == 0 && !with([](Context& c) { return c.dirty; }), "the pad and the project as they were");
+        { // Flatten: the pad's effects compared by their values. The byte after a slot's last value is nobody's, and a copy need
+          // not have it: the pad is not changed by it.
+            with([](Context& c) {
+                auto& slot = c.track().pad_fx.at[c.track().last_pad % sampler_pads].slots[0];
+                slot = EffectSlot {1};
+                c.flatten_pad();
+                static_assert(sizeof(EffectSlot) == 16);
+                reinterpret_cast<unsigned char*>(&slot)[15] ^= 0x5a;
+            });
+            settle([&] { return with([](Context& c) { return c.ui.flatten_track < 0; }); });
+            settle([&] { return with([](Context& c) { return std::all_of(c.pending_files.begin(), c.pending_files.end(), [](const auto& f) { return f.slot < 0; }); }); });
+            check(with([](Context& c) { return !c.track().pad_fx.at[c.track().last_pad % sampler_pads].slots[0].used() && c.edits.last() && !c.edits.last()->what.compare(0, 7, "Flatten"); }),
+                  "Flatten lands on a pad nobody changed: " + with([](Context& c) { return std::string(c.ui.notice); }));
+        }
         with([&](Context& c) { c.pad() = PadSound {}; c.save_sample(); });
         check(with([](Context& c) { return !c.ui.name.open(); }), "an empty pad: no name asked");
         shell.reset(); printer.reset(); library.reset();
