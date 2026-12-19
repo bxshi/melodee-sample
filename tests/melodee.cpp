@@ -2573,6 +2573,16 @@ void button_remap() {
         CHECK(out.length() == 4 && out.clip_at(0, 0) >= 0 && out.clips[size_t(out.clip_at(0, 0))].bars == 2);
         CHECK(out.clip_at(0, 2) >= 0 && out.clips[size_t(out.clip_at(0, 2))].pattern == 1 && out.clips[size_t(out.clip_at(0, 2))].bars == 2);
         CHECK(out.clip_at(1, 2) < 0 && out.marker_count == 0 && out.tempo.points[0].bar == 2);
+        // Two bars come together: one marker and one tempo point there, those of the bar that moves in.
+        Song met;
+        met.place({0, 0, 0, 12, false});
+        met.markers[0] = {2, "A"}; met.markers[1] = {6, "B"}; met.markers[2] = {9, "C"}; met.marker_count = 3;
+        met.tempo.set(2, 1000, false); met.tempo.set(6, 1500, false); met.tempo.set(9, 1600, false);
+        Song bare = met;
+        CHECK(song_remove_bars(met, 2, 6, song_all_lanes));
+        CHECK(met.marker_count == 2 && met.markers[0].bar == 2 && std::string(met.markers[0].name) == "B" && met.markers[1].bar == 5);
+        CHECK(met.tempo.count == 2 && (met.tempo.points[0] == TempoPoint {2, 1500, false}) && (met.tempo.points[1] == TempoPoint {5, 1600, false}));
+        CHECK(song_remove_bars(bare, 2, 5, song_all_lanes) && bare.marker_count == 3 && std::string(bare.markers[0].name) == "A" && bare.tempo.count == 3); // none moves in: they stay
         // Pad FX's punches: over every lane, moved, cut and taken out with its bars.
         Song hit = song;
         hit.add_punch({1, 12, 8, 3});  // from bar 2's last quarter into bar 3

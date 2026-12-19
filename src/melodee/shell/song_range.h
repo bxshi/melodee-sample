@@ -181,7 +181,7 @@ inline bool song_insert_bars(Song& song, unsigned at, unsigned bars, uint16_t la
 }
 
 // [from, to) taken out of `lanes`: the clips in it go, a clip across an edge is cut there, and what comes after
-// moves back to close the gap (in every lane the markers, tempo points and punches too; those in it go). False when the
+// moves back to close the gap (in every lane the markers, tempo points and punches too; those in it go, and one at its start where the bar after it has its own). False when the
 // song would run out of clips.
 inline bool song_remove_bars(Song& song, unsigned from, unsigned to, uint16_t lanes) {
     if (to <= from) return true;
@@ -205,7 +205,7 @@ inline bool song_remove_bars(Song& song, unsigned from, unsigned to, uint16_t la
         song_remove_punches(song, from, to);
         for (unsigned m = 0; m < song.marker_count;) {
             auto& mark = song.markers[m];
-            if (mark.bar >= from && mark.bar < to && mark.bar != from) { // inside: gone
+            if ((mark.bar > from && mark.bar < to) || (mark.bar == from && song.marker_at(to) >= 0)) { // inside, or where another moves in: gone
                 for (unsigned k = m + 1; k < song.marker_count; ++k) song.markers[k - 1] = song.markers[k];
                 --song.marker_count;
                 continue;
@@ -214,10 +214,11 @@ inline bool song_remove_bars(Song& song, unsigned from, unsigned to, uint16_t la
             ++m;
         }
         auto& lane = song.tempo;
+        const bool moves_in = lane.at_bar(to) >= 0;
         unsigned kept = 0;
         for (unsigned k = 0; k < lane.count; ++k) {
             auto point = lane.points[k];
-            if (point.bar > from && point.bar < to) continue; // inside: gone
+            if ((point.bar > from && point.bar < to) || (point.bar == from && moves_in)) continue; // as the markers
             if (point.bar >= to) point.bar = uint16_t(point.bar - bars);
             lane.points[kept++] = point;
         }
