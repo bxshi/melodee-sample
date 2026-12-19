@@ -108,10 +108,44 @@ inline unsigned song_splits_at(const Song& song, unsigned at, uint16_t lanes) {
     return splits;
 }
 
+// The punches written into the song lie over every lane, from a sixteenth for some sixteenths. Room made at bar `at`, or
+// bars [from, to) taken out, as the clips have it: one across the edge is cut there.
+inline SongPunch song_punch_part(SongPunch punch, unsigned start, unsigned end) {
+    punch.bar = uint16_t(start / 16); punch.step = uint8_t(start % 16); punch.length = uint8_t(std::min(end - start, 255u));
+    return punch;
+}
+inline bool song_insert_punches(Song& song, unsigned at, unsigned bars) { // false, nothing done: one too many, or past the last bar
+    const unsigned edge = at * 16, on = bars * 16;
+    unsigned more = 0;
+    for (unsigned n = 0; n < song.punch_count; ++n) {
+        const unsigned start = song.punches[n].bar * 16u + song.punches[n].step, end = start + song.punches[n].length;
+        if (end > edge && (end + on + 15) / 16 > song_bars) return false;
+        more += start < edge && end > edge;
+    }
+    if (song.punch_count + more > song.punches.size()) return false;
+    for (unsigned n = 0, count = song.punch_count; n < count; ++n) {
+        const SongPunch punch = song.punches[n];
+        const unsigned start = punch.bar * 16u + punch.step, end = start + punch.length;
+        if (start >= edge) song.punches[n] = song_punch_part(punch, start + on, end + on);
+        else if (end > edge) { song.punches[n] = song_punch_part(punch, start, edge); song.add_punch(song_punch_part(punch, edge + on, end + on)); }
+    }
+    return true;
+}
+inline void song_remove_punches(Song& song, unsigned from, unsigned to) {
+    const auto left = [&](unsigned at) { return at <= from * 16 ? at : at >= to * 16 ? at - (to - from) * 16 : from * 16; };
+    unsigned kept = 0;
+    for (unsigned n = 0; n < song.punch_count; ++n) {
+        const SongPunch punch = song.punches[n];
+        const unsigned start = punch.bar * 16u + punch.step, a = left(start), b = left(start + punch.length);
+        if (b > a) song.punches[kept++] = song_punch_part(punch, a, b);
+    }
+    song.punch_count = uint16_t(kept);
+}
+
 // `bars` of silence at `at` on `lanes`: what starts there or after moves on, a clip across `at` is cut and its tail
-// moves on. In every lane the markers, the tempo lane's points and the loop range at or after it move too (a range it
-// falls inside gets longer). False (nothing done) when the song would run out of clips, or a clip or the loop past its
-// last bar.
+// moves on. In every lane the markers, the tempo lane's points, the punches and the loop range at or after it move too (a
+// range it falls inside gets longer). False (nothing done) when the song would run out of clips or punches, or a clip, a
+// punch or the loop past its last bar.
 inline bool song_insert_bars(Song& song, unsigned at, unsigned bars, uint16_t lanes) {
     if (!bars) return true;
     if (song.count + song_splits_at(song, at, lanes) > song.clips.size()) return false;
@@ -121,6 +155,7 @@ inline bool song_insert_bars(Song& song, unsigned at, unsigned bars, uint16_t la
     }
     const bool loop = lanes == song_all_lanes && song.looping() && song.loop_end > at;
     if (loop && song.loop_end + bars > song_bars) return false;
+    if (lanes == song_all_lanes && !song_insert_punches(song, at, bars)) return false;
     const unsigned count = song.count;
     for (unsigned n = 0; n < count; ++n) {
         auto& c = song.clips[n];
@@ -146,7 +181,7 @@ inline bool song_insert_bars(Song& song, unsigned at, unsigned bars, uint16_t la
 }
 
 // [from, to) taken out of `lanes`: the clips in it go, a clip across an edge is cut there, and what comes after
-// moves back to close the gap (in every lane the markers and tempo points too; those in it go). False when the
+// moves back to close the gap (in every lane the markers, tempo points and punches too; those in it go). False when the
 // song would run out of clips.
 inline bool song_remove_bars(Song& song, unsigned from, unsigned to, uint16_t lanes) {
     if (to <= from) return true;
@@ -167,6 +202,7 @@ inline bool song_remove_bars(Song& song, unsigned from, unsigned to, uint16_t la
         ++n;
     }
     if (lanes == song_all_lanes) {
+        song_remove_punches(song, from, to);
         for (unsigned m = 0; m < song.marker_count;) {
             auto& mark = song.markers[m];
             if (mark.bar >= from && mark.bar < to && mark.bar != from) { // inside: gone

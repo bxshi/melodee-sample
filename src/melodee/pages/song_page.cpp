@@ -575,6 +575,7 @@ void paste(Context& c) {
     ui.song_cursor = uint16_t(std::min<unsigned>(ui.song_cursor + section.bars, song_bars - 1));
     ui.song_view = uint16_t(view_of(ui));
     c.sync_song();
+    c.sync_punches();
     edit.song_to = int16_t(ui.song_cursor);
     if (!ui.recording) c.commit_edit(std::move(edit)); // Seq Record keeps no step, as for any press
     c.dirty = true;
@@ -722,6 +723,7 @@ void song_erase(Context& c) {
         c.ui.song_cursor = uint16_t(from);
         c.ui.song_view = uint16_t(view_of(c.ui));
         c.sync_song();
+        c.sync_punches();
         c.notice(ui::Icon::Trash, "Bars " + std::to_string(from + 1) + "-" + std::to_string(to));
         return;
     }

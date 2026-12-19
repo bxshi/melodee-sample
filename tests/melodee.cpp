@@ -2573,6 +2573,28 @@ void button_remap() {
         CHECK(out.length() == 4 && out.clip_at(0, 0) >= 0 && out.clips[size_t(out.clip_at(0, 0))].bars == 2);
         CHECK(out.clip_at(0, 2) >= 0 && out.clips[size_t(out.clip_at(0, 2))].pattern == 1 && out.clips[size_t(out.clip_at(0, 2))].bars == 2);
         CHECK(out.clip_at(1, 2) < 0 && out.marker_count == 0 && out.tempo.points[0].bar == 2);
+        // Pad FX's punches: over every lane, moved, cut and taken out with its bars.
+        Song hit = song;
+        hit.add_punch({1, 12, 8, 3});  // from bar 2's last quarter into bar 3
+        hit.add_punch({3, 0, 4, 4});   // in bar 4
+        hit.add_punch({5, 8, 16, 5});  // from bar 6's half into bar 7
+        hit.add_punch({7, 4, 2, 6});   // in bar 8
+        const auto punch = [](const Song& s, unsigned n, unsigned bar, unsigned step, unsigned length, unsigned kind) {
+            const SongPunch& p = s.punches[n];
+            return n < s.punch_count && p.bar == bar && p.step == step && p.length == length && p.kind == kind;
+        };
+        Song taken = hit;
+        CHECK(song_remove_bars(taken, 2, 6, song_all_lanes));
+        CHECK(taken.punch_count == 3 && punch(taken, 0, 1, 12, 4, 3) && punch(taken, 1, 2, 0, 8, 5) && punch(taken, 2, 3, 4, 2, 6));
+        taken = hit;
+        CHECK(song_remove_bars(taken, 2, 6, 1) && taken.punch_count == 4 && punch(taken, 3, 7, 4, 2, 6)); // one lane: they stay
+        Song room = hit;
+        CHECK(song_insert_bars(room, 2, 4, song_all_lanes) && room.punch_count == 5);
+        CHECK(punch(room, 0, 1, 12, 4, 3) && punch(room, 4, 6, 0, 4, 3) && punch(room, 1, 7, 0, 4, 4) && punch(room, 2, 9, 8, 16, 5) && punch(room, 3, 11, 4, 2, 6));
+        while (hit.punch_count < song_punches) hit.add_punch({20, 0, 1, 1});
+        Song over = hit;
+        CHECK(!song_insert_bars(over, 2, 4, song_all_lanes) && over.punch_count == song_punches && punch(over, 0, 1, 12, 8, 3) && over.clips[0].bars == hit.clips[0].bars);
+        CHECK(song_insert_bars(over, 3, 4, song_all_lanes) && punch(over, 1, 7, 0, 4, 4));
         Song full;
         for (unsigned n = 0; n < song_clips; ++n) full.place({uint8_t(n % 16), 0, uint16_t(n / 16 * 2), 2, false});
         CHECK(!song_paste(full, every, 1, 1200)); // no room: nothing done
