@@ -6883,6 +6883,68 @@ unsigned project_file_jobs() {
         mixed.samples.edit(0) = SampleRef {};
         check(!samples_in_project_now(mixed, b.at("New")), "a sample in a folder made by hand: as named");
     }
+    { // A kit or a bank file whose samples moved since it was saved (its project renamed, say): looked for on the card, as
+      // on opening a project. All there: no search. Found nowhere: named as it was, and said.
+        enum class From { Kit, Bank, Banks };
+        enum class Files { There, Moved, Gone };
+        const fs::path root = top / "Card" / "Melodee" / "Projects"; // a card of its own: all of it is looked through
+        ::setenv("MELODEE_PROJECTS", root.c_str(), 1);
+        for (From from : {From::Kit, From::Bank, From::Banks}) for (Files files : {Files::There, Files::Moved, Files::Gone}) {
+            Bench b(platform, root);
+            const std::string how = std::string(from == From::Kit ? "a kit" : from == From::Bank ? "a bank file" : "a file of two banks")
+                                  + (files == Files::There ? ", its sample there" : files == Files::Moved ? ", its sample moved" : ", its sample gone");
+            const fs::path was = root / "Source Samples" / "Boom.wav", now = root / "Renamed Samples" / "Boom.wav";
+            fs::create_directories(was.parent_path(), error);
+            SampleData sound;
+            adopt(sound, std::vector<float>(4410, 0.5f), std::vector<float>(4410, 0.5f), 44100);
+            check(write_wav(was.string(), sound).empty(), how + ": its file made");
+            auto kit = std::make_unique<Project>();
+            load_sound(kit->tracks[0], EngineKind::Sampler, 0);
+            for (auto& pad : kit->tracks[0].pads) pad = PadSound {};
+            std::snprintf(kit->samples.edit(0).path, sizeof(SampleRef::path), "%s", was.c_str());
+            std::snprintf(kit->samples.edit(0).name, sizeof(SampleRef::name), "Boom");
+            kit->tracks[0].pads[0].sample = 0;
+            if (from == From::Banks) kit->tracks[0].pads[bank_pads].sample = 0;
+            const std::string file = (root / (from == From::Kit ? "Source.mldp" : "Source.mldb")).string();
+            const auto bytes = from == From::Kit ? save_project(*kit, *std::make_unique<PatternBank>())
+                             : from == From::Bank ? save_bank(bank_of(*kit, 0, 0, "Source")) : save_banks(banks_of(*kit, 0, 3, "Source"));
+            std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+            if (files == Files::Moved) fs::rename(was.parent_path(), now.parent_path(), error);
+            if (files == Files::Gone) fs::remove_all(was.parent_path(), error);
+
+            auto library = std::make_unique<SampleLibrary>(*b.host);
+            b.with([&](Context& c) {
+                c.library = library.get();
+                c.select_track(5);
+                if (from == From::Kit) c.load_kit_file(file, "Source"); else c.load_bank_file(file, "Source");
+            });
+            std::vector<int32_t> out(EngineHost::block * 2);
+            auto until = [&](auto&& done) { // the threads' passes, until `done` or five seconds
+                const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                while (!done() && std::chrono::steady_clock::now() < end) {
+                    library->service(platform);
+                    b.host->render(out.data(), EngineHost::block, 1.0f);
+                    b.settle();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                return done();
+            };
+            if (from == From::Banks) {
+                check(until([&] { return b.with([](Context& c) { return bool(c.banks_held); }); }), how + ": LOAD KIT asks");
+                b.with([](Context& c) { c.load_kit_banks(true); });
+            }
+            auto slot = [&] { return b.with([](Context& c) { return unsigned(c.project.tracks[5].pads[0].sample); }); };
+            auto named = [&] { return slot() < sample_slots ? b.sample() : std::string(); };
+            auto said = [&](const char* words) { return b.with([&](Context& c) { return std::string(c.ui.notice).find(words) != std::string::npos; }); };
+            const std::string expected = (files == Files::Moved ? now : was).string();
+            check(until([&] { return named() == expected; }), how + ": named " + expected + ", not " + named());
+            if (files == Files::Gone) check(until([&] { return said("1 not found"); }), how + ": said");
+            else check(until([&] { return slot() < sample_slots && library->slot(slot()).ready; }), how + ": plays");
+            if (files == Files::Moved) check(said("1 sample found") && b.with([](Context& c) { return c.dirty; }), how + ": said, and to be saved");
+            if (files == Files::There) check(!said("found"), how + ": not looked for");
+            b.with([](Context& c) { c.library = nullptr; });
+        }
+    }
     if (env_before.empty()) ::unsetenv("MELODEE_PROJECTS"); else ::setenv("MELODEE_PROJECTS", env_before.c_str(), 1);
     fs::remove_all(top, error);
     return failed;

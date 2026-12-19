@@ -161,13 +161,18 @@ struct RelinkedSample {
     std::string from, to;
 };
 
-// The sample files `project` names that are not on the card: plain files only (an instrument names files of its own).
+// Whether a sample's file is not where it is named: plain files only (an instrument names files of its own).
+inline bool sample_missing(const SampleRef& ref) {
+    std::error_code e;
+    return ref.used() && !ref.instrument() && ref.path[0] == '/' && !std::filesystem::exists(ref.path, e);
+}
+
+// The sample files `project` names that are not on the card.
 inline std::vector<std::string> missing_samples(const Project& project) {
     std::vector<std::string> missing;
-    std::error_code e;
     for (size_t n = 0; n < project.samples.size(); ++n) {
         const auto& ref = project.samples[n];
-        if (!ref.used() || ref.instrument() || ref.path[0] != '/' || std::filesystem::exists(ref.path, e)) continue;
+        if (!sample_missing(ref)) continue;
         if (std::find(missing.begin(), missing.end(), ref.path) == missing.end()) missing.emplace_back(ref.path);
     }
     return missing;

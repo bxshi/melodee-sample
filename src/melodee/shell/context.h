@@ -1007,6 +1007,7 @@ public:
     // Issue 90: the files found on the card for samples the project opened without, named in their place and read;
     // marked to save, so the next save copies them in. `asked`: how many were looked for.
     void relink_samples(const std::vector<RelinkedSample>& found, unsigned asked);
+    void find_kit_samples(); // a kit or bank loaded with files not where it names them: looked for the same way
     std::vector<uint16_t> slots_waiting;     // slots sample_slot() named while the library's queue was full: asked for again each pass
     // Roadmap P4 (docs/MIDI_TRACKS.md M4-M5): SysEx files read for MIDI tracks, waiting for MidiIo to send them; the
     // input each MIDI track was last told it plays, and when (sent again a second on, a track reload forgets it).

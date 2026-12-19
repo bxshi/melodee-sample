@@ -2,6 +2,12 @@
 
 Changes in Melodee for the Akai MPC Sample. Install and update steps, and the notes of earlier versions, are on the [releases page](https://github.com/keremimo/melodee-sample/releases).
 
+## 1.0.2 (2026-12-19)
+
+### Fixed
+
+- **A kit or bank file finds samples that moved.** When a kit or a bank file loads and a sample is not where it was, for example because the project it came from was renamed, Melodee looks for a file of that name on the card, as it does when a project opens. Before, the pad said **cannot open**.
+
 ## 1.0.1 (2026-12-18)
 
 ### Fixed

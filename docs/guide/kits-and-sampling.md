@@ -442,6 +442,11 @@ closes the sheet without saving.
 
 A bank from a file replaces all 16 pads of the bank it goes into.
 
+A bank file names its samples and does not hold them. When one is not where
+it was, Melodee looks for a file of the same name on the card, as for a
+project (see [Samples moved before](projects-and-files.md#samples-moved-before)).
+A sample that is no longer on the card stays silent.
+
 On a kit with no sounds yet, **LOAD KIT** opens on **WHOLE KIT**: push again to
 load all of it, or pick banks. An MPC kit with one filled bank loads at once.
 

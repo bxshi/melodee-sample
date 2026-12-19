@@ -17,6 +17,7 @@
 #include "melodee/shell/new_track.h"
 #include "melodee/shell/print_engine.h"
 #include "melodee/shell/project_kits.h"
+#include "melodee/shell/project_samples.h"
 #include "melodee/shell/project_store.h"
 #include "melodee/shell/sample_library.h"
 #include "melodee/shell/track_copy.h"
@@ -126,6 +127,14 @@ private:
 };
 } // namespace
 
+// A kit or a bank file names its samples where they were when it was saved, often in another project's samples folder,
+// which is renamed, moved and deleted with that project. Every missing file of the project is asked for, not the kit's
+// alone: a new search ends the one still running (ProjectStore::start_relink()). Not under stock_projects, as on opening.
+void Context::find_kit_samples() {
+    if (!store || app_profile().stock_projects) return;
+    if (auto missing = missing_samples(project); !missing.empty()) store->relink(project_path, std::move(missing));
+}
+
 void Context::load_kit(const Project& from, const std::string& name, bool effects) {
     int k = kit_track(from);
     if (k < 0) { notice(ui::Icon::Ban, "No kit \xc2\xb7 " + notice_name(name)); return; }
@@ -152,7 +161,8 @@ void Context::load_kit(const Project& from, const std::string& name, bool effect
     edit.motion_before.reset(); // the kit brings no motion
     edit.track_before = std::make_unique<TrackState>(track_state(*this, ui.track));
     auto next = std::make_unique<TrackState>(*edit.track_before);
-    auto result = import_kit(from, unsigned(k), next->track, [&](const SampleRef& ref) { return sample_slot(ref.path, ref.name); });
+    bool gone = false; // a file of its is not where it names it
+    auto result = import_kit(from, unsigned(k), next->track, [&](const SampleRef& ref) { gone |= sample_missing(ref); return sample_slot(ref.path, ref.name); });
     KitEffectsLoad fx(*this, next->track, result.loaded);
     if (effects) fx.put(whole_kit_effects(from, unsigned(k)), result.loaded);
     fx.finish(edit);
@@ -161,6 +171,7 @@ void Context::load_kit(const Project& from, const std::string& name, bool effect
     edits.push(std::move(edit));
     if (result.missing) notice(ui::Icon::Wav, std::to_string(result.missing) + " pads skipped"); // no sample slot for them
     else if (!fx.said()) notice(ui::Icon::Folder, notice_name(name));
+    if (gone) find_kit_samples();
     if (ui.page == PageId::Project) open(PageId::Stage); // the kit's sound (Sample held shows its pads)
 }
 
@@ -188,7 +199,8 @@ void Context::load_kit_banks(bool whole) {
     edit.track_before = std::make_unique<TrackState>(track_state(*this, ui.track));
     auto next = std::make_unique<TrackState>(*edit.track_before);
     KitImport result;
-    auto slot_for = [&](const SampleRef& ref) { return sample_slot(ref.path, ref.name); };
+    bool gone = false; // a file of its is not where it names it
+    auto slot_for = [&](const SampleRef& ref) { gone |= sample_missing(ref); return sample_slot(ref.path, ref.name); };
     if (set) result = import_banks(*set, into, whole, next->track, slot_for);
     else for (unsigned b = 0; b < sampler_banks; ++b) {
         if (into[b] < 0) continue;
@@ -209,6 +221,7 @@ void Context::load_kit_banks(bool whole) {
     dirty = true;
     if (result.missing) notice(ui::Icon::Wav, std::to_string(result.missing) + " pads skipped"); // no sample slot for them
     else if (!fx.said()) notice(ui::Icon::Folder, loaded + " \xc2\xb7 " + notice_name(name));
+    if (gone) find_kit_samples();
 }
 
 // A bank's card on the LOAD KIT sheet: the kit's next filled bank into it, after the last one none.
@@ -258,7 +271,8 @@ void Context::load_bank(const BankFile& bank, const std::string& name, unsigned 
     edit.motion_before.reset(); // a bank brings no motion
     edit.track_before = std::make_unique<TrackState>(track_state(*this, ui.track));
     auto next = std::make_unique<TrackState>(*edit.track_before);
-    auto result = import_bank(bank, into, next->track, [&](const SampleRef& ref) { return sample_slot(ref.path, ref.name); });
+    bool gone = false; // a file of its is not where it names it
+    auto result = import_bank(bank, into, next->track, [&](const SampleRef& ref) { gone |= sample_missing(ref); return sample_slot(ref.path, ref.name); });
     result.missing += missing;
     KitEffectsLoad fx(*this, next->track, result.loaded);
     fx.put(bank.effects, result.loaded);
@@ -269,6 +283,7 @@ void Context::load_bank(const BankFile& bank, const std::string& name, unsigned 
     dirty = true;
     if (result.missing) notice(ui::Icon::Wav, std::to_string(result.missing) + " pads skipped"); // no sample slot for them, or no file
     else if (!fx.said()) notice(ui::Icon::Folder, bank_name + " \xc2\xb7 " + notice_name(name));
+    if (gone) find_kit_samples();
 }
 
 // SD card access (parity phase 10b): the service thread lends the card; the
