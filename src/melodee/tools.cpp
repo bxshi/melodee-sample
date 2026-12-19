@@ -55,6 +55,7 @@
 #include "melodee/shell/usage_log.h"
 #include "melodee/shell/bindings.h"
 #include "melodee/shell/ask.h"
+#include "melodee/shell/audio_tracks.h"
 #include "melodee/shell/button_jobs.h"
 #include "melodee/shell/levels_keys.h"
 #include "melodee/pages/common.h"
@@ -93,6 +94,7 @@
 #include "melodee/pages/page.h"
 #include "melodee/move_screens/move_screens.h"
 #include "melodee/shell/shell.h"
+#include "melodee/shell/song_take.h"
 #include "melodee/shell/midi_config_rows.h"
 #include "melodee/ui/app_look.h"
 #include "melodee/ui/boot.h"
@@ -7653,6 +7655,83 @@ unsigned undo_jobs() {
         check(pattern().events.size() == 1, "A on Roll writes a note");
         undo();
         check(pattern().events.empty() && pattern().feel.humanize == 66, "undo takes the note, the edit before kept");
+    }
+    // An audio track's take onto the song: its file comes in after Seq Record went off, whatever was done in between.
+    {
+        auto with = [&](auto&& job) { now += 20; return shell.console(now, job); };
+        const std::string path = with([](Context& c) { return c.project_path; });
+        with([](Context& c) { c.project_path = "/nowhere/Song.mlds"; c.project.song = Song {}; for (auto& p : c.patterns.at[1]) p = Pattern {}; c.edits.clear(); return 0; });
+        // As record_song_audio() leaves it once two bars were heard; `muted`: another track's clip got a mute meanwhile.
+        auto record = [&](bool muted) {
+            with([&](Context& c) {
+                auto edit = std::make_unique<Edit>(c.begin_edit("Record audio", 1, 5, true));
+                c.project.song.place({1, 5, 4, 2, false});
+                c.song_take = {};
+                c.song_take.track = 1; c.song_take.pattern = 5; c.song_take.bar = 4; c.song_take.last = 5;
+                c.song_take.edit = std::move(edit);
+                if (muted) {
+                    c.take_edit = std::make_unique<Edit>(c.begin_edit("Take", 0, -1, false));
+                    c.take_edit->patterns_before.push_back({0, 0, c.patterns.at[0][0]});
+                    c.patterns.at[0][0].motion.push_back(MotionPoint {});
+                }
+                c.end_song_take();
+                return 0;
+            });
+        };
+        auto lands = [&](const char* error = "") {
+            with([&](Context& c) {
+                AudioTakeDone done;
+                done.job.folder = c.takes_folder(); done.job.take = 7; done.job.track = 1; done.job.tempo = 1200;
+                done.frames = 44100 * 8; done.rate = 44100; done.error = error;
+                *c.ui.notice = 0;
+                c.land_song_take(done);
+                return 0;
+            });
+        };
+        auto take = [&] { return with([](Context& c) { return c.patterns.at[1][5].audio.used() ? int(c.patterns.at[1][5].audio.take) : 0; }); };
+        auto said = [&] { return with([](Context& c) { return std::string(c.ui.notice); }); };
+        auto top = [&] { return with([](Context& c) { return c.edits.last() ? c.edits.last()->what : std::string(); }); };
+        record(true);
+        check(top() == "Record audio", "a track muted in the take: the take is the newest step, " + top());
+        lands();
+        check(take() == 7 && said().find("recorded") != std::string::npos, "a track muted in the take: the take is in its clip, " + said());
+        undo();
+        check(!take() && with([](Context& c) { return c.project.song.count == 0 && !c.patterns.at[0][0].motion.empty(); }), "undone: the clip goes, the mute stays");
+        redo();
+        check(take() == 7, "redone with its take");
+        undo(); undo();
+
+        record(false);
+        with([](Context& c) { Edit e = c.begin_edit("Other", 1, 5, false); c.patterns.at[1][5].motion.push_back(MotionPoint {}); c.commit_edit(std::move(e)); return 0; });
+        undo(); redo();
+        lands();
+        check(take() == 7, "a step of that clip before its file was in");
+        undo();
+        check(take() == 7, "that step undone: the take stays");
+        undo();
+        check(!take(), "and the take's own");
+        redo(); redo();
+        check(take() == 7, "both again");
+        undo(); undo();
+
+        record(false);
+        undo();
+        lands();
+        check(!take() && said().find("recorded") == std::string::npos && said() != "Take not kept", "undone before its file was in: " + said());
+        redo();
+        check(take() == 7, "and redo has the take");
+        undo();
+
+        record(false);
+        undo();
+        with([](Context& c) { Edit e = c.begin_edit("Other", 0, 0, false); c.patterns.at[0][0].motion.push_back(MotionPoint {}); c.commit_edit(std::move(e)); return 0; });
+        lands();
+        check(!take() && said() == "Take not kept", "nowhere to put it: that is said, " + said());
+
+        record(false);
+        lands("cannot write to the card");
+        check(!take() && !with([](Context& c) { return awaits_take(c.patterns.at[1][5]); }) && !said().empty(), "a file that failed leaves no mark: " + said());
+        with([&](Context& c) { c.project_path = path; c.project.song = Song {}; c.sync_song(); c.edits.clear(); return 0; });
     }
     return failed;
 }

@@ -701,8 +701,9 @@ public:
         uint16_t bar = 0;             // where the clip starts
         unsigned last = ~0u;          // the last bar heard while the take ran (~0u: it has not run)
         bool ended = false;           // Seq Record ended: the take's file to come
-        bool keep = false;            // its step kept: the take goes into it
+        bool keep = false;            // its step kept: its clip has song_take_mark(), and the take goes in there
         unsigned pushes = 0;          // History::pushes once its step was kept
+        uint32_t length = 0;          // the clip's then, ticks: no more of the take is played
         std::unique_ptr<Edit> edit;   // until Seq Record ends
     } song_take;
     unsigned song_started = 0; // the bar the song last played from (Play, Shift + Play)
@@ -710,6 +711,7 @@ public:
     void song_take_tick();  // often: the clip grows while the take runs; the loop coming round ends it
     void end_song_take();   // Seq Record off: the clip ends with the last bar heard, and is kept
     void land_song_take(const AudioTakeDone& take);
+    unsigned fill_song_take(const AudioRegion& region, bool& kept); // the take in place of every mark: how many clips play it; `kept`: there was one
     void set_region_value(const Binding& b, int value); // Stage's CLIP and FADES cards on the pattern's take
     struct PrintAsk {
         uint8_t track = 0;

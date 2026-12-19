@@ -231,6 +231,14 @@ struct Edit {
     size_t bytes = 0;                                      // what it holds, as History counted it when kept (edit_bytes)
 };
 
+// Every clip as an edit keeps it.
+template <class F> void edit_patterns(Edit& e, F&& f) {
+    for (auto* p : {e.pattern_before.get(), e.pattern_after.get()}) if (p) f(*p);
+    for (auto* t : {e.track_before.get(), e.track_after.get()}) if (t) for (auto& p : t->patterns) f(p);
+    for (auto* list : {&e.column_before, &e.column_after}) for (auto& one : *list) f(one.second);
+    for (auto* list : {&e.patterns_before, &e.patterns_after}) for (auto& one : *list) f(one.value);
+}
+
 // A preset loaded into a plug-in (shell/plugin_jobs.cpp): one undo step, kept as a plug-in replace keeps one, with the
 // same plug-in on both sides: the entry with the preset's name before and after, and the plug-in's state before the
 // load. Undo opens the plug-in again with that state (Context::swap_plugin), edits made by hand included.
@@ -321,6 +329,7 @@ public:
     Edit* upcoming() { return redo_.empty() ? nullptr : &redo_.back(); }
     // Every edit kept, to undo and to redo (roadmap P3: which sample slots they could bring back).
     template <typename F> void each(F&& f) const { for (const auto& e : undo_) f(e); for (const auto& e : redo_) f(e); }
+    template <typename F> void change(F&& f) { for (auto& e : undo_) f(e); for (auto& e : redo_) f(e); } // a take's file that came in later (shell/song_take.h)
     unsigned pushes = 0; // edits kept so far: a press that kept its own edit is not kept twice (shell/undo_scope.h)
     const uint32_t* clock = nullptr; // the shell's clock (ms, Context::now): each edit's `at`
     // The undo list (shell/history_list.h): the steps undone, the next redo last, and the steps done, the newest last.

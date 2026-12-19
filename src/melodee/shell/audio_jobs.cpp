@@ -271,55 +271,66 @@ void Context::end_song_take() {
     auto& pat = patterns.at[t][p];
     pat.length = std::max(bars, 1u) * std::max(project.bar_ticks(), 1u);
     pat.fit_lanes();
+    pat.audio = song_take_mark();
+    st.length = pat.length;
     sync_pattern(t, p);
     sync_song();
-    const unsigned before = edits.pushes;
-    commit_edit(std::move(*st.edit));
-    st.edit.reset();
-    st.keep = edits.pushes != before;
+    if (take_edit) { // the tracks muted meanwhile (issue 179): before it, so that this take is the newest step
+        auto& muted = take_edit->patterns_before;
+        muted.erase(std::remove_if(muted.begin(), muted.end(), [&](const Edit::PatternAt& k) { return k.track == t && k.pattern == p; }), muted.end()); // its own clip's are in its step
+        commit_edit(std::move(*take_edit));
+        take_edit.reset();
+    }
+    st.keep = commit_edit(std::move(*st.edit));
     st.pushes = edits.pushes;
+    st.edit.reset();
     dirty = true;
 }
 
-// The take's file is whole (or failed): into the step its clip was kept as, while that is the newest step, or the next
-// redo (undone as it was written); else it is left out (its file goes when the project is opened again).
+unsigned Context::fill_song_take(const AudioRegion& region, bool& kept) {
+    unsigned clips = 0, found = 0;
+    for (unsigned t = 0; t < track_count; ++t)
+        for (unsigned p = 0; p < pattern_count; ++p) {
+            auto& pattern = patterns.at[t][p];
+            if (!awaits_take(pattern)) continue;
+            pattern.audio = project.tracks[t].is_audio() ? region : AudioRegion {};
+            clips += pattern.audio.used();
+            sync_pattern(t, p);
+        }
+    edits.change([&](Edit& e) { found += fill_take(e, region); });
+    for (auto* open : {&gesture.edit, &hold.edit, &take_edit, &live_erase.edit}) if (*open) found += fill_take(**open, region); // not in the history yet
+    kept = clips || found;
+    return clips;
+}
+
+// The take's file is whole (or failed): in place of the mark its clip was given, wherever that is by now. Where it is
+// nowhere any more (undone, and something else done since), or the take cannot be used, that is said.
 void Context::land_song_take(const AudioTakeDone& take) {
     if (!song_take.ended) { // it failed while it ran
         end_song_take();
         if (ui.recording) set_recording(false);
     }
-    SongTake st = std::move(song_take);
+    const SongTake st = std::move(song_take);
     song_take = {};
+    AudioRegion r;
+    if (take.error.empty() && take.job.folder == takes_folder()) {
+        r.take = uint16_t(take.job.take);
+        r.take_frames = uint32_t((uint64_t(take.frames) * uint32_t(dsp::model_rate) + take.rate / 2) / std::max(1u, take.rate));
+        r.tempo = take.job.tempo;
+        r.frames = uint32_t(std::min<uint64_t>(r.take_frames, ticks_to_frames(st.length, r.tempo))); // no longer than the clip
+    }
+    if (!r.used()) r = {};
+    if (r.used() && !take.peaks.empty()) { TakePeaks one; one[take.job.take] = take.peaks; add_peaks(std::move(one)); }
+    bool kept = false;
+    const unsigned clips = fill_song_take(r, kept);
+    dirty = dirty || st.keep;
     if (!take.error.empty()) {
         if (take.error != "nothing recorded") notice(ui::Icon::Warn, take_failed(take.error));
+        else if (st.keep) notice(ui::Icon::Warn, "Nothing recorded");
         return;
     }
-    const unsigned t = unsigned(st.track) % track_count, p = st.pattern % pattern_count;
-    if (!st.keep || take.job.folder != takes_folder() || !project.tracks[t].is_audio()) return;
-    AudioRegion r;
-    r.take = uint16_t(take.job.take);
-    r.frames = r.take_frames = uint32_t((uint64_t(take.frames) * uint32_t(dsp::model_rate) + take.rate / 2) / std::max(1u, take.rate));
-    r.tempo = take.job.tempo;
-    if (!r.frames) return;
-    auto ours = [&](const Edit* e) {
-        return e && e->what == "Record audio" && e->track == t && e->pattern == int(p) && e->song_after && e->pattern_after;
-    };
-    Edit* step = nullptr;
-    bool live = false; // the step is done (not undone): the pattern takes the take now
-    if (edits.pushes == st.pushes) {
-        if (ours(edits.latest())) { step = edits.latest(); live = true; }
-        else if (ours(edits.upcoming())) step = edits.upcoming();
-    }
-    if (!step) return;
-    r.frames = uint32_t(std::min<uint64_t>(r.frames, ticks_to_frames(step->pattern_after->length, r.tempo))); // no longer than the clip
-    if (!take.peaks.empty()) { TakePeaks one; one[take.job.take] = take.peaks; add_peaks(std::move(one)); }
-    step->pattern_after->audio = r;
-    if (live) {
-        patterns.at[t][p].audio = r;
-        sync_pattern(t, p);
-        dirty = true;
-    }
-    notice(ui::Icon::Check, "T" + std::to_string(t + 1) + " \xc2\xb7 " + pattern_name(p) + " recorded");
+    if (!r.used() || !kept) notice(ui::Icon::Warn, "Take not kept");
+    else if (clips) notice(ui::Icon::Check, "T" + std::to_string(unsigned(st.track) % track_count + 1) + " \xc2\xb7 " + pattern_name(st.pattern % pattern_count) + " recorded");
 }
 
 // Stage's cards on the take of the pattern in hand: level, where it starts and ends in the take (it always plays from
