@@ -708,6 +708,8 @@ public:
     } song_take;
     unsigned song_started = 0; // the bar the song last played from (Play, Shift + Play)
     bool record_song_audio(unsigned track, unsigned bar);
+    // Seq Record writes into the song, or an audio take's file for it is still to come: no bars go in or out under it.
+    bool song_records() const;
     void song_take_tick();  // often: the clip grows while the take runs; the loop coming round ends it
     void end_song_take();   // Seq Record off: the clip ends with the last bar heard, and is kept
     void land_song_take(const AudioTakeDone& take);

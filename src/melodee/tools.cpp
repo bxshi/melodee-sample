@@ -7733,6 +7733,32 @@ unsigned undo_jobs() {
         check(!take() && !with([](Context& c) { return awaits_take(c.patterns.at[1][5]); }) && !said().empty(), "a file that failed leaves no mark: " + said());
         with([&](Context& c) { c.project_path = path; c.project.song = Song {}; c.sync_song(); c.edits.clear(); return 0; });
     }
+    // Song's keys while Seq Record writes into the song: no bars in or out.
+    shell.console(now, [&](Context& c) {
+        c.open(PageId::Song); c.ui.song_all = true;
+        c.project.song = Song {};
+        c.project.song.place({0, 0, 0, 8, false});
+        c.project.song.loop_start = 2; c.project.song.loop_end = 4;
+        song_copy_bars(c);
+        c.ui.song_cursor = 4;
+        const bool plays = c.played_song;
+        c.ui.recording = true; c.played_song = true;
+        const auto press = [&](const char* what, auto&& key, unsigned length, bool refused) {
+            *c.ui.notice = 0;
+            key();
+            check(c.project.song.length() == length && (std::string(c.ui.notice) == "Take running") == refused, std::string(what) + ": " + std::to_string(c.project.song.length()) + " bars, " + c.ui.notice);
+        };
+        press("bars placed in a take", [&] { page_spec(PageId::Song).push(c); }, 8, true);
+        press("bars taken out in a take", [&] { song_erase(c); }, 8, true);
+        c.played_song = false; // a take of the clips: the song is free
+        c.project.song.loop_start = 2; c.project.song.loop_end = 4;
+        press("bars taken out in a take of the clips", [&] { song_erase(c); }, 6, false);
+        c.ui.recording = false; c.played_song = plays;
+        press("bars placed after it", [&] { page_spec(PageId::Song).push(c); }, 8, false);
+        c.ui.stop_copying(); c.ui.song_all = false;
+        c.project.song = Song {}; c.sync_song();
+        c.edits.clear();
+    });
     return failed;
 }
 

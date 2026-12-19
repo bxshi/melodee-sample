@@ -239,6 +239,8 @@ bool Context::record_song_audio(unsigned track, unsigned bar) {
     return true;
 }
 
+bool Context::song_records() const { return song_take.track >= 0 || (ui.recording && (host.playing() ? host.song_playing() : played_song)); }
+
 // While the take runs (the song's bar is the audio thread's own then): the clip reaches the bar after the one playing.
 // The song back before the bar last heard (the loop came round, or a jump): Seq Record ends, one pass as a pattern's.
 void Context::song_take_tick() {
