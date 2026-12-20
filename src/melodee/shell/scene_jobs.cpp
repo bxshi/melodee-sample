@@ -89,8 +89,8 @@ void Context::launch_scene(unsigned scene, bool quiet) {
         if (target == scene_plays_on) continue; // it keeps nothing for the track: it plays on
         if (target == scene_stops) { track_off(t, at); continue; }
         auto& pattern = patterns.at[t][unsigned(target)];
-        if (pattern.empty() && length && (pattern.length != length || pattern.free != free_now)) { // silent, as long as the sequence
-            pattern.length = length; pattern.free = free_now;
+        if (pattern.empty() && !pattern.grows_alone() && length && (pattern.length != length || pattern.free != free_now)) { // silent, as long as the sequence
+            pattern.length = length; pattern.free = free_now; pattern.free_alone = false;
             sync_pattern(t, unsigned(target));
         }
         launch(t, unsigned(target), at);
@@ -329,6 +329,11 @@ void Context::follow_tick() {
             if (t == ui.track % track_count) ui.lead_pattern = tr.pattern;
             moved = true;
         }
+    }
+    if (now - scene_clips_at >= 50) { // what NEXT and PREV stop at without notes (issue 212): scenes' edits heard soon enough
+        scene_clips_at = now;
+        const auto clips = scene_clips(project, patterns, sequences_on(ui));
+        for (unsigned t = 0; t < track_count; ++t) host.set_scene_clips(t, clips[t]);
     }
     // The tracks followed into another sequence: it is the one in hand, and its pad lights (issue 132).
     if (moved && sequences_on(ui))

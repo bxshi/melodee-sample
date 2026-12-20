@@ -2636,14 +2636,14 @@ void Context::set_length(uint32_t ticks) {
     sync_pattern(ui.track, track().pattern);
 }
 
-// K1 turned below 1 bar: an empty pattern with no notes on another track in its sequence is Free again, a bar long
-// until a take sets its length (shell/free_length.h).
+// K1 turned below 1 bar: an empty pattern is Free again, a bar long until a take sets its length, whatever the other
+// tracks play (shell/free_length.h).
 void Context::set_free() {
     auto& p = pattern();
     unsigned bar = std::max(project.bar_ticks(track().pattern), 1u);
-    if (!free_offered(p, column_fit(project, patterns, ui.track).length)) return;
-    if (p.free && p.length == bar) return;
-    p.free = true;
+    if (!free_offered(p)) return;
+    if (p.free && p.free_alone && p.length == bar) return;
+    p.free = p.free_alone = true;
     p.length = bar;
     p.fit_lanes();
     sync_pattern(ui.track, track().pattern);
@@ -2653,7 +2653,7 @@ void Context::stop_growing(unsigned t, unsigned p) {
     if (free_take.track == int(t % track_count) && free_take.pattern == int(p % pattern_count)) free_take = {};
 }
 
-// Seq Record on an empty Free pattern. With notes on another track in its sequence, it takes the longest of them
+// Seq Record on an empty Free pattern. With notes on another track in its sequence (and Free not picked by hand), it takes the longest of them
 // and counts with that track; else it grows a bar at a time from the bar playing (free_tick()). An audio track's take
 // (D13-B) begins where its pattern comes round, a bar long until then: it grows from there, counted from its top.
 void Context::start_free(unsigned t, unsigned p, bool song, bool audio) {
@@ -2663,7 +2663,7 @@ void Context::start_free(unsigned t, unsigned p, bool song, bool audio) {
     if (!pat.is_free() || song) return;
     ColumnFit fit = column_fit(project, patterns, t);
     pat.free = false;
-    if (fit.length) {
+    if (fit.length && !pat.free_alone) {
         pat.length = fit.length;
         pat.fit_lanes();
         sync_pattern(t, p);
@@ -3409,7 +3409,13 @@ void Context::tap_tempo() {
     if (tap_count < 2) return;
     unsigned n = std::min<unsigned>(tap_count, unsigned(taps.size()));
     uint32_t first = taps[(tap_count - n) % taps.size()], last = taps[(tap_count - 1) % taps.size()];
-    if (last > first) set_tempo(int(600000.0 * (n - 1) / double(last - first) + 0.5));
+    if (last <= first) return;
+    set_tempo(int(600000.0 * (n - 1) / double(last - first) + 0.5));
+    // BPM per clip: whose tempo the taps moved (issue 214). The header shows the BPM, not that it is one clip's.
+    if (project.seq_tempo && !ui.tempo_locked && !stock_notices()) {
+        const unsigned now_at = tempo_now();
+        notice(ui::Icon::Metro, pattern_name(ui.lead_pattern) + " \xc2\xb7 " + std::to_string(now_at / 10) + "." + std::to_string(now_at % 10) + " BPM");
+    }
 }
 
 } // namespace melodee

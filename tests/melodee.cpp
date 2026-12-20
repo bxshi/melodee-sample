@@ -1867,7 +1867,9 @@ void button_remap() {
         p->scene = 3; p->tracks[0].pattern = 3; p->tracks[1].pattern = 3;
         for (unsigned n : {3u, 4u}) if (b->at[0][n].empty()) b->at[0][n].add({0, 64, 100, 120});
         CHECK(sequence_playing(*p, *b, 0) == 3);
+        b->at[1][3].follow.action = uint8_t(FollowAction::Next); // track 2 still to follow
         p->tracks[0].pattern = 4; CHECK(sequence_playing(*p, *b, 0) == -1);  // half way: none
+        b->at[1][3] = Pattern {};
         p->tracks[1].pattern = 4; CHECK(sequence_playing(*p, *b, 0) == 4);   // NEXT on both: SEQ 5
         p->tracks[1].in_scene[4] = scene_off; CHECK(sequence_playing(*p, *b, 0) == -1 && sequence_playing(*p, *b, 2) == 4); // kept off: stopped
         { // issue 190: FOLLOW TO ALL takes a clip with notes, and a silent one the scene in hand keeps
@@ -1883,7 +1885,23 @@ void button_remap() {
         p->tracks[0].pattern = 3; CHECK(sequence_playing(*p, *b, 0) == 3); // and back
         p->tracks[0].pattern = 6; CHECK(sequence_playing(*p, *b, 0) == -1); // none keeps P7: an empty track alone is no sequence
         p->tracks[0].pattern = 4; b->at[1][4].add({0, 60, 100, 120});
-        CHECK(sequence_playing(*p, *b, 0) == -1); // notes there that do not play: not that sequence
+        // Issue 212: a track left on a silent clip with no follow action waits for a launch: the others are in SEQ 5,
+        // and it is the one in hand though it has notes there. Not while its own clip has one: it is on its way.
+        CHECK(sequence_playing(*p, *b, 0) == 4);
+        b->at[1][3].follow.action = uint8_t(FollowAction::Next); CHECK(sequence_playing(*p, *b, 0) == -1);
+        b->at[1][3] = Pattern {};
+        { // Issue 212: where NEXT and PREV stop without notes: a clip a scene keeps beside another track's notes
+            auto q = std::make_unique<Project>();
+            auto c = std::make_unique<PatternBank>();
+            synth(q->tracks[0], 0); synth(q->tracks[1], 0);
+            for (unsigned n : {0u, 1u, 2u}) for (unsigned t : {0u, 1u}) q->tracks[t].in_scene[n] = uint8_t(n + 1);
+            c->at[0][0].add({0, 60, 100, 120}); c->at[1][0].add({0, 60, 100, 120}); c->at[1][1].add({0, 60, 100, 120}); // scene 3 silent
+            const auto clips = scene_clips(*q, *c, true);
+            CHECK(clips[0].count() == 2 && clips[0][0] && clips[0][1] && clips[1].count() == 2 && clips[2].none());
+            CHECK(scene_clips(*q, *c, false)[0].none()); // Scenes off: each track's clips are its own row
+            q->tracks[0].in_scene[1] = 0; CHECK(!scene_clips(*q, *c, true)[0][1]);          // the scene keeps nothing for it
+            q->tracks[0].in_scene[1] = scene_off; CHECK(!scene_clips(*q, *c, true)[0][1]);  // or off
+        }
     }
     // The stock app's settings file shared (shell/stock_settings.h): the entries both apps have read and written in
     // place; nothing added, the line ends and every other entry as the stock app wrote them.
@@ -10509,9 +10527,12 @@ void pad_lights() {
     // Step Edit: the chosen event white, a pad with nothing on the step Faint.
     ui.page = PageId::StepEdit; ui.set_step_pads(false); ui.step_cursor = 0; light({});
     CHECK(is(1, Hue::White, 4) && is(0, Hue::Track, 1) && is(12, Hue::None, 0));
-    // Roll: the note in focus white, notes elsewhere Dim, none Faint.
-    ui.page = PageId::Roll; ui.roll_key = 37; light({});
-    CHECK(is(1, Hue::White, 4) && is(0, Hue::Track, 2) && is(5, Hue::Track, 1));
+    // Roll on a kit (issue 215): the note in focus white, a note on the cursor's step Full, the other pads Dim in their
+    // own colours, an empty pad dark, a muted one red.
+    ui.page = PageId::Roll; ui.roll_key = 37; kit.pads[5].colour = 0x00FF00; light({});
+    CHECK(is(1, Hue::White, 4) && is(5, Hue::Track, 2) && is(12, Hue::None, 0) && is(8, Hue::Red, 1));
+    CHECK(looks[5].rgb.g > 0 && !looks[5].rgb.r && !looks[5].rgb.b && looks[6].rgb.r + looks[6].rgb.b > 0);
+    kit.pads[5].colour = 0;
     // Time Correct: the pads play the track, lit as its pads are anywhere (the groove is on the encoder).
     ui.page = PageId::TimeCorrect; light(plays); auto played = looks;
     ui.page = PageId::Stage; light(plays);
@@ -13788,6 +13809,32 @@ void scenes_p5() {
         for (auto& on : ons) CHECK(on.first == 60);
         delete host;
     }
+    // Issue 212: a clip of 8 bars and one of 16, NEXT after 16 bars on both. The second clip is silent on track 1. Told
+    // that a scene keeps it, track 1 goes there with track 2 and stays, silent; not told, it passes over to clip 3.
+    for (const bool told : {false, true}) {
+        auto project = std::make_unique<Project>();
+        auto bank = std::make_unique<PatternBank>();
+        synth(project->tracks[0], 0); synth(project->tracks[1], 0);
+        project->tempo = 3000;
+        const uint32_t bar = project->bar_ticks(0);
+        for (unsigned t : {0u, 1u})
+            for (unsigned n : {0u, 1u, 2u}) {
+                auto& q = bank->at[t][n];
+                q.free = false; q.length = (t ? 16 : 8) * bar;
+                if (t || n != 1) put(q, 0, 60, 100);
+                if (n == 0) { q.follow.action = uint8_t(FA::Next); q.follow.count = 16; }
+            }
+        auto host = std::make_unique<EngineHost>();
+        host->load(*project, *bank);
+        tones_for(*host, *project);
+        if (told) for (unsigned t : {0u, 1u}) { PatternSet at; at.set(1); host->set_scene_clips(t, at); }
+        host->send({Command::Type::Play});
+        std::vector<int32_t> buffer(256);
+        while (host->ticks() < 15 * bar) host->render(buffer.data(), 128, 1);
+        CHECK(host->pattern_of(0) == 0 && host->pattern_of(1) == 0);
+        while (host->ticks() < 17 * bar) host->render(buffer.data(), 128, 1);
+        CHECK(host->pattern_of(0) == (told ? 1u : 2u) && host->pattern_of(1) == 1 && host->follows_of(0) == 1 && host->follows_of(1) == 1);
+    }
     // RETURN (issue 156): back to what the track did before the pattern, wherever that is.
     {
         using namespace midi_track;
@@ -15689,22 +15736,30 @@ void free_length() {
         CHECK(column_fit(*project, *bank, 0).length == 6 * bar && column_fit(*project, *bank, 0).track == 2);
         project->tracks[1].pattern = 4; project->tracks[2].pattern = 4;
         CHECK(column_fit(*project, *bank, 0).length == 0);
-        // K1: Free below 1 bar on an empty pattern of an empty sequence; a Free pattern shows the sequence's length.
+        // K1: Free below 1 bar on an empty pattern; a new one shows the sequence's length, one picked Free stays Free.
         UiState ui;
         Pattern empty;
         auto card = length_card(*project, ui, empty);
         CHECK(card.kind == Binding::Kind::PatternLength && card.min == -1 && card.value == -1 && free_shown(empty, 0) == 0);
         ui.column_ticks = 2 * bar;
         card = length_card(*project, ui, empty);
-        CHECK(card.min == 0 && pattern_lengths[card.value] == 2 && free_shown(empty, ui.column_ticks) == 2 * bar);
+        CHECK(card.min == -1 && pattern_lengths[card.value] == 2 && free_shown(empty, ui.column_ticks) == 2 * bar);
+        CHECK(audio_take_kind(empty, 2 * bar) == AudioTakeKind::Pass);
+        Pattern picked; // issue 204: Free beside other tracks' notes
+        picked.free_alone = true;
+        card = length_card(*project, ui, picked);
+        CHECK(card.min == -1 && card.value == -1 && free_shown(picked, ui.column_ticks) == 0 && picked != empty);
+        CHECK(audio_take_kind(picked, 2 * bar) == AudioTakeKind::Free);
+        picked.free = false; picked.length = 4 * bar; // a length set by hand
+        CHECK(!picked.grows_alone() && free_shown(picked, ui.column_ticks) == 4 * bar);
         Pattern fixed;
         fixed.free = false; fixed.length = 4 * bar;
         ui.column_ticks = 0;
         card = length_card(*project, ui, fixed);
-        CHECK(card.min == -1 && pattern_lengths[card.value] == 4 && free_offered(fixed, 0));
+        CHECK(card.min == -1 && pattern_lengths[card.value] == 4 && free_offered(fixed));
         fixed.add(note(0, 60));
         card = length_card(*project, ui, fixed);
-        CHECK(card.min == 0 && pattern_lengths[card.value] == 4 && !free_offered(fixed, 0));
+        CHECK(card.min == 0 && pattern_lengths[card.value] == 4 && !free_offered(fixed));
     }
     {   // The file: an empty Free pattern of a bar is not written and loads Free; an empty fixed one, a Free one
         // with its own Q, and one with notes keep what they were.
@@ -15716,6 +15771,7 @@ void free_length() {
         bank->at[0][3].free = false; bank->at[0][3].length = 4 * bar;     // empty, 4 bars, fixed
         bank->at[0][4].add(note(0, 60));                             // notes
         bank->at[0][5].follow.action = uint8_t(FollowAction::Next);       // empty, Free, a bar, its follow action set (issue 173)
+        bank->at[0][6].free_alone = true;                                 // empty, Free picked by hand (issue 204)
         auto bytes = save_project(*project, *bank);
         auto back = std::make_unique<Project>();
         auto back_bank = std::make_unique<PatternBank>();
@@ -15724,7 +15780,8 @@ void free_length() {
         CHECK(back_bank->at[0][2].is_free() && back_bank->at[0][2].division == Division::Eighth);
         CHECK(!back_bank->at[0][3].free && back_bank->at[0][3].length == 4 * bar);
         CHECK(!back_bank->at[0][4].free && back_bank->at[0][4] == bank->at[0][4]);
-        for (unsigned p = 0; p < 6; ++p) CHECK(back_bank->at[0][p] == bank->at[0][p]);
+        for (unsigned p = 0; p < 7; ++p) CHECK(back_bank->at[0][p] == bank->at[0][p]);
+        CHECK(back_bank->at[0][6].grows_alone() && !back_bank->at[0][2].free_alone);
         CHECK(back_bank->at[0][5].is_free() && back_bank->at[0][5].follow.on());
     }
     {   // The audio thread: Rebase counts a pattern from the bar playing, so a longer copy goes on from there; with

@@ -589,6 +589,15 @@ Look roll_look(const PadScene& s, const Heard& snd, const RollAt& at, const std:
     int key = at.lane >= 0 ? std::clamp(60 + levels_of(s.project, t, pad).semitones, 0, 127) : pad_key(s.project, t, pad); // the pad's row
     if (key < 0 || !t.used()) return {};
     if (key == at.focus) return white(full);
+    if (t.engine == EngineKind::Sampler && at.lane < 0) { // a kit's pads as on its own pages (issue 215): their colours, an empty one dark
+        const unsigned kit = kit_of(t, pad);
+        const bool here = at.here[unsigned(key) % 192];
+        Look base;
+        if (t.pads[kit].used() && muted_now(s, kit)) base = red(faint);
+        else if (here) base = kit_hue(s, kit, full); // a note on the cursor's step
+        else if (t.pads[kit].used()) base = kit_hue(s, kit, dim);
+        return playing(s, snd, base, pad);
+    }
     const auto& rows = at.lane >= 0 ? at.used : keys;
     Look base = track(selected_index(s), at.here[unsigned(key) % 192] ? full : rows[unsigned(key) % 192] ? dim : faint);
     return playing(s, snd, base, pad);

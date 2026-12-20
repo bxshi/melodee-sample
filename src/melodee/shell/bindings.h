@@ -305,8 +305,8 @@ inline unsigned pattern_bars(const Project& project, const Pattern& pattern, uns
     const unsigned bar = std::max(1u, project.bar_ticks(n));
     return std::max(1u, unsigned((pattern.length + bar - 1) / bar));
 }
-// K1's pattern length card: 1, 2, 3 .. 16, 24 .. 128 bars by index, and -1 Free below them on an empty pattern whose sequence
-// has no notes on another track (shell/free_length.h). A Free pattern shows the length a take on it would get.
+// K1's pattern length card: 1, 2, 3 .. 16, 24 .. 128 bars by index, and -1 Free below them on an empty pattern
+// (shell/free_length.h). A new one beside other tracks' notes shows the length a take on it would get.
 Binding length_card(const Project& project, const UiState& ui, const Pattern& pattern);
 // Warp on its card: 0 Off, 1..151 for 50..200 %, 152 Seq; and back.
 constexpr int warp_card_seq = 152;

@@ -251,10 +251,11 @@ A new clip is **Free**: you do not set its length before you record. The
 
 - Pressed in the first eighth note of a bar, the clip ends at the bar
   line just passed. What you played after the line moves to the start.
-- When other tracks play clips with notes, a Free clip takes the
-  length of the longest of them, and **K1** shows that length. Free is
-  then not offered: the first take sets the length and the other tracks
-  follow it.
+- When other tracks play clips with notes, a new clip takes the length
+  of the longest of them, and **K1** shows that length. To record it
+  Free instead, turn **K1** below 1 bar: the card shows **Free**, and
+  the take grows from the bar that is playing. The clip stays Free when
+  you launch it again.
 - A clip you launch on Clips or with **SEQ** held takes the length of
   the clip playing, as before.
 - Turn **K1** to a number of bars, or use Half or Double Seq, to set the
@@ -778,7 +779,10 @@ clip: what the clip does after it has played for a while.
   silent again. With nothing played before, the clip plays on.
   Next, Previous and Any go through the track's clips with notes. An empty
   clip counts too when it has a follow action of its own: the track is
-  silent for as long as **AFTER** says.
+  silent for as long as **AFTER** says. With **Scenes** on, Next and
+  Previous also stop at an empty clip that a scene keeps beside other
+  tracks' clips with notes. Without a follow action of its own, the track
+  stays silent there until you launch a scene or a clip.
 - **K2** (**AFTER**): after 1–64 bars, or 1–64 plays.
 - **K3** (**CHANCE**): the chance of the first action. **SHIFT** + **K1**
   (**OR**) sets the second action.
@@ -829,7 +833,9 @@ With **Scenes** on, **SEQ** opens **Scenes**. On Clips, press **B1**.
 
 ## Tempo
 
-Tap **TAP TEMPO** to set the tempo by tapping. Hold **TAP TEMPO** and turn
+Tap **TAP TEMPO** to set the tempo by tapping. With **BPM per clip** on,
+the taps set the BPM of the clip that plays, and the screen shows which:
+**A2 · 128.5 BPM**. Hold **TAP TEMPO** and turn
 the encoder to set it by a whole BPM, as on the stock app: the **Tempo** page
 shows while you hold, and goes back when you let go.
 

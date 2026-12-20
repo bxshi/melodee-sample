@@ -511,6 +511,7 @@ public:
     void follow_tick();                               // MIDI thread, often: chains told, what came followed
     std::array<uint32_t, track_count> follows_seen {};
     std::array<bool, track_count> chained_sent {};
+    uint32_t scene_clips_at = 0; // ms: the engine's scene clips last told (follow_tick())
     uint8_t name_scene_at = 0;
     uint8_t name_track_at = 0;
     // Roadmap P5 (shell/scene_jobs.cpp): the song's tempo lane, a point at `bar` (0 tenths: none there), its shape.

@@ -256,7 +256,7 @@ grammar (`shell/pad_light.h`):
 | Clips | As the Seq held pads: the selected track's clips of the bank in view as the cells show them |
 | Step Edit, STEPS mode | The bar's steps by velocity (accent Full, 90 and up Mid, softer Dim, empty Faint), past the clip's end Faint while a step there would make it longer (else dark), the playhead white (red while recording); on a kit the last pad's lane |
 | Step Edit, PLAY mode | The step's events by velocity, the chosen one white |
-| Roll | The note in focus white, the cursor's step Full, notes elsewhere Dim, none Faint |
+| Roll | The note in focus white, the cursor's step Full. A kit: its pads Dim in their own colours, an empty pad dark, a muted one red (issue 215). Else notes elsewhere Dim, none Faint |
 | Motion on a kit | Pads with recorded motion Full, other pads Dim, the lane in hand's pad white |
 | Chop | The slices, the one in hand Full, flaring as they play; Manual armed: pad 1 flashing red; cutting: the slices so far (the newest Full) and the next slice's pad flashing red, in its bank; + Erase the slices that would go Faint red |
 | Record, Resample | The take's pad red (flashing while it waits), cuts white; Resample's empty pads pulse |
@@ -557,7 +557,8 @@ beat; the meters show the mix.
   B3 doubles, B2 CLICK the metronome Off / On / Rec (its LED green on,
   amber on Rec); the wheel by 0.1, −/+ by 1. A tempo change is one undo
   step: K1's or the wheel's turns until a press or two seconds still, each
-  press of B1, B3, −/+ or Tap Tempo, Push's BPM per clip. The picture is a ring that
+  press of B1, B3, −/+ or Tap Tempo, Push's BPM per clip. With BPM per clip a
+  tap says the clip and its BPM (issue 214). The picture is a ring that
   beats: sixteen marks for the sixteenths, the swung ones off their places,
   an arc sweeping the bar as it plays, the tempo in the middle.
 
@@ -645,14 +646,16 @@ the bar the take began in (Rebase). The take ends at the end of the bar
 playing; in the first eighth of a bar after the first, at that bar line,
 with what was played since moved to the top. With notes on another track in
 its scene, the take gets the longest of those lengths and counts with
-that track. Nothing taken: Free again. Not while the song plays; 128 bars
+that track; with Free picked by hand on it (K1 below 1 bar,
+`Pattern::free_alone`, issue 204) it grows as on its own, and a launch
+leaves it Free. Nothing taken: Free again. Not while the song plays; 128 bars
 at most. An audio track's take on an empty Free clip (D13-B) grows it the
 same way, counted from the clip's top where the take begins; Seq Record
 off or Stop closes it by the same rule, and the engine ends the take where
 the clip goes back to its top (a take closed in a bar's first eighth
 plays to that bar line; the rest stays in its file). A clip with a
 length set or a take records one pass. Files leave out an empty Free clip of a 4/4 bar, as before, and
-mark any other with FREE after its EVNT; an EVNT without FREE loads fixed.
+mark any other with FREE after its EVNT (and FALN, picked by hand); an EVNT without FREE loads fixed.
 
 A **ratchet** plays a note as 1–8 hits spread evenly over its length, each
 on its own frame and held as a note of that length would be; the chance is

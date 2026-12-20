@@ -4,8 +4,18 @@ Changes in Melodee for the Akai MPC Sample. Install and update steps, and the no
 
 ## 1.0.4 (2026-12-20)
 
+### New
+
+- **FREE beside other tracks.** On an empty clip, turn **K1** below 1 bar to record it Free, also while other tracks play clips with notes. The take grows from the bar that is playing. A new clip still starts at the length of the longest one playing (#204).
+
+### Changed
+
+- **Roll shows a kit's pads in their own colours.** Pads without a sample are dark, as on Stage. A note on the cursor's step is bright, and the note in focus is white (#215).
+
 ### Fixed
 
+- **NEXT and PREV stay with the scene.** With Scenes on, they now stop at an empty clip that a scene keeps beside other tracks' clips with notes. Before, the track passed over it and played a clip of another scene, or its own clip again. It is now silent there until you launch a scene or a clip. The scene in hand follows the tracks that play (#212).
+- **Tap Tempo shows whose BPM it changes.** With **BPM per clip** on, tapping now shows the clip and its BPM, for example **A2 · 128.5 BPM** (#214).
 - **An iPhone's pairing is kept on the card**, in `Melodee/iPhone`. Before, it was on the MPC's internal storage, in `/data/melodee-iphone`. Tap **Trust** on the phone once more after this update.
 
 ## 1.0.3 (2026-12-19)

@@ -24,6 +24,7 @@ unsigned playing_pattern(Context& c) {
 
 // That pattern of the selected track, on its bar while playing (`at`: Launch, or a new take's next bar). An empty one
 // starts as long as the one playing, so a new idea fits what is there (Free while that one is: shell/free_length.h).
+// One with Free picked by hand keeps it.
 void launch_one(Context& c, unsigned pattern, LaunchAt at) {
     unsigned t = c.ui.track % track_count, now = playing_pattern(c);
     pattern %= pattern_count;
@@ -31,9 +32,10 @@ void launch_one(Context& c, unsigned pattern, LaunchAt at) {
     const auto& playing = c.patterns.at[t][now];
     uint32_t length = playing.length;
     bool free_now = playing.is_free();
-    if (target.empty() && pattern != now && length && (target.length != length || target.free != free_now)) {
+    if (target.empty() && !target.grows_alone() && pattern != now && length && (target.length != length || target.free != free_now || playing.grows_alone())) {
         target.length = length;
         target.free = free_now;
+        target.free_alone = playing.grows_alone();
         c.sync_pattern(t, pattern);
     }
     const bool first = c.pick(t, pattern, at); // kept in the sequence in hand (model/scene_links.h)

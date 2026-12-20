@@ -964,7 +964,7 @@ std::array<Binding, 3> project_key(const Project& project, Binding third = {}) {
 
 Binding length_card(const Project& project, const UiState& ui, const Pattern& pattern) {
     uint32_t shown = free_shown(pattern, ui.column_ticks), bar = std::max(project.bar_ticks(project.tracks[ui.track % track_count].pattern), 1u);
-    int low = free_offered(pattern, ui.column_ticks) ? -1 : 0, top = int(pattern_length_count) - 1;
+    int low = free_offered(pattern) ? -1 : 0, top = int(pattern_length_count) - 1;
     if (!shown) return Binding {Kind::PatternLength, 0, low, top, -1};
     unsigned bars = std::max(1u, unsigned((shown + bar - 1) / bar)), index = 0;
     while (index + 1 < pattern_length_count && pattern_lengths[index + 1] <= bars) ++index;

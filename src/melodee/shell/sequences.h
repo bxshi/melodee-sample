@@ -90,6 +90,20 @@ inline bool follow_lands(const Project& project, const PatternBank& patterns, un
     return !patterns.at[t][at].empty() || (sequences && scene_target(track, project.scene % pattern_count) == int(at));
 }
 
+// Issue 212: the patterns of each track that a scene keeps beside another track's notes, where NEXT and PREV stop
+// without notes of the track's own: it is silent in that scene, as the others play it. None with `sequences` off:
+// each track's patterns are then its own row, and a follow action passes over the empty ones.
+inline std::array<PatternSet, track_count> scene_clips(const Project& project, const PatternBank& patterns, bool sequences) {
+    std::array<PatternSet, track_count> out;
+    if (!sequences) return out;
+    for (unsigned n = 0; n < pattern_count; ++n) {
+        if (!scene_with(project, patterns, n)) continue;
+        for (unsigned t = 0; t < track_count; ++t)
+            if (const int target = scene_target(project.tracks[t], n); project.tracks[t].used() && target >= 0) out[t].set(unsigned(target));
+    }
+    return out;
+}
+
 // The sequence the tracks now play, after follow actions moved their patterns (issue 132): one keeping a pattern or
 // off for at least one used track, where each used track it keeps one for is on it (`stopped`: a follow action's STOP,
 // a bit a track). A track that is silent both here and there (no notes and no Motion, or stopped) is on it whatever
@@ -113,6 +127,25 @@ inline int sequence_playing(const Project& project, const PatternBank& patterns,
     const unsigned hand = project.scene % pattern_count;
     for (unsigned k = 0; k < pattern_count; ++k)
         if (fits((hand + k) % pattern_count)) return int((hand + k) % pattern_count);
+    // None: the one the tracks that play are in, passing over those a silent pattern with no follow action holds where
+    // they are (issue 212). They stay there until a launch, and the scene in hand moved on without them.
+    auto waits = [&](unsigned t) {
+        const int now = scene_now(project, t, stopped);
+        return now >= 0 && silent(t, now) && !patterns.at[t][unsigned(now)].follow.on();
+    };
+    auto most = [&](unsigned n) {
+        bool any = false;
+        for (unsigned t = 0; t < track_count; ++t) {
+            if (!project.tracks[t].used() || waits(t)) continue;
+            const int target = scene_target(project.tracks[t], n), now = scene_now(project, t, stopped);
+            if (target == scene_plays_on) continue;
+            if (target == now) any |= !silent(t, now);
+            else if (!silent(t, target) || !silent(t, now)) return false;
+        }
+        return any;
+    };
+    for (unsigned k = 0; k < pattern_count; ++k)
+        if (most((hand + k) % pattern_count)) return int((hand + k) % pattern_count);
     return -1;
 }
 
