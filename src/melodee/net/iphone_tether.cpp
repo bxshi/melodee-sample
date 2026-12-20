@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/net/iphone_tether.h"
 #include "melodee/net/child.h"
+#include "melodee/schwung/card_files.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -15,6 +16,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <utility>
+#include <vector>
 
 namespace melodee::net {
 namespace fs = std::filesystem;
@@ -27,16 +29,18 @@ std::string first_line(const fs::path& path) {
     return line;
 }
 
-// A record just written survives the power being cut.
-void keep(const std::string& folder) {
-#if defined(__linux__)
-    const int fd = ::open(folder.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY);
-    if (fd < 0) return;
-    ::syncfs(fd);
-    ::close(fd);
-#else
-    (void) folder;
-#endif
+constexpr uint64_t record_most = 256 * 1024; // one is some 10 KB
+
+// usbmuxd's own file and one a phone, "<serial>.plist"; not the "._" files a Mac leaves on a card.
+bool is_record(const fs::path& path) { return path.extension() == ".plist" && path.filename().string()[0] != '.'; }
+
+// The names of the records in `folder`.
+std::vector<std::string> record_names(const std::string& folder) {
+    std::vector<std::string> names;
+    std::error_code error;
+    for (fs::directory_iterator entry(folder, error), last; !error && entry != last; entry.increment(error))
+        if (is_record(entry->path())) names.push_back(entry->path().filename().string());
+    return names;
 }
 } // namespace
 
@@ -118,13 +122,67 @@ bool IphoneTether::prepare() {
     if (from.empty()) return false; // an install without them
     std::error_code error;
     fs::remove_all(setup.run, error); // what an earlier run left
-    bool done = private_folder(setup.records) && private_folder(setup.run);
+    bool done = private_folder(setup.run) && private_folder(setup.run + "/lockdown");
     for (const char* name : {mux_program, link_program}) {
         const fs::path copy = fs::path(setup.run) / name;
         done = done && fs::copy_file(fs::path(from) / name, copy, error) && ::chmod(copy.c_str(), 0700) == 0;
     }
     if (!done) std::fprintf(stderr, "melodee: iPhone: its folders or programs could not be made ready\n");
+    else load_records(top);
     return done;
+}
+
+int IphoneTether::records(bool make, const std::string& top) const {
+    if (top.empty()) return -1;
+    const int at = ::open(top.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (at < 0) return -1;
+    if (!(setup.mounted ? setup.mounted(at) : schwung::mount_of_its_own(at))) { ::close(at); return -1; }
+    std::string why;
+    return schwung::open_in(at, top, {"Melodee", "iPhone"}, make, why);
+}
+
+void IphoneTether::load_records(const std::string& top) {
+    const int from = records(false, top);
+    if (from < 0) return; // no card, or no phone yet: Trust is asked for
+    const std::string ram = setup.run + "/lockdown";
+    const int to = ::open(ram.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    for (const auto& name : record_names(top + "/Melodee/iPhone")) {
+        std::string text;
+        if (to >= 0 && schwung::read_small_at(from, name.c_str(), record_most, text) && !text.empty()) schwung::write_whole_at(to, name, text);
+    }
+    if (to >= 0) ::close(to);
+    ::close(from);
+}
+
+// Each opened below the card's own mount, so a card pulled meanwhile leaves nothing on the MPC's storage.
+void IphoneTether::save_records() {
+    const std::string ram = setup.run + "/lockdown";
+    const auto names = record_names(ram);
+    if (names.empty()) return;
+    std::string top;
+    {
+        std::lock_guard<std::mutex> hold(lock);
+        top = card;
+    }
+    const int from = ::open(ram.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (from < 0) return;
+    const int to = records(true, top);
+    if (to < 0) { ::close(from); return; }
+    bool wrote = false;
+    for (const auto& name : names) {
+        std::string text, there;
+        if (!schwung::read_small_at(from, name.c_str(), record_most, text) || text.empty()) continue;
+        if (schwung::read_small_at(to, name.c_str(), record_most, there) && there == text) continue;
+        if (schwung::write_whole_at(to, name, text)) wrote = true;
+        else std::fprintf(stderr, "melodee: iPhone: its pairing could not be kept on the card\n");
+    }
+#if defined(__linux__)
+    if (wrote) ::syncfs(to); // it survives the power being cut
+#else
+    (void) wrote;
+#endif
+    ::close(to);
+    ::close(from);
 }
 
 void IphoneTether::look() {
@@ -146,7 +204,7 @@ void IphoneTether::start(Program& program) {
     const std::string path = setup.run + "/" + program.name, socket = setup.run + "/mux";
     int ends[2] = {-1, -1};
     const bool speaks = &program == &link;
-    if (!speaks) program.pid = launch({path, "-C", setup.records + "/lockdown", "-S", socket, "-P", "NONE"}, -1, false, true, {"USBMUXD_SOCKET_ADDRESS=UNIX:" + socket});
+    if (!speaks) program.pid = launch({path, "-C", setup.run + "/lockdown", "-S", socket, "-P", "NONE"}, -1, false, true, {"USBMUXD_SOCKET_ADDRESS=UNIX:" + socket});
     else if (closing_pipe(ends)) {
         program.pid = launch({path, phone_interface}, ends[1], false, true, {"USBMUXD_SOCKET_ADDRESS=UNIX:" + socket});
         ::close(ends[1]);
@@ -199,6 +257,7 @@ void IphoneTether::end_all() {
     end(link); // first: it holds the interface
     end(mux);
     hear(true);
+    if (ready) save_records();
     ready = false;
     std::error_code error;
     fs::remove_all(setup.run, error);
@@ -226,7 +285,7 @@ void IphoneTether::show(PhoneState next) {
     const PhoneState before = now.exchange(next, std::memory_order_relaxed);
     if (before == next) return;
     std::fprintf(stderr, "melodee: iPhone: %s\n", phone_line(next));
-    if (before == PhoneState::Trust) keep(setup.records);
+    if (ready && next != PhoneState::None) save_records(); // a phone just paired
 }
 
 } // namespace melodee::net

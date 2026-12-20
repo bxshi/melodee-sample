@@ -19,10 +19,12 @@ namespace melodee::net {
 
 struct TetherSetup {
     std::string devices = "/sys/bus/usb/devices";
-    // usbmuxd's pairing records hold keys to the phone: on the MPC's own storage, never on the card. The folder is for
-    // root alone; usbmuxd opens the one in it (lockdown) to its group, which cannot get there.
-    std::string records = "/data/melodee-iphone";
-    std::string run = "/run/melodee-iphone"; // the programs' copies (the card is mounted noexec) and usbmuxd's socket
+    // In RAM: the programs' copies (the card is mounted noexec), usbmuxd's socket and its pairing records (lockdown),
+    // which are kept on the card, in Melodee/iPhone, and never on the MPC's own storage.
+    std::string run = "/run/melodee-iphone";
+    // Whether the folder `top` (opened) is a card's own mount, not the folder it was mounted on (the MPC's own storage);
+    // unset: schwung::mount_of_its_own().
+    std::function<bool(int top)> mounted;
     // The folder with both programs, empty where there is none. `card`: the card's top folder, or empty.
     std::function<std::string(const std::string& card)> programs;
     unsigned look_ms = 1000, pause_ms = 5000, pause_most_ms = 60000, end_ms = 2000;
@@ -51,7 +53,10 @@ private:
     void run();
     void look();                  // one pass: the phone, the programs
     bool phone_there() const;
-    bool prepare();               // both folders and the programs' copies
+    bool prepare();               // the folder in RAM, the programs' copies and the card's records
+    int records(bool make, const std::string& top) const; // the card's records folder, opened; -1 without a card
+    void load_records(const std::string& top); // the card's into RAM
+    void save_records();                       // those that are new or changed onto the card
     void start(Program& program);
     void reap(Program& program);  // one that has ended by itself
     void end(Program& program);

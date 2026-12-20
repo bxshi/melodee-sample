@@ -187,9 +187,9 @@ static const std::string link_script = "echo \"$$ $* $USBMUXD_SOCKET_ADDRESS\" >
 static TetherSetup setup() {
     TetherSetup made;
     made.devices = (top / "usb").string();
-    made.records = (top / "records").string();
     made.run = (top / "run").string();
     made.programs = [](const std::string& card) { return melodee::find_iphone_programs(top / "app", card); };
+    made.mounted = [](int) { return true; };
     made.look_ms = 20; made.pause_ms = 200; made.pause_most_ms = 400; made.end_ms = 1000;
     return made;
 }
@@ -208,7 +208,7 @@ static void programs() {
         plug("1-1.2", "05ac", "12a8");
         tether.want(false, {}); // a phone there, and the port a device: nothing runs
         rest(100);
-        CHECK(tether.state() == PhoneState::None && !fs::exists(top / "run") && !fs::exists(top / "records"));
+        CHECK(tether.state() == PhoneState::None && !fs::exists(top / "run"));
 
         fs::remove_all(top / "usb/1-1.2");
         plug("1-1.3", "05ac", "024f"); // Apple's, and no phone
@@ -219,9 +219,9 @@ static void programs() {
         plug("1-1.2", "05ac", "12a8");
         CHECK(until([&] { return lines("mux.log") == 1 && lines("link.log") == 1 && tether.state() == PhoneState::Starting; }));
         const std::string socket = (top / "run/mux").string();
-        CHECK(text(top / "mux.log").find(" -C " + (top / "records/lockdown").string() + " -S " + socket + " -P NONE\n") != std::string::npos);
+        CHECK(text(top / "mux.log").find(" -C " + (top / "run/lockdown").string() + " -S " + socket + " -P NONE\n") != std::string::npos);
         CHECK(text(top / "link.log").find(" iphone0 UNIX:" + socket + "\n") != std::string::npos);
-        CHECK(mode(top / "records") == 0700 && mode(top / "run") == 0700);
+        CHECK(mode(top / "run/lockdown") == 0700 && mode(top / "run") == 0700);
 
         for (const PhoneState state : {PhoneState::Trust, PhoneState::HotspotOff, PhoneState::Connecting, PhoneState::Online}) {
             std::ofstream(top / "say.new") << phone_line(state);
@@ -231,7 +231,6 @@ static void programs() {
 
         fs::remove_all(top / "usb/1-1.2"); // pulled out: both end
         CHECK(until([&] { return tether.state() == PhoneState::None; }) && !runs("mux.log") && !runs("link.log") && !fs::exists(top / "run"));
-        CHECK(fs::exists(top / "records")); // kept for the next time
 
         plug("1-1.2", "05ac", "12a8"); // in again, then USB HOST Off
         CHECK(until([&] { return tether.state() == PhoneState::Online; }) && runs("mux.log") && runs("link.log"));
@@ -297,15 +296,53 @@ static void folder() {
     std::ofstream(top / "file") << "x";
     fs::create_directory_symlink(path, top / "link");
     CHECK(!private_folder((top / "file").string()) && !private_folder((top / "link").string()));
-    // No pairing without a safe place for its record.
+}
+
+// The pairing records: used in RAM, kept on the card, and nowhere where the card is not.
+static void records() {
+    const std::string card = (top / "card").string();
+    const fs::path kept = top / "card/Melodee/iPhone", used = top / "run/lockdown";
+    const auto say = [](PhoneState state) {
+        std::ofstream(top / "say.new") << phone_line(state);
+        fs::rename(top / "say.new", top / "say");
+    };
+    fresh();
+    fs::create_directories(card);
     plug("1-1.2", "05ac", "12a8");
-    TetherSetup unsafe = setup();
-    unsafe.records = (top / "link").string();
-    IphoneTether tether(unsafe);
-    tether.want(true, {});
-    rest(100);
-    CHECK(tether.state() == PhoneState::None && lines("mux.log") == 0);
-    CHECK(TetherSetup().records.rfind("/data/", 0) == 0); // the MPC's own storage, never the card (/media)
+    {
+        IphoneTether tether(setup());
+        tether.want(true, card);
+        say(PhoneState::Trust);
+        CHECK(until([&] { return tether.state() == PhoneState::Trust; }) && !fs::exists(kept));
+        std::ofstream(used / "SystemConfiguration.plist") << "host";
+        std::ofstream(used / "UDID.plist") << "keys";
+        say(PhoneState::Connecting);
+        CHECK(until([&] { return text(kept / "UDID.plist") == "keys"; }) && text(kept / "SystemConfiguration.plist") == "host");
+        std::ofstream(used / "UDID.plist") << "new keys"; // changed later: kept at the end
+        tether.want(false, card);
+        CHECK(until([&] { return tether.state() == PhoneState::None; }) && text(kept / "UDID.plist") == "new keys" && !fs::exists(top / "run"));
+        std::ofstream(kept / "._UDID.plist") << "a Mac's";
+        tether.want(true, card); // the next time: no Trust again
+        CHECK(until([&] { return tether.state() == PhoneState::Connecting; }) && text(used / "UDID.plist") == "new keys" &&
+              text(used / "SystemConfiguration.plist") == "host" && !fs::exists(used / "._UDID.plist"));
+    }
+    fresh(); // the card gone, its folder left behind on the MPC's own storage: nothing is written there
+    fs::create_directories(card);
+    plug("1-1.2", "05ac", "12a8");
+    {
+        TetherSetup gone = setup();
+        gone.mounted = {}; // a plain folder is no mount of its own
+        IphoneTether tether(gone);
+        tether.want(true, card);
+        say(PhoneState::Trust);
+        CHECK(until([&] { return tether.state() == PhoneState::Trust; }));
+        std::ofstream(used / "UDID.plist") << "keys";
+        say(PhoneState::Online);
+        CHECK(until([&] { return tether.state() == PhoneState::Online; }));
+        tether.want(false, card);
+        CHECK(until([&] { return tether.state() == PhoneState::None; }) && fs::is_empty(card));
+    }
+    CHECK(TetherSetup().run.rfind("/run/", 0) == 0); // RAM, never the MPC's own storage
 }
 
 int main(int argc, char** argv) {
@@ -317,5 +354,6 @@ int main(int argc, char** argv) {
     programs();
     failures();
     folder();
+    records();
     std::puts("iphone ok");
 }

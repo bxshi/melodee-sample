@@ -3445,11 +3445,16 @@ user's side: [Schwung modules](guide/plug-ins.md#schwung-modules).
     Paired means that the phone sent something on the tethering interface
     (what Linux's ipheth goes by), or that usbmuxd holds a pairing record for
     it; a record with 5 s of silence counts as waiting for Trust.
-  - Pairing records hold keys. They are in `/data/melodee-iphone` (0700, the
-    MPC's internal storage), never on the card. usbmuxd's output goes to
-    `/dev/null`, since it names the phone's serial; Melodee's log has the
-    state words only. Delete the folder to forget every phone. Uninstalling
-    leaves it.
+  - Pairing records hold keys. usbmuxd uses them in RAM
+    (`/run/melodee-iphone/lockdown`, 0700); Melodee reads them from
+    `Melodee/iPhone` on the card when a phone comes, and writes new or
+    changed ones back when the phone is paired and when it leaves. Nothing is
+    on internal storage: without a card's own mount nothing is written, and
+    the phone asks for Trust again. Versions 1.0.0 to 1.0.3 kept them in
+    `/data/melodee-iphone`, which this one neither reads nor removes.
+    usbmuxd's output goes to `/dev/null`, since it names the phone's serial;
+    Melodee's log has the state words only. Delete `Melodee/iPhone` to forget
+    every phone.
   - A prototype of both programs was tried on firmware 1.3 with iOS 27.
     Firmware 1.4 has not been tried.
 - **A computer left with no address** (`UsbLease::relink()`). A Mac that
