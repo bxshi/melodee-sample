@@ -6,6 +6,7 @@
 // Linux, with Melodee's objects.
 // With a bridge folder (vst2_bridge32 and armhf/, as the support pack has them) and an armv7 build of the fixture,
 // the same through the 32-bit bridge (plugin/vst2_bridge_instance.h); that needs a machine that runs armv7 (the MPC).
+#include "melodee/plugin/idle_gate.h"
 #include "melodee/plugin/vst2_bridge_instance.h"
 #include "melodee/plugin/vst2_instance.h"
 #include "melodee/plugin/screen_ids.h"
@@ -150,6 +151,22 @@ int main(int argc, char** argv) {
         sample_screen_frame_t frame {};
         CHECK(screen && !screen->screenDraw(frame, changed));
         unsetenv("FIXTURE_NO_SCREEN");
+    }
+    { // Its tail: 0 is one it does not know, 1 none (one sample), 2147483647 (as JUCE's plug-ins say it) one without end.
+        const std::pair<const char*, double> tails[] {{"0", IdleGate::unknown_tail_seconds}, {"1", 1 / rate}, {"96000", 2.0},
+                                                      {"2147483647", IdleGate::endless_tail}};
+        for (const auto& [samples, seconds] : tails) {
+            setenv("FIXTURE_TAIL", samples, 1);
+            juce::String error;
+            auto p = load(error);
+            CHECK(p != nullptr);
+            if (!p) return 1;
+            p->prepareToPlay(rate, block);
+            CHECK(p->getTailLengthSeconds() == seconds);
+            if (p->getTailLengthSeconds() != seconds) std::fprintf(stderr, "a tail of %s samples: %g s\n", samples, p->getTailLengthSeconds());
+            p->releaseResources();
+        }
+        unsetenv("FIXTURE_TAIL");
     }
     if (!bridged) { // Notes it sends (design: MIDI FX, The plug-in slot): no audio, and the MidiBuffer holds what it sent.
         using M = juce::MidiMessage;

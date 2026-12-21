@@ -7,6 +7,7 @@
 #include "melodee/model/print.h"
 #include "melodee/model/sampler.h"
 #include "melodee/shell/context.h"
+#include "melodee/plugin/plugin_rack.h"
 #include "melodee/shell/input_route.h"
 #include "melodee/shell/midi_config_rows.h"
 #include "melodee/shell/project_store.h"
@@ -130,6 +131,7 @@ void Context::learned_midi(unsigned row) {
 void Context::midi_panic() {
     midi_release_all();
     send({Type::AllNotesOff, 255}); // the engines, and the notes the engine host still owes an off
+    if (plugins) plugins->stop_tails();
     ++midi_panics;
     notice(ui::Icon::Din, "MIDI panic");
 }

@@ -282,6 +282,9 @@ plug-ins.
 A plug-in effect that draws its own screen draws under the slots instead (see
 [A plug-in's own screen](#a-plug-ins-own-screen)).
 
+A loop, an echo or a reverb in a plug-in effect rings on after the song stops.
+Press **STOP** again to end it.
+
 ![A plug-in effect's sheet](../images/screens/rackpluginsheet.png)
 
 ## MIDI FX plug-ins

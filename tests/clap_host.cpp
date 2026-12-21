@@ -7,6 +7,7 @@
 // and every call on the right thread.
 // Built and run by tests/test_plugin_hosts.py on aarch64 Linux, with Melodee's objects.
 #include "melodee/plugin/clap_instance.h"
+#include "melodee/plugin/idle_gate.h"
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/screen_ids.h"
 
@@ -282,6 +283,11 @@ int main(int argc, char** argv) {
         CHECK(two[0].folder == "Factory" && two[1].folder == "Factory" && two[2].name == "Brighter" && two[2].folder == "Factory/Leads");
         CHECK(two[3].folder == "Factory/Leads" && two[4].name == "Mine" && two[4].folder == "User");
         CHECK(reads() - before == 2);
+        // reset(): what it plays is cleared from its next block, a held key with it.
+        CHECK(run(*sine, {juce::MidiMessage::noteOn(1, 69, 1.0f)}).getMagnitude(0, 0, block) > 0.0f);
+        sine->reset();
+        CHECK(run(*sine).getMagnitude(0, 0, block) == 0.0f);
+        CHECK(sine->getTailLengthSeconds() == IdleGate::unknown_tail_seconds); // it has no tail extension to ask
         sine->releaseResources();
 
         auto gain = ClapInstance::load(file, clap_id_hash("org.melodee.test.gain"), rate, block, error);
@@ -301,6 +307,9 @@ int main(int argc, char** argv) {
         gain->setCurrentProgram(1);
         run(*gain);
         CHECK(gain->takeTailChange(seconds) && seconds == 0);
+        setenv("FIXTURE_ENDLESS_TAIL", "1", 1); // INT32_MAX samples or more: one without end
+        CHECK(gain->getTailLengthSeconds() == IdleGate::endless_tail);
+        unsetenv("FIXTURE_ENDLESS_TAIL");
     }
     { // Notes it sends (design: MIDI FX, The plug-in slot): no audio ports, and the MidiBuffer holds what it sent.
         using M = juce::MidiMessage;

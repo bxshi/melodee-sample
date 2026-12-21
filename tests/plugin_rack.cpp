@@ -937,6 +937,54 @@ std::string fake_json(const std::string& builds, const std::string& id) {
     return text;
 }
 
+// A looper (Test Loop, tests/vst2_fixture.cpp) in an effect slot after the stand-in synth: it goes on with nothing in its
+// input, its tail unknown or endless, until stop_tails() (Stop with the transport stopped). Then it is silent within a
+// block, cleared so nothing of it comes back, and asleep; what is played next starts it again.
+void loop_until_stop(const std::string& builds, const std::string& looper) {
+    namespace fs = std::filesystem;
+    const float rate_was = dsp::device_rate;
+    dsp::device_rate = 44100;
+    const fs::path card = fs::path(builds) / "loop card", log = fs::path(builds) / "loop.log";
+    fs::remove_all(card);
+    const auto synth = module_on(builds, card, "sound_generators", "loop-synth", "dsp.so", "dsp.so", fake_json(builds, "loop-synth"));
+    schwung::set_card(card.string());
+    setenv("FIXTURE_LOOP", log.c_str(), 1);
+    auto cleared = [&] { std::ifstream in(log); std::string line; int n = 0; while (std::getline(in, line)) ++n; return n; };
+    for (const char* tail : {"0", "2147483647"}) {
+        setenv("FIXTURE_TAIL", tail, 1);
+        ModuleTrack t(card.string(), synth, looper);
+        CHECK(t.open(2));
+        auto sounds = [&](unsigned blocks, bool paced = false) {
+            std::vector<int32_t> left;
+            t.render(blocks, &left, paced);
+            return std::any_of(left.begin(), left.end(), [](int32_t v) { return v != 0; });
+        };
+        auto play = [&] {
+            t.host->send({Command::Type::NoteOn, 0, 0, 60, 100});
+            t.render(5);
+            t.host->send({Command::Type::NoteOff, 0, 0, 60, 0});
+            t.render(5);
+        };
+        play();
+        t.render(345 * 20);
+        CHECK(sounds(400) && !t.rack->idle(1)); // 20 s on, nothing in
+        const int before = cleared();
+        t.rack->stop_tails();
+        t.render(1); // faded out in this one
+        CHECK(!sounds(100, true)); // 0.2 s for the rack's thread to clear it
+        CHECK(!sounds(400) && t.rack->idle(1));
+        CHECK(cleared() == before + 1);
+        if (cleared() != before + 1 || !t.rack->idle(1)) std::fprintf(stderr, "looper, tail %s: cleared %d times, asleep: %d\n", tail, cleared() - before, int(t.rack->idle(1)));
+        play();
+        CHECK(sounds(400) && !t.rack->idle(1));
+    }
+    unsetenv("FIXTURE_TAIL");
+    unsetenv("FIXTURE_LOOP");
+    schwung::set_card("");
+    fs::remove_all(card);
+    dsp::device_rate = rate_was;
+}
+
 // Issue 6: notes for a Schwung synth whose block is refused, as another thread holds the module (a preset set on the
 // rack's thread while it slept, which the stand-in takes a second over in a folder named -slow): kept for its next
 // block, in order, note-offs included. On, off, on while it is held: the second sounds once it is let go, and its off
@@ -1465,6 +1513,7 @@ int main(int argc, char** argv) {
     schwung_input(builds);
     schwung_late_source(builds);
     schwung_echo(builds);
+    loop_until_stop(builds, folder);
     schwung_kept_notes(builds);
     schwung_states_held(builds);
     schwung_healthy_after_stuck(builds);

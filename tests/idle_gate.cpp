@@ -115,6 +115,69 @@ int main() {
         quiet(gate, 1.0);
         CHECK(gate.asleep(false, false, zeros, zeros, 128));
     }
+    { // An effect that cannot say its tail and plays on its own (a looper, a quarter second about once a second), with
+      // nothing at its input: run throughout. One that says it has none (a single sample) sleeps in its first gap.
+        for (const bool unknown : {true, false}) {
+            IdleGate gate;
+            gate.reset(false, rate, unknown ? IdleGate::unknown_tail_seconds : 1 / rate);
+            float loud[128];
+            for (auto& s : loud) s = 0.5f;
+            unsigned slept = 0;
+            for (unsigned b = 0; b < 30 * 375; ++b) { // 30 s
+                if (gate.asleep(false, true, zeros, zeros, 128)) { ++slept; continue; }
+                const float* out = b % 400 < 94 ? loud : zeros;
+                gate.heard(out, out, 128);
+            }
+            CHECK(unknown ? slept == 0 : slept > 29 * 375);
+        }
+    }
+    { // It still sleeps once it has been quiet for that long.
+        IdleGate gate;
+        gate.reset(false, rate, IdleGate::unknown_tail_seconds);
+        quiet(gate, IdleGate::unknown_tail_seconds - 0.1);
+        CHECK(!gate.asleep(false, false, zeros, zeros, 128));
+        quiet(gate, 0.2);
+        CHECK(gate.asleep(false, false, zeros, zeros, 128));
+    }
+    { // A long tail is held as long as the effect says (Driftz: two minutes), not cut at ten seconds.
+        IdleGate gate;
+        gate.reset(false, rate, 120);
+        quiet(gate, 119);
+        CHECK(!gate.asleep(false, false, zeros, zeros, 128));
+        quiet(gate, 1.1);
+        CHECK(gate.asleep(false, false, zeros, zeros, 128));
+    }
+    { // An endless tail: asleep while it has had no sound, never after it has (in its input or its output), until it
+      // reports another.
+        float loud[128];
+        for (auto& s : loud) s = 0.5f;
+        for (const bool input : {true, false}) {
+            IdleGate gate;
+            gate.reset(false, rate, IdleGate::endless_tail);
+            quiet(gate, IdleGate::unknown_tail_seconds + 0.1);
+            CHECK(gate.asleep(false, false, zeros, zeros, 128));
+            if (input) CHECK(!gate.asleep(false, false, loud, loud, 128));
+            else gate.heardPeak(0.5f, 128);
+            quiet(gate, 600);
+            CHECK(!gate.asleep(false, false, zeros, zeros, 128));
+            gate.set_tail(rate, 0);
+            CHECK(gate.asleep(false, false, zeros, zeros, 128));
+        }
+    }
+    { // rest(): asleep at once, whatever the tail, until sound comes in; then as before it.
+        float loud[128];
+        for (auto& s : loud) s = 0.5f;
+        for (const double tail : {0.0, IdleGate::unknown_tail_seconds, IdleGate::endless_tail}) {
+            IdleGate gate;
+            gate.reset(false, rate, tail);
+            gate.heard(loud, loud, 128);
+            CHECK(!gate.asleep(false, true, zeros, zeros, 128));
+            gate.rest();
+            CHECK(gate.asleep(false, true, zeros, zeros, 128));
+            CHECK(!gate.asleep(false, true, loud, loud, 128));
+            CHECK(!gate.asleep(false, true, zeros, zeros, 128));
+        }
+    }
     if (failures) return 1;
     std::puts("idle ok");
     return 0;

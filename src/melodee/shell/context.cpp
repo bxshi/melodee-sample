@@ -3378,10 +3378,16 @@ void Context::seq_record() {
     ui.rec_armed = !ui.rec_armed;
 }
 
+// Every note off; with the transport stopped, the plug-in effects' tails and loops end too (PluginRack::stop_tails()).
+void Context::all_off() {
+    send({Type::AllNotesOff, 255});
+    if (plugins && !host.playing()) plugins->stop_tails();
+}
+
 // Stop ends playback and recording together; Shift + Play carries on from here.
 void Context::stop() {
     if (stock_song() && host.playing() && host.song_playing()) ui.song_stopped = true; // the Song page keeps the step it stopped in
-    if (!host.playing()) send({Type::AllNotesOff, 255});
+    if (!host.playing()) all_off();
     else if (!host.song_playing()) ui.locate = uint32_t(std::max(host.position_of(ui.track), 0));
     ui.rec_armed = false;
     if (ui.recording) set_recording(false);

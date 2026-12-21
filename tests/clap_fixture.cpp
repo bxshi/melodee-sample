@@ -439,7 +439,7 @@ const void* extension(const clap_plugin* p, const char* id) {
     if (!std::strcmp(id, CLAP_EXT_STATE)) return &state;
     if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &audioPorts;
     if (!std::strcmp(id, CLAP_EXT_NOTE_PORTS)) return &notePorts;
-    static const clap_plugin_tail tail {[](const clap_plugin* plug) { return of(plug).tailFrames.load(); }};
+    static const clap_plugin_tail tail {[](const clap_plugin* plug) { return std::getenv("FIXTURE_ENDLESS_TAIL") ? uint32_t(INT32_MAX) : of(plug).tailFrames.load(); }};
     if (!std::strcmp(id, CLAP_EXT_TAIL) && !of(p).instrument) return &tail;
     if (!std::strcmp(id, CLAP_EXT_LATENCY)) return &latencyExt;
     if (!std::strcmp(id, CLAP_EXT_PRESET_LOAD)) return &presetLoad;

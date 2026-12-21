@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/plugin/clap_instance.h"
 #include "melodee/plugin/host_time.h"
+#include "melodee/plugin/idle_gate.h"
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/preset_rows.h"
 
@@ -715,6 +716,7 @@ void ClapInstance::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     if (! processing) processing = plugin->start_processing (plugin);
     if (! processing) { buffer.clear(); midi.clear(); return; }
     blockRan = true;
+    if (resetAsked.exchange (false, std::memory_order_acq_rel)) plugin->reset (plugin);
 
     // Events, in time order: the transport, parameter changes at 0, then the notes and MIDI.
     eventCount = 0;
@@ -892,9 +894,9 @@ bool ClapInstance::takeTailChange (double& seconds)
 
 double ClapInstance::readTailSeconds() const
 {
-    if (tail == nullptr || ! active) return 0.0;
+    if (tail == nullptr || ! active) return IdleGate::unknown_tail_seconds; // no way to ask it
     const uint32_t samples = tail->get (plugin);
-    if (samples >= INT32_MAX) return 60.0; // "infinite"
+    if (samples >= INT32_MAX) return IdleGate::endless_tail; // "infinite"
     return samples > 1 ? (double) samples / rate : 0.0;
 }
 

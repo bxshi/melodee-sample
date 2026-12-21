@@ -4,6 +4,7 @@
 // tests/lv2_fixture: the picker's view of the bundle, the plug-in found in it
 // with its category, MIDI notes in, its Level port as a parameter, its presets
 // as programs, and its state. Built and run by tests/test_plugin_hosts.py.
+#include "melodee/plugin/idle_gate.h"
 #include "melodee/plugin/plugin_files.h"
 
 #include <juce_audio_processors_headless/juce_audio_processors_headless.h>
@@ -53,6 +54,9 @@ int main(int argc, char** argv) {
     if (!p) { std::fprintf(stderr, "%s\n", why.toRawUTF8()); return 1; }
     p->enableAllBuses();
     p->prepareToPlay(48000, 128);
+    // LV2 has no tail to ask for: JUCE says 0, which the rack takes as unknown. A VST3's 0 is its word for none.
+    CHECK(IdleGate::effect_tail(p->getPluginDescription().pluginFormatName.toStdString(), p->getTailLengthSeconds()) == IdleGate::unknown_tail_seconds);
+    CHECK(IdleGate::effect_tail("VST3", 0) == 0);
     CHECK(p->acceptsMidi() && p->getTotalNumInputChannels() == 0 && p->getTotalNumOutputChannels() == 2);
 
     juce::AudioProcessorParameter* level = nullptr;

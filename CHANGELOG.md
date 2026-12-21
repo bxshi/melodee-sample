@@ -2,6 +2,13 @@
 
 Changes in Melodee for the Akai MPC Sample. Install and update steps, and the notes of earlier versions, are on the [releases page](https://github.com/keremimo/melodee-sample/releases).
 
+## Unreleased
+
+### Fixed
+
+- **A loop held in a plug-in effect plays on.** With nothing played into it, an effect such as MoodRing was put to sleep in the first gap of its loop longer than half a second, and the loop stayed silent. An effect that does not report how long it rings now stays awake for 2 minutes after its last sound, and one that reports a longer tail than 10 seconds, such as Driftz or Springz, keeps all of it.
+- **STOP ends the tails of plug-in effects.** Press **STOP** while stopped, and loops, echoes and reverbs in plug-in effects fade out at once and are cleared. **MIDI panic** does the same. Schwung effects fall silent, but cannot be cleared.
+
 ## 1.0.4 (2026-12-20)
 
 ### New

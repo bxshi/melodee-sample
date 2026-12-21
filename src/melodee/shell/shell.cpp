@@ -712,7 +712,7 @@ void Shell::press(Button b, bool pressed) {
         if (ui.page == PageId::Record && stock_record()) context_.record_button(); // the stock app: the take ends, Sample mode on its pad
         else if (ui.page == PageId::Record) context_.send({Command::Type::RecordStop}); // the take ends; Record stays
         ui.resample_pick = false;
-        if (ui.shift) context_.send({Command::Type::AllNotesOff, 255});
+        if (ui.shift) context_.all_off();
         else context_.stop();
         break;
     case Button::SeqRecord:

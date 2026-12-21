@@ -96,9 +96,23 @@ one owner per piece of state.
   an effect sleeps once its input and output have, whether the song plays
   or not. Any MIDI for it, or sound into an effect, runs it again from that
   block. A Schwung module that plays a stream of its own (a source: Radio
-  Garden) never sleeps while it is open; a Schwung audio effect, which cannot
-  say its tail, stays awake 10 s after its last sound. A sleeping plug-in's
+  Garden) never sleeps while it is open. An effect stays awake after its last
+  sound for the tail it reports, however long. One that cannot say its tail
+  gets 2 minutes, so a loop or a delay feeding itself goes on with nothing
+  played in, as long as it sounds at least that often: a VST2 that answers 0 (1 is no tail), a CLAP
+  without the tail extension, every LV2 and every Schwung audio effect. One
+  whose tail has no end (CLAP, VST3, or a VST2 that says 2147483647) never
+  sleeps once it has had sound. A VST3's 0 is no tail. A sleeping plug-in's
   load shows 0.
+- **Stop ends every plug-in tail**: Stop with the transport stopped, NOTES
+  OFF there and MIDI Panic (also while the song plays) call
+  `PluginRack::stop_tails()`. Whatever tail it reports, endless too, each
+  plug-in effect fades out in its next block, is cleared of its loop, echoes
+  or reverb, and sleeps until something comes in. The rack's thread does the
+  clearing (a CLAP's own `reset()` runs on the audio thread, as CLAP has it),
+  and what comes in meanwhile goes past the effect. A Schwung audio effect
+  has no call to clear it: it falls silent and sleeps, and what it held goes
+  on when sound next wakes it.
 - **Screen thread** copies a `Snapshot` under a short lock shared with the
   MIDI thread, then draws without it.
 - **Rack thread** (`plugin/plugin_rack.*`) opens and frees plug-ins: it

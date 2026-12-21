@@ -43,6 +43,7 @@
 #include "melodee/schwung/module_calls.h"
 #include "melodee/schwung/module_host.h"
 #include "melodee/schwung/schwung_pages.h"
+#include "melodee/plugin/idle_gate.h"
 #include "melodee/plugin/note_output.h"
 #include "melodee/plugin/plugin_files.h"
 #include "melodee/plugin/plugin_kinds.h"
@@ -184,10 +185,10 @@ public:
         if (rate > 0) sound_rate = rate;
     }
     void releaseResources() override {}
-    // An effect's: Schwung has no way to ask a module for its tail, so the most the rack's IdleGate holds an effect
-    // awake for after its last sound (plugin/idle_gate.h), so that a delay's echo or a reverb's tail longer than half a
-    // second is not cut off in the gap. Only the IdleGate reads it: a bounce or a print ends on silence, not on a tail.
-    double getTailLengthSeconds() const override { return instrument ? 2.0 : midi_fx ? 0.0 : 10.0; }
+    // An effect's: Schwung has no way to ask a module for its tail, so the rack's IdleGate holds it awake as long as
+    // any effect that cannot say (plugin/idle_gate.h), and a delay's echo or a reverb's tail longer than half a second
+    // is not cut off in the gap. Only the IdleGate reads it: a bounce or a print ends on silence, not on a tail.
+    double getTailLengthSeconds() const override { return instrument ? 2.0 : midi_fx ? 0.0 : melodee::IdleGate::unknown_tail_seconds; }
     bool acceptsMidi() const override { return instrument || midi_fx || (module->fx_api && module->fx_api->on_midi); }
     bool producesMidi() const override { return midi_fx; }
     bool isMidiEffect() const override { return midi_fx; }

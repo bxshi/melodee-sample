@@ -143,6 +143,10 @@ public:
     // plays, so a tail rings on and nothing jumps when it comes back, but none of it is heard. Not kept with the
     // project. Any thread but audio.
     void set_unheard(unsigned entry, bool on);
+    // Stop with the transport stopped, and MIDI Panic: every effect fades out in its next block, is cleared of what it
+    // held (a loop, echoes, a reverb's tail) and sleeps until something comes in, whatever tail it reports. Any thread
+    // but audio.
+    void stop_tails();
     bool unheard(unsigned entry) const;
     // The entries (a bit each) whose page Back reached at its top since the last call (ScreenKey::Back unused): the
     // shell leaves that page if it is still in view.
@@ -298,6 +302,7 @@ private:
     // holding it is not waited for (a retry).
     bool keep_state(Entry& entry, std::chrono::steady_clock::time_point until, bool wait = true);
     void retry_put_off();                           // sleeps and openings again put off, when their time comes
+    void clear_stopped();                           // effects stop_tails() stopped
     void idle_plugins();                            // CLAP plug-ins' main-thread requests
     void write_page_problems(const std::string& top); // the page files' problems on the card (plugin/page_file.h)
     void write_screen_problems(const std::string& top); // the companion screens' (plugin/companion_package.h)

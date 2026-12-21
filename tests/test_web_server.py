@@ -21,7 +21,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "tests/schwung"))
-from sources import source  # noqa: E402
+from sources import ARCHIVE, source  # noqa: E402
 from catalog_server import CatalogServer  # noqa: E402
 from test_schwung_manager import FLAGS, OBJ, OBJECTS, make_archives  # noqa: E402
 from test_store import ListHandler, find_openssl, make_key, store_lists  # noqa: E402
@@ -30,8 +30,6 @@ WEB_OBJECTS = OBJECTS + ["melodee/store/store.o", "melodee/store/list.o", "melod
                          "melodee/web/schwung_routes.o", "melodee/web/web_server.o", "melodee/web/web_bundle.o",
                          "melodee/ui/font_data.o"]
 QUICKJS = [f"quickjs/{n}.o" for n in ("quickjs", "dtoa", "libregexp", "libunicode", "cutils")]
-PEER_OBJECTS = WEB_OBJECTS + ["melodee/web/web_app.o", "melodee/web/card_files.o", "melodee/web/mdns.o",
-                              "melodee/net/page_access.o", "melodee/plugin/plugin_files.o"]
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "the server uses Linux socket calls")
@@ -277,14 +275,14 @@ class PeerTests(unittest.TestCase):
     answers tests/test_usb_lease.py checks as the lease changes); here, the page itself (tests/web_peer.cpp, WebApp
     linked as make built it) given a rule, and that the app gives it the rule before the page opens."""
 
-    @unittest.skipUnless(runnable() and all((OBJ / o).is_file() for o in PEER_OBJECTS), "needs make's aarch64 objects")
+    @unittest.skipUnless(runnable() and ARCHIVE.is_file(), "needs make's aarch64 objects")
     def test_the_page_answers_the_joined_computer_alone(self):
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
             binary, card = temp / "web_peer", temp / "card"
             card.mkdir()
             subprocess.run([os.environ.get("CXX", "g++"), *FLAGS, "-I" + str(ROOT / "core/src"), str(ROOT / "tests/web_peer.cpp"),
-                            *[str(OBJ / o) for o in PEER_OBJECTS], "-ldl", "-pthread", "-o", str(binary)], check=True)
+                            str(ARCHIVE), "-ldl", "-pthread", "-o", str(binary)], check=True)
             result = subprocess.run([str(binary), str(card)], capture_output=True, text=True, timeout=120)
             if result.returncode == 77:
                 self.skipTest(result.stdout.strip())

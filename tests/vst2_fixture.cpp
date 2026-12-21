@@ -14,6 +14,12 @@
 // thread of its own on channel 3. CC 20 sends 600 starts and then the end of the first; CC 21 a start before the block
 // and one far past it; CC 22 its sample rate as a key, in kHz; CC 123 key 101 started and ended. And a note of
 // its own, key 100 at frame 100 of every tenth block, ended in the next.
+//
+// With FIXTURE_LOOP set it is Test Loop instead, an effect: once it has heard something it plays a quarter second of its
+// Level about once a second for ever, whatever comes in, until it is switched off (effMainsChanged 0), which it notes as
+// a line in the file FIXTURE_LOOP names.
+//
+// FIXTURE_TAIL is what it answers to effGetTailSize, 0 (as a plug-in that does not answer) when it is not set.
 #include "melodee/plugin/vst2_abi.h"
 #include <melodee_screen.h>
 
@@ -33,6 +39,8 @@ struct Tone {
     float level = 0.5f, wave = 0.0f;
     int drawnBar = -1;
     float rate = 0;
+    bool looping = false;               // Test Loop: it has heard something,
+    int32_t at = 0;                     // and the frame of its loop
     unsigned blocks = 0;                // Test Notes: blocks run,
     std::vector<vst2::MidiEvent> later; // and what processReplacing sends
 };
@@ -114,7 +122,7 @@ void playNotes(vst2::Effect* e, float**, float**, int32_t) {
 
 void copy(void* ptr, const char* text) { std::snprintf(static_cast<char*>(ptr), 64, "%s", text); }
 
-intptr_t dispatcher(vst2::Effect* e, int32_t opcode, int32_t index, intptr_t, void* ptr, float opt) {
+intptr_t dispatcher(vst2::Effect* e, int32_t opcode, int32_t index, intptr_t value, void* ptr, float opt) {
     auto& t = of(e);
     const bool notes = e->numOutputs == 0;
     const bool shown = std::getenv("FIXTURE_NO_SCREEN") == nullptr && !notes;
@@ -135,6 +143,16 @@ intptr_t dispatcher(vst2::Effect* e, int32_t opcode, int32_t index, intptr_t, vo
         copy(ptr, text);
         return 0;
     }
+    case vst2::op::mainsChanged:
+        if (const char* log = std::getenv("FIXTURE_LOOP"); log && !value) {
+            t.looping = false;
+            if (auto* f = std::fopen(log, "a")) { std::fputs("cleared\n", f); std::fclose(f); }
+        }
+        return 0;
+    case vst2::op::getTailSize: {
+        const char* tail = std::getenv("FIXTURE_TAIL");
+        return tail ? intptr_t(std::atoll(tail)) : 0;
+    }
     case vst2::op::canDo:
         if (asked(MELODEE_SCREEN_VST2_CANDO)) return shown ? 1 : 0;
         if (asked("sendVstMidiEvent") || asked("receiveVstMidiEvent")) return notes ? 1 : -1;
@@ -151,6 +169,14 @@ float getParameter(vst2::Effect* e, int32_t index) { return index == 0 ? of(e).l
 void processReplacing(vst2::Effect* e, float**, float** outputs, int32_t frames) {
     if (const auto* time = reinterpret_cast<const vst2::TimeInfo*>(of(e).host(e, vst2::host::getTime, 0, 0, nullptr, 0.0f))) heard = *time;
     for (int32_t f = 0; f < frames; ++f) outputs[0][f] = outputs[1][f] = of(e).level;
+}
+void playLoop(vst2::Effect* e, float** inputs, float** outputs, int32_t frames) {
+    auto& t = of(e);
+    for (int32_t f = 0; f < frames; ++f) {
+        if (!t.looping && std::fabs(inputs[0][f]) > 0.001f) { t.looping = true; t.at = 0; }
+        outputs[0][f] = outputs[1][f] = t.looping && t.at < 12000 ? t.level : 0.0f;
+        t.at = (t.at + 1) % 48000;
+    }
 }
 } // namespace
 
@@ -176,6 +202,11 @@ __attribute__((visibility("default"))) vst2::Effect* VSTPluginMain(vst2::HostCal
         e.numParams = e.numOutputs = 0;
         e.flags = vst2::flag::canReplace;
         e.processReplacing = playNotes;
+    }
+    if (std::getenv("FIXTURE_LOOP")) {
+        e.numInputs = e.numOutputs = e.numParams = 2; // with FIXTURE_NOTES set too
+        e.flags = vst2::flag::canReplace;
+        e.processReplacing = playLoop;
     }
     return &e;
 }

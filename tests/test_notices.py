@@ -135,6 +135,16 @@ def texts(toks):
     return [atom(toks)]
 
 
+def is_glyph(toks):
+    """A ui::Icon, or one a name holds (note->glyph, why.glyph); of a ?:, both branches."""
+    while toks and toks[0] == "(" and toks[-1] == ")" and balanced(toks[1:-1]):
+        toks = toks[1:-1]
+    t = ternary(toks)
+    if t:
+        return is_glyph(t[1]) and is_glyph(t[2])
+    return re.fullmatch(r"(?:ui::)?Icon::\w+|(?:\w+(?:\.|->))*\w*glyph\w*(?:\(.*\))?", "".join(toks)) is not None
+
+
 def balanced(toks):
     depth = 0
     for t in toks:
@@ -181,7 +191,7 @@ def problems():
         text = path.read_text()
         for line, name, args in calls(text):
             where = f"{path.relative_to(ROOT)}:{line}"
-            if len(args) < 2 or not re.match(r"(ui::)?Icon::\w+|\w*glyph\w*\b", args[0]):
+            if len(args) < 2 or not is_glyph(tokens(args[0])):
                 out.append(f"{where}: {name} without a glyph first: {' '.join(args)[:90]}")
                 continue
             if name == "undo_notice" and len(args) > 2 and "NoticeUndo" in args[2]:
@@ -200,6 +210,13 @@ class NoticeTests(unittest.TestCase):
         self.assertEqual(texts(tokens('n == 1 ? "1 bar" : std::to_string(n) + " bars"')), ["1 bar", "9 bars"])
         self.assertEqual(texts(tokens('stock_sequencer() ? "Erase Events now please" : "Erased"')), ["Erased"])
         self.assertEqual(texts(tokens('notice_name(file.name) + " opening"')), ["X opening"])
+
+    def test_glyphs(self):
+        for glyph in ("ui::Icon::Ban", "Icon::Ban", "glyph", "why.glyph", "note->glyph", "done ? ui::Icon::Check : ui::Icon::Ban",
+                      'words == "Song full" ? ui::Icon::Bars : words == "No marker ahead" ? ui::Icon::Flag : ui::Icon::Ban'):
+            self.assertTrue(is_glyph(tokens(glyph)), glyph)
+        for other in ('"Song full"', "words", "why.words", 'done ? ui::Icon::Check : "Song full"', "done ? words : ui::Icon::Ban"):
+            self.assertFalse(is_glyph(tokens(other)), other)
 
     def test_every_notice_is_a_glyph_and_three_words(self):
         found = problems()

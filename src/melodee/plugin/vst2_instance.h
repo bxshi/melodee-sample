@@ -48,6 +48,7 @@ public:
     void releaseResources() override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     double getTailLengthSeconds() const override;
+    void reset() override; // switched off and on: what it held is cleared. Not while a block runs
     bool acceptsMidi() const override { return midiIn; }
     bool producesMidi() const override { return midiOut; } // it says so; what one that does not sends counts too
     juce::AudioProcessorEditor* createEditor() override { return nullptr; }

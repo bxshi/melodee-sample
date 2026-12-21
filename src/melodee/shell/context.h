@@ -1302,6 +1302,7 @@ public:
     void play_continue(bool external = false); // Shift + Play: on from where it stopped; external: MIDI Continue, from Song Position
     void fill(bool on);                        // Play held while playing (roadmap P1): FILL trig conditions play while it is down
     void stop();
+    void all_off();
     void tap_tempo();
     void set_tempo(int tenths);
 

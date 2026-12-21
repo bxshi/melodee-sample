@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <string>
 
 // When a plug-in may sleep: its processBlock skipped, at no cost, until
 // something could make it sound again. An instrument sleeps once it holds no
@@ -13,7 +14,9 @@
 // sequencer of its own plays from Play alone; TRANSPORT off, it never hears
 // it). An effect sleeps once its input and output have been as quiet for as
 // long, or for the tail it reports when that is longer (so echoes are not
-// frozen mid-gap); the song playing does not matter. Any MIDI for it, sound
+// frozen mid-gap); the song playing does not matter. One that cannot say its
+// tail (a looper may play for ever, with gaps) gets two minutes; one whose
+// tail has no end never sleeps once it has had sound. Any MIDI for it, sound
 // in an effect's input, or anything else waiting for it (a CLAP plug-in's
 // request_process or request_flush, a parameter value set for it) wakes it
 // for that block and counts it quiet again from there, as a note does. All
@@ -24,10 +27,17 @@ class IdleGate {
 public:
     static constexpr float quiet_level = 1e-5f; // -100 dB
     static constexpr double quiet_seconds = 0.5;
+    // An effect's tail as getTailLengthSeconds() gives it, where its format says more than a length: one the plug-in
+    // does not know, and one that never ends (this long or longer; JUCE's VST3 host gives infinity).
+    static constexpr double unknown_tail_seconds = 120.0;
+    static constexpr double endless_tail = 1e9;
+    // An effect's tail by its JUCE format name. JUCE's LV2 host says 0 for every plug-in, as LV2 has no tail to ask
+    // for; a VST3's 0 is its own word for none.
+    static double effect_tail(const std::string& format, double seconds) { return format == "LV2" ? unknown_tail_seconds : seconds; }
 
     // `rate`: the frames the plug-in's output is counted in (its own rate). `tail_seconds`: an effect's reported
-    // tail, held awake for after its last sound (at most ten seconds; an instrument's ringing is heard in its
-    // output already, so only an effect's counts).
+    // tail, held awake for after its last sound (an instrument's ringing is heard in its output already, so only an
+    // effect's counts).
     void reset(bool is_instrument, double rate, double tail_seconds = 0) {
         instrument = is_instrument;
         set_tail(rate, tail_seconds);
@@ -35,13 +45,18 @@ public:
         held.fill(0);
         held_count = 0;
         sustain = 0;
+        sounded = false;
     }
     // Update only the silence threshold. Elapsed quiet time and MIDI state survive a tail change.
     void set_tail(double rate, double seconds) {
+        endless = !instrument && seconds >= endless_tail;
         double span = quiet_seconds;
-        if (!instrument && seconds > span) span = std::min(seconds, 10.0);
-        quiet_needed = uint32_t(std::lround(span * rate));
+        if (endless) span = unknown_tail_seconds; // until it has had sound
+        else if (!instrument && seconds > span) span = seconds;
+        quiet_needed = uint32_t(std::lround(std::min(span * rate, double(INT32_MAX))));
     }
+    // Asleep from the next block with nothing for it, whatever its tail: it was stopped, and has nothing left to play.
+    void rest() { quiet = quiet_needed; sounded = false; }
     // Every MIDI message sent to the plug-in, as sent: keys held and the sustain pedal followed.
     void midi(uint8_t status, uint8_t data1, uint8_t data2) {
         const uint8_t kind = status & 0xf0, channel = status & 0x0f;
@@ -66,12 +81,12 @@ public:
     }
     // What it played: `frames` of its output, at its own rate.
     void heard(const float* left, const float* right, unsigned frames) {
-        if (loud(left, right, frames)) quiet = 0;
+        if (loud(left, right, frames)) { quiet = 0; sounded = true; }
         else quiet = std::min<uint32_t>(quiet + frames, quiet_needed);
     }
     // The same by the peak the caller took while passing the samples by, avoiding a second walk over the block.
     void heardPeak(float peak, unsigned frames) {
-        if (peak > quiet_level) quiet = 0;
+        if (peak > quiet_level) { quiet = 0; sounded = true; }
         else quiet = std::min<uint32_t>(quiet + frames, quiet_needed);
     }
     // Before a render: whether to skip it. `waiting`: messages for it since its last render, or anything else it must
@@ -83,9 +98,10 @@ public:
             if (held_count || sustain || playing) return false;
         } else if (left && right && loud(left, right, frames)) {
             quiet = 0;
+            sounded = true;
             return false;
         }
-        return quiet >= quiet_needed;
+        return quiet >= quiet_needed && !(endless && sounded);
     }
     unsigned keys_held() const { return held_count; }
 
@@ -96,6 +112,7 @@ private:
         return false;
     }
     bool instrument = true;
+    bool endless = false, sounded = false; // its tail never ends; it has had sound, in or out, since reset()
     uint32_t quiet_needed = 22050, quiet = 0;
     std::array<uint8_t, 16 * 16> held {}; // a bit a channel's key
     unsigned held_count = 0;
