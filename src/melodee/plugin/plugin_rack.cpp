@@ -1281,7 +1281,7 @@ void PluginRack::panel(unsigned entry, unsigned row, PluginPanel& out) const {
         out.prev_page = uint16_t(layout.pages() ? layout.first_rows[layout.pages() - 1u] : 0u);
         out.next_page = out.row;
         put(out.page_name, sizeof(out.page_name), "SIDECHAIN");
-        out.has_screen = h->screen_offered();
+        out.has_screen = h->has_screen;
         for (const auto& other : handles) other->watched.store(other.get() == h, std::memory_order_relaxed);
         out.measured = true;
         uint32_t head = h->scope_head.load(std::memory_order_acquire);
