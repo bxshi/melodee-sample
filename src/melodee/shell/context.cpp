@@ -3049,7 +3049,7 @@ void Context::set_effect_param(unsigned n, unsigned slot, unsigned param, int va
 
 void Context::set_effect_key(unsigned n, unsigned slot, unsigned key) {
     auto& chain = project.chain(n);
-    if (n >= mix_chain_count || slot >= chain.size || !fx_keyable(chain.slots[slot].kind)) return;
+    if (n >= mix_chain_count || slot >= chain.size || !fx_key_takes(chain.slots[slot].kind)) return;
     if (key >= fx_keys || (fx_key_is_track(key) && n < track_count && key - 1 == n)) key = 0; // a track keyed by itself hears itself
     chain.slots[slot].key = uint8_t(key);
     send({Type::FxKey, uint8_t(n), 0, uint16_t(slot), int16_t(key)});

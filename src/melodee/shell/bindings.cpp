@@ -664,8 +664,12 @@ std::array<Binding, 3> door_effect_cards(const Project& project, const UiState& 
     const auto& c = project.chain(chain);
     const unsigned at = UiState::cursor_of(chain), slot = ui.fx_cursor[at];
     if (slot >= c.count()) return {}; // the plus
-    if (c.slots[slot].kind == plugin_effect_kind)
+    if (c.slots[slot].kind == plugin_effect_kind) {
+        const auto& panel = ui.plugin_panel; // its SIDECHAIN row: K1 what keys the slot, as a Compressor's KEY
+        if (!shift_row && chain < mix_chain_count && panel.key_row && panel.entry == unsigned(c.slots[slot].params[0]))
+            return {Binding {Kind::FxKey, int32_t(chain * 64 + slot * 8), 0, int(fx_keys) - 1, c.slots[slot].key}, Binding {}, Binding {}};
         return shift_row && !plugin_takes_shift(ui.plugin_panel) ? std::array<Binding, 3> {} : plugin_cards(ui, unsigned(c.slots[slot].params[0]));
+    }
     return effect_row(chain * 64 + slot * 8, c.slots[slot], shift_row ? 1 - ui.fx_row[at] % 2 : ui.fx_row[at]);
 }
 

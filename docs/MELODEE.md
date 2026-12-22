@@ -2422,6 +2422,14 @@ loud in what is heard. At 44.1 kHz they play to the bit as before.
   any key of a loop track's chain are heard a block (128 frames) late. The
   file keeps keys in FXKY; the master compressor's Sidechain (one track or
   one of its kit pads) is as it was.
+- **Plug-in sidechain.** A plug-in effect with a sidechain input (a CLAP
+  plug-in's second audio input, a VST2 effect with four inputs: 3 and 4;
+  not a VST3 or LV2 yet)
+  has one more row after its own, the page SIDECHAIN, with KEY on K1, the
+  same keys and timing as a keyed Compressor. What keys it plays into that
+  input (silence while KEY is Off); its main input is the chain as ever. A
+  plug-in that runs at a rate of its own (an Open MPC plug-in at 44.1 kHz)
+  hears the key converted beside its input. The file keeps it in FXKY.
 - **SYNC on the delays (roadmap P4).** Echo (Knob FX's Delay), Ping pong
   (their K2 on the second row), Tape echo and Diff delay (K3 there) take a
   SYNC: Off (TIME in ms, as before) or a note value, 1/32 to 1/1 with

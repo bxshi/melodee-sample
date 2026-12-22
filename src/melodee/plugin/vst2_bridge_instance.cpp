@@ -184,7 +184,10 @@ std::unique_ptr<Vst2BridgeInstance> Vst2BridgeInstance::load (const File& librar
 AudioProcessor::BusesProperties Vst2BridgeInstance::busesOf (const bridge::Info& info)
 {
     BusesProperties buses;
-    if (info.numInputs > 0)
+    // An effect with four inputs: stereo in and a stereo sidechain in 3 and 4 (vst2_instance.cpp busesOf()).
+    if (info.numInputs == 4 && (info.flags & vst2::flag::isSynth) == 0)
+        buses = buses.withInput ("Input", AudioChannelSet::stereo(), true).withInput ("Sidechain", AudioChannelSet::stereo(), true);
+    else if (info.numInputs > 0)
         buses = buses.withInput ("Input", channelSet (info.numInputs), true);
     if (info.numOutputs > 0)
         buses = buses.withOutput ("Output", channelSet (info.numOutputs), true);

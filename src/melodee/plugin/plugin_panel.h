@@ -61,6 +61,10 @@ struct PluginPanel {
     uint16_t page_row = 0, page_rows = 0; // `row` within its page, and the page's rows
     uint16_t prev_page = 0, next_page = 0; // the first rows of the pages before and after (Minus / Plus); `row`'s own page's at the ends
     char page_name[32] {};         // its name ("" the plug-in's one list)
+    // An effect with a sidechain input (PluginHandle::has_side()): one more row after its own, a page of its own
+    // named SIDECHAIN, where K1 is what keys its slot (shell/bindings.cpp door_effect_cards()). `key_row`: `row` is it.
+    bool side = false;
+    bool key_row = false;
     // The page's picture (plugin/plugin_pages.h PagePictureSlots): its parts' parameters in the kind's order
     // (envelope: attack, decay, sustain, release; filter: cutoff, resonance; values: up to three; EQ: bands of
     // frequency, gain, Q), each with where it is in the rows (`picture_slots`, row * 3 + k; -1 not on the page).

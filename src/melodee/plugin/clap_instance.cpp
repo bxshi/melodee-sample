@@ -395,6 +395,9 @@ std::unique_ptr<ClapInstance> ClapInstance::load (const File& file, int32_t id, 
                 buses = input ? buses.withInput ("Input", channelSet (list[0].channels), true)
                               : buses.withOutput ("Output", channelSet (list[0].channels), true);
         }
+        // An effect's second input is its sidechain: a bus of its own, which the rack fills with what keys it.
+        if (! hasFeature (*chosen, CLAP_PLUGIN_FEATURE_INSTRUMENT) && inputs.size() > 1 && inputs[0].channels > 0 && inputs[1].channels > 0)
+            buses = buses.withInput ("Sidechain", channelSet (inputs[1].channels), true);
     }
     // Note ports: the first input one. Notes as CLAP notes when it prefers them (or takes nothing else).
     int notePort = -1;
@@ -837,8 +840,11 @@ void ClapInstance::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
         inBuffers[i].channel_count = inputPorts[i].channels;
         for (uint32_t c = 0; c < inputPorts[i].channels; ++c, ++at)
         {
-            if (i == 0 && (int) c < buffer.getNumChannels() && (int) c < getTotalNumInputChannels())
-                std::memcpy (inputPointers[at], buffer.getReadPointer ((int) c), sizeof (float) * (size_t) frames);
+            // The main port's channels, then the sidechain's (port 1, when it is a bus: ClapInstance::load()), as JUCE
+            // lays the buses' channels out one after the other; a bus turned off leaves its port silent.
+            const int from = i == 0 ? (int) c : i == 1 && getBusCount (true) > 1 ? (int) (inputPorts[0].channels + c) : -1;
+            if (from >= 0 && from < buffer.getNumChannels() && from < getTotalNumInputChannels())
+                std::memcpy (inputPointers[at], buffer.getReadPointer (from), sizeof (float) * (size_t) frames);
             else if (c < 64) // silent, and flagged constant: zeroed once on prepareToPlay, not cleared every block
                 inBuffers[i].constant_mask |= uint64_t (1) << c;
             else

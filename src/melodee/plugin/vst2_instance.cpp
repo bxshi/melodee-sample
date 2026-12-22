@@ -76,7 +76,10 @@ private:
 AudioProcessor::BusesProperties Vst2Instance::busesOf (const vst2::Effect& effect)
 {
     BusesProperties buses;
-    if (effect.numInputs > 0)
+    // An effect with four inputs: stereo in and a stereo sidechain in 3 and 4, as VST2 hosts give one.
+    if (effect.numInputs == 4 && (effect.flags & vst2::flag::isSynth) == 0)
+        buses = buses.withInput ("Input", AudioChannelSet::stereo(), true).withInput ("Sidechain", AudioChannelSet::stereo(), true);
+    else if (effect.numInputs > 0)
         buses = buses.withInput ("Input", channelSet (effect.numInputs), true);
     if (effect.numOutputs > 0)
         buses = buses.withOutput ("Output", channelSet (effect.numOutputs), true);

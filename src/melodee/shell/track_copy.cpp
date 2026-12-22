@@ -121,7 +121,7 @@ void trade_tracks(Context& c, unsigned a, unsigned b) {
     {
         for (unsigned n = 0; n < mix_chain_count; ++n)
             for (unsigned k = 0; k < max_slots; ++k)
-                if (fx_keyable(c.project.chain(n).slots[k].kind))
+                if (fx_key_takes(c.project.chain(n).slots[k].kind))
                     c.send({Command::Type::FxKey, uint8_t(n), 0, uint16_t(k), int16_t(c.project.chain(n).slots[k].key)});
         for (unsigned n = 0; n < strip_channels; ++n) // the mixer strips' compressor keys
             c.send({Command::Type::StripValue, uint8_t(n), 0, uint16_t(StripPart::Key), int16_t(c.project.strip(n).comp_key)});

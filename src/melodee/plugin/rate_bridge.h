@@ -29,6 +29,8 @@ public:
         lag = measured ? measure(plugin_rate, device_rate, instrument) : 0;
         is_instrument = instrument;
         ratio = on ? double(plugin_rate) / device_rate : 1.0;
+        rates = {plugin_rate, device_rate};
+        keyed = false;
         up.reset(plugin_rate, device_rate);
         down.reset(device_rate, plugin_rate);
         out_read = out_write = in_read = in_write = 0;
@@ -40,6 +42,17 @@ public:
         }
     }
     bool converting() const { return on; }
+    // An effect with a sidechain: its key converted down beside its input (render()'s key_left / key_right), in step
+    // with it, and handed to `process` as key_left() / key_right(). Right after reset(), before render(): both
+    // converters start alike. Not on the audio thread.
+    void set_side(bool side) {
+        keyed = side && on && !is_instrument;
+        key_down.reset(device_rate_of(), plugin_rate_of());
+        key_read = key_write = 0;
+        now_l.fill(0.0f); now_r.fill(0.0f);
+    }
+    const float* key_left() const { return now_l.data(); }
+    const float* key_right() const { return now_r.data(); }
     // Roadmap P4: device frames the conversion holds back (0 when it does not convert), measured once at reset():
     // an impulse through a bridge like this one with a plug-in that passes it through, where its peak comes out.
     unsigned latency() const { return lag; }
@@ -71,8 +84,10 @@ public:
     // `frames` device frames into left/right: an instrument adds into them, an effect replaces them with what it
     // made of them. `process(left, right, n)` runs the plug-in for n frames of its own, in place (an effect's input
     // there, both its output).
+    // `key_left` / `key_right` (set_side() on, null for silence): the sidechain's frames beside them.
     template <class Process>
-    void render(float* left, float* right, unsigned frames, Process&& process) {
+    void render(float* left, float* right, unsigned frames, Process&& process, const float* key_left = nullptr,
+                const float* key_right = nullptr) {
         frames = std::min(frames, most);
         std::array<float, most> l {}, r {};
         auto play = [&](unsigned n) {
@@ -89,10 +104,20 @@ public:
             }
         } else {
             for (unsigned f = 0; f < frames; ++f) down.feed(left[f], right[f], [&](float a, float b) { push_in(a, b); });
+            if (keyed)
+                for (unsigned f = 0; f < frames; ++f)
+                    key_down.feed(key_left && key_right ? key_left[f] : 0.0f, key_left && key_right ? key_right[f] : 0.0f,
+                                  [&](float a, float b) { push_key(a, b); });
             while (unsigned n = std::min(in_size(), most)) {
                 for (unsigned f = 0; f < n; ++f, ++in_read) {
                     l[f] = in[2 * (in_read % in_ring)];
                     r[f] = in[2 * (in_read % in_ring) + 1];
+                }
+                for (unsigned f = 0; keyed && f < n; ++f) { // the same converter, so the same frames: in step
+                    const bool there = key_write != key_read;
+                    now_l[f] = there ? key[2 * (key_read % in_ring)] : 0.0f;
+                    now_r[f] = there ? key[2 * (key_read % in_ring) + 1] : 0.0f;
+                    if (there) ++key_read;
                 }
                 play(n);
             }
@@ -113,12 +138,24 @@ private:
         if (out_size() >= out_ring) return; // cannot happen at these rates: a frame dropped rather than one overwritten
         out[2 * (out_write % out_ring)] = a; out[2 * (out_write % out_ring) + 1] = b; ++out_write;
     }
+    void push_key(float a, float b) {
+        if (key_write - key_read >= in_ring) return;
+        key[2 * (key_write % in_ring)] = a; key[2 * (key_write % in_ring) + 1] = b; ++key_write;
+    }
+    unsigned plugin_rate_of() const { return rates[0]; }
+    unsigned device_rate_of() const { return rates[1]; }
     void push_in(float a, float b) {
         if (in_size() >= in_ring) return;
         in[2 * (in_write % in_ring)] = a; in[2 * (in_write % in_ring) + 1] = b; ++in_write;
     }
 
     PolyphaseResampler up, down; // the base's SincResampler, its weights worked out once
+    PolyphaseResampler key_down; // a sidechain's, beside `down` (set_side())
+    std::array<float, 2 * in_ring> key {};
+    std::array<float, most> now_l {}, now_r {}; // the key for the frames `process` runs now
+    std::array<unsigned, 2> rates {};
+    unsigned key_read = 0, key_write = 0;
+    bool keyed = false;
     std::array<float, 2 * out_ring> out {};
     std::array<float, 2 * in_ring> in {};
     unsigned out_read = 0, out_write = 0, in_read = 0, in_write = 0;
