@@ -2,7 +2,11 @@
 
 Changes in Melodee for the Akai MPC Sample. Install and update steps, and the notes of earlier versions, are on the [releases page](https://github.com/keremimo/melodee-sample/releases).
 
-## Unreleased
+## 1.1.0 (2026-12-22)
+
+### New
+
+- **Plug-in effects hear a sidechain.** A plug-in effect with a sidechain input has one more page after its own, **SIDECHAIN**, with **KEY** on **K1**: **Off**, a track 1-16 or a bus A-D. What keys it plays into that input, as a keyed Compressor hears its key, so a dynamic EQ on track 3 can follow the kick on track 1. This works with CLAP plug-ins (their second audio input) and VST2 effects with four inputs (inputs 3 and 4), 32-bit ones too. VST3 and LV2 plug-ins do not get it yet.
 
 ### Fixed
 
