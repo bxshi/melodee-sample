@@ -1005,7 +1005,8 @@ void describe_card(const Snapshot& s, const Binding& b, ui::KnobCard& c) {
     }
     case Kind::PluginParam: { // as the shell last read it from the plug-in (plugin/plugin_panel.h)
         const unsigned k = plugin_binding_k(b.id), shown = plugin_binding_shown(b.id);
-        const auto& card = s.ui.plugin_panel.params[k];
+        const auto* found = plugin_card(s.ui.plugin_panel, b.id);
+        const auto& card = found ? *found : s.ui.plugin_panel.params[k];
         // Its name as the plug-in gives it (capitals, else mixed case, else over two lines: ui/knobs.cpp); its number
         // where it has none.
         auto name = juce::String::fromUTF8(card.name).trim();

@@ -1228,6 +1228,32 @@ PlayKnobs pad_play_knobs(const Project& project, const UiState& ui) {
     return out;
 }
 
+PluginWindowKnobs plugin_window_knobs(const Project& project, const UiState& ui, const Pattern& pattern) {
+    PluginWindowKnobs out;
+    const auto& panel = ui.plugin_panel;
+    if (panel.screen || panel.screen_set.sets || panel.status != PluginStatus::Ready || panel.window_rows == 0) return out;
+    const auto main = page_bindings(project, ui, pattern, false);
+    bool has_plugin_param = false;
+    for (unsigned k = 0; k < 3; ++k) {
+        if (main[k].kind == Binding::Kind::PluginParam &&
+            plugin_binding_entry(main[k].id) == panel.entry &&
+            plugin_binding_shown(main[k].id) < plugin_screen_slot) {
+            has_plugin_param = true;
+            break;
+        }
+    }
+    if (!has_plugin_param) return out;
+    out.on = true;
+    const unsigned count = std::min<unsigned>(6u, unsigned(panel.window_rows) * 3u);
+    for (unsigned i = 0; i < count; ++i) {
+        if (panel.window[i].used) {
+            out.knobs[i] = {Binding::Kind::PluginParam, plugin_binding(panel.entry, panel.window_first + i),
+                            0, plugin_param_max, panel.window[i].value};
+        }
+    }
+    return out;
+}
+
 std::array<Binding, 3> page_bindings(const Project& project, const UiState& ui, const Pattern& pattern) {
     return page_bindings(project, ui, pattern, ui.shift);
 }

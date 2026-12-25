@@ -168,7 +168,7 @@ inline bool plugin_takes_shift(const PluginPanel& panel) { return panel.screen &
 constexpr unsigned plugin_binding_k(int32_t id) {
     return plugin_binding_shown(id) >= plugin_screen_slot ? (plugin_binding_shown(id) - plugin_screen_slot) % 3 : plugin_binding_shown(id) % 3;
 }
-// The panel's card for a binding id, null when that parameter is not on K1-K3 now.
+// The panel's card for a binding id (K1-K3 or the 6-knob visible window), null when not visible now.
 inline const PluginPanelParam* plugin_card(const PluginPanel& panel, int32_t id) {
     unsigned shown = plugin_binding_shown(id);
     if (panel.entry != plugin_binding_entry(id) || plugin_binding_indexed(id)) return nullptr;
@@ -177,9 +177,17 @@ inline const PluginPanelParam* plugin_card(const PluginPanel& panel, int32_t id)
         const auto& card = panel.params[shown - plugin_screen_slot];
         return card.used ? &card : nullptr;
     }
-    if (panel.screen || shown < panel.row * 3u || shown >= panel.row * 3u + 3) return nullptr;
-    const auto& card = panel.params[shown - panel.row * 3u];
-    return card.used ? &card : nullptr;
+    if (panel.screen) return nullptr;
+    if (shown >= panel.row * 3u && shown < panel.row * 3u + 3u) {
+        const auto& card = panel.params[shown - panel.row * 3u];
+        return card.used ? &card : nullptr;
+    }
+    const unsigned win_count = std::min<unsigned>(6u, unsigned(panel.window_rows) * 3u);
+    if (shown >= panel.window_first && shown < panel.window_first + win_count) {
+        const auto& card = panel.window[shown - panel.window_first];
+        return card.used ? &card : nullptr;
+    }
+    return nullptr;
 }
 // Shift + wheel on a plug-in card: `delta` of the parameter's own values when it takes fewer than plugin_param_max
 // (a detent is never lost to the plug-in rounding it back), else `delta` thousandths of its range.

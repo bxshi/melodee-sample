@@ -7614,6 +7614,29 @@ void stage() {
         CHECK(!plugin_card(ui.plugin_panel, b.id)); // a row's binding while its screen is in view: none
         ui.plugin_panel.screen = false;
         CHECK(!plugin_card(ui.plugin_panel, own[1].id) && plugin_card(ui.plugin_panel, b.id) == &ui.plugin_panel.params[0]);
+        // 6-knob visible window (PluginPanel::window[0..5]) for multi-knob controllers.
+        ui.plugin_panel.status = PluginStatus::Ready;
+        ui.plugin_panel.window_first = 3;
+        ui.plugin_panel.window_rows = 2;
+        for (unsigned i = 0; i < 6; ++i) {
+            ui.plugin_panel.window[i] = {};
+            ui.plugin_panel.window[i].used = (i != 5);
+            ui.plugin_panel.window[i].value = int16_t(100 + i * 50);
+        }
+        ui.plugin_panel.row = 1;
+        CHECK(plugin_card(ui.plugin_panel, plugin_binding(ui.plugin_panel.entry, 6)) == &ui.plugin_panel.window[3]);
+        CHECK(!plugin_card(ui.plugin_panel, plugin_binding(ui.plugin_panel.entry, 8))); // unused window slot
+        const auto win = plugin_window_knobs(*project, ui, pattern);
+        CHECK(win.on && win.knobs[0].bound() && plugin_binding_shown(win.knobs[0].id) == 3 && win.knobs[0].value == 100);
+        CHECK(win.knobs[3].bound() && plugin_binding_shown(win.knobs[3].id) == 6 && win.knobs[3].value == 250 && !win.knobs[5].bound());
+        ui.plugin_panel.screen = true;
+        CHECK(!plugin_window_knobs(*project, ui, pattern).on);
+        ui.plugin_panel.screen = false;
+        ui.plugin_panel.screen_set.sets = 1;
+        CHECK(!plugin_window_knobs(*project, ui, pattern).on);
+        ui.plugin_panel.screen_set.sets = 0;
+        ui.plugin_panel.window_rows = 0;
+        CHECK(!plugin_window_knobs(*project, ui, pattern).on);
     }
     ui.plugin_panel = {};
 

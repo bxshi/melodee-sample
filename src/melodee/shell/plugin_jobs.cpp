@@ -326,9 +326,18 @@ void Context::set_plugin_param(int32_t id, int value) {
         return;
     }
     plugins->set_param(entry, shown, value);
-    if (panel.entry == entry && !panel.screen)
+    if (panel.entry == entry && !panel.screen) {
+        const int16_t clamped = int16_t(std::clamp(value, 0, plugin_param_max));
         for (unsigned k = 0; k < 3; ++k)
-            if (panel.row * 3u + k == shown) panel.params[k].value = int16_t(std::clamp(value, 0, plugin_param_max));
+            if (panel.row * 3u + k == shown) panel.params[k].value = clamped;
+        const unsigned win_count = std::min<unsigned>(6u, unsigned(panel.window_rows) * 3u);
+        if (shown >= panel.window_first && shown < panel.window_first + win_count)
+            panel.window[shown - panel.window_first].value = clamped;
+        for (size_t i = 0; i < panel.picture_slots.size(); ++i)
+            if (panel.picture_slots[i] == int16_t(shown)) panel.picture_params[i].value = clamped;
+        for (size_t i = 0; i < panel.skin_slots.size(); ++i)
+            if (panel.skin_slots[i] == int16_t(shown)) panel.skin_params[i].value = clamped;
+    }
     dirty = true;
 }
 

@@ -205,6 +205,10 @@ std::array<Binding, 3> page_bindings(const Project& project, const UiState& ui, 
 // page, with no sample, a step held (its locks) or Knob FX holding the knobs: the cards then.
 struct PlayKnobs { bool on = false; std::array<Binding, 8> knobs {}; };
 PlayKnobs pad_play_knobs(const Project& project, const UiState& ui);
+// All 6 visible parameters on a plug-in's standard parameter page (PluginPanel::window[0..5]),
+// for multi-knob controllers so K1-K6 map 1:1 to the 2x3 arc grid on screen instead of repeating K1-K3.
+struct PluginWindowKnobs { bool on = false; std::array<Binding, 6> knobs {}; };
+PluginWindowKnobs plugin_window_knobs(const Project& project, const UiState& ui, const Pattern& pattern);
 // The page's own cards, and its Shift row (unbound where a card has none).
 std::array<Binding, 3> base_bindings(const Project& project, const UiState& ui, const Pattern& pattern);
 std::array<Binding, 3> shift_bindings(const Project& project, const UiState& ui, const Pattern& pattern);
