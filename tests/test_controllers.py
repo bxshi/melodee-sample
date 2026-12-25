@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Kerem Kilic (Ellic Studio)
-"""External MIDI controller host tests: claim ledger, INI maps, and native C ABI (.so) loader."""
+"""External MIDI controller host tests: claim ledger, YAML maps, and native C ABI (.so) loader."""
 import os
 from pathlib import Path
 import subprocess
@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ControllerTests(unittest.TestCase):
-    def test_ledger_ini_host_and_native_abi(self):
+    def test_ledger_yaml_host_and_native_abi(self):
         cxx = os.environ.get("CXX", "c++")
         flags = [
             "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror",
@@ -31,7 +31,7 @@ class ControllerTests(unittest.TestCase):
                             str(ROOT / "tests/controller_fixture.cpp"), "-o", str(bad_so)], check=True)
             subprocess.run([cxx, *flags,
                             str(ROOT / "tests/controllers.cpp"),
-                            str(ROOT / "src/melodee/controllers/controller_ini.cpp"),
+                            str(ROOT / "src/melodee/controllers/controller_yaml.cpp"),
                             str(ROOT / "src/melodee/controllers/controller_host.cpp"),
                             "-ldl", "-pthread", "-o", str(binary)], check=True)
 

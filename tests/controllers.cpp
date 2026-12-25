@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/controllers/controller_host.h"
-#include "melodee/controllers/controller_ini.h"
+#include "melodee/controllers/controller_yaml.h"
 #include "melodee/shell/midi_claim_ledger.h"
 #include <cstdio>
 #include <cstdlib>
@@ -79,7 +79,7 @@ static void test_claim_ledger() {
     CHECK(released[0] == 1u && ledger.used_slot_count() == 0);
 }
 
-static void test_ini_parser_and_decoders() {
+static void test_yaml_parser_and_decoders() {
     CHECK(decode_relative_encoder(EncoderMode::RelTwos, 1) == 1);
     CHECK(decode_relative_encoder(EncoderMode::RelTwos, 127) == -1);
     CHECK(decode_relative_encoder(EncoderMode::RelTwos, 125) == -3);
@@ -99,79 +99,124 @@ static void test_ini_parser_and_decoders() {
     CHECK(!is_allowed_control("power_off"));
     CHECK(!is_allowed_control("system_reset"));
 
-    const char* good_ini = R"(
+    const char* good_yaml = R"(
 # Example controller
-[controller]
-api_version = 1
-id = test-ctrl
-name = Test Controller
+api_version: 1
+id: test-ctrl
+name: "Test #1: Controller"
 
-[port.daw]
-match = Test DAW, DAW
-fallback_index = 1
-consume = 1
+ports:
+  daw:
+    match: [Test DAW, "DAW, Alt"] # flow list with quoted comma
+    fallback_index: 1
+    consume: true
+  midi:
+    match:
+      - 'Test MIDI'
+      - MIDI Port
+    fallback_index: 0
+    consume: false
 
-[port.midi]
-match = Test MIDI
-fallback_index = 0
-consume = 0
-
-[cc.daw.any.70]
-action = knob_turn
-index = 0
-mode = rel_twos
-
-[cc.daw.1.74]
-action = knob_set
-index = 10
-mode = abs
-layer = mixer
-
-[note.daw.any.94]
-action = press
-control = play
+mappings:
+  - trigger: cc
+    role: daw
+    channel: any
+    number: 70
+    action: knob_turn
+    index: 0
+    mode: rel_twos
+  - trigger: cc
+    role: daw
+    channel: 1
+    number: 74
+    action: knob_set
+    index: 10
+    mode: abs
+    layer: mixer
+  - trigger: note
+    role: daw
+    channel: any
+    number: 94
+    action: press
+    control: play
 )";
     ControllerConfig cfg;
     std::string err;
-    CHECK(parse_controller_ini(good_ini, "/tmp", "fallback", cfg, err));
-    CHECK(cfg.api_version == 1 && cfg.id == "test-ctrl" && cfg.ports.size() == 2 && cfg.mappings.size() == 3);
+    CHECK(parse_controller_yaml(good_yaml, "/tmp", "fallback", cfg, err));
+    CHECK(cfg.api_version == 1 && cfg.id == "test-ctrl" && cfg.name == "Test #1: Controller");
+    CHECK(cfg.ports.size() == 2 && cfg.mappings.size() == 3);
     CHECK(cfg.ports[0].consume && !cfg.ports[1].consume);
+    CHECK(cfg.ports[0].match.size() == 2 && cfg.ports[0].match[1] == "DAW, Alt");
+    CHECK(cfg.ports[1].match.size() == 2 && cfg.ports[1].match[0] == "Test MIDI");
     CHECK(cfg.mappings[1].index == 10 && cfg.mappings[1].layer == "mixer");
 
     // Disallowed control must fail parse.
-    const char* bad_ctl = "[controller]\napi_version=1\n[port.daw]\nmatch=X\n[note.daw.any.1]\naction=press\ncontrol=settings\n";
-    CHECK(!parse_controller_ini(bad_ctl, "/tmp", "bad", cfg, err));
+    const char* bad_ctl =
+        "api_version: 1\nports:\n  daw:\n    match: [X]\nmappings:\n"
+        "  - trigger: note\n    role: daw\n    number: 1\n    action: press\n    control: settings\n";
+    CHECK(!parse_controller_yaml(bad_ctl, "/tmp", "bad", cfg, err));
 
     // Unsafe driver path must fail parse.
-    const char* bad_drv = "[controller]\napi_version=1\ndriver=../escape.so\n[port.daw]\nmatch=X\n";
-    CHECK(!parse_controller_ini(bad_drv, "/tmp", "bad", cfg, err));
+    const char* bad_drv = "api_version: 1\ndriver: ../escape.so\nports:\n  daw:\n    match: [X]\n";
+    CHECK(!parse_controller_yaml(bad_drv, "/tmp", "bad", cfg, err));
 
     // Unsafe controller id must fail parse.
-    const char* bad_id = "[controller]\napi_version=1\nid=../escape\n[port.daw]\nmatch=X\n";
-    CHECK(!parse_controller_ini(bad_id, "/tmp", "bad", cfg, err));
+    const char* bad_id = "api_version: 1\nid: ../escape\nports:\n  daw:\n    match: [X]\n";
+    CHECK(!parse_controller_yaml(bad_id, "/tmp", "bad", cfg, err));
 
-    // Unknown key, unknown port role, and knob_turn with abs mode must fail parse.
-    const char* bad_key = "[controller]\napi_version=1\ntypo=1\n[port.daw]\nmatch=X\n";
-    CHECK(!parse_controller_ini(bad_key, "/tmp", "bad", cfg, err));
-    const char* bad_role = "[controller]\napi_version=1\n[port.daw]\nmatch=X\n[note.missing.any.1]\naction=press\ncontrol=play\n";
-    CHECK(!parse_controller_ini(bad_role, "/tmp", "bad", cfg, err));
-    const char* bad_turn = "[controller]\napi_version=1\n[port.daw]\nmatch=X\n[cc.daw.any.70]\naction=knob_turn\nindex=0\nmode=abs\n";
-    CHECK(!parse_controller_ini(bad_turn, "/tmp", "bad", cfg, err));
+    // Unknown key, unknown port role, knob_turn with abs mode, and tab indentation must fail parse.
+    const char* bad_key = "api_version: 1\ntypo: 1\nports:\n  daw:\n    match: [X]\n";
+    CHECK(!parse_controller_yaml(bad_key, "/tmp", "bad", cfg, err));
+    const char* bad_role =
+        "api_version: 1\nports:\n  daw:\n    match: [X]\nmappings:\n"
+        "  - trigger: note\n    role: missing\n    number: 1\n    action: press\n    control: play\n";
+    CHECK(!parse_controller_yaml(bad_role, "/tmp", "bad", cfg, err));
+    const char* bad_turn =
+        "api_version: 1\nports:\n  daw:\n    match: [X]\nmappings:\n"
+        "  - trigger: cc\n    role: daw\n    number: 70\n    action: knob_turn\n    index: 0\n    mode: abs\n";
+    CHECK(!parse_controller_yaml(bad_turn, "/tmp", "bad", cfg, err));
+    const char* bad_tab = "api_version: 1\nports:\n\tdaw:\n\t\tmatch: [X]\n";
+    CHECK(!parse_controller_yaml(bad_tab, "/tmp", "bad", cfg, err));
 }
 
 static void test_declarative_host(const fs::path& tmp) {
-    const fs::path cdir = tmp / "controllers_ini";
+    const fs::path cdir = tmp / "controllers_yaml";
     const fs::path one = cdir / "box";
     fs::create_directories(one);
     {
-        std::ofstream f(one / "controller.ini");
-        f << "[controller]\napi_version=1\nid=box\n"
-             "[port.midi]\nmatch=Box MIDI\nfallback_index=0\nconsume=0\n"
-             "[port.daw]\nmatch=Box DAW\nfallback_index=1\nconsume=1\n"
-             "[cc.daw.any.70]\naction=knob_turn\nindex=0\nmode=rel_twos\n"
-             "[cc.daw.any.64]\naction=press\ncontrol=metronome\n"
-             "[note.daw.any.10]\naction=shift\n"
-             "[note.daw.any.11]\naction=press\ncontrol=play\n";
+        std::ofstream f(one / "controller.yaml");
+        f << "api_version: 1\n"
+             "id: box\n"
+             "ports:\n"
+             "  midi:\n"
+             "    match: [Box MIDI]\n"
+             "    fallback_index: 0\n"
+             "    consume: false\n"
+             "  daw:\n"
+             "    match: [Box DAW]\n"
+             "    fallback_index: 1\n"
+             "    consume: true\n"
+             "mappings:\n"
+             "  - trigger: cc\n"
+             "    role: daw\n"
+             "    number: 70\n"
+             "    action: knob_turn\n"
+             "    index: 0\n"
+             "    mode: rel_twos\n"
+             "  - trigger: cc\n"
+             "    role: daw\n"
+             "    number: 64\n"
+             "    action: press\n"
+             "    control: metronome\n"
+             "  - trigger: note\n"
+             "    role: daw\n"
+             "    number: 10\n"
+             "    action: shift\n"
+             "  - trigger: note\n"
+             "    role: daw\n"
+             "    number: 11\n"
+             "    action: press\n"
+             "    control: play\n";
     }
 
     ControllerHost host;
@@ -193,7 +238,7 @@ static void test_declarative_host(const fs::path& tmp) {
     host.update_ports(ports, 100);
     CHECK(host.active_count() == 1);
 
-    // consume=0 port must NOT be consumed (returns false), consume=1 MUST be consumed (returns true).
+    // consume=false port must NOT be consumed (returns false), consume=true MUST be consumed (returns true).
     CHECK(!host.on_midi("hw:1,0,0", make_note(1, 60, 100, true)));
     CHECK(host.on_midi("hw:1,0,1", make_cc(1, 70, 2)));
     CHECK(host.on_midi("hw:1,0,1", make_cc(1, 70, 3))); // should coalesce to +5!
@@ -251,14 +296,14 @@ static void test_native_so_driver(const fs::path& tmp, const fs::path& good_so, 
     fs::copy_file(bad_so, bad_dir / "bad.so", fs::copy_options::overwrite_existing);
 
     {
-        std::ofstream f(good_dir / "controller.ini");
-        f << "[controller]\napi_version=1\nid=good-drv\ndriver=driver.so\n"
-             "[port.daw]\nmatch=Good DAW\nconsume=1\n";
+        std::ofstream f(good_dir / "controller.yaml");
+        f << "api_version: 1\nid: good-drv\ndriver: driver.so\n"
+             "ports:\n  daw:\n    match: [Good DAW]\n    consume: true\n";
     }
     {
-        std::ofstream f(bad_dir / "controller.ini");
-        f << "[controller]\napi_version=1\nid=bad-drv\ndriver=bad.so\n"
-             "[port.daw]\nmatch=Bad DAW\nconsume=1\n";
+        std::ofstream f(bad_dir / "controller.yaml");
+        f << "api_version: 1\nid: bad-drv\ndriver: bad.so\n"
+             "ports:\n  daw:\n    match: [Bad DAW]\n    consume: true\n";
     }
 
     ControllerHost host;
@@ -314,7 +359,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     test_claim_ledger();
-    test_ini_parser_and_decoders();
+    test_yaml_parser_and_decoders();
     test_declarative_host(argv[1]);
     test_native_so_driver(argv[1], argv[2], argv[3]);
     std::cout << "controllers ok (" << g_checks << " checks)\n";
