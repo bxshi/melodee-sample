@@ -172,13 +172,13 @@ public:
 
     size_t active_count() const;
     size_t config_count() const;
+    uint64_t last_now_ms() const { return last_now_ms_; }
 
     // Helpers exposed for native drivers / tests.
     bool enqueue_outbound(std::string_view address, const MidiPacket& packet);
     bool enqueue_action(const Action& action);
     bool enqueue_notice(std::string_view text);
 
-private:
     struct MatchedPort {
         std::string role;
         std::string address;
@@ -189,6 +189,8 @@ private:
     };
 
     struct ActiveController;
+
+private:
 
     void rescan_configs();
     uint32_t bump_port_epoch(std::string_view address);

@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/controllers/controller_host.h"
+#include "melodee/controllers/controller_abi.h"
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <dlfcn.h>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 
 namespace melodee::controllers {
 namespace {
+
+std::atomic<uint64_t> g_stage_seq {1};
 
 std::string to_lower_copy(std::string_view s) {
     std::string out(s.size(), '\0');
@@ -96,16 +101,257 @@ bool same_control_midi_key(const MidiPacket& a, const MidiPacket& b) {
     return false;
 }
 
+std::filesystem::path choose_staging_dir(const std::string& configured) {
+    std::error_code ec;
+    if (!configured.empty()) {
+        std::filesystem::create_directories(configured, ec);
+        if (!ec) return std::filesystem::path(configured);
+    }
+    const std::filesystem::path run_dir("/run/melodee-controllers");
+    std::filesystem::create_directories(run_dir, ec);
+    if (!ec) return run_dir;
+    ec.clear();
+    const std::filesystem::path tmp_dir("/tmp/melodee-controllers");
+    std::filesystem::create_directories(tmp_dir, ec);
+    return tmp_dir;
+}
+
 } // namespace
 
 struct ControllerHost::ActiveController {
+    ControllerHost* host = nullptr;
     ControllerConfig config;
     std::vector<MatchedPort> ports;
     std::string key;
     uint32_t source_id = 0;
     bool held_shift = false;
     std::vector<std::string> held_controls;
+
+    // Optional Phase 4 native C ABI driver (.so staged off noexec SD card).
+    void* dl_handle = nullptr;
+    std::string staged_path;
+    const MelodeeControllerDriverV1* driver = nullptr;
+    void* instance = nullptr;
+    MelodeeControllerHostV1 host_api {};
+
+    const MatchedPort* find_role(std::string_view role) const {
+        for (const auto& mp : ports) {
+            if (mp.role == role) return &mp;
+        }
+        return nullptr;
+    }
+
+    void track_held_shift(bool down) { held_shift = down; }
+    void track_held_control(std::string_view ctl, bool down) {
+        if (down) {
+            if (std::find(held_controls.begin(), held_controls.end(), ctl) == held_controls.end())
+                held_controls.emplace_back(ctl);
+        } else {
+            held_controls.erase(std::remove(held_controls.begin(), held_controls.end(), ctl), held_controls.end());
+        }
+    }
 };
+
+namespace {
+
+int c_send_midi(void* ctx, const char* role, const uint8_t* bytes, uint32_t size) {
+    auto* ac = static_cast<ControllerHost::ActiveController*>(ctx);
+    if (!ac || !ac->host || !role || !bytes || size == 0 || size > 256) return 0;
+    const auto* mp = ac->find_role(role);
+    if (!mp || !mp->output || mp->address.empty()) return 0;
+    MidiPacket pkt;
+    pkt.size = size;
+    std::memcpy(pkt.bytes.data(), bytes, size);
+    return ac->host->enqueue_outbound(mp->address, pkt) ? 1 : 0;
+}
+
+int c_knob_turn(void* ctx, int32_t index, int32_t delta, int32_t fine, const char* layer) {
+    auto* ac = static_cast<ControllerHost::ActiveController*>(ctx);
+    if (!ac || !ac->host || index < 0 || index > 127 || delta == 0) return 0;
+    Action a;
+    a.kind = Action::Kind::KnobTurn;
+    a.index = index;
+    a.delta = std::clamp(int(delta), -127, 127);
+    a.fine = (fine != 0);
+    if (layer) copy_cstr(a.layer, sizeof(a.layer), layer);
+    return ac->host->enqueue_action(a) ? 1 : 0;
+}
+
+int c_knob_set(void* ctx, int32_t index, int32_t value, const char* layer) {
+    auto* ac = static_cast<ControllerHost::ActiveController*>(ctx);
+    if (!ac || !ac->host || index < 0 || index > 127) return 0;
+    Action a;
+    a.kind = Action::Kind::KnobSet;
+    a.index = index;
+    a.value = std::clamp(int(value), 0, 127);
+    if (layer) copy_cstr(a.layer, sizeof(a.layer), layer);
+    return ac->host->enqueue_action(a) ? 1 : 0;
+}
+
+int c_wheel(void* ctx, int32_t delta, int32_t shift) {
+    auto* ac = static_cast<ControllerHost::ActiveController*>(ctx);
+    if (!ac || !ac->host || delta == 0) return 0;
+    Action a;
+    a.kind = Action::Kind::Wheel;
+    a.delta = std::clamp(int(delta), -127, 127);
+    a.shift = (shift != 0);
+    return ac->host->enqueue_action(a) ? 1 : 0;
+}
+
+int c_shift(void* ctx, int32_t down) {
+    auto* ac = static_cast<ControllerHost::ActiveController*>(ctx);
+    if (!ac || !ac->host) return 0;
+    const bool is_down = (down != 0);
+    ac->track_held_shift(is_down);
+    Action a;
+    a.kind = Action::Kind::Shift;
+    a.down = is_down;
+    a.source_id = ac->source_id;
+    return ac->host->enqueue_action(a) ? 1 : 0;
+}
+
+int c_press(void* ctx, const char* control, int32_t down) {
+    auto* ac = static_cast<ControllerHost::ActiveController*>(ctx);
+    if (!ac || !ac->host || !control || !is_allowed_control(control)) return 0;
+    const bool is_down = (down != 0);
+    ac->track_held_control(control, is_down);
+    Action a;
+    a.kind = Action::Kind::Press;
+    a.down = is_down;
+    a.source_id = ac->source_id;
+    copy_cstr(a.control, sizeof(a.control), control);
+    return ac->host->enqueue_action(a) ? 1 : 0;
+}
+
+void c_notice(void* ctx, const char* text) {
+    auto* ac = static_cast<ControllerHost::ActiveController*>(ctx);
+    if (!ac || !ac->host || !text || !*text) return;
+    ac->host->enqueue_notice(text);
+}
+
+uint64_t c_now_ms(void* ctx) {
+    auto* ac = static_cast<ControllerHost::ActiveController*>(ctx);
+    if (!ac || !ac->host) return 0;
+    return ac->host->last_now_ms();
+}
+
+void teardown_native_driver(ControllerHost::ActiveController& ac) {
+    if (ac.driver && ac.instance) {
+        if (ac.driver->on_disconnect) ac.driver->on_disconnect(ac.instance);
+        if (ac.driver->destroy) ac.driver->destroy(ac.instance);
+    }
+    ac.instance = nullptr;
+    ac.driver = nullptr;
+    if (ac.dl_handle) {
+        dlclose(ac.dl_handle);
+        ac.dl_handle = nullptr;
+    }
+    if (!ac.staged_path.empty()) {
+        std::error_code ec;
+        std::filesystem::remove(ac.staged_path, ec);
+        ac.staged_path.clear();
+    }
+}
+
+bool load_native_driver(ControllerHost::ActiveController& ac, const std::string& staging_dir, std::string& error) {
+    if (ac.config.driver.empty()) return true;
+    if (!is_safe_driver_filename(ac.config.driver)) {
+        error = "unsafe driver filename";
+        return false;
+    }
+    std::error_code ec;
+    const auto src_path = std::filesystem::path(ac.config.dir) / ac.config.driver;
+    if (!std::filesystem::is_regular_file(src_path, ec)) {
+        error = "driver file not found";
+        return false;
+    }
+    // Copy off the (potentially noexec exFAT) SD card into RAM/tmp staging before dlopen().
+    const auto stage_root = choose_staging_dir(staging_dir);
+    const uint64_t seq = g_stage_seq.fetch_add(1, std::memory_order_relaxed);
+    const auto staged = stage_root / (ac.config.id + "-" + std::to_string(seq) + ".so");
+    std::filesystem::copy_file(src_path, staged, std::filesystem::copy_options::overwrite_existing, ec);
+    if (ec) {
+        error = "failed to stage driver";
+        return false;
+    }
+    std::filesystem::permissions(staged,
+                                 std::filesystem::perms::owner_read | std::filesystem::perms::owner_write |
+                                     std::filesystem::perms::owner_exec,
+                                 std::filesystem::perm_options::replace, ec);
+    ac.staged_path = staged.string();
+
+    ac.dl_handle = dlopen(ac.staged_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!ac.dl_handle) {
+        error = "dlopen failed";
+        teardown_native_driver(ac);
+        return false;
+    }
+    auto entry = reinterpret_cast<MelodeeControllerEntryFn>(dlsym(ac.dl_handle, "melodee_controller_driver_v1"));
+    if (!entry) {
+        error = "missing melodee_controller_driver_v1";
+        teardown_native_driver(ac);
+        return false;
+    }
+    const MelodeeControllerDriverV1* drv = entry();
+    if (!drv || drv->abi_version != MELODEE_CONTROLLER_ABI_VERSION || !drv->create || !drv->destroy) {
+        error = "unsupported driver ABI";
+        teardown_native_driver(ac);
+        return false;
+    }
+    ac.driver = drv;
+    ac.host_api = {};
+    ac.host_api.abi_version = MELODEE_CONTROLLER_ABI_VERSION;
+    ac.host_api.ctx = &ac;
+    ac.host_api.send_midi = &c_send_midi;
+    ac.host_api.knob_turn = &c_knob_turn;
+    ac.host_api.knob_set = &c_knob_set;
+    ac.host_api.wheel = &c_wheel;
+    ac.host_api.shift = &c_shift;
+    ac.host_api.press = &c_press;
+    ac.host_api.notice = &c_notice;
+    ac.host_api.now_ms = &c_now_ms;
+
+    ac.instance = drv->create(&ac.host_api);
+    if (!ac.instance) {
+        error = "driver create() returned null";
+        teardown_native_driver(ac);
+        return false;
+    }
+    if (drv->on_connect) drv->on_connect(ac.instance);
+    return true;
+}
+
+MelodeeControllerStateV1 to_c_state(const HostState& s) {
+    MelodeeControllerStateV1 out {};
+    out.struct_size = uint32_t(sizeof(MelodeeControllerStateV1));
+    out.track_index = s.track_index;
+    out.track_name = s.track_name.c_str();
+    out.track_color = s.track_color;
+    out.page_name = s.page_name.c_str();
+    out.stage_name = s.stage_name.c_str();
+    out.bpm = s.bpm;
+    out.playing = s.playing ? 1u : 0u;
+    out.recording = s.recording ? 1u : 0u;
+    out.shift = s.shift ? 1u : 0u;
+    out.pad_bank = s.pad_bank;
+    out.knob_mode = s.knob_mode.c_str();
+    for (size_t i = 0; i < 8; ++i) {
+        const auto& k = s.knobs[i];
+        out.knobs[i] = {k.index, k.label.c_str(), k.short_label.c_str(), k.value.c_str(),
+                        k.fill, uint8_t(k.bipolar ? 1u : 0u), uint8_t(k.active ? 1u : 0u)};
+        out.mixer_levels[i] = s.mixer_levels[i];
+    }
+    out.touched_knob = s.touched_knob;
+    out.touched_age_ms = s.touched_age_ms;
+    for (size_t i = 0; i < 16; ++i) {
+        const auto& p = s.pads[i];
+        out.pads[i] = {p.index, uint8_t(p.populated ? 1u : 0u), uint8_t(p.muted ? 1u : 0u),
+                       uint8_t(p.active ? 1u : 0u), p.color};
+    }
+    return out;
+}
+
+} // namespace
 
 ControllerHost::ControllerHost() = default;
 
@@ -339,6 +585,7 @@ void ControllerHost::update_ports(const std::vector<PortInfo>& ports, uint64_t n
                 if (mp.input) bump_port_epoch(mp.address);
             }
             invalidate_pending_actions((*it)->source_id);
+            teardown_native_driver(**it);
             release_held_controls(**it);
             it = active_.erase(it);
         } else {
@@ -362,20 +609,22 @@ void ControllerHost::update_ports(const std::vector<PortInfo>& ports, uint64_t n
 
         if (std::find(failed_keys_.begin(), failed_keys_.end(), key) != failed_keys_.end()) continue;
 
-        if (!cfg.driver.empty()) {
-            failed_keys_.push_back(key);
-            enqueue_notice(cfg.id + ": native driver '" + cfg.driver + "' requires native driver support");
-            continue;
-        }
-
         for (auto& mp : matched) {
             if (mp.input) mp.port_gen = bump_port_epoch(mp.address);
         }
         auto ac = std::make_unique<ActiveController>();
+        ac->host = this;
         ac->config = cfg;
         ac->ports = std::move(matched);
         ac->key = key;
         ac->source_id = next_source_id_++;
+
+        std::string err;
+        if (!load_native_driver(*ac, staging_dir_, err)) {
+            failed_keys_.push_back(key);
+            enqueue_notice(cfg.id + ": " + err);
+            continue;
+        }
         active_.push_back(std::move(ac));
     }
 
@@ -461,7 +710,7 @@ void ControllerHost::dispatch_declarative_midi(ActiveController& ac, std::string
         case MappingAction::Shift: {
             const bool down = (trigger == MappingTrigger::Note) ? note_down : (value >= 64);
             if (down == ac.held_shift) continue;
-            ac.held_shift = down;
+            ac.track_held_shift(down);
             a.kind = Action::Kind::Shift;
             a.down = down;
             enqueue_action(a);
@@ -474,12 +723,7 @@ void ControllerHost::dispatch_declarative_midi(ActiveController& ac, std::string
             a.kind = Action::Kind::Press;
             a.down = down;
             copy_cstr(a.control, sizeof(a.control), m.control);
-            if (down) {
-                if (!was_held) ac.held_controls.push_back(m.control);
-            } else {
-                ac.held_controls.erase(std::remove(ac.held_controls.begin(), ac.held_controls.end(), m.control),
-                                       ac.held_controls.end());
-            }
+            ac.track_held_control(m.control, down);
             enqueue_action(a);
             break;
         }
@@ -489,7 +733,7 @@ void ControllerHost::dispatch_declarative_midi(ActiveController& ac, std::string
     }
 }
 
-void ControllerHost::tick(uint64_t now_ms, const HostState* /*state*/) {
+void ControllerHost::tick(uint64_t now_ms, const HostState* state) {
     last_now_ms_ = now_ms;
     InboundMidi msg;
     while (true) {
@@ -503,6 +747,9 @@ void ControllerHost::tick(uint64_t now_ms, const HostState* /*state*/) {
                 if (mp.input && msg.generation >= mp.port_gen &&
                     std::string_view(mp.address).substr(0, sizeof(InboundMidi::address) - 1) == addr) {
                     dispatch_declarative_midi(*ac, mp.role, msg.packet);
+                    if (ac->driver && ac->instance && ac->driver->on_midi) {
+                        ac->driver->on_midi(ac->instance, mp.role.c_str(), msg.packet.bytes.data(), msg.packet.size);
+                    }
                 }
             }
         }
@@ -510,6 +757,21 @@ void ControllerHost::tick(uint64_t now_ms, const HostState* /*state*/) {
     if (inbound_release_overflow_.exchange(false, std::memory_order_acq_rel)) {
         for (auto& ac : active_) {
             release_held_controls(*ac);
+        }
+    }
+
+    if (state) {
+        const MelodeeControllerStateV1 c_state = to_c_state(*state);
+        for (auto& ac : active_) {
+            if (ac->driver && ac->instance && ac->driver->on_state) {
+                ac->driver->on_state(ac->instance, &c_state);
+            }
+        }
+    }
+
+    for (auto& ac : active_) {
+        if (ac->driver && ac->instance && ac->driver->on_tick) {
+            ac->driver->on_tick(ac->instance, now_ms);
         }
     }
 }
@@ -525,6 +787,7 @@ void ControllerHost::shutdown() {
         for (const auto& mp : ac->ports) {
             if (mp.input) bump_port_epoch(mp.address);
         }
+        teardown_native_driver(*ac);
         release_held_controls(*ac);
     }
     active_.clear();

@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Kerem Kilic (Ellic Studio)
+#include "melodee/controllers/controller_host.h"
+#include "melodee/controllers/controller_ini.h"
+#include "melodee/shell/midi_claim_ledger.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+namespace fs = std::filesystem;
+using namespace melodee;
+using namespace melodee::controllers;
+
+static int g_checks = 0;
+#define CHECK(cond)                                                                                   \
+    do {                                                                                              \
+        ++g_checks;                                                                                   \
+        if (!(cond)) {                                                                                \
+            std::cerr << "FAIL at " << __FILE__ << ":" << __LINE__ << ": " #cond << "\n";             \
+            std::exit(1);                                                                             \
+        }                                                                                             \
+    } while (0)
+
+static MidiPacket make_cc(uint8_t ch_1based, uint8_t cc, uint8_t val) {
+    MidiPacket p;
+    p.size = 3;
+    p.bytes[0] = uint8_t(0xb0u | ((ch_1based - 1u) & 0x0fu));
+    p.bytes[1] = cc & 0x7fu;
+    p.bytes[2] = val & 0x7fu;
+    return p;
+}
+
+static MidiPacket make_note(uint8_t ch_1based, uint8_t note, uint8_t vel, bool on = true) {
+    MidiPacket p;
+    p.size = 3;
+    p.bytes[0] = uint8_t((on ? 0x90u : 0x80u) | ((ch_1based - 1u) & 0x0fu));
+    p.bytes[1] = note & 0x7fu;
+    p.bytes[2] = vel & 0x7fu;
+    return p;
+}
+
+static void test_claim_ledger() {
+    ClaimedPortLedger ledger;
+    // Record local note on port A, track 0, ch 1, key 60 (echoed), and track 1, ch 2, key 60 (not echoed).
+    ledger.record_local_note_on("hw:1,0,0", 0, 60, 1, true);
+    ledger.record_local_note_on("hw:1,0,0", 1, 60, 2, false);
+    ledger.record_thru_note_on("hw:1,0,0", 1, 60);
+    CHECK(ledger.used_slot_count() == 1);
+
+    // Claimed NoteOff on ch 1 must release ONLY track 0 (ch 1) and Thru ch 1, NOT track 1 (ch 2).
+    bool had_thru = false;
+    std::array<uint8_t, track_count> released {};
+    CHECK(ledger.take_claimed_note_off("hw:1,0,0", 1, 60, had_thru, released));
+    CHECK(had_thru);
+    CHECK(released[0] == 2u); // owned + echoed
+    CHECK(released[1] == 0u); // ch 2 untouched!
+
+    // Claimed AllNotesOff on ch 2 releases track 1 and reclaims the empty slot.
+    int count = 0;
+    ledger.take_claimed_all_notes_off("hw:1,0,0", 2, had_thru, [&](unsigned t, int k, bool echoed) {
+        CHECK(t == 1 && k == 60 && !echoed);
+        ++count;
+    });
+    CHECK(count == 1 && !had_thru && ledger.used_slot_count() == 0);
+}
+
+static void test_ini_parser_and_decoders() {
+    CHECK(decode_relative_encoder(EncoderMode::RelTwos, 1) == 1);
+    CHECK(decode_relative_encoder(EncoderMode::RelTwos, 127) == -1);
+    CHECK(decode_relative_encoder(EncoderMode::RelTwos, 125) == -3);
+    CHECK(decode_relative_encoder(EncoderMode::RelSignBit, 2) == 2);
+    CHECK(decode_relative_encoder(EncoderMode::RelSignBit, 66) == -2);
+    CHECK(decode_relative_encoder(EncoderMode::RelBinOffset, 67) == 3);
+    CHECK(decode_relative_encoder(EncoderMode::RelBinOffset, 60) == -4);
+
+    CHECK(is_safe_driver_filename("driver.so"));
+    CHECK(!is_safe_driver_filename("../evil.so"));
+    CHECK(!is_safe_driver_filename("sub/driver.so"));
+    CHECK(!is_safe_driver_filename(".hidden.so"));
+    CHECK(!is_safe_driver_filename("driver.js"));
+
+    CHECK(is_allowed_control("play"));
+    CHECK(is_allowed_control("undo"));
+    CHECK(!is_allowed_control("power_off"));
+    CHECK(!is_allowed_control("system_reset"));
+
+    const char* good_ini = R"(
+# Example controller
+[controller]
+api_version = 1
+id = test-ctrl
+name = Test Controller
+
+[port.daw]
+match = Test DAW, DAW
+fallback_index = 1
+consume = 1
+
+[port.midi]
+match = Test MIDI
+fallback_index = 0
+consume = 0
+
+[cc.daw.any.70]
+action = knob_turn
+index = 0
+mode = rel_twos
+
+[cc.daw.1.74]
+action = knob_set
+index = 10
+mode = abs
+layer = mixer
+
+[note.daw.any.94]
+action = press
+control = play
+)";
+    ControllerConfig cfg;
+    std::string err;
+    CHECK(parse_controller_ini(good_ini, "/tmp", "fallback", cfg, err));
+    CHECK(cfg.api_version == 1 && cfg.id == "test-ctrl" && cfg.ports.size() == 2 && cfg.mappings.size() == 3);
+    CHECK(cfg.ports[0].consume && !cfg.ports[1].consume);
+    CHECK(cfg.mappings[1].index == 10 && cfg.mappings[1].layer == "mixer");
+
+    // Disallowed control must fail parse.
+    const char* bad_ctl = "[controller]\napi_version=1\n[port.daw]\nmatch=X\n[note.daw.any.1]\naction=press\ncontrol=settings\n";
+    CHECK(!parse_controller_ini(bad_ctl, "/tmp", "bad", cfg, err));
+
+    // Unsafe driver path must fail parse.
+    const char* bad_drv = "[controller]\napi_version=1\ndriver=../escape.so\n[port.daw]\nmatch=X\n";
+    CHECK(!parse_controller_ini(bad_drv, "/tmp", "bad", cfg, err));
+}
+
+static void test_declarative_host(const fs::path& tmp) {
+    const fs::path cdir = tmp / "controllers_ini";
+    const fs::path one = cdir / "box";
+    fs::create_directories(one);
+    {
+        std::ofstream f(one / "controller.ini");
+        f << "[controller]\napi_version=1\nid=box\n"
+             "[port.midi]\nmatch=Box MIDI\nconsume=0\n"
+             "[port.daw]\nmatch=Box DAW\nconsume=1\n"
+             "[cc.daw.any.70]\naction=knob_turn\nindex=0\nmode=rel_twos\n"
+             "[note.daw.any.10]\naction=shift\n"
+             "[note.daw.any.11]\naction=press\ncontrol=play\n";
+    }
+
+    ControllerHost host;
+    host.set_controllers_dir(cdir.string());
+    CHECK(host.config_count() == 1);
+
+    std::vector<PortInfo> ports = {
+        {"hw:1,0,0", "Box", "Box MIDI", "usb", true, true, false},
+        {"hw:1,0,1", "Box", "Box DAW", "usb", true, true, false},
+    };
+    host.update_ports(ports, 100);
+    CHECK(host.active_count() == 1);
+
+    // consume=0 port must NOT be consumed (returns false), consume=1 MUST be consumed (returns true).
+    CHECK(!host.on_midi("hw:1,0,0", make_note(1, 60, 100, true)));
+    CHECK(host.on_midi("hw:1,0,1", make_cc(1, 70, 2)));
+    CHECK(host.on_midi("hw:1,0,1", make_cc(1, 70, 3))); // should coalesce to +5!
+    CHECK(host.on_midi("hw:1,0,1", make_note(1, 10, 127, true))); // Shift down
+    CHECK(host.on_midi("hw:1,0,1", make_note(1, 11, 127, true))); // Play down
+    host.tick(120, nullptr);
+
+    Action a;
+    CHECK(host.pop_action(a) && a.kind == Action::Kind::KnobTurn && a.index == 0 && a.delta == 5);
+    CHECK(host.pop_action(a) && a.kind == Action::Kind::Shift && a.down);
+    CHECK(host.pop_action(a) && a.kind == Action::Kind::Press && std::strcmp(a.control, "play") == 0 && a.down);
+    CHECK(!host.pop_action(a));
+
+    // Unplugging must natively release held Shift and Play!
+    host.update_ports({}, 200);
+    CHECK(host.active_count() == 0);
+    bool got_shift_up = false, got_play_up = false;
+    while (host.pop_action(a)) {
+        if (a.kind == Action::Kind::Shift && !a.down) got_shift_up = true;
+        if (a.kind == Action::Kind::Press && std::strcmp(a.control, "play") == 0 && !a.down) got_play_up = true;
+    }
+    CHECK(got_shift_up && got_play_up);
+}
+
+static void test_native_so_driver(const fs::path& tmp, const fs::path& good_so, const fs::path& bad_so) {
+    const fs::path cdir = tmp / "controllers_native";
+    const fs::path stage = tmp / "staging";
+    const fs::path good_dir = cdir / "good";
+    const fs::path bad_dir = cdir / "bad";
+    fs::create_directories(good_dir);
+    fs::create_directories(bad_dir);
+    fs::copy_file(good_so, good_dir / "driver.so", fs::copy_options::overwrite_existing);
+    fs::copy_file(bad_so, bad_dir / "bad.so", fs::copy_options::overwrite_existing);
+
+    {
+        std::ofstream f(good_dir / "controller.ini");
+        f << "[controller]\napi_version=1\nid=good-drv\ndriver=driver.so\n"
+             "[port.daw]\nmatch=Good DAW\nconsume=1\n";
+    }
+    {
+        std::ofstream f(bad_dir / "controller.ini");
+        f << "[controller]\napi_version=1\nid=bad-drv\ndriver=bad.so\n"
+             "[port.daw]\nmatch=Bad DAW\nconsume=1\n";
+    }
+
+    ControllerHost host;
+    host.set_staging_dir(stage.string());
+    host.set_controllers_dir(cdir.string());
+    CHECK(host.config_count() == 2);
+
+    std::vector<PortInfo> ports = {
+        {"hw:2,0,0", "Good", "Good DAW", "usb", true, true, false},
+        {"hw:3,0,0", "Bad", "Bad DAW", "usb", true, true, false},
+    };
+    host.update_ports(ports, 1000);
+    // Good driver loads; bad-ABI driver is rejected & blacklisted.
+    CHECK(host.active_count() == 1);
+
+    // Verify on_connect SysEx (f0 7d 01 f7) arrived in outbound queue.
+    OutboundMidi out;
+    CHECK(host.pop_outbound(out));
+    CHECK(std::string(out.address) == "hw:2,0,0" && out.packet.size == 4 && out.packet.bytes[2] == 0x01);
+
+    // Verify bad-ABI fault notice was posted.
+    Notice note;
+    CHECK(host.pop_notice(note) && std::strstr(note.text, "bad-drv") != nullptr);
+
+    // Send CC 20 (+4) and Note 60 (Shift down) on Good DAW; push state update.
+    CHECK(host.on_midi("hw:2,0,0", make_cc(1, 20, 4)));
+    CHECK(host.on_midi("hw:2,0,0", make_note(1, 60, 127, true)));
+    HostState st;
+    st.track_index = 3;
+    st.track_name = "Bass";
+    host.tick(1050, &st);
+
+    // Verify driver emitted KnobTurn(index=3, delta=4) and Shift(down=true).
+    Action a;
+    CHECK(host.pop_action(a) && a.kind == Action::Kind::KnobTurn && a.index == 3 && a.delta == 4);
+    CHECK(host.pop_action(a) && a.kind == Action::Kind::Shift && a.down);
+
+    // Verify driver emitted ACK SysEx (f0 7d 02 04 f7) and state LED CC (b0 50 03).
+    CHECK(host.pop_outbound(out) && out.packet.size == 5 && out.packet.bytes[2] == 0x02 && out.packet.bytes[3] == 4);
+    CHECK(host.pop_outbound(out) && out.packet.size == 3 && out.packet.bytes[1] == 0x50 && out.packet.bytes[2] == 3);
+
+    // Shutdown must call on_disconnect (f0 7d 00 f7), release held Shift, and clean up staged .so.
+    host.shutdown();
+    CHECK(host.active_count() == 0);
+    CHECK(host.pop_outbound(out) && out.packet.size == 4 && out.packet.bytes[2] == 0x00);
+    CHECK(host.pop_action(a) && a.kind == Action::Kind::Shift && !a.down);
+    CHECK(fs::is_empty(stage));
+}
+
+int main(int argc, char** argv) {
+    if (argc < 4) {
+        std::cerr << "usage: controllers <tmp_dir> <good_fixture.so> <bad_fixture.so>\n";
+        return 2;
+    }
+    test_claim_ledger();
+    test_ini_parser_and_decoders();
+    test_declarative_host(argv[1]);
+    test_native_so_driver(argv[1], argv[2], argv[3]);
+    std::cout << "controllers ok (" << g_checks << " checks)\n";
+    return 0;
+}
