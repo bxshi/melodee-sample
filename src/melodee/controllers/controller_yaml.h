@@ -39,10 +39,10 @@ struct PortSpec {
 struct ControlMapping {
     MappingTrigger trigger = MappingTrigger::Cc;
     std::string role;
-    int channel = 0; // 0 = any (1..16 specific)
+    int channel = 0;    // 0 = any (1..16 specific)
     uint8_t number = 0; // CC or note number (0..127)
     MappingAction action = MappingAction::None;
-    int index = 0; // 0-based encoder index (K1..KN)
+    int index = 0;      // 0-based encoder index (K1..KN)
     EncoderMode mode = EncoderMode::Abs;
     bool fine = false;
     bool shift = false;
@@ -54,7 +54,7 @@ struct ControllerConfig {
     int api_version = 0;
     std::string id;
     std::string name;
-    std::string dir;    // directory containing controller.ini
+    std::string dir;    // directory containing controller.yaml
     std::string driver; // optional native .so filename (no path separators)
     std::vector<PortSpec> ports;
     std::vector<ControlMapping> mappings;
@@ -72,8 +72,8 @@ bool is_safe_driver_filename(std::string_view filename);
 // Decode a 7-bit relative encoder value according to `mode`.
 int decode_relative_encoder(EncoderMode mode, uint8_t value);
 
-// Parse a `controller.ini` file text into `out`. On failure returns false and writes `error`.
-bool parse_controller_ini(std::string_view text, std::string_view dir, std::string_view default_id,
-                          ControllerConfig& out, std::string& error);
+// Parse a `controller.yaml` file text into `out`. On failure returns false and writes `error`.
+bool parse_controller_yaml(std::string_view text, std::string_view dir, std::string_view default_id,
+                           ControllerConfig& out, std::string& error);
 
 } // namespace melodee::controllers

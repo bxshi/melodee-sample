@@ -82,15 +82,15 @@ void ControllerHost::rescan_configs() {
     std::sort(dirs.begin(), dirs.end());
 
     for (const auto& d : dirs) {
-        const auto ini_path = d / "controller.ini";
-        if (!std::filesystem::is_regular_file(ini_path, ec)) continue;
-        std::ifstream f(ini_path);
+        const auto yaml_path = d / "controller.yaml";
+        if (!std::filesystem::is_regular_file(yaml_path, ec)) continue;
+        std::ifstream f(yaml_path);
         if (!f) continue;
         std::ostringstream ss;
         ss << f.rdbuf();
         ControllerConfig cfg;
         std::string err;
-        if (parse_controller_ini(ss.str(), d.string(), d.filename().string(), cfg, err)) {
+        if (parse_controller_yaml(ss.str(), d.string(), d.filename().string(), cfg, err)) {
             configs_.push_back(std::move(cfg));
         } else {
             enqueue_notice(d.filename().string() + ": " + err);
@@ -245,7 +245,7 @@ void ControllerHost::update_ports(const std::vector<PortInfo>& ports, uint64_t n
     rebuild_midi_port_tables();
 }
 
-void ControllerHost::dispatch_ini_midi(ActiveController& ac, std::string_view role, const MidiPacket& packet) {
+void ControllerHost::dispatch_declarative_midi(ActiveController& ac, std::string_view role, const MidiPacket& packet) {
     if (packet.size < 2) return;
     const uint8_t status = packet.bytes[0];
     const uint8_t msg_type = status & 0xf0u;
@@ -355,7 +355,7 @@ void ControllerHost::tick(uint64_t now_ms, const HostState* /*state*/) {
         for (auto& ac : active_) {
             for (const auto& mp : ac->ports) {
                 if (mp.input && std::string_view(mp.address).substr(0, sizeof(InboundMidi::address) - 1) == addr) {
-                    dispatch_ini_midi(*ac, mp.role, msg.packet);
+                    dispatch_declarative_midi(*ac, mp.role, msg.packet);
                 }
             }
         }

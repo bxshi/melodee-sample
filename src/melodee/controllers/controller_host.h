@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #pragma once
-#include "melodee/controllers/controller_ini.h"
+#include "melodee/controllers/controller_yaml.h"
 #include "surface/midi.h"
 #include <array>
 #include <atomic>
@@ -145,7 +145,7 @@ public:
     void set_controllers_dir(const std::string& dir);
     void set_staging_dir(const std::string& dir);
 
-    // Service thread: reconcile available ALSA MIDI ports against discovered controller.ini configs.
+    // Service thread: reconcile available ALSA MIDI ports against discovered controller.yaml configs.
     void update_ports(const std::vector<PortInfo>& ports, uint64_t now_ms);
 
     // Service thread: drain inbound MIDI, run declarative mappings (and native drivers), push state.
@@ -184,7 +184,7 @@ private:
     void rescan_configs();
     void rebuild_midi_port_tables();
     void release_held_controls(ActiveController& ac);
-    void dispatch_ini_midi(ActiveController& ac, std::string_view role, const MidiPacket& packet);
+    void dispatch_declarative_midi(ActiveController& ac, std::string_view role, const MidiPacket& packet);
     bool match_ports(const ControllerConfig& cfg, const std::vector<PortInfo>& ports,
                      std::vector<MatchedPort>& matched) const;
     static std::string binding_key(const std::string& id, const std::vector<MatchedPort>& matched);
