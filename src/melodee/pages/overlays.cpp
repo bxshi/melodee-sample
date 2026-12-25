@@ -5,6 +5,9 @@
 // rates, the Shift + K cards while Shift is held, and the Exit sheet after a
 // short press of Power; and over all of them the place bar.
 #include "melodee/pages/pages.h"
+#include "melodee/controllers/controller_bridge.h"
+#include "melodee/move_screens/common.h"
+#include "melodee/shell/bindings.h"
 #include "melodee/shell/screen_view.h"
 #include "melodee/shell/key_marks.h"
 #include "melodee/shell/levels_keys.h"
@@ -24,6 +27,7 @@
 #include "melodee/shell/pattern_name.h"
 #include "melodee/shell/notice.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace melodee {
@@ -80,7 +84,10 @@ void draw_overlays(Paint& p, const Snapshot& s) {
         (s.track().engine == EngineKind::Sampler ? pads_page : keys_page).draw(p, s);
     }
     if (!sheet && s.ui.ask != UiState::Ask::None) draw_ask_sheet(p, s); // B1 Cancel / B3 Do it before an erase
-    if (!sheet && s.ui.ask == UiState::Ask::None && !tracks && !seq && !sound) draw_fader_header(p, s);
+    if (!sheet && s.ui.ask == UiState::Ask::None && !tracks && !seq && !sound) {
+        draw_fader_header(p, s);
+        draw_controller_knob_header(p, s);
+    }
     // 16 Levels' FILE or SET (shell/levels_keys.h), or, while it is held with Chords on, what each pad plays.
     if (!sheet && !tracks && !seq && !sound && s.ui.ask == UiState::Ask::None && !s.ui.menu) {
         if (s.ui.colour_sheet) draw_colour_sheet(p, s);
@@ -174,6 +181,85 @@ void draw_fader_header(Paint& p, const Snapshot& s) {
     h.right.push_back(tag_of(s, s.ui.track));
     p.fill(0, zone::header_y, zone::width, zone::header_h, colour::bg);
     header(p, h);
+}
+
+// An external controller plugin turned a knob (controllers/controller_bridge.h):
+// flash [K#] PARAM  VALUE + a crisp 2 px fill bar along the Header for 1500 ms.
+void draw_controller_knob_header(Paint& p, const Snapshot& s) {
+    if (app_look().header) return;
+    if (s.ui.controller_knob < 0 || !s.ui.controller_knob_at || s.now < s.ui.controller_knob_at ||
+        s.now - s.ui.controller_knob_at >= 1500)
+        return;
+    // Do not overwrite a newer fader header readout.
+    if (fader_moved(s) && fader_card(s) < 0 && s.ui.fader_moved_at > s.ui.controller_knob_at) return;
+
+    juce::String param;
+    juce::String val;
+    float fill = 0.0f;
+    bool bipolar = false;
+
+    if (s.ui.controller_knob_kind == uint8_t(Binding::Kind::PluginParam)) {
+        if (const auto* card = plugin_card(s.ui.plugin_panel, s.ui.controller_knob_id)) {
+            param = juce::String::fromUTF8(card->name);
+            val = juce::String::fromUTF8(card->text);
+            fill = std::clamp(float(card->value) / float(plugin_param_max), 0.0f, 1.0f);
+            bipolar = false;
+        } else if (s.ui.controller_knob_label[0]) {
+            param = juce::String::fromUTF8(s.ui.controller_knob_label);
+            val = juce::String::fromUTF8(s.ui.controller_knob_value);
+            fill = std::clamp(s.ui.controller_knob_fill, 0.0f, 1.0f);
+            bipolar = s.ui.controller_knob_bipolar;
+        } else {
+            return;
+        }
+    } else if (s.ui.controller_knob_label[0]) {
+        param = juce::String::fromUTF8(s.ui.controller_knob_label);
+        val = juce::String::fromUTF8(s.ui.controller_knob_value);
+        fill = std::clamp(s.ui.controller_knob_fill, 0.0f, 1.0f);
+        bipolar = s.ui.controller_knob_bipolar;
+    } else {
+        const auto cells = controllers::controller_knob_cells(s);
+        const auto& cell = cells[size_t(s.ui.controller_knob) % cells.size()];
+        if (cell.bound) {
+            param = juce::String::fromUTF8(cell.label.c_str());
+            val = juce::String::fromUTF8(cell.value.c_str());
+            fill = std::clamp(cell.fill, 0.0f, 1.0f);
+            bipolar = cell.bipolar;
+        } else if (const auto t = move_screens::touched(s); t.knob > 0) {
+            param = t.card.label;
+            val = t.card.value + (t.card.unit.isNotEmpty() ? " " + t.card.unit : juce::String());
+            fill = std::clamp(t.card.fill, 0.0f, 1.0f);
+            bipolar = t.card.bipolar;
+        } else {
+            return;
+        }
+    }
+
+    auto c = colour_of(s);
+    Header h = header_of(s);
+    h.left.clear();
+    juce::String tag = "K" + juce::String(int(s.ui.controller_knob) + 1);
+    if (param.isNotEmpty()) tag += " " + param.toUpperCase();
+    h.left.push_back(chip(Icon::Knob, tag, c));
+    if (val.isNotEmpty()) h.left.push_back(label(val, colour::text));
+    auto tr = tag_of(s, s.ui.track);
+    tr.engine = {}; tr.text = {};
+    h.right.push_back(tr);
+    p.fill(0, zone::header_y, zone::width, zone::header_h, colour::bg);
+    header(p, h);
+
+    // Thin fill/bipolar gauge along the bottom edge of the header.
+    const float bx = zone::pad;
+    const float bw = zone::width - 2 * zone::pad;
+    const float by = zone::header_y + zone::header_h - 2.0f;
+    p.fill(bx, by, bw, 2.0f, colour::line, 1.0f);
+    if (bipolar) {
+        const float mid = bx + bw * 0.5f;
+        const float at = bx + bw * fill;
+        p.fill(std::min(mid, at), by, std::max(2.0f, std::abs(at - mid)), 2.0f, c, 1.0f);
+    } else if (fill > 0.0f) {
+        p.fill(bx, by, std::max(2.0f, bw * fill), 2.0f, c, 1.0f);
+    }
 }
 
 // Over the header: copying a pad (until it is done), or for a moment what

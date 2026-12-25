@@ -101,6 +101,7 @@ build/obj/quickjs/%.o: $(QUICKJS)/%.c
 	$(CC) $(QUICKJS_CFLAGS) -MMD -MP -c $< -o $@
 -include $(QUICKJS_OBJECTS:.o=.d)
 build/obj/melodee/schwung/%.o: CPPFLAGS += -isystem $(QUICKJS)
+build/obj/melodee/controllers/%.o: CPPFLAGS += -isystem $(QUICKJS)
 build/obj/melodee/schwung/schwung_pages.o: src/melodee/schwung/host.js
 LDLIBS += -Wl,--export-dynamic-symbol=schwung_move_info
 # A module's fork() (src/melodee/schwung/module_fork.h): Melodee's, which a module's library finds before the C
