@@ -85,6 +85,10 @@ public:
     Binding console_knob(unsigned n, bool& on);
     bool console_knob_turn(unsigned n, int steps, bool fine, uint32_t now_ms);
     // MIDI thread (parity phase 9, shell/midi_io.cpp): MIDI in from an external port, its loss, and the timed output.
+    void set_controller_filter(MidiIo::ControllerFilter fn) {
+        std::lock_guard<std::mutex> guard(lock);
+        midi_io.set_controller_filter(std::move(fn));
+    }
     void midi(const MidiPortInfo& port, const MidiPacket& packet, uint32_t now_ms);
     void midi_lost();
     void midi_output(MidiOutput& out, MidiIo::Clock::time_point now, uint32_t now_ms);
