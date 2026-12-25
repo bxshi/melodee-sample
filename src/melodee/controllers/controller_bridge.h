@@ -76,6 +76,8 @@ private:
     std::array<Rgb, 16> latest_pads_ {};
     bool have_state_ = false;
     bool have_pads_ = false;
+    uint64_t state_seq_ = 0;
+    uint64_t last_pushed_seq_ = 0;
 
     std::atomic<unsigned> active_count_ {0};
 };

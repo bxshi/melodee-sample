@@ -58,6 +58,7 @@ void ControllerHost::set_wake_callback(std::function<void()> wake) {
 
 void ControllerHost::set_controllers_dir(const std::string& dir) {
     if (dir == controllers_dir_) return;
+    shutdown();
     controllers_dir_ = dir;
     failed_keys_.clear();
     rescan_configs();
@@ -108,6 +109,7 @@ bool ControllerHost::match_ports(const ControllerConfig& cfg, const std::vector<
     if (usable.empty()) return false;
 
     std::vector<bool> taken(usable.size(), false);
+    std::string matched_card;
     for (const auto& spec : cfg.ports) {
         int found = -1;
         for (size_t i = 0; i < usable.size(); ++i) {
@@ -116,6 +118,7 @@ bool ControllerHost::match_ports(const ControllerConfig& cfg, const std::vector<
             for (const auto& sub : spec.match) {
                 if (contains_ci(p.name, sub) || contains_ci(p.card, sub) || contains_ci(p.driver, sub)) {
                     found = int(i);
+                    if (matched_card.empty() && !p.card.empty()) matched_card = p.card;
                     break;
                 }
             }
@@ -123,7 +126,10 @@ bool ControllerHost::match_ports(const ControllerConfig& cfg, const std::vector<
         }
         if (found < 0 && spec.fallback_index >= 0 && size_t(spec.fallback_index) < usable.size() &&
             !taken[size_t(spec.fallback_index)]) {
-            found = spec.fallback_index;
+            const auto& cand = *usable[size_t(spec.fallback_index)];
+            const bool allow_fallback = spec.match.empty() ||
+                                        (!matched_card.empty() && cand.card == matched_card);
+            if (allow_fallback) found = spec.fallback_index;
         }
         if (found < 0) return false;
         taken[size_t(found)] = true;
@@ -150,16 +156,17 @@ void ControllerHost::rebuild_midi_port_tables() {
     for (const auto& ac : active_) {
         for (const auto& mp : ac->ports) {
             if (!mp.input) continue;
+            const std::string_view norm = std::string_view(mp.address).substr(0, sizeof(PortEntry::address) - 1);
             bool exists = false;
             for (size_t i = 0; i < n; ++i) {
-                if (mp.address == next[i].address) {
+                if (norm == next[i].address) {
                     next[i].consume = next[i].consume || mp.consume;
                     exists = true;
                     break;
                 }
             }
             if (!exists && n < next.size()) {
-                copy_cstr(next[n].address, sizeof(next[n].address), mp.address);
+                copy_cstr(next[n].address, sizeof(next[n].address), norm);
                 next[n].used = true;
                 next[n].consume = mp.consume;
                 ++n;
@@ -316,12 +323,13 @@ void ControllerHost::dispatch_ini_midi(ActiveController& ac, std::string_view ro
         }
         case MappingAction::Press: {
             const bool down = (trigger == MappingTrigger::Note) ? note_down : (value >= 64);
+            const bool was_held = std::find(ac.held_controls.begin(), ac.held_controls.end(), m.control) != ac.held_controls.end();
+            if (trigger == MappingTrigger::Cc && down == was_held) continue;
             a.kind = Action::Kind::Press;
             a.down = down;
             copy_cstr(a.control, sizeof(a.control), m.control);
             if (down) {
-                if (std::find(ac.held_controls.begin(), ac.held_controls.end(), m.control) == ac.held_controls.end())
-                    ac.held_controls.push_back(m.control);
+                if (!was_held) ac.held_controls.push_back(m.control);
             } else {
                 ac.held_controls.erase(std::remove(ac.held_controls.begin(), ac.held_controls.end(), m.control),
                                        ac.held_controls.end());
@@ -346,7 +354,7 @@ void ControllerHost::tick(uint64_t now_ms, const HostState* /*state*/) {
         const std::string_view addr(msg.address);
         for (auto& ac : active_) {
             for (const auto& mp : ac->ports) {
-                if (mp.input && mp.address == addr) {
+                if (mp.input && std::string_view(mp.address).substr(0, sizeof(InboundMidi::address) - 1) == addr) {
                     dispatch_ini_midi(*ac, mp.role, msg.packet);
                 }
             }
@@ -365,13 +373,14 @@ void ControllerHost::shutdown() {
 
 bool ControllerHost::on_midi(std::string_view address, const MidiPacket& packet) {
     if (address.empty() || !packet.size) return false;
+    const std::string_view norm = address.substr(0, sizeof(PortEntry::address) - 1);
     bool watched = false;
     bool consume = false;
     {
         std::lock_guard<std::mutex> lock(port_table_lock_);
         for (const auto& e : port_table_) {
             if (!e.used) break;
-            if (address == e.address) {
+            if (norm == e.address) {
                 watched = true;
                 consume = e.consume;
                 break;
@@ -422,6 +431,7 @@ bool ControllerHost::enqueue_action(const Action& action) {
             if (back.kind == Action::Kind::KnobTurn && back.index == action.index &&
                 back.fine == action.fine && std::strcmp(back.layer, action.layer) == 0) {
                 back.delta = std::clamp(back.delta + action.delta, -127, 127);
+                if (back.delta == 0) actions_.erase_at(actions_.size() - 1);
                 if (wake_midi_) wake_midi_();
                 return true;
             }

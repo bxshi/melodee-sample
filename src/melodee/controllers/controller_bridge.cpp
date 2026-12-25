@@ -124,8 +124,9 @@ void apply_track_level(Context& c, unsigned track, int level, int knob_index, ui
     if (named_track) std::snprintf(lbl, sizeof(lbl), "T%u LEVEL", track + 1);
     else std::snprintf(lbl, sizeof(lbl), "TRACK VOL");
     std::snprintf(val, sizeof(val), "%d%%", clamped * 100 / 127);
+    const uint8_t match_kind = (track == c.ui.track % track_count) ? uint8_t(Binding::Kind::Level) : 0;
     mark_controller_knob(c.ui, knob_index, now_ms, lbl, val, float(clamped) / 127.0f, false,
-                         uint8_t(Binding::Kind::Level), 0);
+                         match_kind, 0);
 }
 
 } // namespace
@@ -288,6 +289,7 @@ void ControllerBridge::publish_snapshot(const Snapshot& s, uint32_t now_ms) {
     std::lock_guard<std::mutex> lock(state_lock_);
     latest_state_ = std::move(next);
     have_state_ = true;
+    ++state_seq_;
 }
 
 void ControllerBridge::service(const Hardware& hardware, const std::string& card_root, uint32_t now_ms) {
@@ -316,8 +318,9 @@ void ControllerBridge::service(const Hardware& hardware, const std::string& card
     bool push_state = false;
     {
         std::lock_guard<std::mutex> lock(state_lock_);
-        if (have_state_) {
+        if (have_state_ && state_seq_ != last_pushed_seq_) {
             state_copy = latest_state_;
+            last_pushed_seq_ = state_seq_;
             push_state = true;
         }
     }
@@ -519,8 +522,12 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 if (ui.erase) ui.erase_used = true;
                 if (ui.levels_held) ui.levels_used = true;
                 if (ui.sheet_open && ui.page == PageId::Roll) ui.sheet_open = false;
-                ui.turning = int8_t(card);
-                ui.turned_at = now_ms;
+                if (shifted == ui.shift) {
+                    ui.turning = int8_t(card);
+                    ui.turned_at = now_ms;
+                } else {
+                    ui.turning = -1;
+                }
                 ui.last_pot = int8_t(card);
                 ui.last_pot_shift = shifted;
                 learn_fader(c, b, card);
@@ -550,12 +557,20 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
             return 0;
         });
         if (blocked) return;
-        if (need_shift) send_button(shell, SurfaceButton::Shift, true, now_ms);
+        if (need_shift) {
+            send_button(shell, SurfaceButton::Shift, true, now_ms);
+            shell.console(now_ms, [](Context& c) { c.ui.shift_used = true; });
+        }
         shell.console_wheel(a.delta, now_ms);
         if (need_shift) send_button(shell, SurfaceButton::Shift, false, now_ms);
         return;
     }
     case Action::Kind::Shift: {
+        if (a.down) {
+            bool blocked = false;
+            shell.view([&](const Context& c) { blocked = external_control_blocked(c.ui); return 0; });
+            if (blocked) return;
+        }
         send_button(shell, SurfaceButton::Shift, a.down, now_ms);
         return;
     }
@@ -576,14 +591,18 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
             if (a.down && blocked_now()) return;
             send_button(shell, SurfaceButton::Plus, a.down, now_ms);
         } else if (ctl == "play") {
+            if (a.down && blocked_now()) return;
             send_button(shell, SurfaceButton::Play, a.down, now_ms);
         } else if (ctl == "play_continue") {
-            if (a.down) shell.console(now_ms, [](Context& c) { if (c.ui.shift) c.ui.shift_used = true; c.play_continue(); });
+            if (a.down && !blocked_now()) shell.console(now_ms, [](Context& c) { if (c.ui.shift) c.ui.shift_used = true; c.play_continue(); });
         } else if (ctl == "stop") {
+            if (a.down && blocked_now()) return;
             send_button(shell, SurfaceButton::Stop, a.down, now_ms);
         } else if (ctl == "record") {
+            if (a.down && blocked_now()) return;
             send_button(shell, SurfaceButton::SeqRecord, a.down, now_ms);
         } else if (ctl == "sample_record" || ctl == "overdub") {
+            if (a.down && blocked_now()) return;
             send_button(shell, SurfaceButton::SampleRecord, a.down, now_ms);
         } else if (ctl == "quantize") {
             if (a.down && !blocked_now()) shell.console(now_ms, [](Context& c) { if (c.ui.shift) c.ui.shift_used = true; c.time_correct(); });
@@ -626,7 +645,7 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
         } else if (ctl == "redo") {
             if (a.down && !blocked_now()) shell.console(now_ms, [](Context& c) { c.redo(); });
         } else if (ctl == "panic") {
-            if (a.down) shell.midi_panic(now_ms);
+            if (a.down && !blocked_now()) shell.midi_panic(now_ms);
         } else if (ctl == "back") {
             if (a.down && !blocked_now()) shell.console(now_ms, [](Context& c) { c.back(); });
         }

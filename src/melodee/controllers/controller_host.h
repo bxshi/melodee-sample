@@ -154,7 +154,7 @@ public:
     // Service thread: cleanly disconnect and release all active controllers.
     void shutdown();
 
-    // MIDI thread (RT-safe, zero heap allocation):
+    // MIDI thread (zero heap allocation, bounded short lock hold):
     // Enqueues inbound packets for matched ports; returns true ONLY if the port is in `consume_ports`.
     bool on_midi(std::string_view address, const MidiPacket& packet);
     bool pop_outbound(OutboundMidi& out);

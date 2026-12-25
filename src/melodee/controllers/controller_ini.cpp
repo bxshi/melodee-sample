@@ -3,6 +3,8 @@
 #include "melodee/controllers/controller_ini.h"
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <climits>
 #include <cstdlib>
 
 namespace melodee::controllers {
@@ -25,8 +27,9 @@ bool parse_int(std::string_view s, int& out) {
     if (s.empty()) return false;
     std::string tmp(s);
     char* end = nullptr;
+    errno = 0;
     long v = std::strtol(tmp.c_str(), &end, 10);
-    if (!end || *end != '\0') return false;
+    if (errno == ERANGE || !end || *end != '\0' || v < INT_MIN || v > INT_MAX) return false;
     out = int(v);
     return true;
 }
@@ -83,6 +86,15 @@ bool is_allowed_control(std::string_view control) {
         if (control == a) return true;
     }
     return false;
+}
+
+bool is_safe_controller_id(std::string_view id) {
+    if (id.empty() || id.size() > 64) return false;
+    for (char ch : id) {
+        const unsigned char u = static_cast<unsigned char>(ch);
+        if (!(std::isalnum(u) || ch == '_' || ch == '-')) return false;
+    }
+    return true;
 }
 
 bool is_safe_driver_filename(std::string_view filename) {
@@ -199,7 +211,11 @@ bool parse_controller_ini(std::string_view text, std::string_view dir, std::stri
                     return false;
                 }
             } else if (key == "id") {
-                if (!val.empty()) out.id = std::string(val);
+                if (!is_safe_controller_id(val)) {
+                    error = "unsafe controller id on line " + std::to_string(line_no);
+                    return false;
+                }
+                out.id = std::string(val);
             } else if (key == "name") {
                 if (!val.empty()) out.name = std::string(val);
             } else if (key == "driver") {
@@ -210,6 +226,9 @@ bool parse_controller_ini(std::string_view text, std::string_view dir, std::stri
                     }
                     out.driver = std::string(val);
                 }
+            } else {
+                error = "unknown key '" + key + "' in [controller] on line " + std::to_string(line_no);
+                return false;
             }
         } else if (sec_kind == SectionKind::Port) {
             auto& p = find_or_add_port(out, sec_port_role);
@@ -227,6 +246,9 @@ bool parse_controller_ini(std::string_view text, std::string_view dir, std::stri
                     error = "invalid consume bool on line " + std::to_string(line_no);
                     return false;
                 }
+            } else {
+                error = "unknown key '" + key + "' in [port." + sec_port_role + "] on line " + std::to_string(line_no);
+                return false;
             }
         } else if (sec_kind == SectionKind::Mapping && sec_mapping_idx >= 0) {
             auto& m = out.mappings[size_t(sec_mapping_idx)];
@@ -277,7 +299,13 @@ bool parse_controller_ini(std::string_view text, std::string_view dir, std::stri
                     return false;
                 }
                 m.control = low;
+            } else {
+                error = "unknown key '" + key + "' in mapping on line " + std::to_string(line_no);
+                return false;
             }
+        } else {
+            error = "key '" + key + "' outside section on line " + std::to_string(line_no);
+            return false;
         }
     }
 
@@ -285,13 +313,29 @@ bool parse_controller_ini(std::string_view text, std::string_view dir, std::stri
         error = "unsupported or missing api_version (expected 1)";
         return false;
     }
+    if (!is_safe_controller_id(out.id)) {
+        error = "unsafe or missing controller id";
+        return false;
+    }
     if (out.ports.empty()) {
         error = "controller.ini must define at least one [port.<role>] section";
         return false;
     }
     for (const auto& m : out.mappings) {
+        bool role_found = false;
+        for (const auto& p : out.ports) {
+            if (p.role == m.role) { role_found = true; break; }
+        }
+        if (!role_found) {
+            error = "mapping references unknown port role '" + m.role + "'";
+            return false;
+        }
         if (m.action == MappingAction::None) {
             error = "mapping section missing action=";
+            return false;
+        }
+        if (m.action == MappingAction::KnobTurn && m.mode == EncoderMode::Abs) {
+            error = "knob_turn mapping requires a relative mode (rel_twos, rel_signbit, or rel_bin_offset)";
             return false;
         }
         if (m.action == MappingAction::Press && m.control.empty()) {

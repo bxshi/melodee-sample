@@ -63,6 +63,9 @@ struct ControllerConfig {
 // Returns true if `control` is in the non-privileged external controller allowlist.
 bool is_allowed_control(std::string_view control);
 
+// Returns true if `id` is a safe single-segment identifier ([A-Za-z0-9_-], 1..64 chars).
+bool is_safe_controller_id(std::string_view id);
+
 // Returns true if `filename` is a safe single-segment shared library name (e.g. "driver.so").
 bool is_safe_driver_filename(std::string_view filename);
 
