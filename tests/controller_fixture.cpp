@@ -21,6 +21,7 @@ void fixture_destroy(void* inst) {
     delete static_cast<FixtureState*>(inst);
 }
 
+#ifndef BAD_ABI_FIXTURE
 void fixture_on_connect(void* inst) {
     auto* st = static_cast<FixtureState*>(inst);
     const uint8_t hello[] = {0xf0, 0x7d, 0x01, 0xf7};
@@ -71,8 +72,7 @@ const MelodeeControllerDriverV1 kGoodDriver = {
     fixture_on_state,
     nullptr,
 };
-
-#ifdef BAD_ABI_FIXTURE
+#else
 const MelodeeControllerDriverV1 kBadDriver = {
     999u,
     "bad-abi-fixture",

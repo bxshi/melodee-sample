@@ -66,6 +66,17 @@ static void test_claim_ledger() {
         ++count;
     });
     CHECK(count == 1 && !had_thru && ledger.used_slot_count() == 0);
+
+    // Invalid channel 0 must be ignored (no underflow to channel 16).
+    ledger.record_thru_note_on("hw:1,0,0", 0, 60);
+    CHECK(ledger.used_slot_count() == 0);
+
+    // Long (>63 char) port addresses must normalize consistently without leaking slots.
+    const std::string long_addr(80, 'x');
+    ledger.record_local_note_on(long_addr, 0, 64, 1, false);
+    CHECK(ledger.used_slot_count() == 1);
+    CHECK(ledger.take_claimed_note_off(long_addr, 1, 64, had_thru, released));
+    CHECK(released[0] == 1u && ledger.used_slot_count() == 0);
 }
 
 static void test_ini_parser_and_decoders() {
@@ -134,6 +145,18 @@ control = play
     // Unsafe driver path must fail parse.
     const char* bad_drv = "[controller]\napi_version=1\ndriver=../escape.so\n[port.daw]\nmatch=X\n";
     CHECK(!parse_controller_ini(bad_drv, "/tmp", "bad", cfg, err));
+
+    // Unsafe controller id must fail parse.
+    const char* bad_id = "[controller]\napi_version=1\nid=../escape\n[port.daw]\nmatch=X\n";
+    CHECK(!parse_controller_ini(bad_id, "/tmp", "bad", cfg, err));
+
+    // Unknown key, unknown port role, and knob_turn with abs mode must fail parse.
+    const char* bad_key = "[controller]\napi_version=1\ntypo=1\n[port.daw]\nmatch=X\n";
+    CHECK(!parse_controller_ini(bad_key, "/tmp", "bad", cfg, err));
+    const char* bad_role = "[controller]\napi_version=1\n[port.daw]\nmatch=X\n[note.missing.any.1]\naction=press\ncontrol=play\n";
+    CHECK(!parse_controller_ini(bad_role, "/tmp", "bad", cfg, err));
+    const char* bad_turn = "[controller]\napi_version=1\n[port.daw]\nmatch=X\n[cc.daw.any.70]\naction=knob_turn\nindex=0\nmode=abs\n";
+    CHECK(!parse_controller_ini(bad_turn, "/tmp", "bad", cfg, err));
 }
 
 static void test_declarative_host(const fs::path& tmp) {
@@ -143,9 +166,10 @@ static void test_declarative_host(const fs::path& tmp) {
     {
         std::ofstream f(one / "controller.ini");
         f << "[controller]\napi_version=1\nid=box\n"
-             "[port.midi]\nmatch=Box MIDI\nconsume=0\n"
-             "[port.daw]\nmatch=Box DAW\nconsume=1\n"
+             "[port.midi]\nmatch=Box MIDI\nfallback_index=0\nconsume=0\n"
+             "[port.daw]\nmatch=Box DAW\nfallback_index=1\nconsume=1\n"
              "[cc.daw.any.70]\naction=knob_turn\nindex=0\nmode=rel_twos\n"
+             "[cc.daw.any.64]\naction=press\ncontrol=metronome\n"
              "[note.daw.any.10]\naction=shift\n"
              "[note.daw.any.11]\naction=press\ncontrol=play\n";
     }
@@ -153,6 +177,14 @@ static void test_declarative_host(const fs::path& tmp) {
     ControllerHost host;
     host.set_controllers_dir(cdir.string());
     CHECK(host.config_count() == 1);
+
+    // Unrelated USB keyboard must NOT be hijacked via fallback_index.
+    std::vector<PortInfo> unrelated = {
+        {"hw:9,0,0", "OtherKey", "OtherKey MIDI", "usb", true, true, false},
+        {"hw:9,0,1", "OtherKey", "OtherKey Port 2", "usb", true, true, false},
+    };
+    host.update_ports(unrelated, 50);
+    CHECK(host.active_count() == 0);
 
     std::vector<PortInfo> ports = {
         {"hw:1,0,0", "Box", "Box MIDI", "usb", true, true, false},
@@ -165,18 +197,31 @@ static void test_declarative_host(const fs::path& tmp) {
     CHECK(!host.on_midi("hw:1,0,0", make_note(1, 60, 100, true)));
     CHECK(host.on_midi("hw:1,0,1", make_cc(1, 70, 2)));
     CHECK(host.on_midi("hw:1,0,1", make_cc(1, 70, 3))); // should coalesce to +5!
+    // Repeated CC>=64 on a Press mapping must edge-detect and fire only once.
+    CHECK(host.on_midi("hw:1,0,1", make_cc(1, 64, 100)));
+    CHECK(host.on_midi("hw:1,0,1", make_cc(1, 64, 127)));
+    CHECK(host.on_midi("hw:1,0,1", make_cc(1, 64, 0)));
+    CHECK(host.on_midi("hw:1,0,1", make_cc(1, 64, 10)));
     CHECK(host.on_midi("hw:1,0,1", make_note(1, 10, 127, true))); // Shift down
     CHECK(host.on_midi("hw:1,0,1", make_note(1, 11, 127, true))); // Play down
     host.tick(120, nullptr);
 
     Action a;
     CHECK(host.pop_action(a) && a.kind == Action::Kind::KnobTurn && a.index == 0 && a.delta == 5);
+    CHECK(host.pop_action(a) && a.kind == Action::Kind::Press && std::strcmp(a.control, "metronome") == 0 && a.down);
+    CHECK(host.pop_action(a) && a.kind == Action::Kind::Press && std::strcmp(a.control, "metronome") == 0 && !a.down);
     CHECK(host.pop_action(a) && a.kind == Action::Kind::Shift && a.down);
     CHECK(host.pop_action(a) && a.kind == Action::Kind::Press && std::strcmp(a.control, "play") == 0 && a.down);
     CHECK(!host.pop_action(a));
 
-    // Unplugging must natively release held Shift and Play!
-    host.update_ports({}, 200);
+    // Coalescing +2 and -2 must cancel to zero and leave no no-op action.
+    CHECK(host.on_midi("hw:1,0,1", make_cc(1, 70, 2)));
+    CHECK(host.on_midi("hw:1,0,1", make_cc(1, 70, 126)));
+    host.tick(130, nullptr);
+    CHECK(!host.pop_action(a));
+
+    // Card Access unmount (dir -> "") must tear down active controllers & release held controls.
+    host.set_controllers_dir("");
     CHECK(host.active_count() == 0);
     bool got_shift_up = false, got_play_up = false;
     while (host.pop_action(a)) {
@@ -184,6 +229,15 @@ static void test_declarative_host(const fs::path& tmp) {
         if (a.kind == Action::Kind::Press && std::strcmp(a.control, "play") == 0 && !a.down) got_play_up = true;
     }
     CHECK(got_shift_up && got_play_up);
+
+    // Returning from Card Access must cleanly reload and reactivate.
+    host.set_controllers_dir(cdir.string());
+    host.update_ports(ports, 200);
+    CHECK(host.active_count() == 1);
+
+    // Unplugging must deactivate cleanly.
+    host.update_ports({}, 250);
+    CHECK(host.active_count() == 0);
 }
 
 static void test_native_so_driver(const fs::path& tmp, const fs::path& good_so, const fs::path& bad_so) {

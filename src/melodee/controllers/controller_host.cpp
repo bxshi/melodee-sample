@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <unistd.h>
 
 namespace melodee::controllers {
 namespace {
@@ -101,19 +102,40 @@ bool same_control_midi_key(const MidiPacket& a, const MidiPacket& b) {
     return false;
 }
 
-std::filesystem::path choose_staging_dir(const std::string& configured) {
+bool prepare_private_dir(const std::filesystem::path& dir) {
     std::error_code ec;
+    const auto st = std::filesystem::symlink_status(dir, ec);
+    if (!ec && std::filesystem::is_symlink(st)) return false;
+    std::filesystem::create_directories(dir, ec);
+    if (ec) return false;
+    std::filesystem::permissions(dir, std::filesystem::perms::owner_all,
+                                 std::filesystem::perm_options::replace, ec);
+    return !ec;
+}
+
+std::filesystem::path choose_staging_dir(const std::string& configured) {
     if (!configured.empty()) {
-        std::filesystem::create_directories(configured, ec);
-        if (!ec) return std::filesystem::path(configured);
+        const std::filesystem::path p(configured);
+        if (prepare_private_dir(p)) return p;
     }
-    const std::filesystem::path run_dir("/run/melodee-controllers");
-    std::filesystem::create_directories(run_dir, ec);
-    if (!ec) return run_dir;
-    ec.clear();
-    const std::filesystem::path tmp_dir("/tmp/melodee-controllers");
-    std::filesystem::create_directories(tmp_dir, ec);
-    return tmp_dir;
+    const std::string suffix = "melodee-controllers-" + std::to_string(unsigned(getuid()));
+    const std::filesystem::path run_dir = std::filesystem::path("/run") / suffix;
+    if (prepare_private_dir(run_dir)) return run_dir;
+    const std::filesystem::path tmp_dir = std::filesystem::path("/tmp") / suffix;
+    if (prepare_private_dir(tmp_dir)) return tmp_dir;
+    return {};
+}
+
+void sweep_stale_staged_drivers(const std::filesystem::path& dir) {
+    static std::atomic<bool> swept {false};
+    if (dir.empty() || swept.exchange(true, std::memory_order_acq_rel)) return;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (ec) break;
+        if (entry.is_regular_file(ec) && entry.path().extension() == ".so") {
+            std::filesystem::remove(entry.path(), ec);
+        }
+    }
 }
 
 } // namespace
@@ -255,21 +277,33 @@ void teardown_native_driver(ControllerHost::ActiveController& ac) {
 
 bool load_native_driver(ControllerHost::ActiveController& ac, const std::string& staging_dir, std::string& error) {
     if (ac.config.driver.empty()) return true;
+    if (!is_safe_controller_id(ac.config.id)) {
+        error = "unsafe controller id";
+        return false;
+    }
     if (!is_safe_driver_filename(ac.config.driver)) {
         error = "unsafe driver filename";
         return false;
     }
     std::error_code ec;
     const auto src_path = std::filesystem::path(ac.config.dir) / ac.config.driver;
-    if (!std::filesystem::is_regular_file(src_path, ec)) {
+    const auto src_st = std::filesystem::symlink_status(src_path, ec);
+    if (ec || std::filesystem::is_symlink(src_st) || !std::filesystem::is_regular_file(src_st)) {
         error = "driver file not found";
         return false;
     }
-    // Copy off the (potentially noexec exFAT) SD card into RAM/tmp staging before dlopen().
+    // Copy off the (potentially noexec exFAT) SD card into a private 0700 staging dir before dlopen().
     const auto stage_root = choose_staging_dir(staging_dir);
+    if (stage_root.empty()) {
+        error = "failed to prepare staging dir";
+        return false;
+    }
+    sweep_stale_staged_drivers(stage_root);
     const uint64_t seq = g_stage_seq.fetch_add(1, std::memory_order_relaxed);
-    const auto staged = stage_root / (ac.config.id + "-" + std::to_string(seq) + ".so");
-    std::filesystem::copy_file(src_path, staged, std::filesystem::copy_options::overwrite_existing, ec);
+    const auto staged = stage_root / (ac.config.id + "-" + std::to_string(long(getpid())) + "-" + std::to_string(seq) + ".so");
+    std::filesystem::remove(staged, ec);
+    ec.clear();
+    std::filesystem::copy_file(src_path, staged, std::filesystem::copy_options::none, ec);
     if (ec) {
         error = "failed to stage driver";
         return false;
@@ -621,6 +655,7 @@ void ControllerHost::update_ports(const std::vector<PortInfo>& ports, uint64_t n
 
         std::string err;
         if (!load_native_driver(*ac, staging_dir_, err)) {
+            release_held_controls(*ac);
             failed_keys_.push_back(key);
             enqueue_notice(cfg.id + ": " + err);
             continue;

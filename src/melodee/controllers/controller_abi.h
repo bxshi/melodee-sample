@@ -47,6 +47,10 @@ typedef struct MelodeeControllerStateV1 {
     MelodeeControllerPadV1 pads[16];
 } MelodeeControllerStateV1;
 
+// Threading contract: all MelodeeControllerDriverV1 callbacks run on Melodee's
+// single non-RT service thread. Drivers MUST only invoke MelodeeControllerHostV1
+// functions synchronously from inside driver callbacks (never from driver-spawned
+// background threads).
 typedef struct MelodeeControllerHostV1 {
     uint32_t abi_version;
     void* ctx;

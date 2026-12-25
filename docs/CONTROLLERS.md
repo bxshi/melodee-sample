@@ -51,13 +51,13 @@ control = play
 ```
 
 ### Sections & Keys
-- `[controller]`: `api_version = 1` (required), `id`, `name`, optional `driver = <file>.so`.
+- `[controller]`: `api_version = 1` (required), `id` (`[A-Za-z0-9_-]`, 1–64 chars), `name`, optional `driver = <file>.so`.
 - `[port.<role>]`:
   - `match`: comma-separated case-insensitive substrings matched against ALSA port name, card, or driver (excluding the internal surface).
-  - `fallback_index`: optional 0-based fallback index among non-surface ports.
+  - `fallback_index`: optional 0-based fallback index among non-surface ports (applies only when `match` is empty or within the same USB card matched by another role).
   - `consume`: `1` claims inbound packets exclusively for the controller (never double-triggering `MidiIo`, while preserving per-port/per-channel Note-Off, All-Notes-Off, and Thru cleanup); `0` observes packets without blocking normal performance input.
 - `[cc.<role>.<channel|any>.<0..127>]` and `[note.<role>.<channel|any>.<0..127>]`:
-  - `action`: `knob_turn`, `knob_set`, `wheel`, `shift`, `press`.
+  - `action`: `knob_turn`, `knob_set`, `wheel`, `shift`, `press` (`knob_turn` requires a relative `mode`).
   - `index`: 0-based encoder index (`K1..KN`; indices past the visible slot count stay unmapped).
   - `mode`: `abs`, `rel_twos` (1..63 = +v, 65..127 = v-128), `rel_signbit` (bit 6 sign, bits 0..5 magnitude), `rel_bin_offset` (v - 64).
   - `layer`: `default` or `mixer`.
@@ -68,11 +68,11 @@ control = play
 ## UI Feedback & Safety Boundary
 - **Off-strip header feedback (matching Melodee's fader):** Adjusting a parameter currently shown on `K1–K3` highlights its K card directly. Adjusting an off-strip parameter (e.g., Shift-row without holding Shift, `K4..KN` on Plugin Edit, or Track Volume) flashes `[K#] PARAM  VALUE` + a 2 px gauge in the header for 1500 ms.
 - **Privileged pages blocked:** External controllers cannot mutate `Settings`, `System`, `MidiConfig`, `CardAccess`, `UsbDevice`, `Network`, `Name`, `Exit`, or confirmation dialogs.
-- **RT-safe:** All INI parsing, `.so` loading, and callbacks run strictly on the non-RT service thread. The MIDI thread only touches fixed-capacity POD ring buffers with zero heap allocation.
+- **Low-overhead MIDI path:** All INI parsing, `.so` loading, and callbacks run strictly on the non-RT service thread. The MIDI thread only touches fixed-capacity POD ring buffers with zero heap allocation and short bounded locks.
 
 ## Native C ABI (`src/melodee/controllers/controller_abi.h`)
 
-Because the MPC Sample SD card is mounted `noexec`, Melodee copies `<driver>.so` into `/run/melodee-controllers/` (falling back to `/tmp/melodee-controllers/`) before calling `dlopen(..., RTLD_NOW | RTLD_LOCAL)`.
+Because the MPC Sample SD card is mounted `noexec`, Melodee copies `<driver>.so` into a private `0700` directory (`/run/melodee-controllers-<uid>/`, falling back to `/tmp/melodee-controllers-<uid>/`) before calling `dlopen(..., RTLD_NOW | RTLD_LOCAL)`. All `MelodeeControllerDriverV1` callbacks run on the service thread; drivers must invoke `MelodeeControllerHostV1` functions synchronously from inside those callbacks (never from background threads).
 
 Export a single C symbol:
 
