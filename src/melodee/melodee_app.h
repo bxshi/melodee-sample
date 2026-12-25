@@ -3,6 +3,7 @@
 #pragma once
 #include "melodee/console/console.h"
 #include "melodee/console/frame.h"
+#include "melodee/controllers/controller_bridge.h"
 #include "melodee/move/move_layer.h"
 #include "melodee/shell/screen_reader.h"
 #include "melodee/move_screens/screen.h"
@@ -65,7 +66,21 @@ public:
     std::string command_names() const override { return "melodee-press, melodee-midi, melodee-update, melodee-print, melodee-freeze, melodee-unfreeze, melodee-autosample, melodee-usb-input, melodee-usb-host, melodee-console"; }
     std::string status() const override;
     bool claims_wheel_push() const override { return true; }
-    bool finished() const override { return shell.leaving() || power_off_failed.load(); }
+    bool finished() const override {
+        if (!shell.leaving() && !power_off_failed.load()) return false;
+        // Wait for service() to run controllers.shutdown() (with a 150 ms safety fallback).
+        if (!controllers_stopped.load(std::memory_order_acquire)) {
+            uint32_t expected = 0;
+            const uint32_t now = now_ms() ? now_ms() : 1;
+            exit_requested_at.compare_exchange_strong(expected, now, std::memory_order_acq_rel);
+            const uint32_t requested = exit_requested_at.load(std::memory_order_acquire);
+            return now_ms() - requested >= 150;
+        }
+        // Let the MIDI thread drain queued onDisconnect cleanup packets (up to 50 ms).
+        if (controllers.has_pending_outbound() &&
+            now_ms() - controllers_stopped_at.load(std::memory_order_acquire) < 50) return false;
+        return true;
+    }
 
 private:
     uint32_t now_ms() const;
@@ -78,6 +93,10 @@ private:
     melodee::Shell shell;
     melodee::console::Console console {shell}; // a game controller's NAV and LIVE (melodee/console/), on the shell
     melodee::move::MoveLayer move_layer {shell}; // Ableton Move's controls (melodee/move/), on the shell
+    melodee::controllers::ControllerBridge controllers;
+    std::atomic<bool> controllers_stopped {false};
+    std::atomic<uint32_t> controllers_stopped_at {0};
+    mutable std::atomic<uint32_t> exit_requested_at {0}; // external USB MIDI controller plugins (Melodee/Controllers/)
     std::atomic<bool> console_home {false};    // the screen found a panel with room: the MIDI thread opens the home once
     bool console_homed = false;                // screen thread: asked already
     melodee::SampleLibrary library; // service thread: files on the card
