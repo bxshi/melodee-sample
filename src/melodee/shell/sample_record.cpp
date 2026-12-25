@@ -372,8 +372,10 @@ void Context::record_tick(uint32_t at) {
         }
     }
     if (settings_save_at && at >= settings_save_at) {
+        const uint64_t mount_id = settings_save_mount_id;
         settings_save_at = 0;
-        if (store) store->save_settings(ui.settings.text());
+        settings_save_mount_id = 0;
+        if (store) store->save_settings(ui.settings.text(), mount_id);
     }
     // A take armed and let go before it recorded: its slot is free again.
     if (ui.rec_slot >= 0 && host.recorder().state() == State::Idle && host.recorder().frames() == 0 && at - rec_armed_at > 100) {

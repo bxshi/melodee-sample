@@ -392,15 +392,110 @@ void Shell::lights(SurfaceLights& lights, uint32_t now) {
         context_.user_sounds = std::move(v.sounds);
     }
     ui_.user_sound_count = uint16_t(context_.user_sound_count(project_->tracks[ui_.track].engine));
-    // Melodee's settings, once the card's file has been read.
-    if (store_ && !settings_loaded && store_->generation() != settings_seen) {
-        settings_seen = store_->generation();
-        ProjectStore::View v;
-        store_->view(v);
-        if (v.settings_read) {
-            ui_.settings.read(v.settings); settings_loaded = true; context_.send_click(); context_.send_repeat_velocity(); context_.send_mute_kind(); context_.send_slice_fade();
-            main_volume_from_settings();
-            if (ui_.settings.usage_log) context_.usage.start(now, (long long)std::time(nullptr), melodee_version(), ui_.settings.full_features);
+    // Melodee's settings, once the card's file has been read (and usb_host_boot after card return or web file changes).
+    if (store_) {
+        const uint64_t sgen = store_->settings_generation();
+        if (!settings_loaded && sgen != settings_seen) {
+            settings_seen = sgen;
+            ProjectStore::View v;
+            store_->view(v);
+            if (v.settings_read) {
+                card_returned_sync_ = false;
+                Settings disk;
+                disk.read(v.settings);
+                const bool keep_boot_cleared = ui_.usb_host_boot_user_cleared;
+                const bool keep_port_user_set = ui_.usb_port_user_set;
+                const uint8_t keep_usb_port = ui_.settings.usb_port;
+                ui_.settings.read(v.settings);
+                if (keep_boot_cleared) {
+                    ui_.settings.usb_host_boot = false;
+                    if (v.usb_host_boot) {
+                        ui_.usb_boot_clear_mount_id = v.mount_id;
+                        store_->clear_usb_host_boot(v.mount_id);
+                    } else {
+                        ui_.usb_host_boot_user_cleared = false;
+                        ui_.usb_boot_clear_mount_id = 0;
+                        settings_retry_at_ = 0;
+                    }
+                } else {
+                    ui_.settings.usb_host_boot = disk.usb_host_boot;
+                }
+                if (keep_port_user_set) ui_.settings.usb_port = keep_usb_port;
+                settings_loaded = true;
+                context_.send_click();
+                context_.send_repeat_velocity();
+                context_.send_mute_kind();
+                context_.send_slice_fade();
+                main_volume_from_settings();
+                if (!keep_port_user_set) apply_usb_host_boot();
+                if (ui_.settings.usage_log) context_.usage.start(now, (long long)std::time(nullptr), melodee_version(), ui_.settings.full_features);
+            }
+        } else if (settings_loaded && (sgen != settings_seen || (card_returned_sync_ && sgen > card_returned_after_gen_))) {
+            const bool from_card_return = card_returned_sync_ && sgen > card_returned_after_gen_;
+            card_returned_sync_ = false;
+            settings_seen = sgen;
+            ProjectStore::View v;
+            store_->view(v);
+            if (!v.settings_read || v.mount_id == 0) {
+                ui_.usb_host_boot_user_cleared = false;
+                ui_.usb_boot_clear_mount_id = 0;
+                settings_retry_at_ = 0;
+                ui_.settings.usb_host_boot = false;
+            } else {
+                Settings disk;
+                disk.read(v.settings);
+                if (ui_.usb_boot_clear_mount_id != 0 && v.mount_id != ui_.usb_boot_clear_mount_id) {
+                    ui_.usb_host_boot_user_cleared = false;
+                    ui_.usb_boot_clear_mount_id = 0;
+                    settings_retry_at_ = 0;
+                    ui_.settings.usb_host_boot = disk.usb_host_boot;
+                } else if (!from_card_return || ui_.usb_role_rev == card_returned_usb_rev_) {
+                    if (ui_.usb_host_boot_user_cleared) {
+                        if (disk.usb_host_boot) {
+                            ui_.settings.usb_host_boot = false;
+                            ui_.usb_boot_clear_mount_id = v.mount_id;
+                            store_->clear_usb_host_boot(v.mount_id);
+                        } else {
+                            ui_.settings.usb_host_boot = false;
+                            ui_.usb_host_boot_user_cleared = false;
+                            ui_.usb_boot_clear_mount_id = 0;
+                            settings_retry_at_ = 0;
+                        }
+                    } else {
+                        ui_.settings.usb_host_boot = disk.usb_host_boot;
+                    }
+                }
+            }
+        }
+        const uint64_t saves_ok = store_->settings_saves_ok();
+        if (saves_ok != settings_saves_ok_seen) {
+            settings_saves_ok_seen = saves_ok;
+            if (ui_.usb_host_boot_user_cleared) {
+                ProjectStore::View v;
+                store_->view(v);
+                if (!v.usb_host_boot && (ui_.usb_boot_clear_mount_id == 0 || v.mount_id == ui_.usb_boot_clear_mount_id)) {
+                    ui_.usb_host_boot_user_cleared = false;
+                    ui_.usb_boot_clear_mount_id = 0;
+                    settings_retry_at_ = 0;
+                }
+            }
+        }
+        const uint64_t write_errs = store_->settings_write_errors();
+        if (write_errs != settings_write_errors_seen) {
+            settings_write_errors_seen = write_errs;
+            context_.notice(ui::Icon::Ban, "Card write failed");
+            if (ui_.usb_host_boot_user_cleared) settings_retry_at_ = std::max<uint32_t>(now, 1) + settings_retry_ms;
+        }
+        if (ui_.usb_host_boot_user_cleared && settings_retry_at_ && int32_t(now - settings_retry_at_) >= 0) {
+            settings_retry_at_ = 0;
+            ProjectStore::View v;
+            store_->view(v);
+            if (!v.settings_read || v.mount_id == 0 || (ui_.usb_boot_clear_mount_id != 0 && v.mount_id != ui_.usb_boot_clear_mount_id) || !v.usb_host_boot) {
+                ui_.usb_host_boot_user_cleared = false;
+                ui_.usb_boot_clear_mount_id = 0;
+            } else {
+                store_->clear_usb_host_boot(v.mount_id);
+            }
         }
     }
     // Issue 201: a project saved in SEQ opens there. At start its settings come after it, and they say which page that is

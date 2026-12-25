@@ -91,6 +91,12 @@ public:
     }
     bool external_button(SurfaceButton b, bool pressed, uint32_t now_ms, bool cancel_only = false);
     void external_wheel(int delta, bool with_shift, uint32_t now_ms, const std::function<bool(const UiState&)>& allowed);
+    void notify_card_returned(uint64_t after_settings_gen) {
+        std::lock_guard<std::mutex> guard(lock);
+        card_returned_after_gen_ = after_settings_gen;
+        card_returned_usb_rev_ = ui_.usb_role_rev;
+        card_returned_sync_ = true;
+    }
     void midi(const MidiPortInfo& port, const MidiPacket& packet, uint32_t now_ms);
     void midi_lost();
     void midi_output(MidiOutput& out, MidiIo::Clock::time_point now, uint32_t now_ms);
@@ -302,8 +308,18 @@ private:
     std::string update_offer; // MIDI thread: offered version, waiting until playback stops
     void update_tick();       // MIDI thread, from lights(): update question, install start, progress
     MidiIo midi_io;
-    unsigned store_seen = ~0u, settings_seen = ~0u, sounds_seen = ~0u;
+    unsigned store_seen = ~0u, sounds_seen = ~0u;
+    uint64_t settings_seen = ~uint64_t(0);
     bool settings_loaded = false;
+    bool usb_host_boot_applied = false;
+    bool card_returned_sync_ = false;
+    uint64_t card_returned_after_gen_ = 0;
+    uint32_t card_returned_usb_rev_ = 0;
+    uint64_t settings_write_errors_seen = 0;
+    uint64_t settings_saves_ok_seen = 0;
+    uint32_t settings_retry_at_ = 0;
+    static constexpr uint32_t settings_retry_ms = 2000;
+    void apply_usb_host_boot();
     bool open_seq_ = false; // the project just loaded was saved in SEQ (issue 201)
     int leave_after_save = -1; // the save (its number, Context::save_state(); 0 none) to wait for before leaving; -1 not leaving
     bool off_after_save = false; // and then turn the MPC off instead of starting the stock app

@@ -150,7 +150,8 @@ public:
     void new_folder();
     void open_at_start(const std::string& path);
     void opened(const std::string& path);   // the project now open, from its file: the one to resume at the next start
-    void save_settings(const std::string& text); // Melodee's settings (shell/settings.h), kept with the start project
+    void save_settings(const std::string& text, uint64_t target_mount_id = 0); // Melodee's settings (shell/settings.h), kept with the start project
+    void clear_usb_host_boot(uint64_t target_mount_id = 0); // removes only usb_host_boot= lines from Melodee/settings on the matching mount
     void rename(const std::string& path, const std::string& name); // a project, in its folder
     void save_sound(const std::string& name, std::vector<uint8_t> bytes); // Melodee/Sounds/<name>.mlds
     void append_usage(const std::string& file, const std::string& text); // Melodee/Usage/<file> (shell/usage_log.h)
@@ -208,7 +209,7 @@ public:
     // Any thread, before the threads start too: where projects live, $MELODEE_PROJECTS or Melodee/Projects on
     // the first card among `storage`'s mounts (empty with none), and the settings file beside them,
     // Melodee/settings: its start= and last= lines, and the rest, which Settings::read() takes.
-    struct SettingsFile { std::string start, last, settings; };
+    struct SettingsFile { std::string start, last, settings; bool usb_host_boot = false; };
     static std::string projects_root(const std::vector<StorageSpace>& storage);
     // Any thread: the app's own folder (shell/app_profile.h card_folder) on the first card, where its crash reports
     // and usage logs go: Melodee/ (empty with no card); with $MELODEE_PROJECTS, the folder that holds it.
@@ -230,16 +231,25 @@ public:
         std::string message;             // the last thing that went wrong, if anything
         std::string settings;            // the settings file's lines but the start one
         bool settings_read = false;      // the card's settings file has been read (or found missing)
+        bool mount_checked = false;      // true after service() has checked storage mounts at least once
+        uint64_t mount_id = 0;           // monotonic mount token (0 when no card is mounted)
+        uint64_t settings_gen = 0;       // bumps only when settings are read/updated (not unrelated project scans)
+        bool usb_host_boot = false;      // card-local usb_host_boot=1 state on disk
+        uint64_t settings_write_errors = 0; // monotonic count of failed/dropped settings writes
+        uint64_t settings_saves_ok = 0;     // monotonic count of confirmed settings writes
         std::vector<UserSound> sounds;   // Melodee/Sounds, by name
         std::vector<std::string> folders; // every folder under the root, relative ("Live/Set 1"), by name
     };
     void view(View& out) const;
     unsigned generation() const { return changes.load(std::memory_order_acquire); }
+    uint64_t settings_generation() const { return settings_gen_.load(std::memory_order_acquire); }
+    uint64_t settings_write_errors() const { return settings_errs_.load(std::memory_order_acquire); }
+    uint64_t settings_saves_ok() const { return settings_ok_.load(std::memory_order_acquire); }
     unsigned saves() const { return saved.load(std::memory_order_acquire); }
 
 private:
     struct Request {
-        enum class Kind : uint8_t { List, Find, Save, SaveCopy, Pad, Load, Duplicate, Remove, NewFolder, OpenAtStart, Opened, Settings, Rename, SaveSound, Move, ExportMpc3, Usage, ExportLive, NewStock, SaveTemp, Settle, Relink, Star, Unlist } kind;
+        enum class Kind : uint8_t { List, Find, Save, SaveCopy, Pad, Load, Duplicate, Remove, NewFolder, OpenAtStart, Opened, Settings, ClearUsbHostBoot, Rename, SaveSound, Move, ExportMpc3, Usage, ExportLive, NewStock, SaveTemp, Settle, Relink, Star, Unlist } kind;
         std::string path;
         std::vector<uint8_t> bytes;
         std::string from = {}; // Save: the project's file before (Save As), whose prints come along; ExportMpc3, ExportLive: its file
@@ -255,6 +265,7 @@ private:
         bool replace = false;    // Save: over another project (issue 183), whose samples are not this one's
         std::string makes = {};  // Save, Rename, Move: the project file it is about to make (taken())
         unsigned moves_seen = 0; // the moves take_moves() had handed over when it was asked
+        uint64_t mount_id = 0;   // Settings, ClearUsbHostBoot: mount token captured when enqueued (0 = any)
     };
     // Issue 90: the copies a save's project names made in its folder; false when a copy could not be made. The files no
     // slot names are taken out by prune_samples(), only once the project's file is written.
@@ -310,9 +321,14 @@ private:
     void start_relink(Request& request);        // service thread
     void start_export(Request& request);        // service thread
     std::string root, folder, start, settings;  // service thread
+    std::string pending_settings_;              // service thread: last requested settings not yet confirmed on disk
+    bool has_pending_settings_ = false;
+    bool card_usb_host_boot_ = false;           // service thread: card-local usb_host_boot=1 currently on disk
+    uint64_t mount_id_ = 0, next_mount_id_ = 0; // service thread
     std::string own;                            // service thread: own_root()
     std::string last;                           // service thread: the project last opened or saved
     void remember(const std::string& path);     // service thread: `last`, written to the card when it changes
+    bool write_settings_text(const std::string& candidate, std::error_code& error);
     void write_settings(std::error_code& error);
     // Issue 182, service thread: STARRED and RECENT, read as the card is found.
     std::vector<std::string> starred, recent;
@@ -337,6 +353,7 @@ private:
     std::vector<ProjectFound> found; // under `lock`: FIND's list until take_found()
     bool found_ready = false;
     std::atomic<unsigned> changes {0}, saved {0};
+    std::atomic<uint64_t> settings_gen_ {0}, settings_errs_ {0}, settings_ok_ {0};
     std::atomic<unsigned> load_count {0};
     std::atomic<bool> overview_used {false}; // use_overview()
 };
