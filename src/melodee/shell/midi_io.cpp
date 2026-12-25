@@ -225,12 +225,16 @@ void MidiIo::receive(Context& c, const MidiPortInfo& port, const MidiPacket& pac
         }
     }
     c.midi_echo = echo;
-    if (config.thru && config_port && !echo && thru_count < thru.size()) {
-        thru[thru_count++] = packet;
+    if (config.thru && config_port && !echo) {
+        if (thru_count < thru.size()) {
+            thru[thru_count++] = packet;
+            if (channel_message && m.isNoteOn()) {
+                claim_ledger_.record_thru_note_on(port.address, unsigned(m.getChannel()), m.getNoteNumber());
+            }
+        }
         if (channel_message) {
             const unsigned ch = unsigned(m.getChannel());
-            if (m.isNoteOn()) claim_ledger_.record_thru_note_on(port.address, ch, m.getNoteNumber());
-            else if (m.isNoteOff(true)) claim_ledger_.clear_thru_note(port.address, ch, m.getNoteNumber());
+            if (m.isNoteOff(true)) claim_ledger_.clear_thru_note(port.address, ch, m.getNoteNumber());
             else if (m.isAllNotesOff() || m.isAllSoundOff()) claim_ledger_.clear_thru_channel(port.address, ch);
         }
     }

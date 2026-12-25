@@ -20,13 +20,13 @@ public:
     static constexpr size_t max_tracked_ports = 32;
 
     void record_thru_note_on(std::string_view address, unsigned ch_1based, int key) {
-        if (key < 0 || key >= 128) return;
+        if (key < 0 || key >= 128 || ch_1based < 1 || ch_1based > 16) return;
         const unsigned ch_idx = (ch_1based - 1u) & 15u;
         if (auto* ph = find(address, true)) ph->thru_notes[ch_idx].set(size_t(key));
     }
 
     void clear_thru_note(std::string_view address, unsigned ch_1based, int key) {
-        if (key < 0 || key >= 128) return;
+        if (key < 0 || key >= 128 || ch_1based < 1 || ch_1based > 16) return;
         const unsigned ch_idx = (ch_1based - 1u) & 15u;
         if (auto* ph = find(address, false)) {
             ph->thru_notes[ch_idx].reset(size_t(key));
@@ -35,6 +35,7 @@ public:
     }
 
     void clear_thru_channel(std::string_view address, unsigned ch_1based) {
+        if (ch_1based < 1 || ch_1based > 16) return;
         const unsigned ch_idx = (ch_1based - 1u) & 15u;
         if (auto* ph = find(address, false)) {
             ph->thru_notes[ch_idx].reset();
@@ -44,9 +45,10 @@ public:
 
     void record_local_note_on(std::string_view address, unsigned track, int key, unsigned ch_1based, bool echoed) {
         if (track >= track_count || key < 0 || key >= 128 || ch_1based < 1 || ch_1based > 16) return;
+        const std::string_view norm = normalize_address(address);
         // A newer NoteOn on another port supersedes previous ownership of (track, key).
         for (auto& slot : slots_) {
-            if (slot.used && address != slot.address && slot.held[track][size_t(key)] != 0) {
+            if (slot.used && norm != slot.address && slot.held[track][size_t(key)] != 0) {
                 slot.held[track][size_t(key)] = 0;
                 reclaim_if_empty(slot);
             }
@@ -157,16 +159,20 @@ private:
         std::array<std::bitset<128>, 16> thru_notes {};
     };
 
+    static std::string_view normalize_address(std::string_view address) {
+        return address.substr(0, sizeof(PortHeld::address) - 1);
+    }
+
     PortHeld* find(std::string_view address, bool create) {
+        const std::string_view norm = normalize_address(address);
         PortHeld* free_slot = nullptr;
         for (auto& slot : slots_) {
-            if (slot.used && address == slot.address) return &slot;
+            if (slot.used && norm == slot.address) return &slot;
             if (!slot.used && !free_slot) free_slot = &slot;
         }
         if (!create || !free_slot) return nullptr;
-        const size_t len = std::min(address.size(), sizeof(free_slot->address) - 1);
-        if (len > 0) std::memcpy(free_slot->address, address.data(), len);
-        free_slot->address[len] = '\0';
+        if (!norm.empty()) std::memcpy(free_slot->address, norm.data(), norm.size());
+        free_slot->address[norm.size()] = '\0';
         free_slot->used = true;
         for (auto& row : free_slot->held) row.fill(0);
         for (auto& bs : free_slot->thru_notes) bs.reset();
