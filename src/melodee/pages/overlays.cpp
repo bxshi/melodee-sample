@@ -5,8 +5,8 @@
 // rates, the Shift + K cards while Shift is held, and the Exit sheet after a
 // short press of Power; and over all of them the place bar.
 #include "melodee/pages/pages.h"
-#include "melodee/move_screens/common.h"
 #include "melodee/shell/bindings.h"
+#include "melodee/shell/fader_job.h"
 #include "melodee/shell/screen_view.h"
 #include "melodee/shell/key_marks.h"
 #include "melodee/shell/levels_keys.h"
@@ -214,13 +214,28 @@ void draw_controller_knob_header(Paint& p, const Snapshot& s) {
         val = juce::String::fromUTF8(s.ui.controller_knob_value);
         fill = std::clamp(s.ui.controller_knob_fill, 0.0f, 1.0f);
         bipolar = s.ui.controller_knob_bipolar;
-    } else if (const auto t = move_screens::touched(s); t.knob > 0) {
-        param = t.card.label;
-        val = t.card.value + (t.card.unit.isNotEmpty() ? " " + t.card.unit : juce::String());
-        fill = std::clamp(t.card.fill, 0.0f, 1.0f);
-        bipolar = t.card.bipolar;
     } else {
-        return;
+        Binding b {};
+        const int idx = int(s.ui.controller_knob);
+        if (const auto play = pad_play_knobs(s.project, s.ui); play.on && idx >= 0 && idx < 8) {
+            b = play.knobs[size_t(idx)];
+        } else if (idx >= 0 && idx < 6) {
+            b = page_bindings(s.project, s.ui, s.pattern, idx >= 3)[size_t(idx % 3)];
+        } else if (idx == 6) {
+            b = fader_job(s.project, s.ui).binding;
+        }
+        if (!b.bound()) return;
+        if (s.ui.controller_knob_kind != 0 &&
+            (uint8_t(b.kind) != s.ui.controller_knob_kind || b.id != s.ui.controller_knob_id)) {
+            return;
+        }
+        KnobCard card;
+        card.fill = b.fraction();
+        describe_card(s, b, card);
+        param = card.label;
+        val = card.value + (card.unit.isNotEmpty() ? " " + card.unit : juce::String());
+        fill = std::clamp(card.fill, 0.0f, 1.0f);
+        bipolar = card.bipolar;
     }
 
     auto c = colour_of(s);
