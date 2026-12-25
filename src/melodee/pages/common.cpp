@@ -204,6 +204,7 @@ std::array<ui::KnobCard, 3> cards_of(const Snapshot& s) {
     if (s.ui.page == PageId::FaderPage)
         if (auto job = fader_job(s.project, s.ui); job.source == FaderJob::Source::Target) followed = job.binding;
     int moved = fader_card(s); // the fader just moved this card's value: it says so, not a card of the fader's own
+    int ext_moved = controller_knob_card(s); // an external controller moved this visible K1-K3 card
     for (unsigned n = 0; n < 3; ++n) {
         const auto& b = bindings[n];
         auto& c = cards[n];
@@ -234,7 +235,7 @@ std::array<ui::KnobCard, 3> cards_of(const Snapshot& s) {
         if (pot.position >= 0 && !pot.engaged && pot.bound == b.key(s.ui.track)) {
             c.state = ui::KnobCard::State::Pickup;
             c.pot = pot.position / 127.0f;
-        } else if (s.ui.turning == int(n) && s.now - s.ui.turned_at < 1500) {
+        } else if ((s.ui.turning == int(n) && s.now - s.ui.turned_at < 1500) || int(n) == ext_moved) {
             c.state = ui::KnobCard::State::Turning;
         } else {
             c.state = ui::KnobCard::State::Rest;
@@ -258,6 +259,14 @@ bool fader_moved(const Snapshot& s) {
 int fader_card(const Snapshot& s) {
     if (!fader_moved(s) || s.ui.shift) return -1; // Shift shows the cards' second jobs: the header says it
     return fader_twin(fader_job(s.project, s.ui), page_bindings(s.project, s.ui, s.pattern));
+}
+
+bool controller_knob_moved(const Snapshot& s) {
+    return controller_knob_moved(s.ui, s.now);
+}
+
+int controller_knob_card(const Snapshot& s) {
+    return controller_knob_card(s.project, s.ui, s.pattern, s.now);
 }
 
 // A card's label, value and unit for a Binding (the knob strip, the fader's card).

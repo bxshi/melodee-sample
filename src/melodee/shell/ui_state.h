@@ -766,6 +766,16 @@ struct UiState {
     // A knob of a page where all eight turn a value (pad_play_knobs(), shell/bindings.h): the last turned, 0-7, and when.
     int8_t knob_turned = -1;
     uint32_t knob_turned_at = 0;
+    // External controller knob feedback: highlights a matching visible K1-K3 card, or flashes in the
+    // 320x240 header for 1500 ms when the edited parameter is off-strip (matching the fader rule).
+    int8_t controller_knob = -1;
+    uint32_t controller_knob_at = 0;
+    char controller_knob_label[24] {};
+    char controller_knob_value[24] {};
+    float controller_knob_fill = 0.0f;
+    bool controller_knob_bipolar = false;
+    uint8_t controller_knob_kind = 0; // Binding::Kind of the adjusted control (0 none)
+    int32_t controller_knob_id = 0;   // Binding::id (e.g. plugin_binding(entry, shown))
     // Record's input rows for a device's wheel (shell/input_rows.h): the row in hand (source, gain, monitor, start,
     // length), and whether the wheel turns its value (gain and start, after a push) instead of moving.
     uint8_t record_row = 0;

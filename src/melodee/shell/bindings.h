@@ -209,6 +209,27 @@ PlayKnobs pad_play_knobs(const Project& project, const UiState& ui);
 // for multi-knob controllers so K1-K6 map 1:1 to the 2x3 arc grid on screen instead of repeating K1-K3.
 struct PluginWindowKnobs { bool on = false; std::array<Binding, 6> knobs {}; };
 PluginWindowKnobs plugin_window_knobs(const Project& project, const UiState& ui, const Pattern& pattern);
+// External controller knob moved in the last 1.5 s, and the visible K1-K3 card it matches (or -1 when off-strip).
+inline bool controller_knob_moved(const UiState& ui, uint32_t now) {
+    return ui.controller_knob >= 0 && ui.controller_knob_at && now >= ui.controller_knob_at &&
+           now - ui.controller_knob_at < 1500;
+}
+inline int controller_knob_card(const Project& project, const UiState& ui, const Pattern& pattern, uint32_t now) {
+    if (!controller_knob_moved(ui, now)) return -1;
+    const auto bindings = page_bindings(project, ui, pattern);
+    if (ui.controller_knob_kind != 0) {
+        for (unsigned n = 0; n < 3; ++n) {
+            if (bindings[n].bound() && uint8_t(bindings[n].kind) == ui.controller_knob_kind &&
+                bindings[n].id == ui.controller_knob_id)
+                return int(n);
+        }
+        return -1;
+    }
+    if (!ui.controller_knob_label[0] && !ui.shift && ui.controller_knob < 3 &&
+        bindings[size_t(ui.controller_knob)].bound())
+        return int(ui.controller_knob);
+    return -1;
+}
 // The page's own cards, and its Shift row (unbound where a card has none).
 std::array<Binding, 3> base_bindings(const Project& project, const UiState& ui, const Pattern& pattern);
 std::array<Binding, 3> shift_bindings(const Project& project, const UiState& ui, const Pattern& pattern);

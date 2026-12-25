@@ -43,6 +43,9 @@ FaderShown fader_shown(const Snapshot& s);
 // and the K card it moved (shell/fader_job.h fader_twin), or -1: none shows the value, or Shift is held.
 bool fader_moved(const Snapshot& s);
 int fader_card(const Snapshot& s);
+// External controller knob moved in the last 1.5 s, and the visible K1-K3 card it matches (or -1 when off-strip).
+bool controller_knob_moved(const Snapshot& s);
+int controller_knob_card(const Snapshot& s);
 // midi-track A (round 2): a MIDI track's route as Stage and Edit draw it in x, y, w, h: the track, its port and the
 // instrument as glyphs on one line, notes travelling along it as they go out, the instrument's name, and the last
 // notes sent as a roll underneath (four seconds, newest on the right). Port and channel are the cards'.

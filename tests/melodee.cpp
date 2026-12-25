@@ -7637,6 +7637,28 @@ void stage() {
         ui.plugin_panel.screen_set.sets = 0;
         ui.plugin_panel.window_rows = 0;
         CHECK(!plugin_window_knobs(*project, ui, pattern).on);
+
+        // External knob feedback matches the fader rule: on-strip highlights K1-K3, off-strip returns -1 for header.
+        ui.plugin_panel.status = PluginStatus::Ready;
+        ui.plugin_panel.window_first = 0;
+        ui.plugin_panel.window_rows = 2;
+        ui.plugin_panel.row = 0;
+        for (unsigned i = 0; i < 6; ++i) {
+            ui.plugin_panel.window[i] = {};
+            ui.plugin_panel.window[i].used = true;
+            if (i < 3) ui.plugin_panel.params[i] = ui.plugin_panel.window[i];
+        }
+        ui.controller_knob = 1;
+        ui.controller_knob_at = 900;
+        ui.controller_knob_kind = uint8_t(Binding::Kind::PluginParam);
+        ui.controller_knob_id = plugin_binding(ui.plugin_panel.entry, 1);
+        CHECK(controller_knob_moved(ui, 1000) && controller_knob_card(*project, ui, pattern, 1000) == 1); // visible K2 -> card highlight
+        ui.controller_knob = 4;
+        ui.controller_knob_id = plugin_binding(ui.plugin_panel.entry, 4);
+        CHECK(controller_knob_moved(ui, 1000) && controller_knob_card(*project, ui, pattern, 1000) == -1); // off-strip K5 -> header overlay
+        CHECK(!controller_knob_moved(ui, 2500) && controller_knob_card(*project, ui, pattern, 2500) == -1); // expired after 1500 ms
+        ui.controller_knob = -1;
+        ui.controller_knob_at = 0;
     }
     ui.plugin_panel = {};
 
