@@ -78,7 +78,11 @@ void stop_stock_web_server() {
 
 
 // Screen Mirror's thread is the runtime's: its rule (usb_lease()) reads what goes next.
-MelodeeApp::~MelodeeApp() { set_mirror_access({}); }
+MelodeeApp::~MelodeeApp() {
+    shell.set_controller_filter({});
+    controllers.shutdown();
+    set_mirror_access({});
+}
 
 MelodeeApp::MelodeeApp()
     : shell(host), library(host), plugins(host), printer(&library), frame(std::make_unique<melodee::Snapshot>()) {
@@ -114,6 +118,10 @@ MelodeeApp::MelodeeApp()
     // MIDI played by hand goes out as the audio thread emits it, not at the MIDI loop's next pass.
     host.set_hand_waker([](void* app) { static_cast<MelodeeApp*>(app)->session().wake_midi(); }, this);
     shell.context().live_wake = [this] { session().wake_midi(); };
+    controllers.set_wake_midi([this] { session().wake_midi(); });
+    shell.set_controller_filter([this](const MidiPortInfo& port, const MidiPacket& packet) {
+        return controllers.on_midi(port, packet);
+    });
     // The card's settings now, not first on the service thread: the runtime opens the audio device with
     // audio_format() as it starts, and Settings' rate from that first open spares a reopen moments later
     // (the codec powered down and up again, its mute shut a second, and the USB-C gadget rebound twice).
@@ -277,6 +285,7 @@ void MelodeeApp::midi_output(MidiOutput& out, Clock::time_point now) {
         { std::lock_guard<std::mutex> lock(machine.usb_lock); names = machine.usb_cards; }
         shell.usb_cards(names, now_ms());
     }
+    controllers.pump_midi(shell, out, now_ms());
     shell.midi_output(out, now, now_ms());
 }
 
@@ -362,6 +371,7 @@ void MelodeeApp::lights(SurfaceLights& lights, Clock::time_point) {
     console.tick(now_ms()); // held keys repeat, held sticks scroll
     move_layer.tick(now_ms()); // the Move's holds that came due
     shell.lights(lights, now_ms());
+    shell.view([&](const melodee::Context&) { controllers.publish_pads(shell.pads_lit()); return 0; });
 }
 
 void MelodeeApp::move_lights(MoveLights& lights, Clock::time_point) { move_layer.lights(lights, now_ms()); }
@@ -724,6 +734,7 @@ MelodeeApp::Shows MelodeeApp::prepare_screen(uint32_t now) {
         m.usb_out_peak = host_out_peak.exchange(0, std::memory_order_relaxed);
     }
     show_track_colours(frame->project); // issue 69: the colour each track shows, as this frame's project has them
+    controllers.publish_snapshot(*frame, now);
     ui::use_palette(frame->ui.settings.palette); // Settings > SCREEN: the colours and the face this frame is drawn in
     ui::use_face(ui::palette().face >= 0 ? unsigned(ui::palette().face) : frame->ui.settings.font); // LCD sets its own
     return Shows::Page;
@@ -877,6 +888,16 @@ void MelodeeApp::service(Hardware& hardware) {
         store.service(hardware);
     }
     modules_service(hardware);
+    if (shell.leaving() || shell.powering_off()) {
+        if (!controllers_stopped.load(std::memory_order_acquire)) {
+            controllers.shutdown();
+            controllers_stopped_at.store(now_ms(), std::memory_order_release);
+            controllers_stopped.store(true, std::memory_order_release);
+            session().wake_midi();
+        }
+    } else {
+        controllers.service(hardware, library.card(), now_ms());
+    }
     // POWER OFF on the Exit sheet, once the project is saved; if the MPC will not turn off, the stock app instead. A
     // device whose power key asks (Ableton Move) is answered yes, and turns itself off.
     if (shell.powering_off() && !power_off_asked) {
@@ -1060,7 +1081,7 @@ std::string MelodeeApp::status() const {
          // The Move layer (melodee/move/): the last job it did, and the table's jobs it does not do yet.
          + " melodee_move_job=" + move_layer.last_job() + " melodee_move_missing=" + std::to_string(move_layer.jobs_missing())
          + " melodee_move_missing_last=" + move_layer.last_missing() + " melodee_move_bank=" + std::to_string(move_layer.bank()) + " melodee_exit=" + (shell.exit_shown() ? "1" : "0") + " melodee_voice=" + std::string(melodee::device_voice().state ? melodee::device_voice().state() : "none") + "/" + std::to_string(melodee::device_voice().said ? melodee::device_voice().said() : 0u) + " melodee_move_now=" + std::to_string(move_now_seen.load()) + " melodee_move_direct=" + std::to_string(host.notes_handed()) + "/" + std::to_string(host.handed_matched())
-         + " " + shell.summary();
+         + " " + controllers.status() + " " + shell.summary();
 }
 
 // Updates from the card (shell/update.h), using the base's drivers/sd_update.h and install/sd-update.sh.
