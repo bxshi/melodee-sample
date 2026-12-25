@@ -173,6 +173,9 @@ struct Settings {
     // USB-C port role: 0 off = gadget (peripheral, as the stock app) and 1 on = host. Changed in Settings'
     // SYSTEM door: and the new role is applied at once (shell/usb_host.cpp).
     uint8_t usb_port = 0;
+    // Opt-in persistence for USB host mode at boot (off by default; card-local usb_host_boot=1 in Melodee/settings,
+    // intentionally NOT emitted by Settings::text() so it never transfers across swapped SD cards).
+    bool usb_host_boot = false;
     // The USB DEVICE page (SYSTEM, DEVICES, Push): the audio device in use on the port while it is a USB host, and its
     // three cards: where the main mix plays (0 the jacks, 1 the device, 2 both), the device's out level after MAIN
     // VOLUME (-24..+6 dB) and the gain on what it sends in (-24..+24 dB). Kept per device name (usb_dev_kept, the
@@ -760,6 +763,7 @@ struct Settings {
             else if (key == "mirror_size") mirror_size = uint8_t(std::clamp(value, 0, int(ScreenMirror::size_count) - 1)); // 1920 x 1440 and up: 1280 x 960
             else if (key == "mirror_fps") mirror_fps = value >= 60 ? 60 : 30;
             else if (key == "scale_keys") scale_keys = value != 0;
+            else if (key == "usb_host_boot") usb_host_boot = value != 0;
             else if (key == "stock_levels_scale") stock_levels_scale = uint8_t(std::clamp(value, 0, 18));
             else if (key == "stock_fader_on") stock_fader_on = value != 0;
             else if (key == "stock_fader_target") stock_fader_target = uint8_t(std::clamp(value, 0, 6));

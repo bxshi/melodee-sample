@@ -5679,6 +5679,11 @@ void midi_and_sync() {
         Settings older; older.read("pad_response=2\n"); CHECK(!older.scale_keys);
         midi_row_set(set, track, ScaleKeysRow, 0); CHECK(!set.scale_keys);
         set.scale_keys = true; set.reset_factory(); CHECK(!set.scale_keys);
+        // usb_host_boot: off by default, card-local read-only flag, never emitted by Settings::text().
+        Settings boot_def; CHECK(!boot_def.usb_host_boot);
+        Settings boot_on; boot_on.read("usb_host_boot=1\n"); CHECK(boot_on.usb_host_boot);
+        CHECK(boot_on.text().find("usb_host_boot") == std::string::npos);
+        Settings boot_off; boot_off.read("pad_response=2\n"); CHECK(!boot_off.usb_host_boot);
     }
     // Scale on white keys: the white keys play the scale in order, C4 the root nearest it, black keys nothing.
     {

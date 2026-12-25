@@ -135,8 +135,36 @@ void Context::midi_panic() {
 }
 
 void Context::reset_settings() {
+    const bool had_port = ui.settings.usb_port != 0;
+    const bool had_boot = ui.settings.usb_host_boot;
     ui.settings.reset_factory();
-    if (store) store->save_settings(ui.settings.text());
+    uint64_t cur_mount = 0;
+    bool card_boot = false;
+    bool mount_checked = !store;
+    if (store) {
+        ProjectStore::View v;
+        store->view(v);
+        cur_mount = v.mount_id;
+        card_boot = v.usb_host_boot;
+        mount_checked = v.mount_checked;
+    }
+    if (had_port) {
+        ui.usb_port_user_set = true;
+        ++ui.usb_role_rev;
+        apply_usb_port();
+    }
+    if (cur_mount != 0 && (card_boot || had_boot)) {
+        ui.usb_host_boot_user_cleared = true;
+        ui.usb_boot_clear_mount_id = cur_mount;
+        store->clear_usb_host_boot(cur_mount);
+    } else if (store && !mount_checked) {
+        ui.usb_host_boot_user_cleared = true;
+        ui.usb_boot_clear_mount_id = 0;
+    } else {
+        ui.usb_host_boot_user_cleared = false;
+        ui.usb_boot_clear_mount_id = 0;
+    }
+    if (store) store->save_settings(ui.settings.text(), cur_mount);
     input_changed(); // Input Config's source and monitor as they come
     send_click();
     send_repeat_velocity();

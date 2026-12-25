@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 // Issue 170, the parts that need no port and no card: when a USB host role asked for is carried out
 // (shell/usb_host_plan.h), and the settings file written so that a hard reboot leaves it whole (shell/whole_file.h).
+#include "melodee/shell/usb_host_boot.h"
 #include "melodee/shell/usb_host_plan.h"
 #include "melodee/shell/whole_file.h"
 #include <algorithm>
@@ -139,9 +140,58 @@ static void whole_file(const fs::path& dir) {
     CHECK(write_whole(path.string(), after.data(), after.size()) && read(path) == after && synced.empty());
 }
 
+static void usb_host_boot_file(const fs::path& dir) {
+    { // Stripping preserves start=, last=, external lines, and reports the last usb_host_boot= value.
+        const std::string raw = "start=/card/A.mldp\nlast=/card/B.mldp\nusb_host_boot=1\nclick=0\nfile_sharing_on=1\r\nusb_host_boot=0\nusb_host_boot=1";
+        std::string cleaned;
+        bool last_val = false;
+        CHECK(strip_usb_host_boot_lines(raw, cleaned, last_val));
+        CHECK(last_val);
+        CHECK(cleaned == "start=/card/A.mldp\nlast=/card/B.mldp\nclick=0\nfile_sharing_on=1\r\n");
+    }
+    { // Absent usb_host_boot= leaves text untouched and reports false.
+        const std::string raw = "start=/card/A.mldp\nclick=1\n";
+        std::string cleaned;
+        bool last_val = true;
+        CHECK(!strip_usb_host_boot_lines(raw, cleaned, last_val));
+        CHECK(!last_val && cleaned == raw);
+    }
+    const fs::path path = dir / "settings_boot";
+    watched = path.string();
+    const std::string with_boot = "start=/card/A.mldp\nlast=/card/B.mldp\nclick=0\nusb_host_boot=1\nfile_sharing_on=1\n";
+    const std::string without_boot = "start=/card/A.mldp\nlast=/card/B.mldp\nclick=0\nfile_sharing_on=1\n";
+    // Write failure leaves the original file intact and returns false.
+    { std::ofstream(path) << with_boot; }
+    synced.clear();
+    sync_answer = -1;
+    CHECK(!clear_usb_host_boot_file(path.string()));
+    CHECK(read(path) == with_boot && !fs::exists(path.string() + ".new"));
+    sync_answer = 0;
+    // Success removes only usb_host_boot= lines and keeps all external edits.
+    synced.clear();
+    CHECK(clear_usb_host_boot_file(path.string()));
+    CHECK(read(path) == without_boot && !fs::exists(path.string() + ".new"));
+    CHECK(synced.size() == 2 && !synced[0].folder && synced[1].folder);
+    // Calling again is a no-op with no fsyncs.
+    synced.clear();
+    CHECK(clear_usb_host_boot_file(path.string()) && read(path) == without_boot && synced.empty());
+    // Missing file succeeds cleanly.
+    CHECK(clear_usb_host_boot_file((dir / "no_such_settings").string()));
+    // Early-boot reader separates start=/last= while keeping usb_host_boot=1 in `settings` and setting `boot`.
+    {
+        fs::create_directories(dir / "Projects");
+        { std::ofstream(dir / "settings") << "start=/a.mldp\nlast=/b.mldp\nclick=0\nusb_host_boot=1\n"; }
+        std::string s, l, body;
+        bool boot = false;
+        read_card_settings_file((dir / "Projects").string(), s, l, body, boot);
+        CHECK(s == "/a.mldp" && l == "/b.mldp" && boot && body.find("usb_host_boot=1\n") != std::string::npos);
+    }
+}
+
 int main(int argc, char** argv) {
     CHECK(argc == 2);
     usb_host_plan();
     whole_file(argv[1]);
+    usb_host_boot_file(argv[1]);
     std::puts("usb host ok");
 }

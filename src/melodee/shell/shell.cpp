@@ -104,6 +104,15 @@ void Shell::start_settings(const std::string& text) {
     ui_.settings.read(text);
     main_volume_from_settings();
     want_audio_format();
+    apply_usb_host_boot();
+}
+
+void Shell::apply_usb_host_boot() {
+    if (app_profile().stock_projects) return;
+    if (!ui_.settings.usb_host_boot || usb_host_boot_applied || ui_.usb_port_user_set) return;
+    usb_host_boot_applied = true;
+    ui_.settings.usb_port = 1;
+    context_.apply_usb_port();
 }
 
 void Shell::main_volume_to(uint8_t value, uint32_t now) {

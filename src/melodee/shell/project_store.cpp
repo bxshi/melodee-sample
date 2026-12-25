@@ -22,6 +22,7 @@
 #include "melodee/shell/live_export.h"
 #include "melodee/shell/mpc3_export.h"
 #include "melodee/shell/notice.h"
+#include "melodee/shell/usb_host_boot.h"
 #include "melodee/shell/whole_file.h"
 #include "melodee/ui/shades.h"
 #include "runtime/app.h"
@@ -148,13 +149,20 @@ std::string stock_settings_text() {
 }
 
 // Settings' text written into the stock app's settings file: the entries both have, in place; nothing added.
-void write_stock_settings(const std::string& text) {
+bool write_stock_settings(const std::string& text) {
     const auto bytes = read_file(stock_settings::file_path);
-    if (bytes.empty()) return;
+    if (bytes.empty()) return false;
     std::string xml(bytes.begin(), bytes.end());
     Settings s;
     s.read(text);
-    if (stock_settings::write(xml, s)) write_whole(stock_settings::file_path, xml.data(), xml.size(), true);
+    if (stock_settings::write(xml, s)) return write_whole(stock_settings::file_path, xml.data(), xml.size(), true);
+    return true;
+}
+
+std::string known_settings_with_boot(const std::string& body, bool boot) {
+    if (!boot) return body;
+    if (!body.empty() && body.back() != '\n') return body + "\nusb_host_boot=1\n";
+    return body + "usb_host_boot=1\n";
 }
 
 // The stock app's MIDI settings put into a project it is about to write, as it writes them into every project
@@ -526,7 +534,24 @@ void ProjectStore::remove(const std::string& path) { push(new Request {Request::
 void ProjectStore::new_folder() { push(new Request {Request::Kind::NewFolder, {}, {}}); }
 void ProjectStore::open_at_start(const std::string& path) { push(new Request {Request::Kind::OpenAtStart, path, {}}); }
 void ProjectStore::opened(const std::string& path) { if (!path.empty()) push(new Request {Request::Kind::Opened, path, {}}); }
-void ProjectStore::save_settings(const std::string& text) { push(new Request {Request::Kind::Settings, text, {}}); }
+void ProjectStore::save_settings(const std::string& text, uint64_t target_mount_id) {
+    auto* r = new Request {Request::Kind::Settings, text, {}};
+    r->mount_id = target_mount_id;
+    if (!push(r)) {
+        const uint64_t errs = settings_errs_.fetch_add(1, std::memory_order_release) + 1;
+        std::lock_guard<std::mutex> guard(lock);
+        known.settings_write_errors = errs;
+    }
+}
+void ProjectStore::clear_usb_host_boot(uint64_t target_mount_id) {
+    auto* r = new Request {Request::Kind::ClearUsbHostBoot, {}, {}};
+    r->mount_id = target_mount_id;
+    if (!push(r)) {
+        const uint64_t errs = settings_errs_.fetch_add(1, std::memory_order_release) + 1;
+        std::lock_guard<std::mutex> guard(lock);
+        known.settings_write_errors = errs;
+    }
+}
 void ProjectStore::rename(const std::string& path, const std::string& name) {
     auto* r = new Request {Request::Kind::Rename, path, std::vector<uint8_t>(name.begin(), name.end())};
     r->makes = (fs::path(path).parent_path() / (name + extension)).string();
@@ -686,14 +711,7 @@ std::string ProjectStore::own_root(const std::vector<StorageSpace>& storage) {
 
 ProjectStore::SettingsFile ProjectStore::read_settings_file(const std::string& root) {
     SettingsFile out;
-    if (root.empty()) return out;
-    std::ifstream file(fs::path(root).parent_path() / "settings");
-    std::string line;
-    while (std::getline(file, line)) {
-        if (line.rfind("start=", 0) == 0) out.start = line.substr(6);
-        else if (line.rfind("last=", 0) == 0) out.last = line.substr(5);
-        else if (!line.empty()) out.settings += line + '\n';
-    }
+    read_card_settings_file(root, out.start, out.last, out.settings, out.usb_host_boot);
     return out;
 }
 
@@ -719,6 +737,10 @@ void ProjectStore::service(const Platform& platform) {
         if (card && stock_knob_fx()) stock_vst2_scan(card->path); // the card's VST2 effects, before a project names one
         if (found != root) {
             root = found;
+            has_pending_settings_ = false;
+            pending_settings_.clear();
+            card_usb_host_boot_ = false;
+            mount_id_ = root.empty() ? 0 : ++next_mount_id_;
             own = own_root(storage);
             crash_log::set_folder(own.empty() ? own : own + "/Crashes"); // melodee/crash_log.h
             folder.clear();
@@ -728,15 +750,22 @@ void ProjectStore::service(const Platform& platform) {
             auto file = read_settings_file(root);
             start = on_card_now(file.start, card_of(root)); // a settings file copied from another card: this card's
             last = on_card_now(file.last, card_of(root));
-            settings = std::move(file.settings);
+            strip_usb_host_boot_lines(file.settings, settings, file.usb_host_boot);
+            card_usb_host_boot_ = !root.empty() && !app_profile().stock_projects && file.usb_host_boot;
             if (app_profile().stock_projects) { // the stock app's settings file, not Melodee's (shell/stock_settings.h)
                 start.clear();
                 last.clear();
                 settings = stock_settings_text();
             }
             {
+                const uint64_t sgen = settings_gen_.fetch_add(1, std::memory_order_release) + 1;
                 std::lock_guard<std::mutex> guard(lock);
-                known.settings = settings; known.settings_read = !root.empty();
+                known.mount_checked = true;
+                known.mount_id = mount_id_;
+                known.settings_gen = sgen;
+                known.usb_host_boot = card_usb_host_boot_;
+                known.settings = known_settings_with_boot(settings, card_usb_host_boot_);
+                known.settings_read = !root.empty();
             }
             scan_sounds();
             lists_read();
@@ -767,15 +796,28 @@ void ProjectStore::service(const Platform& platform) {
             started = true;
         }
         std::lock_guard<std::mutex> guard(lock);
+        known.mount_checked = true;
         if (known.free_bytes != free_bytes) { known.free_bytes = free_bytes; changes.fetch_add(1, std::memory_order_release); }
     }
     Request* request = nullptr;
     if (requests.pop(request)) {
         std::unique_ptr<Request> owned(request);
         follow_moves(*owned);
-        if (!root.empty()) run(*owned);
+        const bool is_settings_req = owned->kind == Request::Kind::Settings || owned->kind == Request::Kind::ClearUsbHostBoot;
+        if (is_settings_req && !root.empty() && projects_root(platform.storage()) != root) {
+            // Card swapped or removed since the last mount check: re-scan instead of writing to a stale mount.
+            ticks = 0;
+            const uint64_t errs = settings_errs_.fetch_add(1, std::memory_order_release) + 1;
+            std::lock_guard<std::mutex> guard(lock);
+            known.settings_write_errors = errs;
+        } else if (!root.empty()) run(*owned);
         else {
             publish_message("No card for projects");
+            if (is_settings_req && (owned->mount_id != 0 || owned->kind == Request::Kind::ClearUsbHostBoot)) {
+                const uint64_t errs = settings_errs_.fetch_add(1, std::memory_order_release) + 1;
+                std::lock_guard<std::mutex> guard(lock);
+                known.settings_write_errors = errs;
+            }
             if (owned->number) end_save(owned->number, SaveRefusal::NoCard); // a save: refused
         }
         if (!owned->makes.empty()) { // made, or refused
@@ -1335,10 +1377,58 @@ void ProjectStore::run(Request& r) {
     case Request::Kind::Opened:
         remember(r.path);
         break;
-    case Request::Kind::Settings:
-        settings = r.path;
-        write_settings(error);
+    case Request::Kind::Settings: {
+        if (r.mount_id != 0 && r.mount_id != mount_id_) return;
+        std::string cleaned;
+        bool ignored = false;
+        strip_usb_host_boot_lines(r.path, cleaned, ignored);
+        pending_settings_ = std::move(cleaned);
+        has_pending_settings_ = true;
+        if (write_settings_text(pending_settings_, error)) {
+            settings = pending_settings_;
+            has_pending_settings_ = false;
+            pending_settings_.clear();
+            const uint64_t ok = settings_ok_.fetch_add(1, std::memory_order_release) + 1;
+            std::lock_guard<std::mutex> guard(lock);
+            known.settings = known_settings_with_boot(settings, card_usb_host_boot_);
+            known.settings_saves_ok = ok;
+        } else {
+            publish_message(error ? error.message() : "Settings not saved");
+            const uint64_t errs = settings_errs_.fetch_add(1, std::memory_order_release) + 1;
+            std::lock_guard<std::mutex> guard(lock);
+            known.settings_write_errors = errs;
+            return;
+        }
         break;
+    }
+    case Request::Kind::ClearUsbHostBoot: {
+        if (r.mount_id != 0 && r.mount_id != mount_id_) return;
+        const std::string path = (fs::path(root).parent_path() / "settings").string();
+        if (!clear_usb_host_boot_file(path)) {
+            publish_message("Settings not saved");
+            const uint64_t errs = settings_errs_.fetch_add(1, std::memory_order_release) + 1;
+            std::lock_guard<std::mutex> guard(lock);
+            known.settings_write_errors = errs;
+            return;
+        }
+        card_usb_host_boot_ = false;
+        std::string cleaned;
+        bool ignored = false;
+        strip_usb_host_boot_lines(settings, cleaned, ignored);
+        settings = std::move(cleaned);
+        if (has_pending_settings_) {
+            strip_usb_host_boot_lines(pending_settings_, cleaned, ignored);
+            pending_settings_ = std::move(cleaned);
+        }
+        const uint64_t sgen = settings_gen_.fetch_add(1, std::memory_order_release) + 1;
+        const uint64_t ok = settings_ok_.fetch_add(1, std::memory_order_release) + 1;
+        std::lock_guard<std::mutex> guard(lock);
+        known.usb_host_boot = false;
+        known.settings = known_settings_with_boot(settings, false);
+        known.settings_gen = sgen;
+        known.settings_saves_ok = ok;
+        return;
+    }
     case Request::Kind::Rename: {
         std::string name(r.bytes.begin(), r.bytes.end());
         auto target = fs::path(r.path).parent_path() / (name + extension);
@@ -1494,24 +1584,47 @@ void ProjectStore::lists_moved(const std::string& from, const std::string& to) {
     }
 }
 
-void ProjectStore::write_settings(std::error_code& error) {
-    if (app_profile().stock_projects) { // the stock app's settings file, its own entries only (shell/stock_settings.h)
-        write_stock_settings(settings);
-        std::lock_guard<std::mutex> guard(lock);
-        known.settings = settings;
-        return;
+bool ProjectStore::write_settings_text(const std::string& candidate, std::error_code& error) {
+    if (root.empty()) {
+        error = std::make_error_code(std::errc::no_such_file_or_directory);
+        return false;
     }
-    fs::create_directories(fs::path(root).parent_path(), error);
+    if (app_profile().stock_projects) return write_stock_settings(candidate);
+    const fs::path dir = fs::path(root).parent_path();
+    fs::create_directories(dir, error);
+    if (error) return false;
     std::string text;
     if (!start.empty()) text += "start=" + start + '\n';
     if (!last.empty()) text += "last=" + last + '\n';
-    text += settings;
+    text += candidate;
+    if (card_usb_host_boot_) {
+        if (!text.empty() && text.back() != '\n') text.push_back('\n');
+        text += "usb_host_boot=1\n";
+    }
     // Only when its text changed: a row that is not kept (USB HOST) saves with each press what is there already.
-    const std::string path = (fs::path(root).parent_path() / "settings").string();
+    const std::string path = (dir / "settings").string();
     const auto was = read_file(path);
-    if (std::string(was.begin(), was.end()) != text) write_whole(path, text.data(), text.size(), true);
-    std::lock_guard<std::mutex> guard(lock);
-    known.settings = settings;
+    if (std::string(was.begin(), was.end()) != text) return write_whole(path, text.data(), text.size(), true);
+    return true;
+}
+
+void ProjectStore::write_settings(std::error_code& error) {
+    const std::string& candidate = has_pending_settings_ ? pending_settings_ : settings;
+    if (write_settings_text(candidate, error)) {
+        if (has_pending_settings_) {
+            settings = pending_settings_;
+            has_pending_settings_ = false;
+            pending_settings_.clear();
+        }
+        const uint64_t ok = settings_ok_.fetch_add(1, std::memory_order_release) + 1;
+        std::lock_guard<std::mutex> guard(lock);
+        known.settings = known_settings_with_boot(settings, card_usb_host_boot_);
+        known.settings_saves_ok = ok;
+    } else {
+        const uint64_t errs = settings_errs_.fetch_add(1, std::memory_order_release) + 1;
+        std::lock_guard<std::mutex> guard(lock);
+        known.settings_write_errors = errs;
+    }
 }
 
 // FIND's list: names and dates alone, no file is opened. Folders the list hides are left out, and those deeper than

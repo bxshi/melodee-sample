@@ -877,6 +877,12 @@ struct UiState {
     // (SHIFT -) beside it (Context::undo_notice); Erased adds the bin glyph. notice() sets None.
     enum class NoticeUndo : uint8_t { None, Erased, Changed };
     NoticeUndo notice_undo = NoticeUndo::None;
+    // Set when the user explicitly toggles Settings > SYSTEM > USB host in this session,
+    // so a delayed card load of usb_host_boot=1 does not override their choice.
+    bool usb_port_user_set = false;
+    bool usb_host_boot_user_cleared = false;
+    uint64_t usb_boot_clear_mount_id = 0;
+    uint32_t usb_role_rev = 0;
 };
 // What the three pots turn changed under them (a new page of values): each picks its value up again.
 inline void release_pots(UiState& ui) { for (auto& pot : ui.pots) release(pot); }

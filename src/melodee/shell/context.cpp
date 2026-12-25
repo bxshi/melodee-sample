@@ -347,11 +347,19 @@ void Context::switch_to(const Project& next, const PatternBank& bank, const std:
     const bool overview_waits = overview_load > load_ended && ui.page == PageId::Overview;
     const auto overview_page = ui.overview_page;
     const auto overview_pick = ui.overview_pick;
+    const bool usb_port_user_set = ui.usb_port_user_set;
+    const bool usb_host_boot_user_cleared = ui.usb_host_boot_user_cleared;
+    const uint64_t usb_boot_clear_mount_id = ui.usb_boot_clear_mount_id;
+    const uint32_t usb_role_rev = ui.usb_role_rev;
     ui = UiState {};
     if (overview_waits) { ui.page = PageId::Overview; ui.overview_page = overview_page; ui.overview_pick = overview_pick; }
     ui.pots = keep;
     ui.held_pads = pads_down;
     ui.settings = settings;
+    ui.usb_port_user_set = usb_port_user_set;
+    ui.usb_host_boot_user_cleared = usb_host_boot_user_cleared;
+    ui.usb_boot_clear_mount_id = usb_boot_clear_mount_id;
+    ui.usb_role_rev = usb_role_rev;
     ui.files_cursor = files_cursor; ui.files_count = files_count; ui.files_drive = files_drive;
     ui.project_cursor = project_cursor; ui.project_rows = project_rows;
     if (!path.empty()) project_list_opened = false; // it opens next on the project loaded (issue 178)
@@ -1577,9 +1585,41 @@ void Context::change_setting(unsigned row, int way) {
     if (row == Settings::MuteKind) send_mute_kind();
     if (row == Settings::SliceFade) send_slice_fade();
     if (row == Settings::MetronomeSound) send_click(true); // heard as it is picked
-    if (row == Settings::UsbPort) apply_usb_port();
+    uint64_t cur_mount = 0;
+    bool card_boot = false;
+    bool mount_checked = !store;
+    if (store) {
+        ProjectStore::View v;
+        store->view(v);
+        cur_mount = v.mount_id;
+        card_boot = v.usb_host_boot;
+        mount_checked = v.mount_checked;
+    }
+    if (row == Settings::UsbPort) {
+        ui.usb_port_user_set = true;
+        ++ui.usb_role_rev;
+        if (ui.settings.usb_port % ui.settings.choices(Settings::UsbPort) == 0) {
+            const bool had_boot = ui.settings.usb_host_boot;
+            ui.settings.usb_host_boot = false;
+            if (cur_mount != 0 && (card_boot || had_boot)) {
+                ui.usb_host_boot_user_cleared = true;
+                ui.usb_boot_clear_mount_id = cur_mount;
+                store->clear_usb_host_boot(cur_mount);
+            } else if (store && !mount_checked) {
+                ui.usb_host_boot_user_cleared = true;
+                ui.usb_boot_clear_mount_id = 0;
+            } else {
+                ui.usb_host_boot_user_cleared = false;
+                ui.usb_boot_clear_mount_id = 0;
+            }
+        } else {
+            ui.usb_host_boot_user_cleared = false;
+            ui.usb_boot_clear_mount_id = 0;
+        }
+        apply_usb_port();
+    }
     if (row == Settings::UsbDevOut || row == Settings::UsbDevLevel || row == Settings::UsbDevGain) ui.settings.keep_usb_device();
-    if (store) store->save_settings(ui.settings.text());
+    if (store) store->save_settings(ui.settings.text(), cur_mount);
 }
 
 // Settings' SYSTEM page, USB HOST row: the row shows the role asked for at once; the service thread switches the port
@@ -1629,8 +1669,41 @@ void Context::set_setting(unsigned row, unsigned value) {
     if (row == Settings::MuteKind) send_mute_kind();
     if (row == Settings::SliceFade) send_slice_fade();
     if (row == Settings::MetronomeSound) send_click(true); // heard as it is picked
-    if (row == Settings::UsbPort) apply_usb_port();
+    uint64_t cur_mount = 0;
+    bool card_boot = false;
+    bool mount_checked = !store;
+    if (store) {
+        ProjectStore::View v;
+        store->view(v);
+        cur_mount = v.mount_id;
+        card_boot = v.usb_host_boot;
+        mount_checked = v.mount_checked;
+    }
+    if (row == Settings::UsbPort) {
+        ui.usb_port_user_set = true;
+        ++ui.usb_role_rev;
+        if (ui.settings.usb_port % ui.settings.choices(Settings::UsbPort) == 0) {
+            const bool had_boot = ui.settings.usb_host_boot;
+            ui.settings.usb_host_boot = false;
+            if (cur_mount != 0 && (card_boot || had_boot)) {
+                ui.usb_host_boot_user_cleared = true;
+                ui.usb_boot_clear_mount_id = cur_mount;
+                store->clear_usb_host_boot(cur_mount);
+            } else if (store && !mount_checked) {
+                ui.usb_host_boot_user_cleared = true;
+                ui.usb_boot_clear_mount_id = 0;
+            } else {
+                ui.usb_host_boot_user_cleared = false;
+                ui.usb_boot_clear_mount_id = 0;
+            }
+        } else {
+            ui.usb_host_boot_user_cleared = false;
+            ui.usb_boot_clear_mount_id = 0;
+        }
+        apply_usb_port();
+    }
     if (row == Settings::UsbDevOut || row == Settings::UsbDevLevel || row == Settings::UsbDevGain) ui.settings.keep_usb_device();
+    settings_save_mount_id = cur_mount;
     settings_save_at = std::max<uint32_t>(now, 1) + 1000; // pots move in many steps: the card gets the last
 }
 
