@@ -1316,13 +1316,14 @@ bool PluginRack::set_param(unsigned entry, unsigned shown_index, int value, std:
     std::lock_guard<std::mutex> held(lock);
     auto* h = entries[entry].live;
     if (!h) return false;
+    if (auto* bridged = dynamic_cast<Vst2BridgeInstance*>(h->instance.get()); bridged && bridged->bridgeDied()) return false;
     int index = h->layout.at(shown_index);
     if (index < 0 || index >= h->instance->getParameters().size()) return false;
     auto* p = h->instance->getParameters()[index];
     float v = std::clamp(value, 0, plugin_param_max) / float(plugin_param_max);
     p->setValue(v);
     if (text_out && !dynamic_cast<const Vst2BridgeInstance*>(h->instance.get())) {
-        *text_out = tidy(p->getText(v, 64).trim().toStdString());
+        *text_out = tidy(p->getText(p->getValue(), 64).trim().toStdString());
     }
     return true;
 }
