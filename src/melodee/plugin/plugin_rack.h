@@ -119,7 +119,7 @@ public:
     // MIDI thread: the panel for `entry` with row `row` of its parameters on
     // K1-K3; a parameter by its place among the shown ones, 0..plugin_param_max.
     void panel(unsigned entry, unsigned row, PluginPanel& out) const;
-    bool set_param(unsigned entry, unsigned shown, int value, std::string* text_out = nullptr);
+    bool set_param(unsigned entry, unsigned shown, int value, std::string* text_out = nullptr, int* stored_out = nullptr);
     // A plug-in's own screen (plugin/plugin_screen.h). MIDI thread: screen_view() each tick, the page in view (entry
     // no_plugin: none); screen_input() an input on that page (told first with screen_view()), handed to the plug-in by
     // the screen thread once that page's first whole frame is drawn, in order, and dropped if another page comes into

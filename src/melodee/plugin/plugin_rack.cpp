@@ -1310,20 +1310,27 @@ std::shared_ptr<const PluginSkin> PluginRack::skin(unsigned entry) const {
     return e.live && e.status == PluginStatus::Ready ? e.live->skin : nullptr;
 }
 
-bool PluginRack::set_param(unsigned entry, unsigned shown_index, int value, std::string* text_out) {
+bool PluginRack::set_param(unsigned entry, unsigned shown_index, int value, std::string* text_out, int* stored_out) {
     if (text_out) text_out->clear();
     if (entry >= max_plugins) return false;
     std::lock_guard<std::mutex> held(lock);
     auto* h = entries[entry].live;
     if (!h) return false;
-    if (auto* bridged = dynamic_cast<Vst2BridgeInstance*>(h->instance.get()); bridged && bridged->bridgeDied()) return false;
+    auto* bridged = dynamic_cast<Vst2BridgeInstance*>(h->instance.get());
+    if (bridged && bridged->bridgeDied()) return false;
     int index = h->layout.at(shown_index);
     if (index < 0 || index >= h->instance->getParameters().size()) return false;
     auto* p = h->instance->getParameters()[index];
-    float v = std::clamp(value, 0, plugin_param_max) / float(plugin_param_max);
+    const int clamped = std::clamp(value, 0, plugin_param_max);
+    float v = clamped / float(plugin_param_max);
     p->setValue(v);
-    if (text_out && !dynamic_cast<const Vst2BridgeInstance*>(h->instance.get())) {
-        *text_out = tidy(p->getText(p->getValue(), 64).trim().toStdString());
+    if (bridged && bridged->bridgeDied()) return false;
+    if (!bridged) {
+        const float stored = p->getValue();
+        if (stored_out) *stored_out = int(std::lround(std::clamp(stored, 0.0f, 1.0f) * plugin_param_max));
+        if (text_out) *text_out = tidy(p->getText(stored, 64).trim().toStdString());
+    } else if (stored_out) {
+        *stored_out = clamped;
     }
     return true;
 }

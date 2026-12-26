@@ -24,6 +24,7 @@
 #include <juce_audio_processors_headless/juce_audio_processors_headless.h>
 
 #include <array>
+#include <atomic>
 #include <mutex>
 #include <pthread.h>
 #include <sys/types.h>
@@ -93,7 +94,7 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
-    bool bridgeDied() const { return connection->dead; }
+    bool bridgeDied() const { return connection->dead.load(std::memory_order_acquire); }
 
     // Its own screen (plugin/screen_source.h), over the screen's block: the bridge found one when it opened the
     // plug-in. Calls come back false while the bridge is in another of the plug-in's calls, or does not answer.
@@ -115,7 +116,7 @@ public:
         bridge::Shared* shared = nullptr;
         pid_t pid = -1;
         uint32_t sequence = 0;
-        bool dead = false;
+        std::atomic<bool> dead {false};
         int unspunBlocks = 0; // process blocks still to wait without a spin, after one outlasted it (call)
         InheritingMutex lock; // around a whole exchange: its fields, the round trip, the answer
         bool call (bridge::Command, int timeoutMs = 2000);
