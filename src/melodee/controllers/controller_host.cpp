@@ -36,12 +36,22 @@ bool is_release_action(const Action& a) {
     return (a.kind == Action::Kind::Shift || a.kind == Action::Kind::Press) && !a.down;
 }
 
+bool is_release_midi(const MidiPacket& p) {
+    if (p.size < 2) return false;
+    const uint8_t st = p.bytes[0] & 0xf0u;
+    if (st == 0x80u) return true;
+    if (st == 0x90u && p.size >= 3 && (p.bytes[2] & 0x7fu) == 0) return true;
+    if (st == 0xb0u && p.size >= 3 && (p.bytes[2] & 0x7fu) < 64u) return true;
+    return false;
+}
+
 } // namespace
 
 struct ControllerHost::ActiveController {
     ControllerConfig config;
     std::vector<MatchedPort> ports;
     std::string key;
+    uint32_t source_id = 0;
     bool held_shift = false;
     std::vector<std::string> held_controls;
 };
@@ -150,7 +160,7 @@ std::string ControllerHost::binding_key(const std::string& id, const std::vector
     return k;
 }
 
-void ControllerHost::rebuild_midi_port_tables() {
+void ControllerHost::rebuild_midi_port_tables(bool bump_generation) {
     std::array<PortEntry, 32> next {};
     size_t n = 0;
     for (const auto& ac : active_) {
@@ -175,6 +185,17 @@ void ControllerHost::rebuild_midi_port_tables() {
     }
     std::lock_guard<std::mutex> lock(port_table_lock_);
     port_table_ = next;
+    if (bump_generation) ++port_table_gen_;
+}
+
+void ControllerHost::invalidate_pending_actions() {
+    action_gen_.fetch_add(1u, std::memory_order_acq_rel);
+    std::lock_guard<std::mutex> lock(action_lock_);
+    for (size_t i = actions_.size(); i > 0; --i) {
+        if (!is_release_action(actions_.at_offset(i - 1))) {
+            actions_.erase_at(i - 1);
+        }
+    }
 }
 
 void ControllerHost::release_held_controls(ActiveController& ac) {
@@ -182,6 +203,8 @@ void ControllerHost::release_held_controls(ActiveController& ac) {
         Action a;
         a.kind = Action::Kind::Shift;
         a.down = false;
+        a.cleanup_only = true;
+        a.source_id = ac.source_id;
         enqueue_action(a);
         ac.held_shift = false;
     }
@@ -189,6 +212,8 @@ void ControllerHost::release_held_controls(ActiveController& ac) {
         Action a;
         a.kind = Action::Kind::Press;
         a.down = false;
+        a.cleanup_only = true;
+        a.source_id = ac.source_id;
         copy_cstr(a.control, sizeof(a.control), ctl);
         enqueue_action(a);
     }
@@ -198,12 +223,15 @@ void ControllerHost::release_held_controls(ActiveController& ac) {
 void ControllerHost::update_ports(const std::vector<PortInfo>& ports, uint64_t now_ms) {
     last_now_ms_ = now_ms;
     std::vector<std::string> still_present_keys;
+    bool topology_changed = false;
 
     // 1. Remove active controllers whose matched ports disappeared.
     for (auto it = active_.begin(); it != active_.end();) {
         std::vector<MatchedPort> rematched;
         if (!match_ports((*it)->config, ports, rematched) ||
             binding_key((*it)->config.id, rematched) != (*it)->key) {
+            topology_changed = true;
+            invalidate_pending_actions();
             release_held_controls(**it);
             it = active_.erase(it);
         } else {
@@ -227,11 +255,19 @@ void ControllerHost::update_ports(const std::vector<PortInfo>& ports, uint64_t n
 
         if (std::find(failed_keys_.begin(), failed_keys_.end(), key) != failed_keys_.end()) continue;
 
+        if (!cfg.driver.empty()) {
+            failed_keys_.push_back(key);
+            enqueue_notice(cfg.id + ": native driver '" + cfg.driver + "' requires native driver support");
+            continue;
+        }
+
         auto ac = std::make_unique<ActiveController>();
         ac->config = cfg;
         ac->ports = std::move(matched);
         ac->key = key;
+        ac->source_id = next_source_id_++;
         active_.push_back(std::move(ac));
+        topology_changed = true;
     }
 
     // 3. Prune failed keys for unplugged controllers so replugging retries cleanly.
@@ -242,7 +278,7 @@ void ControllerHost::update_ports(const std::vector<PortInfo>& ports, uint64_t n
         failed_keys_.end());
 
     active_count_.store(active_.size(), std::memory_order_relaxed);
-    rebuild_midi_port_tables();
+    rebuild_midi_port_tables(topology_changed);
 }
 
 void ControllerHost::dispatch_declarative_midi(ActiveController& ac, std::string_view role, const MidiPacket& packet) {
@@ -279,6 +315,7 @@ void ControllerHost::dispatch_declarative_midi(ActiveController& ac, std::string
         if (m.channel != 0 && m.channel != channel) continue;
 
         Action a;
+        a.source_id = ac.source_id;
         copy_cstr(a.layer, sizeof(a.layer), m.layer);
 
         switch (m.action) {
@@ -345,12 +382,18 @@ void ControllerHost::dispatch_declarative_midi(ActiveController& ac, std::string
 
 void ControllerHost::tick(uint64_t now_ms, const HostState* /*state*/) {
     last_now_ms_ = now_ms;
+    uint32_t current_gen = 0;
+    {
+        std::lock_guard<std::mutex> lock(port_table_lock_);
+        current_gen = port_table_gen_;
+    }
     InboundMidi msg;
     while (true) {
         {
             std::lock_guard<std::mutex> lock(inbound_lock_);
             if (!inbound_.pop(msg)) break;
         }
+        if (msg.generation != current_gen) continue;
         const std::string_view addr(msg.address);
         for (auto& ac : active_) {
             for (const auto& mp : ac->ports) {
@@ -363,12 +406,17 @@ void ControllerHost::tick(uint64_t now_ms, const HostState* /*state*/) {
 }
 
 void ControllerHost::shutdown() {
+    invalidate_pending_actions();
+    {
+        std::lock_guard<std::mutex> lock(inbound_lock_);
+        inbound_.clear();
+    }
     for (auto& ac : active_) {
         release_held_controls(*ac);
     }
     active_.clear();
     active_count_.store(0, std::memory_order_relaxed);
-    rebuild_midi_port_tables();
+    rebuild_midi_port_tables(true);
 }
 
 bool ControllerHost::on_midi(std::string_view address, const MidiPacket& packet) {
@@ -376,8 +424,10 @@ bool ControllerHost::on_midi(std::string_view address, const MidiPacket& packet)
     const std::string_view norm = address.substr(0, sizeof(PortEntry::address) - 1);
     bool watched = false;
     bool consume = false;
+    uint32_t gen = 0;
     {
         std::lock_guard<std::mutex> lock(port_table_lock_);
+        gen = port_table_gen_;
         for (const auto& e : port_table_) {
             if (!e.used) break;
             if (norm == e.address) {
@@ -392,12 +442,28 @@ bool ControllerHost::on_midi(std::string_view address, const MidiPacket& packet)
     InboundMidi item;
     copy_cstr(item.address, sizeof(item.address), address);
     item.packet = packet;
+    item.generation = gen;
     {
         std::lock_guard<std::mutex> lock(inbound_lock_);
         if (!inbound_.push(item)) {
-            InboundMidi dropped;
-            inbound_.pop(dropped);
-            inbound_.push(item);
+            // Release-edge protection: evict the oldest non-release packet before discarding a release.
+            size_t evict = 0;
+            bool found = false;
+            for (size_t i = 0; i < inbound_.size(); ++i) {
+                if (!is_release_midi(inbound_.at_offset(i).packet)) {
+                    evict = i;
+                    found = true;
+                    break;
+                }
+            }
+            if (found) {
+                inbound_.erase_at(evict);
+                inbound_.push(item);
+            } else if (is_release_midi(item.packet)) {
+                InboundMidi dropped;
+                inbound_.pop(dropped);
+                inbound_.push(item);
+            }
         }
     }
     return consume;
@@ -423,20 +489,23 @@ bool ControllerHost::enqueue_outbound(std::string_view address, const MidiPacket
 
 bool ControllerHost::enqueue_action(const Action& action) {
     if (action.kind == Action::Kind::None) return false;
+    Action stamped = action;
+    stamped.generation = action_gen_.load(std::memory_order_acquire);
     {
         std::lock_guard<std::mutex> lock(action_lock_);
-        // Coalesce consecutive KnobTurn deltas on the same (index, layer, fine).
-        if (action.kind == Action::Kind::KnobTurn && !actions_.empty()) {
+        // Coalesce consecutive same-sign KnobTurn deltas on the same (index, layer, fine).
+        if (stamped.kind == Action::Kind::KnobTurn && !actions_.empty()) {
             auto& back = actions_.at_offset(actions_.size() - 1);
-            if (back.kind == Action::Kind::KnobTurn && back.index == action.index &&
-                back.fine == action.fine && std::strcmp(back.layer, action.layer) == 0) {
-                back.delta = std::clamp(back.delta + action.delta, -127, 127);
-                if (back.delta == 0) actions_.erase_at(actions_.size() - 1);
+            const bool same_sign = (back.delta > 0 && stamped.delta > 0) || (back.delta < 0 && stamped.delta < 0);
+            if (back.kind == Action::Kind::KnobTurn && back.index == stamped.index &&
+                back.fine == stamped.fine && back.generation == stamped.generation &&
+                same_sign && std::strcmp(back.layer, stamped.layer) == 0) {
+                back.delta = std::clamp(back.delta + stamped.delta, -127, 127);
                 if (wake_midi_) wake_midi_();
                 return true;
             }
         }
-        if (!actions_.push(action)) {
+        if (!actions_.push(stamped)) {
             // Release-edge protection: evict the oldest non-release action rather than dropping a release.
             size_t evict = 0;
             bool found = false;
@@ -448,9 +517,9 @@ bool ControllerHost::enqueue_action(const Action& action) {
                 }
             }
             if (found) actions_.erase_at(evict);
-            else if (!is_release_action(action)) return false;
+            else if (!is_release_action(stamped)) return false;
             else actions_.erase_at(0);
-            actions_.push(action);
+            actions_.push(stamped);
         }
     }
     if (wake_midi_) wake_midi_();
@@ -482,7 +551,11 @@ bool ControllerHost::pop_outbound(OutboundMidi& out) {
 
 bool ControllerHost::pop_action(Action& out) {
     std::lock_guard<std::mutex> lock(action_lock_);
-    return actions_.pop(out);
+    const uint32_t gen = action_gen_.load(std::memory_order_acquire);
+    while (actions_.pop(out)) {
+        if (out.generation == gen || is_release_action(out)) return true;
+    }
+    return false;
 }
 
 bool ControllerHost::pop_notice(Notice& out) {

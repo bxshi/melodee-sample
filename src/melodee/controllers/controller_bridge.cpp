@@ -75,11 +75,13 @@ bool external_control_blocked(const UiState& ui) {
 
 void mark_controller_knob(UiState& ui, int index, uint32_t now_ms, const char* label = nullptr,
                           const char* value = nullptr, float fill = 0.0f, bool bipolar = false,
-                          uint16_t kind = 0, int32_t id = 0) {
+                          uint16_t kind = 0, int32_t id = 0, int8_t track = -1, int8_t pad = -1) {
     ui.controller_knob = int8_t(std::clamp(index, 0, 127));
     ui.controller_knob_at = now_ms ? now_ms : 1;
     ui.controller_knob_kind = kind;
     ui.controller_knob_id = id;
+    ui.controller_knob_track = track;
+    ui.controller_knob_pad = pad;
     if (label && *label) {
         std::snprintf(ui.controller_knob_label, sizeof(ui.controller_knob_label), "%s", label);
         std::snprintf(ui.controller_knob_value, sizeof(ui.controller_knob_value), "%s", value ? value : "");
@@ -107,6 +109,30 @@ move_screens::Cell cell_of(const Snapshot& s, const Binding& b) {
     return c;
 }
 
+bool is_pad_binding(Binding::Kind k) {
+    switch (k) {
+    case Binding::Kind::PadPitch:
+    case Binding::Kind::PadLevel:
+    case Binding::Kind::PadPan:
+    case Binding::Kind::PadStart:
+    case Binding::Kind::PadEnd:
+    case Binding::Kind::PadOut:
+    case Binding::Kind::PadStep:
+    case Binding::Kind::PadFineStep:
+    case Binding::Kind::PadMono:
+    case Binding::Kind::PadGroup:
+    case Binding::Kind::PadOffset:
+    case Binding::Kind::PadLink:
+    case Binding::Kind::PadPlayMode:
+    case Binding::Kind::PadReverse:
+    case Binding::Kind::PadLoop:
+    case Binding::Kind::PadLoopXfade:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void apply_track_level(Context& c, unsigned track, int level, int knob_index, uint32_t now_ms, bool named_track) {
     track %= track_count;
     const int clamped = std::clamp(level, 0, 127);
@@ -126,7 +152,7 @@ void apply_track_level(Context& c, unsigned track, int level, int knob_index, ui
     std::snprintf(val, sizeof(val), "%d%%", clamped * 100 / 127);
     const uint16_t match_kind = (track == c.ui.track % track_count) ? uint16_t(Binding::Kind::Level) : 0;
     mark_controller_knob(c.ui, knob_index, now_ms, lbl, val, float(clamped) / 127.0f, false,
-                         match_kind, 0);
+                         match_kind, 0, int8_t(track), -1);
 }
 
 } // namespace
@@ -366,7 +392,9 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 const auto play = pad_play_knobs(c.project, c.ui);
                 if (!play.on || !play.knobs[size_t(index)].bound()) return;
                 const auto& b = play.knobs[size_t(index)];
-                mark_controller_knob(c.ui, index, now_ms, nullptr, nullptr, 0.0f, false, uint16_t(b.kind), b.id);
+                mark_controller_knob(c.ui, index, now_ms, nullptr, nullptr, 0.0f, false, uint16_t(b.kind), b.id,
+                                     int8_t(c.ui.track % track_count),
+                                     int8_t(c.project.tracks[c.ui.track % track_count].last_pad % sampler_pads));
             });
             return;
         }
@@ -397,10 +425,10 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 if (card) {
                     mark_controller_knob(ui, index, now_ms, card->name, card->text,
                                          float(card->value) / float(plugin_param_max), false,
-                                         uint16_t(b.kind), b.id);
+                                         uint16_t(b.kind), b.id, int8_t(ui.track % track_count), -1);
                 } else {
                     mark_controller_knob(ui, index, now_ms, nullptr, nullptr, 0.0f, false,
-                                         uint16_t(b.kind), b.id);
+                                         uint16_t(b.kind), b.id, int8_t(ui.track % track_count), -1);
                 }
             });
             if (handled_plugin) return;
@@ -410,7 +438,12 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
             shell.console(now_ms, [&](Context& c) {
                 if (external_control_blocked(c.ui)) return;
                 const auto b = page_bindings(c.project, c.ui, c.pattern(), false)[size_t(index)];
-                if (b.bound()) mark_controller_knob(c.ui, index, now_ms, nullptr, nullptr, 0.0f, false, uint16_t(b.kind), b.id);
+                if (b.bound()) {
+                    const unsigned tr = c.ui.track % track_count;
+                    const int8_t pad = is_pad_binding(b.kind) ? int8_t(c.project.tracks[tr].last_pad % sampler_pads) : -1;
+                    mark_controller_knob(c.ui, index, now_ms, nullptr, nullptr, 0.0f, false,
+                                         uint16_t(b.kind), b.id, int8_t(tr), pad);
+                }
             });
         } else if (index < 6) {
             bool distinct_shift = false;
@@ -428,7 +461,12 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
             shell.console(now_ms, [&](Context& c) {
                 if (external_control_blocked(c.ui)) return;
                 const auto b = page_bindings(c.project, c.ui, c.pattern(), true)[size_t(index - 3)];
-                if (b.bound()) mark_controller_knob(c.ui, index, now_ms, nullptr, nullptr, 0.0f, false, uint16_t(b.kind), b.id);
+                if (b.bound()) {
+                    const unsigned tr = c.ui.track % track_count;
+                    const int8_t pad = is_pad_binding(b.kind) ? int8_t(c.project.tracks[tr].last_pad % sampler_pads) : -1;
+                    mark_controller_knob(c.ui, index, now_ms, nullptr, nullptr, 0.0f, false,
+                                         uint16_t(b.kind), b.id, int8_t(tr), pad);
+                }
             });
         } else if (index == 6) {
             shell.console_turn(3, false, a.delta, a.fine, now_ms);
@@ -436,7 +474,8 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 if (external_control_blocked(c.ui)) return;
                 const auto job = fader_job(c.project, c.ui);
                 if (job.binding.bound()) mark_controller_knob(c.ui, 6, now_ms, nullptr, nullptr, 0.0f, false,
-                                                              uint16_t(job.binding.kind), job.binding.id);
+                                                              uint16_t(job.binding.kind), job.binding.id,
+                                                              int8_t(c.ui.track % track_count), -1);
             });
         } else if (index == 7) {
             shell.console(now_ms, [&](Context& c) {
@@ -473,7 +512,9 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 ui.knob_turned_at = now_ms;
                 ui.turning = -1;
                 c.apply(b, b.at(pos));
-                mark_controller_knob(ui, index, now_ms, nullptr, nullptr, 0.0f, false, uint16_t(b.kind), b.id);
+                mark_controller_knob(ui, index, now_ms, nullptr, nullptr, 0.0f, false, uint16_t(b.kind), b.id,
+                                     int8_t(ui.track % track_count),
+                                     int8_t(c.project.tracks[ui.track % track_count].last_pad % sampler_pads));
                 return;
             }
             if (index < 6) {
@@ -491,10 +532,10 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                     if (card) {
                         mark_controller_knob(ui, index, now_ms, card->name, card->text,
                                              float(card->value) / float(plugin_param_max), false,
-                                                 uint16_t(b.kind), b.id);
+                                             uint16_t(b.kind), b.id, int8_t(ui.track % track_count), -1);
                     } else {
                         mark_controller_knob(ui, index, now_ms, nullptr, nullptr, 0.0f, false,
-                                                 uint16_t(b.kind), b.id);
+                                             uint16_t(b.kind), b.id, int8_t(ui.track % track_count), -1);
                     }
                     return;
                 }
@@ -533,14 +574,18 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 learn_fader(c, b, card);
                 c.apply(b, b.at(pos));
                 release(ui.pots[card]);
-                mark_controller_knob(ui, index, now_ms, nullptr, nullptr, 0.0f, false, uint16_t(b.kind), b.id);
+                const unsigned tr = ui.track % track_count;
+                const int8_t pad = is_pad_binding(b.kind) ? int8_t(c.project.tracks[tr].last_pad % sampler_pads) : -1;
+                mark_controller_knob(ui, index, now_ms, nullptr, nullptr, 0.0f, false,
+                                     uint16_t(b.kind), b.id, int8_t(tr), pad);
             } else if (index == 6) {
                 const auto job = fader_job(c.project, ui);
                 if (!job.binding.bound()) return;
                 ui.fader_moved_at = now_ms;
                 c.apply(job.binding, job.binding.at(pos));
                 mark_controller_knob(ui, 6, now_ms, nullptr, nullptr, 0.0f, false,
-                                     uint16_t(job.binding.kind), job.binding.id);
+                                     uint16_t(job.binding.kind), job.binding.id,
+                                     int8_t(ui.track % track_count), -1);
             } else if (index == 7) {
                 apply_track_level(c, ui.track % track_count, pos, 7, now_ms, false);
             }
@@ -566,12 +611,38 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
         return;
     }
     case Action::Kind::Shift: {
+        auto find_hold = [&](uint32_t sid, bool create) -> SourceHolds* {
+            SourceHolds* free_slot = nullptr;
+            for (auto& h : ext_holds_) {
+                if (h.used && h.source_id == sid) return &h;
+                if (!h.used && !free_slot) free_slot = &h;
+            }
+            if (!create || !free_slot) return nullptr;
+            *free_slot = {};
+            free_slot->used = true;
+            free_slot->source_id = sid;
+            return free_slot;
+        };
+        auto any_shift_held = [&]() {
+            for (const auto& h : ext_holds_) if (h.used && h.shift) return true;
+            return false;
+        };
         if (a.down) {
             bool blocked = false;
             shell.view([&](const Context& c) { blocked = external_control_blocked(c.ui); return 0; });
             if (blocked) return;
+            auto* slot = find_hold(a.source_id, true);
+            if (!slot) return;
+            const bool was_any = any_shift_held();
+            slot->shift = true;
+            if (!was_any) send_button(shell, SurfaceButton::Shift, true, now_ms);
+        } else {
+            auto* slot = find_hold(a.source_id, false);
+            if (!slot || !slot->shift) return;
+            slot->shift = false;
+            if (!slot->press_mask) slot->used = false;
+            if (!any_shift_held()) send_button(shell, SurfaceButton::Shift, false, now_ms);
         }
-        send_button(shell, SurfaceButton::Shift, a.down, now_ms);
         return;
     }
     case Action::Kind::Press: {
@@ -581,29 +652,61 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
             shell.view([&](const Context& c) { blocked = external_control_blocked(c.ui); return 0; });
             return blocked;
         };
+        auto find_hold = [&](uint32_t sid, bool create) -> SourceHolds* {
+            SourceHolds* free_slot = nullptr;
+            for (auto& h : ext_holds_) {
+                if (h.used && h.source_id == sid) return &h;
+                if (!h.used && !free_slot) free_slot = &h;
+            }
+            if (!create || !free_slot) return nullptr;
+            *free_slot = {};
+            free_slot->used = true;
+            free_slot->source_id = sid;
+            return free_slot;
+        };
+        auto any_press_held = [&](uint16_t mask) {
+            for (const auto& h : ext_holds_) if (h.used && (h.press_mask & mask)) return true;
+            return false;
+        };
+        auto handle_hold_button = [&](unsigned bit, SurfaceButton btn, bool cancel_tap_on_block) {
+            const uint16_t mask = uint16_t(1u << bit);
+            if (a.down) {
+                if (blocked_now()) return;
+                auto* slot = find_hold(a.source_id, true);
+                if (!slot) return;
+                const bool was_any = any_press_held(mask);
+                slot->press_mask |= mask;
+                if (!was_any) send_button(shell, btn, true, now_ms);
+            } else {
+                auto* slot = find_hold(a.source_id, false);
+                if (!slot || !(slot->press_mask & mask)) return;
+                slot->press_mask &= uint16_t(~mask);
+                if (!slot->shift && !slot->press_mask) slot->used = false;
+                if (!any_press_held(mask)) {
+                    if (cancel_tap_on_block && (a.cleanup_only || blocked_now())) {
+                        shell.cancel_external_holds();
+                    } else {
+                        send_button(shell, btn, false, now_ms);
+                    }
+                }
+            }
+        };
         if (ctl == "wheel_push") {
-            if (a.down && blocked_now()) return;
-            send_button(shell, SurfaceButton::WheelPush, a.down, now_ms);
+            handle_hold_button(0, SurfaceButton::WheelPush, true);
         } else if (ctl == "minus") {
-            if (a.down && blocked_now()) return;
-            send_button(shell, SurfaceButton::Minus, a.down, now_ms);
+            handle_hold_button(1, SurfaceButton::Minus, true);
         } else if (ctl == "plus") {
-            if (a.down && blocked_now()) return;
-            send_button(shell, SurfaceButton::Plus, a.down, now_ms);
+            handle_hold_button(2, SurfaceButton::Plus, true);
         } else if (ctl == "play") {
-            if (a.down && blocked_now()) return;
-            send_button(shell, SurfaceButton::Play, a.down, now_ms);
+            handle_hold_button(3, SurfaceButton::Play, false);
         } else if (ctl == "play_continue") {
             if (a.down && !blocked_now()) shell.console(now_ms, [](Context& c) { if (c.ui.shift) c.ui.shift_used = true; c.play_continue(); });
         } else if (ctl == "stop") {
-            if (a.down && blocked_now()) return;
-            send_button(shell, SurfaceButton::Stop, a.down, now_ms);
+            handle_hold_button(4, SurfaceButton::Stop, false);
         } else if (ctl == "record") {
-            if (a.down && blocked_now()) return;
-            send_button(shell, SurfaceButton::SeqRecord, a.down, now_ms);
+            handle_hold_button(5, SurfaceButton::SeqRecord, false);
         } else if (ctl == "sample_record" || ctl == "overdub") {
-            if (a.down && blocked_now()) return;
-            send_button(shell, SurfaceButton::SampleRecord, a.down, now_ms);
+            handle_hold_button(6, SurfaceButton::SampleRecord, false);
         } else if (ctl == "quantize") {
             if (a.down && !blocked_now()) shell.console(now_ms, [](Context& c) { if (c.ui.shift) c.ui.shift_used = true; c.time_correct(); });
         } else if (ctl == "rec_quantize") {
@@ -635,11 +738,11 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 });
             }
         } else if (ctl == "loop") {
-            if (!blocked_now() || !a.down) send_button(shell, SurfaceButton::Loop, a.down, now_ms);
+            handle_hold_button(7, SurfaceButton::Loop, false);
         } else if (ctl == "tap_tempo") {
-            if (!blocked_now() || !a.down) send_button(shell, SurfaceButton::TapTempo, a.down, now_ms);
+            handle_hold_button(8, SurfaceButton::TapTempo, false);
         } else if (ctl == "bank_next") {
-            if (!blocked_now() || !a.down) send_button(shell, SurfaceButton::PadBank, a.down, now_ms);
+            handle_hold_button(9, SurfaceButton::PadBank, false);
         } else if (ctl == "undo") {
             if (a.down && !blocked_now()) shell.console(now_ms, [](Context& c) { c.undo(); });
         } else if (ctl == "redo") {

@@ -41,6 +41,12 @@ bool parse_bool(std::string_view s, bool& out) {
     return false;
 }
 
+bool can_start_quote(std::string_view line, size_t i) {
+    if (i == 0) return true;
+    const char prev = line[i - 1];
+    return prev == ' ' || prev == '\t' || prev == ':' || prev == '-' || prev == '[' || prev == ',';
+}
+
 // Strip YAML `#` comments outside quotes (only when `#` is at index 0 or preceded by whitespace).
 std::string_view strip_yaml_comment(std::string_view line) {
     bool in_single = false;
@@ -56,8 +62,8 @@ std::string_view strip_yaml_comment(std::string_view line) {
             if (ch == '\\' && i + 1 < line.size()) { ++i; continue; }
             if (ch == '"') in_double = false;
         } else {
-            if (ch == '\'') in_single = true;
-            else if (ch == '"') in_double = true;
+            if (ch == '\'' && can_start_quote(line, i)) in_single = true;
+            else if (ch == '"' && can_start_quote(line, i)) in_double = true;
             else if (ch == '#' && (i == 0 || line[i - 1] == ' ' || line[i - 1] == '\t')) {
                 return line.substr(0, i);
             }
@@ -133,6 +139,7 @@ bool parse_flow_list(std::string_view raw, std::vector<std::string>& out, std::s
 
     bool in_single = false;
     bool in_double = false;
+    bool at_token_start = true;
     size_t start = 0;
     for (size_t i = 0; i <= inner.size(); ++i) {
         const bool at_end = (i == inner.size());
@@ -150,8 +157,9 @@ bool parse_flow_list(std::string_view raw, std::vector<std::string>& out, std::s
                 if (ch == '"') in_double = false;
                 continue;
             }
-            if (ch == '\'') { in_single = true; continue; }
-            if (ch == '"') { in_double = true; continue; }
+            if (at_token_start && ch == '\'') { in_single = true; at_token_start = false; continue; }
+            if (at_token_start && ch == '"') { in_double = true; at_token_start = false; continue; }
+            if (ch != ' ' && ch != '\t' && ch != ',') at_token_start = false;
         }
         if (at_end || ch == ',') {
             if (in_single || in_double) {
@@ -162,6 +170,7 @@ bool parse_flow_list(std::string_view raw, std::vector<std::string>& out, std::s
             if (!unquote_scalar(inner.substr(start, i - start), item, error, line_no)) return false;
             if (!item.empty()) out.push_back(std::move(item));
             start = i + 1;
+            at_token_start = true;
         }
     }
     return true;
@@ -184,8 +193,8 @@ bool split_yaml_kv(std::string_view line, std::string_view& key, std::string_vie
             if (ch == '"') in_double = false;
             continue;
         }
-        if (ch == '\'') { in_single = true; continue; }
-        if (ch == '"') { in_double = true; continue; }
+        if (ch == '\'' && can_start_quote(line, i)) { in_single = true; continue; }
+        if (ch == '"' && can_start_quote(line, i)) { in_double = true; continue; }
         if (ch == ':' && (i + 1 == line.size() || line[i + 1] == ' ' || line[i + 1] == '\t')) {
             key = trim(line.substr(0, i));
             val = (i + 1 < line.size()) ? trim(line.substr(i + 1)) : std::string_view {};
@@ -312,7 +321,12 @@ bool apply_mapping_kv(ControlMapping& m, MappingMeta& meta, std::string_view raw
         return true;
     }
     if (key == "layer") {
-        m.layer = to_lower(val_str);
+        const std::string low = to_lower(val_str);
+        if (!low.empty() && low != "default" && low != "mixer") {
+            error = "unknown layer '" + val_str + "' on line " + std::to_string(line_no);
+            return false;
+        }
+        m.layer = low;
         return true;
     }
     if (key == "control") {

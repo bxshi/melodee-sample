@@ -28,6 +28,7 @@ struct PortInfo {
 struct InboundMidi {
     char address[64] {};
     MidiPacket packet {};
+    uint32_t generation = 0;
 };
 
 struct OutboundMidi {
@@ -44,6 +45,9 @@ struct Action {
     bool fine = false;
     bool shift = false;
     bool down = false;
+    bool cleanup_only = false;
+    uint32_t generation = 0;
+    uint32_t source_id = 0;
     char layer[16] {};
     char control[24] {};
 };
@@ -182,7 +186,8 @@ private:
     struct ActiveController;
 
     void rescan_configs();
-    void rebuild_midi_port_tables();
+    void rebuild_midi_port_tables(bool bump_generation = false);
+    void invalidate_pending_actions();
     void release_held_controls(ActiveController& ac);
     void dispatch_declarative_midi(ActiveController& ac, std::string_view role, const MidiPacket& packet);
     bool match_ports(const ControllerConfig& cfg, const std::vector<PortInfo>& ports,
@@ -205,6 +210,9 @@ private:
     };
     mutable std::mutex port_table_lock_;
     std::array<PortEntry, 32> port_table_ {};
+    uint32_t port_table_gen_ = 1;
+    uint32_t next_source_id_ = 1;
+    std::atomic<uint32_t> action_gen_ {1};
 
     mutable std::mutex inbound_lock_;
     PodRing<InboundMidi, 256> inbound_ {};

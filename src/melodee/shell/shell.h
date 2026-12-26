@@ -89,6 +89,12 @@ public:
         std::lock_guard<std::mutex> guard(lock);
         midi_io.set_controller_filter(std::move(fn));
     }
+    void cancel_external_holds() {
+        std::lock_guard<std::mutex> guard(lock);
+        enc = {};
+        history_hold = {};
+        mixer_view = {};
+    }
     void midi(const MidiPortInfo& port, const MidiPacket& packet, uint32_t now_ms);
     void midi_lost();
     void midi_output(MidiOutput& out, MidiIo::Clock::time_point now, uint32_t now_ms);

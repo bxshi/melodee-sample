@@ -80,6 +80,13 @@ private:
     uint64_t last_pushed_seq_ = 0;
 
     std::atomic<unsigned> active_count_ {0};
+    struct SourceHolds {
+        uint32_t source_id = 0;
+        bool used = false;
+        bool shift = false;
+        uint16_t press_mask = 0;
+    };
+    std::array<SourceHolds, 16> ext_holds_ {};
 };
 
 } // namespace controllers
