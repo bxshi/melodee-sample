@@ -529,6 +529,17 @@ static void test_host_resilience_and_staging_cleanup(const char* tmp_dir) {
             if (a.kind == Action::Kind::Press && !a.down && std::string(a.control) == "metronome") got_metro = true;
         }
         CHECK(got_shift && got_play && got_metro);
+
+        // Intervening press stops dedup: Shift-up -> Shift-down -> Shift-up preserves all 3 edges in order.
+        Action su; su.kind = Action::Kind::Shift; su.down = false; su.source_id = 42;
+        Action sd; sd.kind = Action::Kind::Shift; sd.down = true; sd.source_id = 42;
+        CHECK(host.enqueue_action(su));
+        CHECK(host.enqueue_action(sd));
+        CHECK(host.enqueue_action(su));
+        CHECK(host.pop_action(a) && a.kind == Action::Kind::Shift && !a.down);
+        CHECK(host.pop_action(a) && a.kind == Action::Kind::Shift && a.down);
+        CHECK(host.pop_action(a) && a.kind == Action::Kind::Shift && !a.down);
+        CHECK(!host.pop_action(a));
     }
 
     // actions_ overflow with 128 genuinely distinct releases preserves slot 0 and schedules ReleaseAll recovery.
@@ -589,6 +600,19 @@ static void test_host_resilience_and_staging_cleanup(const char* tmp_dir) {
             if (a.kind == Action::Kind::Shift && !a.down) saw_cc_rel = true;
         }
         CHECK(saw_cc_rel);
+
+        // Intervening press stops inbound release dedup: CC64=0 -> CC64=127 -> CC64=0 preserves all 3 edges.
+        CHECK(host.on_midi("hw:1,0,1", make_cc(1, 64, 127)));
+        host.tick(143, nullptr);
+        CHECK(host.pop_action(a) && a.kind == Action::Kind::Shift && a.down);
+        CHECK(host.on_midi("hw:1,0,1", make_cc(1, 64, 0)));
+        CHECK(host.on_midi("hw:1,0,1", make_cc(1, 64, 127)));
+        CHECK(host.on_midi("hw:1,0,1", make_cc(1, 64, 0)));
+        host.tick(144, nullptr);
+        CHECK(host.pop_action(a) && a.kind == Action::Kind::Shift && !a.down);
+        CHECK(host.pop_action(a) && a.kind == Action::Kind::Shift && a.down);
+        CHECK(host.pop_action(a) && a.kind == Action::Kind::Shift && !a.down);
+        CHECK(!host.pop_action(a));
 
         // Hold Shift again, then fill all 256 inbound slots with distinct Note-Off releases + 257th distinct release.
         CHECK(host.on_midi("hw:1,0,1", make_cc(1, 64, 127)));
