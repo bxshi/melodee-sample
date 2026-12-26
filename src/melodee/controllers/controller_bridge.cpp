@@ -53,8 +53,8 @@ uint32_t rgb_to_hex(Rgb c) {
     return (scale(c.r) << 16) | (scale(c.g) << 8) | scale(c.b);
 }
 
-void send_button(Shell& shell, SurfaceButton b, bool down, uint32_t now_ms, bool cancel_only = false) {
-    shell.external_button(b, down, now_ms, cancel_only);
+bool send_button(Shell& shell, SurfaceButton b, bool down, uint32_t now_ms, bool cancel_only = false) {
+    return shell.external_button(b, down, now_ms, cancel_only);
 }
 
 // External controllers never have authority over System/Settings/CardAccess/Network/Exit pages.
@@ -577,8 +577,11 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
             auto* slot = find_hold(a.source_id, true);
             if (!slot) return;
             const bool was_any = any_shift_held();
+            if (!was_any && !send_button(shell, SurfaceButton::Shift, true, now_ms)) {
+                if (!slot->shift && !slot->press_mask) slot->used = false;
+                return;
+            }
             slot->shift = true;
-            if (!was_any) send_button(shell, SurfaceButton::Shift, true, now_ms);
         } else {
             auto* slot = find_hold(a.source_id, false);
             if (!slot || !slot->shift) return;
@@ -618,8 +621,11 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 auto* slot = find_hold(a.source_id, true);
                 if (!slot) return;
                 const bool was_any = any_press_held(mask);
+                if (!was_any && !send_button(shell, btn, true, now_ms)) {
+                    if (!slot->shift && !slot->press_mask) slot->used = false;
+                    return;
+                }
                 slot->press_mask |= mask;
-                if (!was_any) send_button(shell, btn, true, now_ms);
             } else {
                 auto* slot = find_hold(a.source_id, false);
                 if (!slot || !(slot->press_mask & mask)) return;

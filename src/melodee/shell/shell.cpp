@@ -322,28 +322,28 @@ void Shell::dispatch_button(Button b, bool pressed, uint32_t now) {
     if (in_lesson && ui_.lesson) lesson_button(ui_, b, pressed, now);
 }
 
-void Shell::external_button(SurfaceButton b, bool pressed, uint32_t now_ms, bool cancel_only) {
+bool Shell::external_button(SurfaceButton b, bool pressed, uint32_t now_ms, bool cancel_only) {
     std::lock_guard<std::mutex> guard(lock);
     const unsigned idx = unsigned(b);
-    if (idx >= ext_buttons_.size()) return;
+    if (idx >= ext_buttons_.size()) return false;
     const bool held_off = ui_.loading || ui_.update.phase != 0;
     if (pressed) {
-        if (held_off) return;
-        if (ui_.lesson && !lesson_takes_button(ui_, b)) return;
-        if (ext_buttons_[idx]) return;
+        if (held_off) return false;
+        if (ui_.lesson && !lesson_takes_button(ui_, b)) return false;
+        if (ext_buttons_[idx]) return false;
         ++context_.heavy_serial;
         context_.now = now_ms;
         last_input_ = now_ms;
         ext_buttons_[idx] = true;
         if (!hw_buttons_[idx]) dispatch_button(b, true, now_ms);
-        return;
+        return true;
     }
-    if (!ext_buttons_[idx]) return;
+    if (!ext_buttons_[idx]) return false;
     ++context_.heavy_serial;
     context_.now = now_ms;
     last_input_ = now_ms;
     ext_buttons_[idx] = false;
-    if (hw_buttons_[idx]) return;
+    if (hw_buttons_[idx]) return true;
     if (cancel_only) {
         switch (b) {
         case Button::WheelPush:
@@ -364,9 +364,10 @@ void Shell::external_button(SurfaceButton b, bool pressed, uint32_t now_ms, bool
             let_go(context_, b);
             break;
         }
-        return;
+        return true;
     }
     dispatch_button(b, false, now_ms);
+    return true;
 }
 
 void Shell::external_wheel(int delta, bool with_shift, uint32_t now_ms,

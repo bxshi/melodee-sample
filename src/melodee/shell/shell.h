@@ -89,7 +89,7 @@ public:
         std::lock_guard<std::mutex> guard(lock);
         midi_io.set_controller_filter(std::move(fn));
     }
-    void external_button(SurfaceButton b, bool pressed, uint32_t now_ms, bool cancel_only = false);
+    bool external_button(SurfaceButton b, bool pressed, uint32_t now_ms, bool cancel_only = false);
     void external_wheel(int delta, bool with_shift, uint32_t now_ms, const std::function<bool(const UiState&)>& allowed);
     void midi(const MidiPortInfo& port, const MidiPacket& packet, uint32_t now_ms);
     void midi_lost();
