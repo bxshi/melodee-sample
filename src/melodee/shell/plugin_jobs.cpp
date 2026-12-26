@@ -331,8 +331,10 @@ void Context::set_plugin_param(int32_t id, int value) {
         const int16_t clamped = int16_t(std::clamp(value, 0, plugin_param_max));
         auto update_card = [&](PluginPanelParam& card) {
             if (!updated) return; // the plug-in did not take the write: keep the value and text it shows
+            const bool value_changed = (card.value != clamped);
             card.value = clamped;
             if (!text.empty()) std::snprintf(card.text, sizeof(card.text), "%s", text.c_str());
+            else if (value_changed) card.text[0] = '\0';
         };
         for (unsigned k = 0; k < 3; ++k)
             if (panel.row * 3u + k == shown) update_card(panel.params[k]);
