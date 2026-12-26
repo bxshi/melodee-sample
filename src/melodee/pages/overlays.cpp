@@ -188,7 +188,8 @@ void draw_controller_knob_header(Paint& p, const Snapshot& s) {
     if (app_look().header) return;
     if (!controller_knob_moved(s) || controller_knob_card(s) >= 0) return;
     // Do not overwrite a newer fader header readout.
-    if (fader_moved(s) && fader_card(s) < 0 && s.ui.fader_moved_at > s.ui.controller_knob_at) return;
+    if (fader_moved(s) && fader_card(s) < 0 &&
+        (s.now - s.ui.fader_moved_at) < (s.now - s.ui.controller_knob_at)) return;
 
     juce::String param;
     juce::String val;
@@ -215,6 +216,11 @@ void draw_controller_knob_header(Paint& p, const Snapshot& s) {
         fill = std::clamp(s.ui.controller_knob_fill, 0.0f, 1.0f);
         bipolar = s.ui.controller_knob_bipolar;
     } else {
+        const unsigned tr = s.ui.track % track_count;
+        if (s.ui.controller_knob_track >= 0 && unsigned(s.ui.controller_knob_track) != tr) return;
+        if (s.ui.controller_knob_pad >= 0 &&
+            unsigned(s.ui.controller_knob_pad) != (s.project.tracks[tr].last_pad % sampler_pads))
+            return;
         Binding b {};
         const int idx = int(s.ui.controller_knob);
         if (const auto play = pad_play_knobs(s.project, s.ui); play.on && idx >= 0 && idx < 8) {

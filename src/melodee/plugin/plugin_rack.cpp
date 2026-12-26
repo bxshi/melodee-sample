@@ -1310,16 +1310,22 @@ std::shared_ptr<const PluginSkin> PluginRack::skin(unsigned entry) const {
     return e.live && e.status == PluginStatus::Ready ? e.live->skin : nullptr;
 }
 
-void PluginRack::set_param(unsigned entry, unsigned shown_index, int value) {
-    if (entry >= max_plugins) return;
+bool PluginRack::set_param(unsigned entry, unsigned shown_index, int value, std::string* text_out) {
+    if (text_out) text_out->clear();
+    if (entry >= max_plugins) return false;
     std::lock_guard<std::mutex> held(lock);
     auto* h = entries[entry].live;
-    if (!h) return;
+    if (!h) return false;
     int index = h->layout.at(shown_index);
-    if (index < 0 || index >= h->instance->getParameters().size()) return;
+    if (index < 0 || index >= h->instance->getParameters().size()) return false;
     auto* p = h->instance->getParameters()[index];
     float v = std::clamp(value, 0, plugin_param_max) / float(plugin_param_max);
     p->setValue(v);
+    if (text_out) {
+        const float actual = p->getValue();
+        *text_out = tidy(p->getText(actual, 64).trim().toStdString());
+    }
+    return true;
 }
 
 void PluginRack::set_screen_param(unsigned entry, unsigned k, int value) {

@@ -7637,6 +7637,18 @@ void stage() {
         ui.plugin_panel.screen_set.sets = 0;
         ui.plugin_panel.window_rows = 0;
         CHECK(!plugin_window_knobs(*project, ui, pattern).on);
+        // Single-row picture layouts (e.g. Envelope/Filter/Value/Eq, or measured Scope) do not draw the 6-knob grid.
+        ui.plugin_panel.window_rows = 2;
+        ui.plugin_panel.picture = 1; // Envelope
+        CHECK(!plugin_window_knobs(*project, ui, pattern).on);
+        ui.plugin_panel.picture = 5; // Scope (unmeasured draws 2-row grid, measured draws single row)
+        ui.plugin_panel.measured = false;
+        CHECK(plugin_window_knobs(*project, ui, pattern).on);
+        ui.plugin_panel.measured = true;
+        CHECK(!plugin_window_knobs(*project, ui, pattern).on);
+        ui.plugin_panel.picture = 0;
+        ui.plugin_panel.measured = false;
+        ui.plugin_panel.window_rows = 0;
 
         // External knob feedback matches the fader rule: on-strip highlights K1-K3, off-strip returns -1 for header.
         ui.plugin_panel.status = PluginStatus::Ready;
@@ -7652,7 +7664,15 @@ void stage() {
         ui.controller_knob_at = 900;
         ui.controller_knob_kind = uint16_t(Binding::Kind::PluginParam);
         ui.controller_knob_id = plugin_binding(ui.plugin_panel.entry, 1);
+        ui.controller_knob_track = int8_t(ui.track);
         CHECK(controller_knob_moved(ui, 1000) && controller_knob_card(*project, ui, pattern, 1000) == 1); // visible K2 -> card highlight
+        // Track/pad mismatch prevents highlighting another track or pad's card within 1500 ms.
+        ui.controller_knob_track = int8_t((ui.track + 1) % track_count);
+        CHECK(controller_knob_card(*project, ui, pattern, 1000) == -1);
+        ui.controller_knob_track = int8_t(ui.track);
+        ui.controller_knob_pad = int8_t((project->tracks[ui.track].last_pad + 1) % sampler_pads);
+        CHECK(controller_knob_card(*project, ui, pattern, 1000) == -1);
+        ui.controller_knob_pad = -1;
         ui.controller_knob = 4;
         ui.controller_knob_id = plugin_binding(ui.plugin_panel.entry, 4);
         CHECK(controller_knob_moved(ui, 1000) && controller_knob_card(*project, ui, pattern, 1000) == -1); // off-strip K5 -> header overlay
@@ -7673,6 +7693,8 @@ void stage() {
         ui.controller_knob_at = 0;
         ui.controller_knob_kind = 0;
         ui.controller_knob_id = 0;
+        ui.controller_knob_track = -1;
+        ui.controller_knob_pad = -1;
     }
     ui.plugin_panel = {};
 

@@ -242,7 +242,9 @@ std::array<ui::KnobCard, 3> cards_of(const Snapshot& s) {
         } else {
             c.state = ui::KnobCard::State::Rest;
         }
-        if (int(n) == moved) { // as a pot turning, or hollow with the fader's place until it reaches the value
+        const bool ext_newer = int(n) == ext_moved &&
+                               (int(n) != moved || (s.now - s.ui.controller_knob_at) < (s.now - s.ui.fader_moved_at));
+        if (int(n) == moved && !ext_newer) { // as a pot turning, or hollow with the fader's place until it reaches the value
             const auto& f = s.ui.fader;
             c.fader = true;
             // The stock app's fader (shell/stock_fader.h) moves the card only when it sets the value: always its value.

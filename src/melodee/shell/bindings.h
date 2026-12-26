@@ -216,6 +216,11 @@ inline bool controller_knob_moved(const UiState& ui, uint32_t now) {
 }
 inline int controller_knob_card(const Project& project, const UiState& ui, const Pattern& pattern, uint32_t now) {
     if (!controller_knob_moved(ui, now)) return -1;
+    const unsigned tr = ui.track % track_count;
+    if (ui.controller_knob_track >= 0 && unsigned(ui.controller_knob_track) != tr) return -1;
+    if (ui.controller_knob_pad >= 0 &&
+        unsigned(ui.controller_knob_pad) != (project.tracks[tr].last_pad % sampler_pads))
+        return -1;
     const auto bindings = page_bindings(project, ui, pattern);
     if (ui.controller_knob_kind != 0) {
         for (unsigned n = 0; n < 3; ++n) {

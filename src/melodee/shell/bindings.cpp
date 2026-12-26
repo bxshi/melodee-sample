@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/shell/bindings.h"
+#include "melodee/plugin/plugin_pages.h"
 #include "melodee/shell/stems.h"
 #include "melodee/shell/workflow.h"
 #include "melodee/shell/screen_view.h"
@@ -1232,6 +1233,14 @@ PluginWindowKnobs plugin_window_knobs(const Project& project, const UiState& ui,
     PluginWindowKnobs out;
     const auto& panel = ui.plugin_panel;
     if (panel.screen || panel.screen_set.sets || panel.status != PluginStatus::Ready || panel.window_rows == 0) return out;
+    if (ui.settings.plugin_skins && panel.skin_page >= 0) return out;
+    const bool single_row_picture =
+        panel.picture == uint8_t(PagePicture::Envelope) ||
+        panel.picture == uint8_t(PagePicture::Filter) ||
+        panel.picture == uint8_t(PagePicture::Value) ||
+        panel.picture == uint8_t(PagePicture::Eq) ||
+        (panel.picture == uint8_t(PagePicture::Scope) && panel.measured);
+    if (single_row_picture) return out;
     const auto main = page_bindings(project, ui, pattern, false);
     bool has_plugin_param = false;
     for (unsigned k = 0; k < 3; ++k) {

@@ -325,18 +325,23 @@ void Context::set_plugin_param(int32_t id, int value) {
         dirty = true;
         return;
     }
-    plugins->set_param(entry, shown, value);
+    std::string text;
+    const bool updated = plugins->set_param(entry, shown, value, &text);
     if (panel.entry == entry && !panel.screen) {
         const int16_t clamped = int16_t(std::clamp(value, 0, plugin_param_max));
+        auto update_card = [&](PluginPanelParam& card) {
+            card.value = clamped;
+            if (updated) std::snprintf(card.text, sizeof(card.text), "%s", text.c_str());
+        };
         for (unsigned k = 0; k < 3; ++k)
-            if (panel.row * 3u + k == shown) panel.params[k].value = clamped;
+            if (panel.row * 3u + k == shown) update_card(panel.params[k]);
         const unsigned win_count = std::min<unsigned>(6u, unsigned(panel.window_rows) * 3u);
         if (shown >= panel.window_first && shown < panel.window_first + win_count)
-            panel.window[shown - panel.window_first].value = clamped;
+            update_card(panel.window[shown - panel.window_first]);
         for (size_t i = 0; i < panel.picture_slots.size(); ++i)
-            if (panel.picture_slots[i] == int16_t(shown)) panel.picture_params[i].value = clamped;
+            if (panel.picture_slots[i] == int16_t(shown)) update_card(panel.picture_params[i]);
         for (size_t i = 0; i < panel.skin_slots.size(); ++i)
-            if (panel.skin_slots[i] == int16_t(shown)) panel.skin_params[i].value = clamped;
+            if (panel.skin_slots[i] == int16_t(shown)) update_card(panel.skin_params[i]);
     }
     dirty = true;
 }
