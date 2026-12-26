@@ -36,13 +36,33 @@ bool is_release_action(const Action& a) {
     return (a.kind == Action::Kind::Shift || a.kind == Action::Kind::Press) && !a.down;
 }
 
-bool is_release_midi(const MidiPacket& p) {
+bool is_release_midi(const MidiPacket& p, const std::bitset<128>& button_ccs) {
     if (p.size < 2) return false;
     const uint8_t st = p.bytes[0] & 0xf0u;
     if (st == 0x80u) return true;
     if (st == 0x90u && p.size >= 3 && (p.bytes[2] & 0x7fu) == 0) return true;
-    if (st == 0xb0u && p.size >= 3 && (p.bytes[2] & 0x7fu) == 0) return true;
+    if (st == 0xb0u && p.size >= 3) {
+        const uint8_t cc = p.bytes[1] & 0x7fu;
+        const uint8_t val = p.bytes[2] & 0x7fu;
+        return val == 0 || (button_ccs.test(cc) && val < 64u);
+    }
     return false;
+}
+
+bool same_release_action(const Action& a, const Action& b) {
+    if (a.source_id != b.source_id || a.kind != b.kind || a.down != b.down || a.cleanup_only != b.cleanup_only) {
+        return false;
+    }
+    return a.kind == Action::Kind::Shift || std::strcmp(a.control, b.control) == 0;
+}
+
+bool same_release_midi(const InboundMidi& a, const InboundMidi& b) {
+    if (!a.release || !b.release || a.generation != b.generation || a.packet.size < 2 || b.packet.size < 2) {
+        return false;
+    }
+    return a.packet.bytes[0] == b.packet.bytes[0] &&
+           a.packet.bytes[1] == b.packet.bytes[1] &&
+           std::strcmp(a.address, b.address) == 0;
 }
 
 } // namespace
@@ -119,33 +139,49 @@ bool ControllerHost::match_ports(const ControllerConfig& cfg, const std::vector<
     if (usable.empty()) return false;
 
     std::vector<bool> taken(usable.size(), false);
+    std::vector<bool> assigned(cfg.ports.size(), false);
+    std::vector<MatchedPort> slots(cfg.ports.size());
     std::string matched_card;
-    for (const auto& spec : cfg.ports) {
-        int found = -1;
+
+    // Pass 1: resolve explicit match rules across all roles first so matched_card is known.
+    for (size_t r = 0; r < cfg.ports.size(); ++r) {
+        const auto& spec = cfg.ports[r];
+        if (spec.match.empty()) continue;
         for (size_t i = 0; i < usable.size(); ++i) {
             if (taken[i]) continue;
             const auto& p = *usable[i];
+            bool hit = false;
             for (const auto& sub : spec.match) {
                 if (contains_ci(p.name, sub) || contains_ci(p.card, sub) || contains_ci(p.driver, sub)) {
-                    found = int(i);
-                    if (matched_card.empty() && !p.card.empty()) matched_card = p.card;
+                    hit = true;
                     break;
                 }
             }
-            if (found >= 0) break;
+            if (!hit) continue;
+            taken[i] = true;
+            assigned[r] = true;
+            if (matched_card.empty() && !p.card.empty()) matched_card = p.card;
+            slots[r] = {spec.role, p.address, spec.consume, p.input, p.output, 0};
+            break;
         }
-        if (found < 0 && spec.fallback_index >= 0 && size_t(spec.fallback_index) < usable.size() &&
-            !taken[size_t(spec.fallback_index)]) {
-            const auto& cand = *usable[size_t(spec.fallback_index)];
-            const bool allow_fallback = spec.match.empty() ||
-                                        (!matched_card.empty() && cand.card == matched_card);
-            if (allow_fallback) found = spec.fallback_index;
-        }
-        if (found < 0) return false;
-        taken[size_t(found)] = true;
-        const auto& p = *usable[size_t(found)];
-        matched.push_back({spec.role, p.address, spec.consume, p.input, p.output});
     }
+
+    // Pass 2: resolve remaining roles via fallback_index in cfg.ports order.
+    for (size_t r = 0; r < cfg.ports.size(); ++r) {
+        if (assigned[r]) continue;
+        const auto& spec = cfg.ports[r];
+        if (spec.fallback_index < 0 || size_t(spec.fallback_index) >= usable.size()) return false;
+        const size_t cand_idx = size_t(spec.fallback_index);
+        if (taken[cand_idx]) return false;
+        const auto& cand = *usable[cand_idx];
+        const bool allow_fallback = spec.match.empty() || (!matched_card.empty() && cand.card == matched_card);
+        if (!allow_fallback) return false;
+        taken[cand_idx] = true;
+        assigned[r] = true;
+        slots[r] = {spec.role, cand.address, spec.consume, cand.input, cand.output, 0};
+    }
+
+    matched = std::move(slots);
     return !matched.empty();
 }
 
@@ -160,17 +196,20 @@ std::string ControllerHost::binding_key(const std::string& id, const std::vector
     return k;
 }
 
-void ControllerHost::rebuild_midi_port_tables(bool bump_generation) {
+void ControllerHost::rebuild_midi_port_tables() {
     std::array<PortEntry, 32> next {};
     size_t n = 0;
     for (const auto& ac : active_) {
         for (const auto& mp : ac->ports) {
             if (!mp.input) continue;
             const std::string_view norm = std::string_view(mp.address).substr(0, sizeof(PortEntry::address) - 1);
+            size_t slot = n;
             bool exists = false;
             for (size_t i = 0; i < n; ++i) {
                 if (norm == next[i].address) {
                     next[i].consume = next[i].consume || mp.consume;
+                    next[i].generation = mp.port_gen;
+                    slot = i;
                     exists = true;
                     break;
                 }
@@ -179,20 +218,31 @@ void ControllerHost::rebuild_midi_port_tables(bool bump_generation) {
                 copy_cstr(next[n].address, sizeof(next[n].address), norm);
                 next[n].used = true;
                 next[n].consume = mp.consume;
+                next[n].generation = mp.port_gen;
+                slot = n;
                 ++n;
+            }
+            if (slot < next.size()) {
+                for (const auto& m : ac->config.mappings) {
+                    if (m.trigger == MappingTrigger::Cc && m.role == mp.role &&
+                        (m.action == MappingAction::Shift || m.action == MappingAction::Press)) {
+                        next[slot].button_ccs.set(m.number & 0x7fu);
+                    }
+                }
             }
         }
     }
     std::lock_guard<std::mutex> lock(port_table_lock_);
     port_table_ = next;
-    if (bump_generation) ++port_table_gen_;
 }
 
-void ControllerHost::invalidate_pending_actions() {
-    action_gen_.fetch_add(1u, std::memory_order_acq_rel);
+void ControllerHost::invalidate_pending_actions(uint32_t retired_source_id) {
+    if (retired_source_id == 0) action_gen_.fetch_add(1u, std::memory_order_acq_rel);
     std::lock_guard<std::mutex> lock(action_lock_);
     for (size_t i = actions_.size(); i > 0; --i) {
-        if (!is_release_action(actions_.at_offset(i - 1))) {
+        const auto& a = actions_.at_offset(i - 1);
+        if (is_release_action(a)) continue;
+        if (retired_source_id == 0 || a.source_id == retired_source_id) {
             actions_.erase_at(i - 1);
         }
     }
@@ -223,15 +273,13 @@ void ControllerHost::release_held_controls(ActiveController& ac) {
 void ControllerHost::update_ports(const std::vector<PortInfo>& ports, uint64_t now_ms) {
     last_now_ms_ = now_ms;
     std::vector<std::string> still_present_keys;
-    bool topology_changed = false;
 
     // 1. Remove active controllers whose matched ports disappeared.
     for (auto it = active_.begin(); it != active_.end();) {
         std::vector<MatchedPort> rematched;
         if (!match_ports((*it)->config, ports, rematched) ||
             binding_key((*it)->config.id, rematched) != (*it)->key) {
-            topology_changed = true;
-            invalidate_pending_actions();
+            invalidate_pending_actions((*it)->source_id);
             release_held_controls(**it);
             it = active_.erase(it);
         } else {
@@ -261,13 +309,13 @@ void ControllerHost::update_ports(const std::vector<PortInfo>& ports, uint64_t n
             continue;
         }
 
+        for (auto& mp : matched) mp.port_gen = next_port_gen_++;
         auto ac = std::make_unique<ActiveController>();
         ac->config = cfg;
         ac->ports = std::move(matched);
         ac->key = key;
         ac->source_id = next_source_id_++;
         active_.push_back(std::move(ac));
-        topology_changed = true;
     }
 
     // 3. Prune failed keys for unplugged controllers so replugging retries cleanly.
@@ -278,7 +326,7 @@ void ControllerHost::update_ports(const std::vector<PortInfo>& ports, uint64_t n
         failed_keys_.end());
 
     active_count_.store(active_.size(), std::memory_order_relaxed);
-    rebuild_midi_port_tables(topology_changed);
+    rebuild_midi_port_tables();
 }
 
 void ControllerHost::dispatch_declarative_midi(ActiveController& ac, std::string_view role, const MidiPacket& packet) {
@@ -382,22 +430,17 @@ void ControllerHost::dispatch_declarative_midi(ActiveController& ac, std::string
 
 void ControllerHost::tick(uint64_t now_ms, const HostState* /*state*/) {
     last_now_ms_ = now_ms;
-    uint32_t current_gen = 0;
-    {
-        std::lock_guard<std::mutex> lock(port_table_lock_);
-        current_gen = port_table_gen_;
-    }
     InboundMidi msg;
     while (true) {
         {
             std::lock_guard<std::mutex> lock(inbound_lock_);
             if (!inbound_.pop(msg)) break;
         }
-        if (msg.generation != current_gen) continue;
         const std::string_view addr(msg.address);
         for (auto& ac : active_) {
             for (const auto& mp : ac->ports) {
-                if (mp.input && std::string_view(mp.address).substr(0, sizeof(InboundMidi::address) - 1) == addr) {
+                if (mp.input && mp.port_gen == msg.generation &&
+                    std::string_view(mp.address).substr(0, sizeof(InboundMidi::address) - 1) == addr) {
                     dispatch_declarative_midi(*ac, mp.role, msg.packet);
                 }
             }
@@ -406,7 +449,7 @@ void ControllerHost::tick(uint64_t now_ms, const HostState* /*state*/) {
 }
 
 void ControllerHost::shutdown() {
-    invalidate_pending_actions();
+    invalidate_pending_actions(0);
     {
         std::lock_guard<std::mutex> lock(inbound_lock_);
         inbound_.clear();
@@ -416,7 +459,7 @@ void ControllerHost::shutdown() {
     }
     active_.clear();
     active_count_.store(0, std::memory_order_relaxed);
-    rebuild_midi_port_tables(true);
+    rebuild_midi_port_tables();
 }
 
 bool ControllerHost::on_midi(std::string_view address, const MidiPacket& packet) {
@@ -425,14 +468,16 @@ bool ControllerHost::on_midi(std::string_view address, const MidiPacket& packet)
     bool watched = false;
     bool consume = false;
     uint32_t gen = 0;
+    bool release = false;
     {
         std::lock_guard<std::mutex> lock(port_table_lock_);
-        gen = port_table_gen_;
         for (const auto& e : port_table_) {
             if (!e.used) break;
             if (norm == e.address) {
                 watched = true;
                 consume = e.consume;
+                gen = e.generation;
+                release = is_release_midi(packet, e.button_ccs);
                 break;
             }
         }
@@ -443,26 +488,39 @@ bool ControllerHost::on_midi(std::string_view address, const MidiPacket& packet)
     copy_cstr(item.address, sizeof(item.address), address);
     item.packet = packet;
     item.generation = gen;
+    item.release = release;
     {
         std::lock_guard<std::mutex> lock(inbound_lock_);
         if (!inbound_.push(item)) {
-            // Release-edge protection: evict the oldest non-release packet before discarding a release.
-            size_t evict = 0;
-            bool found = false;
-            for (size_t i = 0; i < inbound_.size(); ++i) {
-                if (!is_release_midi(inbound_.at_offset(i).packet)) {
-                    evict = i;
-                    found = true;
-                    break;
+            bool deduped = false;
+            if (item.release) {
+                for (size_t i = 0; i < inbound_.size(); ++i) {
+                    if (same_release_midi(inbound_.at_offset(i), item)) {
+                        inbound_.at_offset(i).packet = item.packet;
+                        deduped = true;
+                        break;
+                    }
                 }
             }
-            if (found) {
-                inbound_.erase_at(evict);
-                inbound_.push(item);
-            } else if (is_release_midi(item.packet)) {
-                InboundMidi dropped;
-                inbound_.pop(dropped);
-                inbound_.push(item);
+            if (!deduped) {
+                // Release-edge protection: evict the oldest non-release packet before discarding a release.
+                size_t evict = 0;
+                bool found = false;
+                for (size_t i = 0; i < inbound_.size(); ++i) {
+                    if (!inbound_.at_offset(i).release) {
+                        evict = i;
+                        found = true;
+                        break;
+                    }
+                }
+                if (found) {
+                    inbound_.erase_at(evict);
+                    inbound_.push(item);
+                } else if (item.release) {
+                    InboundMidi dropped;
+                    inbound_.pop(dropped);
+                    inbound_.push(item);
+                }
             }
         }
     }
@@ -506,6 +564,14 @@ bool ControllerHost::enqueue_action(const Action& action) {
             }
         }
         if (!actions_.push(stamped)) {
+            if (is_release_action(stamped)) {
+                for (size_t i = 0; i < actions_.size(); ++i) {
+                    if (same_release_action(actions_.at_offset(i), stamped)) {
+                        if (wake_midi_) wake_midi_();
+                        return true;
+                    }
+                }
+            }
             // Release-edge protection: evict the oldest non-release action rather than dropping a release.
             size_t evict = 0;
             bool found = false;

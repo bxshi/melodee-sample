@@ -53,12 +53,8 @@ uint32_t rgb_to_hex(Rgb c) {
     return (scale(c.r) << 16) | (scale(c.g) << 8) | scale(c.b);
 }
 
-void send_button(Shell& shell, SurfaceButton b, bool down, uint32_t now_ms) {
-    SurfaceEvent ev;
-    ev.input.kind = SurfaceInput::Kind::Button;
-    ev.input.index = uint8_t(b);
-    ev.input.pressed = down;
-    shell.surface(ev, now_ms);
+void send_button(Shell& shell, SurfaceButton b, bool down, uint32_t now_ms, bool cancel_only = false) {
+    shell.external_button(b, down, now_ms, cancel_only);
 }
 
 // External controllers never have authority over System/Settings/CardAccess/Network/Exit pages.
@@ -116,17 +112,40 @@ bool is_pad_binding(Binding::Kind k) {
     case Binding::Kind::PadPan:
     case Binding::Kind::PadStart:
     case Binding::Kind::PadEnd:
+    case Binding::Kind::PadFine:
+    case Binding::Kind::PadPlayMode:
+    case Binding::Kind::PadGroup:
+    case Binding::Kind::PadReverse:
+    case Binding::Kind::PadAttack:
+    case Binding::Kind::PadDecay:
+    case Binding::Kind::PadRelease:
+    case Binding::Kind::PadSustain:
+    case Binding::Kind::PadLoopPoint:
+    case Binding::Kind::PadLoop:
+    case Binding::Kind::PadMono:
+    case Binding::Kind::PadLink:
+    case Binding::Kind::PadOffset:
+    case Binding::Kind::PadVelSense:
+    case Binding::Kind::PadDecayFrom:
+    case Binding::Kind::PadFilterType:
+    case Binding::Kind::PadCutoff:
+    case Binding::Kind::PadResonance:
+    case Binding::Kind::PadFAttack:
+    case Binding::Kind::PadFDecay:
+    case Binding::Kind::PadFSustain:
+    case Binding::Kind::PadFRelease:
+    case Binding::Kind::PadFAmount:
+    case Binding::Kind::PadWarp:
+    case Binding::Kind::PadBeats:
+    case Binding::Kind::PadFxParam:
+    case Binding::Kind::PadLoopXfade:
+    case Binding::Kind::PadSend:
+    case Binding::Kind::PadColour:
+    case Binding::Kind::PadCloud:
+    case Binding::Kind::PadMute:
     case Binding::Kind::PadOut:
     case Binding::Kind::PadStep:
     case Binding::Kind::PadFineStep:
-    case Binding::Kind::PadMono:
-    case Binding::Kind::PadGroup:
-    case Binding::Kind::PadOffset:
-    case Binding::Kind::PadLink:
-    case Binding::Kind::PadPlayMode:
-    case Binding::Kind::PadReverse:
-    case Binding::Kind::PadLoop:
-    case Binding::Kind::PadLoopXfade:
         return true;
     default:
         return false;
@@ -220,6 +239,7 @@ void ControllerBridge::publish_snapshot(const Snapshot& s, uint32_t now_ms) {
     next.pad_bank = int(tr.engine == EngineKind::Sampler ? tr.bank : s.ui.pattern_bank);
 
     const auto play = pad_play_knobs(s.project, s.ui);
+    const auto win = !play.on ? plugin_window_knobs(s.project, s.ui, s.pattern) : PluginWindowKnobs{};
     next.knob_mode = play.on ? "play8" : "cards";
 
     const auto cells = controller_knob_cells(s);
@@ -251,18 +271,47 @@ void ControllerBridge::publish_snapshot(const Snapshot& s, uint32_t now_ms) {
     }
 
     if (controller_knob_moved(s.ui, now_ms)) {
+        const unsigned touched_idx = unsigned(s.ui.controller_knob);
         next.touched_knob = int(s.ui.controller_knob);
         next.touched_age_ms = now_ms - s.ui.controller_knob_at;
-        if (next.touched_knob >= 0 && next.touched_knob < 8) {
-            auto& tk = next.knobs[size_t(next.touched_knob)];
-            if (s.ui.controller_knob_kind == uint16_t(Binding::Kind::PluginParam)) {
-                if (const auto* card = plugin_card(s.ui.plugin_panel, s.ui.controller_knob_id)) {
-                    tk.label = card->name;
-                    tk.short_label = make_short_label(tk.label);
-                    tk.value = card->text;
-                    tk.fill = std::clamp(float(card->value) / float(plugin_param_max), 0.0f, 1.0f);
-                    tk.bipolar = false;
-                    tk.active = true;
+        if (touched_idx < 8u) {
+            auto& tk = next.knobs[touched_idx];
+            Binding target_binding;
+            if (play.on) {
+                target_binding = play.knobs[touched_idx];
+            } else if (win.on && touched_idx < 6u) {
+                target_binding = win.knobs[touched_idx];
+            } else if (touched_idx < 6u) {
+                target_binding = page_bindings(s.project, s.ui, s.pattern, touched_idx >= 3u)[touched_idx % 3u];
+            } else if (touched_idx == 6u) {
+                target_binding = fader_job(s.project, s.ui).binding;
+            } else {
+                target_binding = Binding{Binding::Kind::Level, 0, 0, 127, int(tr.mix.level)};
+            }
+            const bool track_matches = s.ui.controller_knob_track < 0 || unsigned(s.ui.controller_knob_track) == tr_idx;
+            const bool pad_matches = s.ui.controller_knob_pad < 0 ||
+                                     unsigned(s.ui.controller_knob_pad) == (tr.last_pad % sampler_pads);
+            const bool same_target = track_matches && pad_matches && s.ui.controller_knob_kind != 0 &&
+                                     target_binding.bound() &&
+                                     uint16_t(target_binding.kind) == s.ui.controller_knob_kind &&
+                                     target_binding.id == s.ui.controller_knob_id;
+            if (same_target) {
+                if (s.ui.controller_knob_kind == uint16_t(Binding::Kind::PluginParam)) {
+                    if (const auto* card = plugin_card(s.ui.plugin_panel, s.ui.controller_knob_id)) {
+                        tk.label = card->name;
+                        tk.short_label = make_short_label(tk.label);
+                        tk.value = card->text;
+                        tk.fill = std::clamp(float(card->value) / float(plugin_param_max), 0.0f, 1.0f);
+                        tk.bipolar = false;
+                        tk.active = true;
+                    } else if (s.ui.controller_knob_label[0]) {
+                        tk.label = s.ui.controller_knob_label;
+                        tk.short_label = make_short_label(tk.label);
+                        tk.value = s.ui.controller_knob_value;
+                        tk.fill = s.ui.controller_knob_fill;
+                        tk.bipolar = s.ui.controller_knob_bipolar;
+                        tk.active = true;
+                    }
                 } else if (s.ui.controller_knob_label[0]) {
                     tk.label = s.ui.controller_knob_label;
                     tk.short_label = make_short_label(tk.label);
@@ -271,13 +320,6 @@ void ControllerBridge::publish_snapshot(const Snapshot& s, uint32_t now_ms) {
                     tk.bipolar = s.ui.controller_knob_bipolar;
                     tk.active = true;
                 }
-            } else if (s.ui.controller_knob_label[0]) {
-                tk.label = s.ui.controller_knob_label;
-                tk.short_label = make_short_label(tk.label);
-                tk.value = s.ui.controller_knob_value;
-                tk.fill = s.ui.controller_knob_fill;
-                tk.bipolar = s.ui.controller_knob_bipolar;
-                tk.active = true;
             }
         }
     } else if (const auto t = move_screens::touched(s); t.knob > 0) {
@@ -594,11 +636,18 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
     }
     case Action::Kind::Wheel: {
         if (a.delta == 0) return;
+        bool ext_shift = false;
+        for (const auto& h : ext_holds_) {
+            if (h.used && h.shift) {
+                ext_shift = true;
+                break;
+            }
+        }
         bool blocked = false;
         bool need_shift = false;
         shell.view([&](const Context& c) {
             blocked = external_control_blocked(c.ui);
-            need_shift = a.shift && !c.ui.shift;
+            need_shift = a.shift && !c.ui.shift && !ext_shift;
             return 0;
         });
         if (blocked) return;
@@ -684,7 +733,7 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 if (!slot->shift && !slot->press_mask) slot->used = false;
                 if (!any_press_held(mask)) {
                     if (cancel_tap_on_block && (a.cleanup_only || blocked_now())) {
-                        shell.cancel_external_holds();
+                        send_button(shell, btn, false, now_ms, true);
                     } else {
                         send_button(shell, btn, false, now_ms);
                     }
@@ -742,7 +791,7 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
         } else if (ctl == "tap_tempo") {
             handle_hold_button(8, SurfaceButton::TapTempo, false);
         } else if (ctl == "bank_next") {
-            handle_hold_button(9, SurfaceButton::PadBank, false);
+            handle_hold_button(9, SurfaceButton::PadBank, true);
         } else if (ctl == "undo") {
             if (a.down && !blocked_now()) shell.console(now_ms, [](Context& c) { c.undo(); });
         } else if (ctl == "redo") {

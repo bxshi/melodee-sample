@@ -89,12 +89,7 @@ public:
         std::lock_guard<std::mutex> guard(lock);
         midi_io.set_controller_filter(std::move(fn));
     }
-    void cancel_external_holds() {
-        std::lock_guard<std::mutex> guard(lock);
-        enc = {};
-        history_hold = {};
-        mixer_view = {};
-    }
+    void external_button(SurfaceButton b, bool pressed, uint32_t now_ms, bool cancel_only = false);
     void midi(const MidiPortInfo& port, const MidiPacket& packet, uint32_t now_ms);
     void midi_lost();
     void midi_output(MidiOutput& out, MidiIo::Clock::time_point now, uint32_t now_ms);
@@ -232,6 +227,8 @@ private:
     std::atomic<unsigned> stale_ {0};  // snapshot_stale()
     // Presses the Loading sheet took (ui.loading): their releases are taken too, even after it has gone.
     std::array<bool, 256> eaten_buttons {};
+    std::array<bool, 256> hw_buttons_ {};
+    std::array<bool, 256> ext_buttons_ {};
     std::array<bool, 128> eaten_pads {};
     CompTrail comp_trail; // the screen thread's, in snapshot(): the Compressor page's picture over time
     CompTrail strip_trail; // and the mixer's COMP block's: the selected track's strip

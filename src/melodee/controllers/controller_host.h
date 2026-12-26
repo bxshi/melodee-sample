@@ -5,6 +5,7 @@
 #include "surface/midi.h"
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -29,6 +30,7 @@ struct InboundMidi {
     char address[64] {};
     MidiPacket packet {};
     uint32_t generation = 0;
+    bool release = false;
 };
 
 struct OutboundMidi {
@@ -181,13 +183,14 @@ private:
         bool consume = false;
         bool input = false;
         bool output = false;
+        uint32_t port_gen = 0;
     };
 
     struct ActiveController;
 
     void rescan_configs();
-    void rebuild_midi_port_tables(bool bump_generation = false);
-    void invalidate_pending_actions();
+    void rebuild_midi_port_tables();
+    void invalidate_pending_actions(uint32_t retired_source_id = 0);
     void release_held_controls(ActiveController& ac);
     void dispatch_declarative_midi(ActiveController& ac, std::string_view role, const MidiPacket& packet);
     bool match_ports(const ControllerConfig& cfg, const std::vector<PortInfo>& ports,
@@ -207,10 +210,12 @@ private:
         char address[64] {};
         bool used = false;
         bool consume = false;
+        uint32_t generation = 0;
+        std::bitset<128> button_ccs {};
     };
     mutable std::mutex port_table_lock_;
     std::array<PortEntry, 32> port_table_ {};
-    uint32_t port_table_gen_ = 1;
+    uint32_t next_port_gen_ = 1;
     uint32_t next_source_id_ = 1;
     std::atomic<uint32_t> action_gen_ {1};
 
