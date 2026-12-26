@@ -7650,15 +7650,29 @@ void stage() {
         }
         ui.controller_knob = 1;
         ui.controller_knob_at = 900;
-        ui.controller_knob_kind = uint8_t(Binding::Kind::PluginParam);
+        ui.controller_knob_kind = uint16_t(Binding::Kind::PluginParam);
         ui.controller_knob_id = plugin_binding(ui.plugin_panel.entry, 1);
         CHECK(controller_knob_moved(ui, 1000) && controller_knob_card(*project, ui, pattern, 1000) == 1); // visible K2 -> card highlight
         ui.controller_knob = 4;
         ui.controller_knob_id = plugin_binding(ui.plugin_panel.entry, 4);
         CHECK(controller_knob_moved(ui, 1000) && controller_knob_card(*project, ui, pattern, 1000) == -1); // off-strip K5 -> header overlay
         CHECK(!controller_knob_moved(ui, 2500) && controller_knob_card(*project, ui, pattern, 2500) == -1); // expired after 1500 ms
+        // Clock wraparound preserves the 1500 ms interval.
+        ui.controller_knob_at = 0xfffffc00u;
+        CHECK(controller_knob_moved(ui, 0x00000100u));
+        CHECK(!controller_knob_moved(ui, 0x00000200u));
+        // Binding::Kind values > 255 do not truncate and collide with low kinds (e.g. KitStep 257 vs Param 1).
+        ui.controller_knob = 0;
+        ui.controller_knob_at = 900;
+        ui.controller_knob_kind = uint16_t(K::KitStep);
+        ui.controller_knob_id = 0;
+        CHECK(controller_knob_card(*project, ui, pattern, 1000) == -1);
+        ui.controller_knob_kind = uint16_t(K::PadFineStep);
+        CHECK(controller_knob_card(*project, ui, pattern, 1000) == -1);
         ui.controller_knob = -1;
         ui.controller_knob_at = 0;
+        ui.controller_knob_kind = 0;
+        ui.controller_knob_id = 0;
     }
     ui.plugin_panel = {};
 

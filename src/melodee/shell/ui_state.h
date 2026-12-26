@@ -774,7 +774,7 @@ struct UiState {
     char controller_knob_value[24] {};
     float controller_knob_fill = 0.0f;
     bool controller_knob_bipolar = false;
-    uint8_t controller_knob_kind = 0; // Binding::Kind of the adjusted control (0 none)
+    uint16_t controller_knob_kind = 0; // Binding::Kind of the adjusted control (0 none)
     int32_t controller_knob_id = 0;   // Binding::id (e.g. plugin_binding(entry, shown))
     // Record's input rows for a device's wheel (shell/input_rows.h): the row in hand (source, gain, monitor, start,
     // length), and whether the wheel turns its value (gain and start, after a push) instead of moving.

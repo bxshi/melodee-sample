@@ -211,7 +211,7 @@ struct PluginWindowKnobs { bool on = false; std::array<Binding, 6> knobs {}; };
 PluginWindowKnobs plugin_window_knobs(const Project& project, const UiState& ui, const Pattern& pattern);
 // External controller knob moved in the last 1.5 s, and the visible K1-K3 card it matches (or -1 when off-strip).
 inline bool controller_knob_moved(const UiState& ui, uint32_t now) {
-    return ui.controller_knob >= 0 && ui.controller_knob_at && now >= ui.controller_knob_at &&
+    return ui.controller_knob >= 0 && ui.controller_knob_at &&
            now - ui.controller_knob_at < 1500;
 }
 inline int controller_knob_card(const Project& project, const UiState& ui, const Pattern& pattern, uint32_t now) {
@@ -219,7 +219,7 @@ inline int controller_knob_card(const Project& project, const UiState& ui, const
     const auto bindings = page_bindings(project, ui, pattern);
     if (ui.controller_knob_kind != 0) {
         for (unsigned n = 0; n < 3; ++n) {
-            if (bindings[n].bound() && uint8_t(bindings[n].kind) == ui.controller_knob_kind &&
+            if (bindings[n].bound() && uint16_t(bindings[n].kind) == ui.controller_knob_kind &&
                 bindings[n].id == ui.controller_knob_id)
                 return int(n);
         }

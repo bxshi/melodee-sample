@@ -232,10 +232,12 @@ std::array<ui::KnobCard, 3> cards_of(const Snapshot& s) {
         c.fill = b.fraction();
         c.frozen = print_covers(s.freeze, freeze_scope(s.project, s.ui, b)); // freeze plan F2c
         const auto& pot = s.ui.pots[n];
-        if (pot.position >= 0 && !pot.engaged && pot.bound == b.key(s.ui.track)) {
+        if (int(n) == ext_moved) {
+            c.state = ui::KnobCard::State::Turning;
+        } else if (pot.position >= 0 && !pot.engaged && pot.bound == b.key(s.ui.track)) {
             c.state = ui::KnobCard::State::Pickup;
             c.pot = pot.position / 127.0f;
-        } else if ((s.ui.turning == int(n) && s.now - s.ui.turned_at < 1500) || int(n) == ext_moved) {
+        } else if (s.ui.turning == int(n) && s.now - s.ui.turned_at < 1500) {
             c.state = ui::KnobCard::State::Turning;
         } else {
             c.state = ui::KnobCard::State::Rest;

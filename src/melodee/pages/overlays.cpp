@@ -195,7 +195,7 @@ void draw_controller_knob_header(Paint& p, const Snapshot& s) {
     float fill = 0.0f;
     bool bipolar = false;
 
-    if (s.ui.controller_knob_kind == uint8_t(Binding::Kind::PluginParam)) {
+    if (s.ui.controller_knob_kind == uint16_t(Binding::Kind::PluginParam)) {
         if (const auto* card = plugin_card(s.ui.plugin_panel, s.ui.controller_knob_id)) {
             param = juce::String::fromUTF8(card->name);
             val = juce::String::fromUTF8(card->text);
@@ -226,7 +226,7 @@ void draw_controller_knob_header(Paint& p, const Snapshot& s) {
         }
         if (!b.bound()) return;
         if (s.ui.controller_knob_kind != 0 &&
-            (uint8_t(b.kind) != s.ui.controller_knob_kind || b.id != s.ui.controller_knob_id)) {
+            (uint16_t(b.kind) != s.ui.controller_knob_kind || b.id != s.ui.controller_knob_id)) {
             return;
         }
         KnobCard card;
@@ -243,7 +243,9 @@ void draw_controller_knob_header(Paint& p, const Snapshot& s) {
     h.left.clear();
     juce::String tag = "K" + juce::String(int(s.ui.controller_knob) + 1);
     if (param.isNotEmpty()) tag += " " + param.toUpperCase();
-    h.left.push_back(chip(Icon::Knob, tag, c));
+    auto knob = chip(Icon::Knob, tag, c);
+    knob.shorter = "K" + juce::String(int(s.ui.controller_knob) + 1);
+    h.left.push_back(knob);
     if (val.isNotEmpty()) h.left.push_back(label(val, colour::text));
     auto tr = tag_of(s, s.ui.track);
     tr.engine = {}; tr.text = {};
