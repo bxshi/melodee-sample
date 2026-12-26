@@ -38,6 +38,7 @@ struct InboundMidi {
 struct OutboundMidi {
     char address[64] {};
     MidiPacket packet {};
+    uint32_t source_id = 0;
 };
 
 struct Action {
@@ -175,7 +176,7 @@ public:
     uint64_t last_now_ms() const { return last_now_ms_; }
 
     // Helpers exposed for native drivers / tests.
-    bool enqueue_outbound(std::string_view address, const MidiPacket& packet);
+    bool enqueue_outbound(std::string_view address, const MidiPacket& packet, uint32_t source_id = 0);
     bool enqueue_action(const Action& action);
     bool enqueue_notice(std::string_view text);
 
@@ -191,6 +192,7 @@ public:
     struct ActiveController;
 
 private:
+    void purge_source_queues(uint32_t source_id);
 
     void rescan_configs();
     uint32_t bump_port_epoch(std::string_view address);

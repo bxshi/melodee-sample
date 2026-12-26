@@ -81,7 +81,8 @@ mappings:
 
 ## UI Feedback & Safety Boundary
 - **Off-strip header feedback (matching Melodee's fader):** Adjusting a parameter currently shown on `K1–K3` highlights its K card directly. Adjusting an off-strip parameter (e.g., Shift-row without holding Shift, `K4..KN` on Plugin Edit, or Track Volume) flashes `[K#] PARAM  VALUE` + a 2 px gauge in the header for 1500 ms.
-- **Privileged pages blocked:** External controllers cannot mutate `Settings`, `System`, `MidiConfig`, `CardAccess`, `UsbDevice`, `Network`, `Name`, `Exit`, or confirmation dialogs.
+- **Declarative map boundary:** Declarative `controller.yaml` maps can only invoke the allowlisted actions and cannot mutate `Settings`, `System`, `MidiConfig`, `CardAccess`, `UsbDevice`, `Network`, `Name`, `Exit`, or confirmation dialogs.
+- **Native `.so` trust model:** Optional native `.so` C ABI drivers execute native code in Melodee's process on the non-RT service thread (like native plug-ins) and should only be installed from trusted sources.
 - **Low-overhead MIDI path:** All YAML parsing, `.so` loading, and callbacks run strictly on the non-RT service thread. The MIDI thread only touches fixed-capacity POD ring buffers with zero heap allocation and short bounded locks.
 
 ## Native C ABI (`src/melodee/controllers/controller_abi.h`)
@@ -94,6 +95,7 @@ Minimal C/C++ example:
 
 ```c
 #include "melodee/controllers/controller_abi.h"
+#include <stddef.h>
 
 static void* my_create(const MelodeeControllerHostV1* host) { return (void*)host; }
 static void my_destroy(void* inst) { (void)inst; }
@@ -108,6 +110,9 @@ static const MelodeeControllerDriverV1 kDriver = {
     my_create, my_destroy, my_connect, NULL, NULL, NULL, NULL
 };
 
+#ifdef __cplusplus
+extern "C"
+#endif
 const MelodeeControllerDriverV1* melodee_controller_driver_v1(void) { return &kDriver; }
 ```
 

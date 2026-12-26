@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <unistd.h>
 
 namespace fs = std::filesystem;
 using namespace melodee;
@@ -423,6 +424,120 @@ static void test_native_so_driver(const fs::path& tmp, const fs::path& good_so, 
     CHECK(fs::is_empty(stage));
 }
 
+static void test_host_resilience_and_staging_cleanup(const char* tmp_dir) {
+    const fs::path root(tmp_dir);
+    const fs::path cdir = root / "resilience_controllers";
+    const fs::path stage = root / "resilience_stage";
+    fs::remove_all(cdir);
+    fs::remove_all(stage);
+    fs::create_directories(cdir / "fallback-first");
+    fs::create_directories(cdir / "ctrl-b");
+    fs::create_directories(cdir / "bad-stage");
+    fs::create_directories(stage);
+
+    // 1. Two-pass match_ports(): fallback_index role listed before explicit match role still resolves same card.
+    {
+        std::ofstream f(cdir / "fallback-first" / "controller.yaml");
+        f << "api_version: 1\nid: fallback-first\n"
+             "ports:\n"
+             "  daw:\n    match: [MissingSub]\n    fallback_index: 1\n    consume: true\n"
+             "  keys:\n    match: [CardA Keys]\n"
+             "mappings:\n"
+             "  - trigger: cc\n    role: daw\n    number: 64\n    action: shift\n";
+    }
+    {
+        std::ofstream f(cdir / "ctrl-b" / "controller.yaml");
+        f << "api_version: 1\nid: ctrl-b\n"
+             "ports:\n"
+             "  keys:\n    match: [Ctrl B]\n    consume: true\n"
+             "mappings:\n"
+             "  - trigger: cc\n    role: keys\n    number: 20\n    action: knob_set\n    index: 0\n";
+    }
+    {
+        std::ofstream f(cdir / "bad-stage" / "controller.yaml");
+        f << "api_version: 1\nid: bad-stage\ndriver: broken.so\n"
+             "ports:\n"
+             "  daw:\n    match: [Broken]\n";
+    }
+    {
+        std::ofstream f(cdir / "bad-stage" / "broken.so", std::ios::binary);
+        f << "not-an-elf";
+    }
+
+    ControllerHost host;
+    host.set_staging_dir(stage.string());
+    host.set_controllers_dir(cdir.string());
+    CHECK(host.config_count() == 3);
+
+    const PortInfo card_a_keys {"hw:1,0,0", "CardA", "CardA Keys", "usb", true, true, false};
+    const PortInfo card_a_daw  {"hw:1,0,1", "CardA", "CardA MIDI 2", "usb", true, true, false};
+    const PortInfo card_b_keys {"hw:2,0,0", "CardB", "Ctrl B", "usb", true, true, false};
+    const PortInfo broken_port {"hw:4,0,0", "BrokenCard", "Broken", "usb", true, true, false};
+
+    // Pass 1 matches CardA Keys -> matched_card="CardA", then Pass 2 accepts fallback_index=1 (CardA MIDI 2).
+    host.update_ports({card_a_keys, card_a_daw}, 100);
+    CHECK(host.active_count() == 1);
+
+    // Per-controller port_gen preservation: connecting & disconnecting Ctrl B preserves queued Ctrl A MIDI.
+    CHECK(host.on_midi("hw:1,0,1", make_cc(1, 64, 127)));
+    host.update_ports({card_a_keys, card_a_daw, card_b_keys}, 110);
+    CHECK(host.active_count() == 2);
+    host.update_ports({card_a_keys, card_a_daw}, 120);
+    CHECK(host.active_count() == 1);
+    host.tick(130, nullptr);
+    Action a;
+    CHECK(host.pop_action(a) && a.kind == Action::Kind::Shift && a.down);
+
+    // CC < 64 release-edge preservation when inbound_ (256 slots) overflows on mapped button CC 64.
+    for (int i = 0; i < 256; ++i) {
+        CHECK(host.on_midi("hw:1,0,1", make_cc(1, 64, 100)));
+    }
+    CHECK(host.on_midi("hw:1,0,1", make_cc(1, 64, 1)));
+    host.tick(140, nullptr);
+    bool saw_shift_release = false;
+    while (host.pop_action(a)) {
+        if (a.kind == Action::Kind::Shift && !a.down) saw_shift_release = true;
+    }
+    CHECK(saw_shift_release);
+
+    // actions_ overflow: deduplicates identical release and drops non-release when full of distinct releases.
+    Action rel_shift;
+    rel_shift.kind = Action::Kind::Shift;
+    rel_shift.down = false;
+    rel_shift.source_id = 42;
+    CHECK(host.enqueue_action(rel_shift));
+    for (int i = 1; i < 128; ++i) {
+        Action rel_press;
+        rel_press.kind = Action::Kind::Press;
+        rel_press.down = false;
+        rel_press.source_id = uint32_t(100 + i);
+        std::snprintf(rel_press.control, sizeof(rel_press.control), "play");
+        CHECK(host.enqueue_action(rel_press));
+    }
+    // Duplicate release returns true without evicting anything.
+    CHECK(host.enqueue_action(rel_shift));
+    // Non-release action cannot displace a queue full of distinct releases.
+    Action wheel;
+    wheel.kind = Action::Kind::Wheel;
+    wheel.delta = 1;
+    CHECK(!host.enqueue_action(wheel));
+    while (host.pop_action(a)) {}
+
+    // Staging failure / bad ELF cleanup leaves staging directory empty (and chmod 000 copy failure for non-root).
+    host.update_ports({card_a_keys, card_a_daw, broken_port}, 150);
+    CHECK(fs::is_empty(stage));
+    if (geteuid() != 0) {
+        host.update_ports({card_a_keys, card_a_daw}, 160);
+        const fs::path broken_so = cdir / "bad-stage" / "broken.so";
+        fs::permissions(broken_so, fs::perms::none);
+        host.update_ports({card_a_keys, card_a_daw, broken_port}, 170);
+        CHECK(fs::is_empty(stage));
+        fs::permissions(broken_so, fs::perms::owner_read | fs::perms::owner_write);
+    }
+
+    host.shutdown();
+}
+
 int main(int argc, char** argv) {
     if (argc < 4) {
         std::cerr << "usage: controllers <tmp_dir> <good_fixture.so> <bad_fixture.so>\n";
@@ -432,6 +547,7 @@ int main(int argc, char** argv) {
     test_yaml_parser_and_decoders();
     test_declarative_host(argv[1]);
     test_native_so_driver(argv[1], argv[2], argv[3]);
+    test_host_resilience_and_staging_cleanup(argv[1]);
     std::cout << "controllers ok (" << g_checks << " checks)\n";
     return 0;
 }

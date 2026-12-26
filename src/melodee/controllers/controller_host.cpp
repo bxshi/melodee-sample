@@ -184,7 +184,7 @@ int c_send_midi(void* ctx, const char* role, const uint8_t* bytes, uint32_t size
     MidiPacket pkt;
     pkt.size = size;
     std::memcpy(pkt.bytes.data(), bytes, size);
-    return ac->host->enqueue_outbound(mp->address, pkt) ? 1 : 0;
+    return ac->host->enqueue_outbound(mp->address, pkt, ac->source_id) ? 1 : 0;
 }
 
 int c_knob_turn(void* ctx, int32_t index, int32_t delta, int32_t fine, const char* layer) {
@@ -195,6 +195,7 @@ int c_knob_turn(void* ctx, int32_t index, int32_t delta, int32_t fine, const cha
     a.index = index;
     a.delta = std::clamp(int(delta), -127, 127);
     a.fine = (fine != 0);
+    a.source_id = ac->source_id;
     if (layer) copy_cstr(a.layer, sizeof(a.layer), layer);
     return ac->host->enqueue_action(a) ? 1 : 0;
 }
@@ -206,6 +207,7 @@ int c_knob_set(void* ctx, int32_t index, int32_t value, const char* layer) {
     a.kind = Action::Kind::KnobSet;
     a.index = index;
     a.value = std::clamp(int(value), 0, 127);
+    a.source_id = ac->source_id;
     if (layer) copy_cstr(a.layer, sizeof(a.layer), layer);
     return ac->host->enqueue_action(a) ? 1 : 0;
 }
@@ -217,6 +219,7 @@ int c_wheel(void* ctx, int32_t delta, int32_t shift) {
     a.kind = Action::Kind::Wheel;
     a.delta = std::clamp(int(delta), -127, 127);
     a.shift = (shift != 0);
+    a.source_id = ac->source_id;
     return ac->host->enqueue_action(a) ? 1 : 0;
 }
 
@@ -303,16 +306,22 @@ bool load_native_driver(ControllerHost::ActiveController& ac, const std::string&
     const auto staged = stage_root / (ac.config.id + "-" + std::to_string(long(getpid())) + "-" + std::to_string(seq) + ".so");
     std::filesystem::remove(staged, ec);
     ec.clear();
+    ac.staged_path = staged.string();
     std::filesystem::copy_file(src_path, staged, std::filesystem::copy_options::none, ec);
     if (ec) {
         error = "failed to stage driver";
+        teardown_native_driver(ac);
         return false;
     }
     std::filesystem::permissions(staged,
                                  std::filesystem::perms::owner_read | std::filesystem::perms::owner_write |
                                      std::filesystem::perms::owner_exec,
                                  std::filesystem::perm_options::replace, ec);
-    ac.staged_path = staged.string();
+    if (ec) {
+        error = "failed to stage driver";
+        teardown_native_driver(ac);
+        return false;
+    }
 
     ac.dl_handle = dlopen(ac.staged_path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!ac.dl_handle) {
@@ -655,7 +664,7 @@ void ControllerHost::update_ports(const std::vector<PortInfo>& ports, uint64_t n
 
         std::string err;
         if (!load_native_driver(*ac, staging_dir_, err)) {
-            release_held_controls(*ac);
+            purge_source_queues(ac->source_id);
             failed_keys_.push_back(key);
             enqueue_notice(cfg.id + ": " + err);
             continue;
@@ -894,11 +903,12 @@ bool ControllerHost::on_midi(std::string_view address, const MidiPacket& packet)
     return consume;
 }
 
-bool ControllerHost::enqueue_outbound(std::string_view address, const MidiPacket& packet) {
+bool ControllerHost::enqueue_outbound(std::string_view address, const MidiPacket& packet, uint32_t source_id) {
     if (address.empty() || !packet.size) return false;
     OutboundMidi item;
     copy_cstr(item.address, sizeof(item.address), address);
     item.packet = packet;
+    item.source_id = source_id;
     {
         std::lock_guard<std::mutex> lock(outbound_lock_);
         if (!outbound_.push(item)) {
@@ -910,6 +920,27 @@ bool ControllerHost::enqueue_outbound(std::string_view address, const MidiPacket
     }
     if (wake_midi_) wake_midi_();
     return true;
+}
+
+void ControllerHost::purge_source_queues(uint32_t source_id) {
+    if (source_id == 0) return;
+    {
+        std::lock_guard<std::mutex> lock(action_lock_);
+        for (size_t i = actions_.size(); i > 0; --i) {
+            if (actions_.at_offset(i - 1).source_id == source_id) {
+                actions_.erase_at(i - 1);
+            }
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(outbound_lock_);
+        for (size_t i = outbound_.size(); i > 0; --i) {
+            if (outbound_.at_offset(i - 1).source_id == source_id) {
+                outbound_.erase_at(i - 1);
+            }
+        }
+        outbound_pending_.store(!outbound_.empty(), std::memory_order_release);
+    }
 }
 
 bool ControllerHost::enqueue_action(const Action& action) {
