@@ -209,6 +209,66 @@ PlayKnobs pad_play_knobs(const Project& project, const UiState& ui);
 // for multi-knob controllers so K1-K6 map 1:1 to the 2x3 arc grid on screen instead of repeating K1-K3.
 struct PluginWindowKnobs { bool on = false; std::array<Binding, 6> knobs {}; };
 PluginWindowKnobs plugin_window_knobs(const Project& project, const UiState& ui, const Pattern& pattern);
+// True for bindings scoped to the selected track's last_pad (used to isolate controller feedback across pads).
+constexpr bool is_pad_binding(Binding::Kind k) {
+    switch (k) {
+    case Binding::Kind::PadPitch:
+    case Binding::Kind::PadLevel:
+    case Binding::Kind::PadPan:
+    case Binding::Kind::PadStart:
+    case Binding::Kind::PadEnd:
+    case Binding::Kind::TrimZoom:
+    case Binding::Kind::ChopStart:
+    case Binding::Kind::ChopEnd:
+    case Binding::Kind::ChopZoom:
+    case Binding::Kind::PadFine:
+    case Binding::Kind::PadPlayMode:
+    case Binding::Kind::PadGroup:
+    case Binding::Kind::PadReverse:
+    case Binding::Kind::PadAttack:
+    case Binding::Kind::PadDecay:
+    case Binding::Kind::PadRelease:
+    case Binding::Kind::PadSustain:
+    case Binding::Kind::PadLoopPoint:
+    case Binding::Kind::PadLoop:
+    case Binding::Kind::PadMono:
+    case Binding::Kind::PadLink:
+    case Binding::Kind::PadOffset:
+    case Binding::Kind::PadVelSense:
+    case Binding::Kind::PadDecayFrom:
+    case Binding::Kind::PadFilterType:
+    case Binding::Kind::PadCutoff:
+    case Binding::Kind::PadResonance:
+    case Binding::Kind::PadFAttack:
+    case Binding::Kind::PadFDecay:
+    case Binding::Kind::PadFSustain:
+    case Binding::Kind::PadFRelease:
+    case Binding::Kind::PadFAmount:
+    case Binding::Kind::PadWarp:
+    case Binding::Kind::PadBeats:
+    case Binding::Kind::LayerPick:
+    case Binding::Kind::LayerLow:
+    case Binding::Kind::LayerHigh:
+    case Binding::Kind::LayerPitch:
+    case Binding::Kind::LayerGain:
+    case Binding::Kind::LayerPlayMode:
+    case Binding::Kind::ZonePick:
+    case Binding::Kind::ZoneTune:
+    case Binding::Kind::ZoneLevel:
+    case Binding::Kind::PadFxParam:
+    case Binding::Kind::PadLoopXfade:
+    case Binding::Kind::PadSend:
+    case Binding::Kind::PadColour:
+    case Binding::Kind::PadCloud:
+    case Binding::Kind::PadMute:
+    case Binding::Kind::PadOut:
+    case Binding::Kind::PadStep:
+    case Binding::Kind::PadFineStep:
+        return true;
+    default:
+        return false;
+    }
+}
 // External controller knob moved in the last 1.5 s, and the visible K1-K3 card it matches (or -1 when off-strip).
 inline bool controller_knob_moved(const UiState& ui, uint32_t now) {
     return ui.controller_knob >= 0 && ui.controller_knob_at &&

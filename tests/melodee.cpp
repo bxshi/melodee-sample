@@ -7689,6 +7689,10 @@ void stage() {
         CHECK(controller_knob_card(*project, ui, pattern, 1000) == -1);
         ui.controller_knob_kind = uint16_t(K::PadFineStep);
         CHECK(controller_knob_card(*project, ui, pattern, 1000) == -1);
+        // is_pad_binding covers all pad-scoped bindings (including Layer* / Zone* / PadAttack / PadCutoff).
+        CHECK(is_pad_binding(K::PadAttack) && is_pad_binding(K::PadCutoff));
+        CHECK(is_pad_binding(K::LayerLow) && is_pad_binding(K::LayerHigh) && is_pad_binding(K::ZoneTune));
+        CHECK(!is_pad_binding(K::Param) && !is_pad_binding(K::Tempo) && !is_pad_binding(K::Level));
         ui.controller_knob = -1;
         ui.controller_knob_at = 0;
         ui.controller_knob_kind = 0;

@@ -105,51 +105,10 @@ move_screens::Cell cell_of(const Snapshot& s, const Binding& b) {
     return c;
 }
 
-bool is_pad_binding(Binding::Kind k) {
-    switch (k) {
-    case Binding::Kind::PadPitch:
-    case Binding::Kind::PadLevel:
-    case Binding::Kind::PadPan:
-    case Binding::Kind::PadStart:
-    case Binding::Kind::PadEnd:
-    case Binding::Kind::PadFine:
-    case Binding::Kind::PadPlayMode:
-    case Binding::Kind::PadGroup:
-    case Binding::Kind::PadReverse:
-    case Binding::Kind::PadAttack:
-    case Binding::Kind::PadDecay:
-    case Binding::Kind::PadRelease:
-    case Binding::Kind::PadSustain:
-    case Binding::Kind::PadLoopPoint:
-    case Binding::Kind::PadLoop:
-    case Binding::Kind::PadMono:
-    case Binding::Kind::PadLink:
-    case Binding::Kind::PadOffset:
-    case Binding::Kind::PadVelSense:
-    case Binding::Kind::PadDecayFrom:
-    case Binding::Kind::PadFilterType:
-    case Binding::Kind::PadCutoff:
-    case Binding::Kind::PadResonance:
-    case Binding::Kind::PadFAttack:
-    case Binding::Kind::PadFDecay:
-    case Binding::Kind::PadFSustain:
-    case Binding::Kind::PadFRelease:
-    case Binding::Kind::PadFAmount:
-    case Binding::Kind::PadWarp:
-    case Binding::Kind::PadBeats:
-    case Binding::Kind::PadFxParam:
-    case Binding::Kind::PadLoopXfade:
-    case Binding::Kind::PadSend:
-    case Binding::Kind::PadColour:
-    case Binding::Kind::PadCloud:
-    case Binding::Kind::PadMute:
-    case Binding::Kind::PadOut:
-    case Binding::Kind::PadStep:
-    case Binding::Kind::PadFineStep:
-        return true;
-    default:
-        return false;
-    }
+int8_t feedback_pad_for(const Context& c, Binding::Kind kind) {
+    if (!is_pad_binding(kind)) return -1;
+    const unsigned tr = c.ui.track % track_count;
+    return int8_t(c.project.tracks[tr].last_pad % sampler_pads);
 }
 
 void apply_track_level(Context& c, unsigned track, int level, int knob_index, uint32_t now_ms, bool named_track) {
@@ -481,10 +440,9 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 if (external_control_blocked(c.ui)) return;
                 const auto b = page_bindings(c.project, c.ui, c.pattern(), false)[size_t(index)];
                 if (b.bound()) {
-                    const unsigned tr = c.ui.track % track_count;
-                    const int8_t pad = is_pad_binding(b.kind) ? int8_t(c.project.tracks[tr].last_pad % sampler_pads) : -1;
                     mark_controller_knob(c.ui, index, now_ms, nullptr, nullptr, 0.0f, false,
-                                         uint16_t(b.kind), b.id, int8_t(tr), pad);
+                                         uint16_t(b.kind), b.id, int8_t(c.ui.track % track_count),
+                                         feedback_pad_for(c, b.kind));
                 }
             });
         } else if (index < 6) {
@@ -504,10 +462,9 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 if (external_control_blocked(c.ui)) return;
                 const auto b = page_bindings(c.project, c.ui, c.pattern(), true)[size_t(index - 3)];
                 if (b.bound()) {
-                    const unsigned tr = c.ui.track % track_count;
-                    const int8_t pad = is_pad_binding(b.kind) ? int8_t(c.project.tracks[tr].last_pad % sampler_pads) : -1;
                     mark_controller_knob(c.ui, index, now_ms, nullptr, nullptr, 0.0f, false,
-                                         uint16_t(b.kind), b.id, int8_t(tr), pad);
+                                         uint16_t(b.kind), b.id, int8_t(c.ui.track % track_count),
+                                         feedback_pad_for(c, b.kind));
                 }
             });
         } else if (index == 6) {
@@ -517,7 +474,8 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 const auto job = fader_job(c.project, c.ui);
                 if (job.binding.bound()) mark_controller_knob(c.ui, 6, now_ms, nullptr, nullptr, 0.0f, false,
                                                               uint16_t(job.binding.kind), job.binding.id,
-                                                              int8_t(c.ui.track % track_count), -1);
+                                                              int8_t(c.ui.track % track_count),
+                                                              feedback_pad_for(c, job.binding.kind));
             });
         } else if (index == 7) {
             shell.console(now_ms, [&](Context& c) {
@@ -616,10 +574,9 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 learn_fader(c, b, card);
                 c.apply(b, b.at(pos));
                 release(ui.pots[card]);
-                const unsigned tr = ui.track % track_count;
-                const int8_t pad = is_pad_binding(b.kind) ? int8_t(c.project.tracks[tr].last_pad % sampler_pads) : -1;
                 mark_controller_knob(ui, index, now_ms, nullptr, nullptr, 0.0f, false,
-                                     uint16_t(b.kind), b.id, int8_t(tr), pad);
+                                     uint16_t(b.kind), b.id, int8_t(ui.track % track_count),
+                                     feedback_pad_for(c, b.kind));
             } else if (index == 6) {
                 const auto job = fader_job(c.project, ui);
                 if (!job.binding.bound()) return;
@@ -627,7 +584,7 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 c.apply(job.binding, job.binding.at(pos));
                 mark_controller_knob(ui, 6, now_ms, nullptr, nullptr, 0.0f, false,
                                      uint16_t(job.binding.kind), job.binding.id,
-                                     int8_t(ui.track % track_count), -1);
+                                     int8_t(ui.track % track_count), feedback_pad_for(c, job.binding.kind));
             } else if (index == 7) {
                 apply_track_level(c, ui.track % track_count, pos, 7, now_ms, false);
             }
