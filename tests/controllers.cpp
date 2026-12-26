@@ -220,6 +220,15 @@ mappings:
     CHECK(parse_controller_yaml(apostrophe_yaml, "/tmp", "bob", cfg, err));
     CHECK(cfg.name == "Bob's Controller");
     CHECK(cfg.ports[0].match.size() == 2 && cfg.ports[0].match[0] == "Bob's DAW");
+    const char* hyphen_apostrophe_yaml =
+        "api_version: 1\n"
+        "name: Rock-'n-Roll # input\n"
+        "ports:\n"
+        "  daw:\n"
+        "    match: [Rock-'n-Roll] # input\n";
+    CHECK(parse_controller_yaml(hyphen_apostrophe_yaml, "/tmp", "rock", cfg, err));
+    CHECK(cfg.name == "Rock-'n-Roll");
+    CHECK(cfg.ports[0].match.size() == 1 && cfg.ports[0].match[0] == "Rock-'n-Roll");
     const char* bad_layer =
         "api_version: 1\nports:\n  daw:\n    match: [X]\nmappings:\n"
         "  - trigger: cc\n    role: daw\n    number: 70\n    action: knob_turn\n    index: 0\n    mode: rel_twos\n    layer: mixre\n";
