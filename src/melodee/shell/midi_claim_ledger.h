@@ -19,26 +19,75 @@ class ClaimedPortLedger {
 public:
     static constexpr size_t max_tracked_ports = 32;
 
-    void record_thru_note_on(std::string_view address, unsigned ch_1based, int key) {
+    void record_thru_note_on(std::string_view address, unsigned dest_idx, unsigned ch_1based, int key) {
         if (key < 0 || key >= 128 || ch_1based < 1 || ch_1based > 16) return;
+        const unsigned d = dest_idx & 1u;
         const unsigned ch_idx = (ch_1based - 1u) & 15u;
-        if (auto* ph = find(address, true)) ph->thru_notes[ch_idx].set(size_t(key));
+        pending_thru_offs_[d][ch_idx].reset(size_t(key));
+        if (auto* ph = find(address, true)) ph->thru_notes[d][ch_idx].set(size_t(key));
     }
 
-    void clear_thru_note(std::string_view address, unsigned ch_1based, int key) {
+    // Clear an active Thru note on `queued_dest_idx` (when its Note-Off was queued directly to that output);
+    // if another destination still held a Thru note for this key, promote it to `pending_thru_offs_`.
+    void clear_thru_note(std::string_view address, unsigned queued_dest_idx, unsigned ch_1based, int key) {
         if (key < 0 || key >= 128 || ch_1based < 1 || ch_1based > 16) return;
+        const unsigned qd = queued_dest_idx & 1u;
         const unsigned ch_idx = (ch_1based - 1u) & 15u;
         if (auto* ph = find(address, false)) {
-            ph->thru_notes[ch_idx].reset(size_t(key));
+            for (unsigned d = 0; d < 2u; ++d) {
+                if (ph->thru_notes[d][ch_idx].test(size_t(key))) {
+                    ph->thru_notes[d][ch_idx].reset(size_t(key));
+                    if (d != qd) pending_thru_offs_[d][ch_idx].set(size_t(key));
+                }
+            }
             reclaim_if_empty(*ph);
         }
     }
 
-    void clear_thru_channel(std::string_view address, unsigned ch_1based) {
+    void clear_thru_channel(std::string_view address, unsigned queued_dest_idx, unsigned ch_1based) {
+        if (ch_1based < 1 || ch_1based > 16) return;
+        const unsigned qd = queued_dest_idx & 1u;
+        const unsigned ch_idx = (ch_1based - 1u) & 15u;
+        if (auto* ph = find(address, false)) {
+            for (unsigned d = 0; d < 2u; ++d) {
+                if (ph->thru_notes[d][ch_idx].any()) {
+                    if (d != qd) pending_thru_offs_[d][ch_idx] |= ph->thru_notes[d][ch_idx];
+                    ph->thru_notes[d][ch_idx].reset();
+                }
+            }
+            reclaim_if_empty(*ph);
+        }
+    }
+
+    void queue_pending_thru_off(unsigned dest_idx, unsigned ch_1based, int key) {
+        if (key < 0 || key >= 128 || ch_1based < 1 || ch_1based > 16) return;
+        pending_thru_offs_[dest_idx & 1u][(ch_1based - 1u) & 15u].set(size_t(key));
+    }
+
+    void move_thru_note_to_pending(std::string_view address, unsigned ch_1based, int key) {
+        if (key < 0 || key >= 128 || ch_1based < 1 || ch_1based > 16) return;
+        const unsigned ch_idx = (ch_1based - 1u) & 15u;
+        if (auto* ph = find(address, false)) {
+            for (unsigned d = 0; d < 2u; ++d) {
+                if (ph->thru_notes[d][ch_idx].test(size_t(key))) {
+                    ph->thru_notes[d][ch_idx].reset(size_t(key));
+                    pending_thru_offs_[d][ch_idx].set(size_t(key));
+                }
+            }
+            reclaim_if_empty(*ph);
+        }
+    }
+
+    void move_thru_channel_to_pending(std::string_view address, unsigned ch_1based) {
         if (ch_1based < 1 || ch_1based > 16) return;
         const unsigned ch_idx = (ch_1based - 1u) & 15u;
         if (auto* ph = find(address, false)) {
-            ph->thru_notes[ch_idx].reset();
+            for (unsigned d = 0; d < 2u; ++d) {
+                if (ph->thru_notes[d][ch_idx].any()) {
+                    pending_thru_offs_[d][ch_idx] |= ph->thru_notes[d][ch_idx];
+                    ph->thru_notes[d][ch_idx].reset();
+                }
+            }
             reclaim_if_empty(*ph);
         }
     }
@@ -82,7 +131,8 @@ public:
         }
     }
 
-    // For a claimed NoteOff: out_released[t] is 0 (not owned), 1 (owned, no echo), or 2 (owned, echoed).
+    // For a claimed NoteOff: moves any owned Thru notes into `pending_thru_offs_` (preserving original dest),
+    // and fills out_released[t] with 0 (not owned), 1 (owned, no echo), or 2 (owned, echoed).
     bool take_claimed_note_off(std::string_view address, unsigned ch_1based, int key,
                                bool& out_had_thru, std::array<uint8_t, track_count>& out_released) {
         out_had_thru = false;
@@ -91,9 +141,12 @@ public:
         auto* ph = find(address, false);
         if (!ph) return false;
         const unsigned ch_idx = (ch_1based - 1u) & 15u;
-        if (ph->thru_notes[ch_idx].test(size_t(key))) {
-            ph->thru_notes[ch_idx].reset(size_t(key));
-            out_had_thru = true;
+        for (unsigned d = 0; d < 2u; ++d) {
+            if (ph->thru_notes[d][ch_idx].test(size_t(key))) {
+                ph->thru_notes[d][ch_idx].reset(size_t(key));
+                pending_thru_offs_[d][ch_idx].set(size_t(key));
+                out_had_thru = true;
+            }
         }
         bool any_local = false;
         for (unsigned t = 0; t < track_count; ++t) {
@@ -116,9 +169,12 @@ public:
         auto* ph = find(address, false);
         if (!ph) return;
         const unsigned ch_idx = (ch_1based - 1u) & 15u;
-        if (ph->thru_notes[ch_idx].any()) {
-            ph->thru_notes[ch_idx].reset();
-            out_had_thru = true;
+        for (unsigned d = 0; d < 2u; ++d) {
+            if (ph->thru_notes[d][ch_idx].any()) {
+                pending_thru_offs_[d][ch_idx] |= ph->thru_notes[d][ch_idx];
+                ph->thru_notes[d][ch_idx].reset();
+                out_had_thru = true;
+            }
         }
         for (unsigned t = 0; t < track_count; ++t) {
             for (int k = 0; k < 128; ++k) {
@@ -133,13 +189,35 @@ public:
         reclaim_if_empty(*ph);
     }
 
-    void clear() {
+    template <typename SendFn>
+    void drain_pending_thru_offs(SendFn&& send_off) {
+        for (unsigned d = 0; d < 2u; ++d) {
+            for (unsigned ch_idx = 0; ch_idx < 16u; ++ch_idx) {
+                auto& bs = pending_thru_offs_[d][ch_idx];
+                if (!bs.any()) continue;
+                for (int k = 0; k < 128; ++k) {
+                    if (bs.test(size_t(k)) && send_off(d, ch_idx + 1u, k)) {
+                        bs.reset(size_t(k));
+                    }
+                }
+            }
+        }
+    }
+
+    void clear_active() {
         for (auto& slot : slots_) {
             slot.used = false;
             slot.address[0] = '\0';
             for (auto& row : slot.held) row.fill(0);
-            for (auto& bs : slot.thru_notes) bs.reset();
+            for (auto& dest : slot.thru_notes)
+                for (auto& bs : dest) bs.reset();
         }
+    }
+
+    void clear() {
+        clear_active();
+        for (auto& dest : pending_thru_offs_)
+            for (auto& bs : dest) bs.reset();
     }
 
     size_t used_slot_count() const {
@@ -156,7 +234,8 @@ private:
         bool used = false;
         // Low 5 bits: 1-based MIDI channel (1..16; 0 = not held); bit 7 (0x80): echoed to MIDI track.
         std::array<std::array<uint8_t, 128>, track_count> held {};
-        std::array<std::bitset<128>, 16> thru_notes {};
+        // Indexed by MidiPort (0 External, 1 Usb) -> 16 MIDI channels -> 128 keys.
+        std::array<std::array<std::bitset<128>, 16>, 2> thru_notes {};
     };
 
     static std::string_view normalize_address(std::string_view address) {
@@ -175,14 +254,17 @@ private:
         free_slot->address[norm.size()] = '\0';
         free_slot->used = true;
         for (auto& row : free_slot->held) row.fill(0);
-        for (auto& bs : free_slot->thru_notes) bs.reset();
+        for (auto& dest : free_slot->thru_notes)
+            for (auto& bs : dest) bs.reset();
         return free_slot;
     }
 
     static void reclaim_if_empty(PortHeld& ph) {
         if (!ph.used) return;
-        for (const auto& bs : ph.thru_notes) {
-            if (bs.any()) return;
+        for (const auto& dest : ph.thru_notes) {
+            for (const auto& bs : dest) {
+                if (bs.any()) return;
+            }
         }
         for (const auto& row : ph.held) {
             for (uint8_t entry : row) {
@@ -194,6 +276,8 @@ private:
     }
 
     std::array<PortHeld, max_tracked_ports> slots_ {};
+    // Pending individual Thru Note-Offs per destination (0 External, 1 AllUsb) x 16 channels x 128 keys.
+    std::array<std::array<std::bitset<128>, 16>, 2> pending_thru_offs_ {};
 };
 
 } // namespace melodee

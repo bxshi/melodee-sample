@@ -77,7 +77,11 @@ private:
     void panic(Context& c, MidiOutput& out); // All Sound Off, All Notes Off, pitch bend centre: every channel, every port
     MidiOutQueue pending;                 // sorted by when it goes out (when it is heard, or at once played by hand)
     std::atomic<unsigned> superseded {0}; // sequenced Note Ons and Offs a hand's note dropped or sent first
-    std::array<MidiPacket, 32> thru {};  // Thru: what came in, sent on in the next pump
+    struct ThruPacket {
+        MidiPacket packet {};
+        MidiDest dest = MidiDest::Config;
+    };
+    std::array<ThruPacket, 32> thru {};  // Thru: what came in, sent on in the next pump
     unsigned thru_count = 0;
     ClockFollower follower;
     TempoSteady steady;                  // its tempo, held through a tenth's wobble

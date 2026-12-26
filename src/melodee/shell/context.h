@@ -1317,7 +1317,7 @@ public:
 
     // MIDI in (parity phase 9, shell/midi_io.cpp): a note on track `t` as its pads would play it, but straight (no chord,
     // layout or response curve) and never sent out again; on the selected track it records as a pad does under Seq Record.
-    void midi_key(unsigned t, int note, int velocity, bool down);
+    bool midi_key(unsigned t, int note, int velocity, bool down);
     void midi_release_all();                                // the input went away: every note it holds ends
     std::array<std::bitset<128>, track_count> midi_held {};  // keys MIDI in holds, by track
     // Whether a note is held on track `t`: a key MIDI in holds there, or a pad (they play the selected track).
