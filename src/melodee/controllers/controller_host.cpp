@@ -41,7 +41,7 @@ bool is_release_midi(const MidiPacket& p) {
     const uint8_t st = p.bytes[0] & 0xf0u;
     if (st == 0x80u) return true;
     if (st == 0x90u && p.size >= 3 && (p.bytes[2] & 0x7fu) == 0) return true;
-    if (st == 0xb0u && p.size >= 3 && (p.bytes[2] & 0x7fu) < 64u) return true;
+    if (st == 0xb0u && p.size >= 3 && (p.bytes[2] & 0x7fu) == 0) return true;
     return false;
 }
 
