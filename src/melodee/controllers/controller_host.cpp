@@ -33,7 +33,8 @@ void copy_cstr(char* dst, size_t dst_size, std::string_view src) {
 }
 
 bool is_release_action(const Action& a) {
-    return (a.kind == Action::Kind::Shift || a.kind == Action::Kind::Press) && !a.down;
+    return ((a.kind == Action::Kind::Shift || a.kind == Action::Kind::Press) && !a.down) ||
+           a.kind == Action::Kind::ReleaseAll;
 }
 
 bool is_release_midi(const MidiPacket& p, const std::bitset<128>& button_ccs) {
@@ -196,6 +197,27 @@ std::string ControllerHost::binding_key(const std::string& id, const std::vector
     return k;
 }
 
+uint32_t ControllerHost::bump_port_epoch(std::string_view address) {
+    const std::string_view norm = address.substr(0, sizeof(PortEntry::address) - 1);
+    const uint32_t next_gen = next_port_gen_++;
+    for (auto& kv : port_epochs_) {
+        if (kv.first == norm) {
+            kv.second = next_gen;
+            return next_gen;
+        }
+    }
+    port_epochs_.emplace_back(std::string(norm), next_gen);
+    return next_gen;
+}
+
+uint32_t ControllerHost::current_port_epoch(std::string_view address) const {
+    const std::string_view norm = address.substr(0, sizeof(PortEntry::address) - 1);
+    for (const auto& kv : port_epochs_) {
+        if (kv.first == norm) return kv.second;
+    }
+    return 0;
+}
+
 void ControllerHost::rebuild_midi_port_tables() {
     std::array<PortEntry, 32> next {};
     size_t n = 0;
@@ -208,7 +230,7 @@ void ControllerHost::rebuild_midi_port_tables() {
             for (size_t i = 0; i < n; ++i) {
                 if (norm == next[i].address) {
                     next[i].consume = next[i].consume || mp.consume;
-                    next[i].generation = mp.port_gen;
+                    next[i].generation = current_port_epoch(norm);
                     slot = i;
                     exists = true;
                     break;
@@ -218,7 +240,7 @@ void ControllerHost::rebuild_midi_port_tables() {
                 copy_cstr(next[n].address, sizeof(next[n].address), norm);
                 next[n].used = true;
                 next[n].consume = mp.consume;
-                next[n].generation = mp.port_gen;
+                next[n].generation = current_port_epoch(norm);
                 slot = n;
                 ++n;
             }
@@ -237,7 +259,10 @@ void ControllerHost::rebuild_midi_port_tables() {
 }
 
 void ControllerHost::invalidate_pending_actions(uint32_t retired_source_id) {
-    if (retired_source_id == 0) action_gen_.fetch_add(1u, std::memory_order_acq_rel);
+    if (retired_source_id == 0) {
+        action_gen_.fetch_add(1u, std::memory_order_acq_rel);
+        action_release_overflow_.store(false, std::memory_order_release);
+    }
     std::lock_guard<std::mutex> lock(action_lock_);
     for (size_t i = actions_.size(); i > 0; --i) {
         const auto& a = actions_.at_offset(i - 1);
@@ -279,6 +304,9 @@ void ControllerHost::update_ports(const std::vector<PortInfo>& ports, uint64_t n
         std::vector<MatchedPort> rematched;
         if (!match_ports((*it)->config, ports, rematched) ||
             binding_key((*it)->config.id, rematched) != (*it)->key) {
+            for (const auto& mp : (*it)->ports) {
+                if (mp.input) bump_port_epoch(mp.address);
+            }
             invalidate_pending_actions((*it)->source_id);
             release_held_controls(**it);
             it = active_.erase(it);
@@ -309,7 +337,9 @@ void ControllerHost::update_ports(const std::vector<PortInfo>& ports, uint64_t n
             continue;
         }
 
-        for (auto& mp : matched) mp.port_gen = next_port_gen_++;
+        for (auto& mp : matched) {
+            if (mp.input) mp.port_gen = bump_port_epoch(mp.address);
+        }
         auto ac = std::make_unique<ActiveController>();
         ac->config = cfg;
         ac->ports = std::move(matched);
@@ -439,22 +469,31 @@ void ControllerHost::tick(uint64_t now_ms, const HostState* /*state*/) {
         const std::string_view addr(msg.address);
         for (auto& ac : active_) {
             for (const auto& mp : ac->ports) {
-                if (mp.input && mp.port_gen == msg.generation &&
+                if (mp.input && msg.generation >= mp.port_gen &&
                     std::string_view(mp.address).substr(0, sizeof(InboundMidi::address) - 1) == addr) {
                     dispatch_declarative_midi(*ac, mp.role, msg.packet);
                 }
             }
         }
     }
+    if (inbound_release_overflow_.exchange(false, std::memory_order_acq_rel)) {
+        for (auto& ac : active_) {
+            release_held_controls(*ac);
+        }
+    }
 }
 
 void ControllerHost::shutdown() {
     invalidate_pending_actions(0);
+    inbound_release_overflow_.store(false, std::memory_order_release);
     {
         std::lock_guard<std::mutex> lock(inbound_lock_);
         inbound_.clear();
     }
     for (auto& ac : active_) {
+        for (const auto& mp : ac->ports) {
+            if (mp.input) bump_port_epoch(mp.address);
+        }
         release_held_controls(*ac);
     }
     active_.clear();
@@ -491,36 +530,30 @@ bool ControllerHost::on_midi(std::string_view address, const MidiPacket& packet)
     item.release = release;
     {
         std::lock_guard<std::mutex> lock(inbound_lock_);
-        if (!inbound_.push(item)) {
-            bool deduped = false;
-            if (item.release) {
-                for (size_t i = 0; i < inbound_.size(); ++i) {
-                    if (same_release_midi(inbound_.at_offset(i), item)) {
-                        inbound_.at_offset(i).packet = item.packet;
-                        deduped = true;
-                        break;
-                    }
+        if (item.release) {
+            for (size_t i = 0; i < inbound_.size(); ++i) {
+                if (same_release_midi(inbound_.at_offset(i), item)) {
+                    inbound_.at_offset(i).packet = item.packet;
+                    return consume;
                 }
             }
-            if (!deduped) {
-                // Release-edge protection: evict the oldest non-release packet before discarding a release.
-                size_t evict = 0;
-                bool found = false;
-                for (size_t i = 0; i < inbound_.size(); ++i) {
-                    if (!inbound_.at_offset(i).release) {
-                        evict = i;
-                        found = true;
-                        break;
-                    }
+        }
+        if (!inbound_.push(item)) {
+            // Release-edge protection: evict the oldest non-release packet before discarding a release.
+            size_t evict = 0;
+            bool found = false;
+            for (size_t i = 0; i < inbound_.size(); ++i) {
+                if (!inbound_.at_offset(i).release) {
+                    evict = i;
+                    found = true;
+                    break;
                 }
-                if (found) {
-                    inbound_.erase_at(evict);
-                    inbound_.push(item);
-                } else if (item.release) {
-                    InboundMidi dropped;
-                    inbound_.pop(dropped);
-                    inbound_.push(item);
-                }
+            }
+            if (found) {
+                inbound_.erase_at(evict);
+                inbound_.push(item);
+            } else if (item.release) {
+                inbound_release_overflow_.store(true, std::memory_order_release);
             }
         }
     }
@@ -551,27 +584,27 @@ bool ControllerHost::enqueue_action(const Action& action) {
     stamped.generation = action_gen_.load(std::memory_order_acquire);
     {
         std::lock_guard<std::mutex> lock(action_lock_);
-        // Coalesce consecutive same-sign KnobTurn deltas on the same (index, layer, fine).
+        if (is_release_action(stamped) && stamped.kind != Action::Kind::ReleaseAll) {
+            for (size_t i = 0; i < actions_.size(); ++i) {
+                if (same_release_action(actions_.at_offset(i), stamped)) {
+                    if (wake_midi_) wake_midi_();
+                    return true;
+                }
+            }
+        }
+        // Coalesce consecutive same-sign KnobTurn deltas on the same (source_id, index, layer, fine).
         if (stamped.kind == Action::Kind::KnobTurn && !actions_.empty()) {
             auto& back = actions_.at_offset(actions_.size() - 1);
             const bool same_sign = (back.delta > 0 && stamped.delta > 0) || (back.delta < 0 && stamped.delta < 0);
-            if (back.kind == Action::Kind::KnobTurn && back.index == stamped.index &&
-                back.fine == stamped.fine && back.generation == stamped.generation &&
-                same_sign && std::strcmp(back.layer, stamped.layer) == 0) {
+            if (back.kind == Action::Kind::KnobTurn && back.source_id == stamped.source_id &&
+                back.index == stamped.index && back.fine == stamped.fine &&
+                back.generation == stamped.generation && same_sign && std::strcmp(back.layer, stamped.layer) == 0) {
                 back.delta = std::clamp(back.delta + stamped.delta, -127, 127);
                 if (wake_midi_) wake_midi_();
                 return true;
             }
         }
         if (!actions_.push(stamped)) {
-            if (is_release_action(stamped)) {
-                for (size_t i = 0; i < actions_.size(); ++i) {
-                    if (same_release_action(actions_.at_offset(i), stamped)) {
-                        if (wake_midi_) wake_midi_();
-                        return true;
-                    }
-                }
-            }
             // Release-edge protection: evict the oldest non-release action rather than dropping a release.
             size_t evict = 0;
             bool found = false;
@@ -582,10 +615,14 @@ bool ControllerHost::enqueue_action(const Action& action) {
                     break;
                 }
             }
-            if (found) actions_.erase_at(evict);
-            else if (!is_release_action(stamped)) return false;
-            else actions_.erase_at(0);
-            actions_.push(stamped);
+            if (found) {
+                actions_.erase_at(evict);
+                actions_.push(stamped);
+            } else if (!is_release_action(stamped)) {
+                return false;
+            } else {
+                action_release_overflow_.store(true, std::memory_order_release);
+            }
         }
     }
     if (wake_midi_) wake_midi_();
@@ -620,6 +657,13 @@ bool ControllerHost::pop_action(Action& out) {
     const uint32_t gen = action_gen_.load(std::memory_order_acquire);
     while (actions_.pop(out)) {
         if (out.generation == gen || is_release_action(out)) return true;
+    }
+    if (action_release_overflow_.exchange(false, std::memory_order_acq_rel)) {
+        out = Action {};
+        out.kind = Action::Kind::ReleaseAll;
+        out.down = false;
+        out.cleanup_only = true;
+        return true;
     }
     return false;
 }

@@ -12,6 +12,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace melodee::controllers {
@@ -39,7 +40,7 @@ struct OutboundMidi {
 };
 
 struct Action {
-    enum class Kind : uint8_t { None, KnobTurn, KnobSet, Wheel, Shift, Press };
+    enum class Kind : uint8_t { None, KnobTurn, KnobSet, Wheel, Shift, Press, ReleaseAll };
     Kind kind = Kind::None;
     int index = 0;   // 0-based encoder index (K1..KN)
     int delta = 0;   // signed turn/wheel delta
@@ -189,6 +190,8 @@ private:
     struct ActiveController;
 
     void rescan_configs();
+    uint32_t bump_port_epoch(std::string_view address);
+    uint32_t current_port_epoch(std::string_view address) const;
     void rebuild_midi_port_tables();
     void invalidate_pending_actions(uint32_t retired_source_id = 0);
     void release_held_controls(ActiveController& ac);
@@ -203,6 +206,7 @@ private:
     std::vector<ControllerConfig> configs_;
     std::vector<std::unique_ptr<ActiveController>> active_;
     std::vector<std::string> failed_keys_;
+    std::vector<std::pair<std::string, uint32_t>> port_epochs_;
     uint64_t last_now_ms_ = 0;
 
     // Fixed-capacity port address tables read on the MIDI thread (zero heap allocations).
@@ -221,6 +225,7 @@ private:
 
     mutable std::mutex inbound_lock_;
     PodRing<InboundMidi, 256> inbound_ {};
+    std::atomic<bool> inbound_release_overflow_ {false};
 
     mutable std::mutex outbound_lock_;
     PodRing<OutboundMidi, 128> outbound_ {};
@@ -228,6 +233,7 @@ private:
 
     mutable std::mutex action_lock_;
     PodRing<Action, 128> actions_ {};
+    std::atomic<bool> action_release_overflow_ {false};
 
     mutable std::mutex notice_lock_;
     PodRing<Notice, 16> notices_ {};

@@ -803,6 +803,38 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
         }
         return;
     }
+    case Action::Kind::ReleaseAll: {
+        bool had_shift = false;
+        uint16_t had_press_mask = 0;
+        for (auto& h : ext_holds_) {
+            if (!h.used) continue;
+            if (h.shift) had_shift = true;
+            had_press_mask |= h.press_mask;
+            h = {};
+        }
+        if (had_shift) send_button(shell, SurfaceButton::Shift, false, now_ms);
+        static constexpr SurfaceButton kHoldButtons[10] = {
+            SurfaceButton::WheelPush,
+            SurfaceButton::Minus,
+            SurfaceButton::Plus,
+            SurfaceButton::Play,
+            SurfaceButton::Stop,
+            SurfaceButton::SeqRecord,
+            SurfaceButton::SampleRecord,
+            SurfaceButton::Loop,
+            SurfaceButton::TapTempo,
+            SurfaceButton::PadBank,
+        };
+        static constexpr bool kCancelOnBlock[10] = {
+            true, true, true, false, false, false, false, false, false, true
+        };
+        for (unsigned bit = 0; bit < 10; ++bit) {
+            if (had_press_mask & uint16_t(1u << bit)) {
+                send_button(shell, kHoldButtons[bit], false, now_ms, kCancelOnBlock[bit]);
+            }
+        }
+        return;
+    }
     case Action::Kind::None:
         return;
     }
