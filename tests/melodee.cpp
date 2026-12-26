@@ -7693,6 +7693,20 @@ void stage() {
         CHECK(is_pad_binding(K::PadAttack) && is_pad_binding(K::PadCutoff));
         CHECK(is_pad_binding(K::LayerLow) && is_pad_binding(K::LayerHigh) && is_pad_binding(K::ZoneTune));
         CHECK(!is_pad_binding(K::Param) && !is_pad_binding(K::Tempo) && !is_pad_binding(K::Level));
+        // Controller-path recorder (record_controller_binding) captures pad for LayerLow/PadCutoff and drops highlight on pad switch.
+        const uint8_t prev_pad = project->tracks[ui.track].last_pad;
+        project->tracks[ui.track].last_pad = 0;
+        const Binding layer_b {K::LayerLow, 0, 0, 127, 0};
+        record_controller_binding(*project, ui, 1, 900, layer_b);
+        CHECK(ui.controller_knob_pad == 0);
+        // Simulate PadCutoff on fader too.
+        const Binding pad_cut_b {K::PadCutoff, 0, 0, 127, 64};
+        record_controller_binding(*project, ui, 6, 900, pad_cut_b);
+        CHECK(ui.controller_knob_pad == 0);
+        // Switch pad within 1500 ms -> controller_knob_card refuses to highlight the new pad's card.
+        project->tracks[ui.track].last_pad = 1;
+        CHECK(controller_knob_card(*project, ui, pattern, 1000) == -1);
+        project->tracks[ui.track].last_pad = prev_pad;
         ui.controller_knob = -1;
         ui.controller_knob_at = 0;
         ui.controller_knob_kind = 0;

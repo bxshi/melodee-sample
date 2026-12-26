@@ -69,28 +69,6 @@ bool external_control_blocked(const UiState& ui) {
            is_privileged_page(ui.page);
 }
 
-void mark_controller_knob(UiState& ui, int index, uint32_t now_ms, const char* label = nullptr,
-                          const char* value = nullptr, float fill = 0.0f, bool bipolar = false,
-                          uint16_t kind = 0, int32_t id = 0, int8_t track = -1, int8_t pad = -1) {
-    ui.controller_knob = int8_t(std::clamp(index, 0, 127));
-    ui.controller_knob_at = now_ms ? now_ms : 1;
-    ui.controller_knob_kind = kind;
-    ui.controller_knob_id = id;
-    ui.controller_knob_track = track;
-    ui.controller_knob_pad = pad;
-    if (label && *label) {
-        std::snprintf(ui.controller_knob_label, sizeof(ui.controller_knob_label), "%s", label);
-        std::snprintf(ui.controller_knob_value, sizeof(ui.controller_knob_value), "%s", value ? value : "");
-        ui.controller_knob_fill = std::clamp(fill, 0.0f, 1.0f);
-        ui.controller_knob_bipolar = bipolar;
-    } else {
-        ui.controller_knob_label[0] = '\0';
-        ui.controller_knob_value[0] = '\0';
-        ui.controller_knob_fill = 0.0f;
-        ui.controller_knob_bipolar = false;
-    }
-}
-
 move_screens::Cell cell_of(const Snapshot& s, const Binding& b) {
     move_screens::Cell c;
     if (!b.bound()) return c;
@@ -103,12 +81,6 @@ move_screens::Cell cell_of(const Snapshot& s, const Binding& b) {
     c.fill = card.fill;
     c.bipolar = card.bipolar;
     return c;
-}
-
-int8_t feedback_pad_for(const Context& c, Binding::Kind kind) {
-    if (!is_pad_binding(kind)) return -1;
-    const unsigned tr = c.ui.track % track_count;
-    return int8_t(c.project.tracks[tr].last_pad % sampler_pads);
 }
 
 void apply_track_level(Context& c, unsigned track, int level, int knob_index, uint32_t now_ms, bool named_track) {
@@ -393,9 +365,7 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 const auto play = pad_play_knobs(c.project, c.ui);
                 if (!play.on || !play.knobs[size_t(index)].bound()) return;
                 const auto& b = play.knobs[size_t(index)];
-                mark_controller_knob(c.ui, index, now_ms, nullptr, nullptr, 0.0f, false, uint16_t(b.kind), b.id,
-                                     int8_t(c.ui.track % track_count),
-                                     int8_t(c.project.tracks[c.ui.track % track_count].last_pad % sampler_pads));
+                record_controller_binding(c.project, c.ui, index, now_ms, b);
             });
             return;
         }
@@ -424,12 +394,10 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 }
                 const auto* card = plugin_card(ui.plugin_panel, b.id);
                 if (card) {
-                    mark_controller_knob(ui, index, now_ms, card->name, card->text,
-                                         float(card->value) / float(plugin_param_max), false,
-                                         uint16_t(b.kind), b.id, int8_t(ui.track % track_count), -1);
+                    record_controller_binding(c.project, ui, index, now_ms, b, card->name, card->text,
+                                              float(card->value) / float(plugin_param_max), false);
                 } else {
-                    mark_controller_knob(ui, index, now_ms, nullptr, nullptr, 0.0f, false,
-                                         uint16_t(b.kind), b.id, int8_t(ui.track % track_count), -1);
+                    record_controller_binding(c.project, ui, index, now_ms, b);
                 }
             });
             if (handled_plugin) return;
@@ -439,11 +407,7 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
             shell.console(now_ms, [&](Context& c) {
                 if (external_control_blocked(c.ui)) return;
                 const auto b = page_bindings(c.project, c.ui, c.pattern(), false)[size_t(index)];
-                if (b.bound()) {
-                    mark_controller_knob(c.ui, index, now_ms, nullptr, nullptr, 0.0f, false,
-                                         uint16_t(b.kind), b.id, int8_t(c.ui.track % track_count),
-                                         feedback_pad_for(c, b.kind));
-                }
+                if (b.bound()) record_controller_binding(c.project, c.ui, index, now_ms, b);
             });
         } else if (index < 6) {
             bool distinct_shift = false;
@@ -461,21 +425,14 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
             shell.console(now_ms, [&](Context& c) {
                 if (external_control_blocked(c.ui)) return;
                 const auto b = page_bindings(c.project, c.ui, c.pattern(), true)[size_t(index - 3)];
-                if (b.bound()) {
-                    mark_controller_knob(c.ui, index, now_ms, nullptr, nullptr, 0.0f, false,
-                                         uint16_t(b.kind), b.id, int8_t(c.ui.track % track_count),
-                                         feedback_pad_for(c, b.kind));
-                }
+                if (b.bound()) record_controller_binding(c.project, c.ui, index, now_ms, b);
             });
         } else if (index == 6) {
             shell.console_turn(3, false, a.delta, a.fine, now_ms);
             shell.console(now_ms, [&](Context& c) {
                 if (external_control_blocked(c.ui)) return;
                 const auto job = fader_job(c.project, c.ui);
-                if (job.binding.bound()) mark_controller_knob(c.ui, 6, now_ms, nullptr, nullptr, 0.0f, false,
-                                                              uint16_t(job.binding.kind), job.binding.id,
-                                                              int8_t(c.ui.track % track_count),
-                                                              feedback_pad_for(c, job.binding.kind));
+                if (job.binding.bound()) record_controller_binding(c.project, c.ui, 6, now_ms, job.binding);
             });
         } else if (index == 7) {
             shell.console(now_ms, [&](Context& c) {
@@ -512,9 +469,7 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 ui.knob_turned_at = now_ms;
                 ui.turning = -1;
                 c.apply(b, b.at(pos));
-                mark_controller_knob(ui, index, now_ms, nullptr, nullptr, 0.0f, false, uint16_t(b.kind), b.id,
-                                     int8_t(ui.track % track_count),
-                                     int8_t(c.project.tracks[ui.track % track_count].last_pad % sampler_pads));
+                record_controller_binding(c.project, ui, index, now_ms, b);
                 return;
             }
             if (index < 6) {
@@ -530,12 +485,10 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                     }
                     const auto* card = plugin_card(ui.plugin_panel, b.id);
                     if (card) {
-                        mark_controller_knob(ui, index, now_ms, card->name, card->text,
-                                             float(card->value) / float(plugin_param_max), false,
-                                             uint16_t(b.kind), b.id, int8_t(ui.track % track_count), -1);
+                        record_controller_binding(c.project, ui, index, now_ms, b, card->name, card->text,
+                                                  float(card->value) / float(plugin_param_max), false);
                     } else {
-                        mark_controller_knob(ui, index, now_ms, nullptr, nullptr, 0.0f, false,
-                                             uint16_t(b.kind), b.id, int8_t(ui.track % track_count), -1);
+                        record_controller_binding(c.project, ui, index, now_ms, b);
                     }
                     return;
                 }
@@ -574,17 +527,13 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 learn_fader(c, b, card);
                 c.apply(b, b.at(pos));
                 release(ui.pots[card]);
-                mark_controller_knob(ui, index, now_ms, nullptr, nullptr, 0.0f, false,
-                                     uint16_t(b.kind), b.id, int8_t(ui.track % track_count),
-                                     feedback_pad_for(c, b.kind));
+                record_controller_binding(c.project, ui, index, now_ms, b);
             } else if (index == 6) {
                 const auto job = fader_job(c.project, ui);
                 if (!job.binding.bound()) return;
                 ui.fader_moved_at = now_ms;
                 c.apply(job.binding, job.binding.at(pos));
-                mark_controller_knob(ui, 6, now_ms, nullptr, nullptr, 0.0f, false,
-                                     uint16_t(job.binding.kind), job.binding.id,
-                                     int8_t(ui.track % track_count), feedback_pad_for(c, job.binding.kind));
+                record_controller_binding(c.project, ui, 6, now_ms, job.binding);
             } else if (index == 7) {
                 apply_track_level(c, ui.track % track_count, pos, 7, now_ms, false);
             }

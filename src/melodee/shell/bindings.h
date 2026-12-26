@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -269,6 +270,37 @@ constexpr bool is_pad_binding(Binding::Kind k) {
         return false;
     }
 }
+inline void mark_controller_knob(UiState& ui, int index, uint32_t now_ms, const char* label = nullptr,
+                                 const char* value = nullptr, float fill = 0.0f, bool bipolar = false,
+                                 uint16_t kind = 0, int32_t id = 0, int8_t track = -1, int8_t pad = -1) {
+    ui.controller_knob = int8_t(std::clamp(index, 0, 127));
+    ui.controller_knob_at = now_ms ? now_ms : 1;
+    ui.controller_knob_kind = kind;
+    ui.controller_knob_id = id;
+    ui.controller_knob_track = track;
+    ui.controller_knob_pad = pad;
+    if (label && *label) {
+        std::snprintf(ui.controller_knob_label, sizeof(ui.controller_knob_label), "%s", label);
+        std::snprintf(ui.controller_knob_value, sizeof(ui.controller_knob_value), "%s", value ? value : "");
+        ui.controller_knob_fill = std::clamp(fill, 0.0f, 1.0f);
+        ui.controller_knob_bipolar = bipolar;
+    } else {
+        ui.controller_knob_label[0] = '\0';
+        ui.controller_knob_value[0] = '\0';
+        ui.controller_knob_fill = 0.0f;
+        ui.controller_knob_bipolar = false;
+    }
+}
+
+inline void record_controller_binding(const Project& project, UiState& ui, int index, uint32_t now_ms,
+                                      const Binding& b, const char* label = nullptr,
+                                      const char* value = nullptr, float fill = 0.0f, bool bipolar = false) {
+    const unsigned tr = ui.track % track_count;
+    const int8_t pad = is_pad_binding(b.kind) ? int8_t(project.tracks[tr].last_pad % sampler_pads) : -1;
+    mark_controller_knob(ui, index, now_ms, label, value, fill, bipolar,
+                         uint16_t(b.kind), b.id, int8_t(tr), pad);
+}
+
 // External controller knob moved in the last 1.5 s, and the visible K1-K3 card it matches (or -1 when off-strip).
 inline bool controller_knob_moved(const UiState& ui, uint32_t now) {
     return ui.controller_knob >= 0 && ui.controller_knob_at &&
