@@ -23,7 +23,6 @@ public:
         if (key < 0 || key >= 128 || ch_1based < 1 || ch_1based > 16) return;
         const unsigned d = dest_idx & 1u;
         const unsigned ch_idx = (ch_1based - 1u) & 15u;
-        pending_thru_offs_[d][ch_idx].reset(size_t(key));
         if (auto* ph = find(address, true)) ph->thru_notes[d][ch_idx].set(size_t(key));
     }
 
@@ -62,6 +61,26 @@ public:
     void queue_pending_thru_off(unsigned dest_idx, unsigned ch_1based, int key) {
         if (key < 0 || key >= 128 || ch_1based < 1 || ch_1based > 16) return;
         pending_thru_offs_[dest_idx & 1u][(ch_1based - 1u) & 15u].set(size_t(key));
+    }
+
+    void clear_pending_thru_off(unsigned dest_idx, unsigned ch_1based, int key) {
+        if (key < 0 || key >= 128 || ch_1based < 1 || ch_1based > 16) return;
+        pending_thru_offs_[dest_idx & 1u][(ch_1based - 1u) & 15u].reset(size_t(key));
+    }
+
+    void move_all_thru_to_pending() {
+        for (auto& slot : slots_) {
+            if (!slot.used) continue;
+            for (unsigned d = 0; d < 2u; ++d) {
+                for (unsigned ch_idx = 0; ch_idx < 16u; ++ch_idx) {
+                    if (slot.thru_notes[d][ch_idx].any()) {
+                        pending_thru_offs_[d][ch_idx] |= slot.thru_notes[d][ch_idx];
+                        slot.thru_notes[d][ch_idx].reset();
+                    }
+                }
+            }
+            reclaim_if_empty(slot);
+        }
     }
 
     void move_thru_note_to_pending(std::string_view address, unsigned ch_1based, int key) {

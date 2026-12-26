@@ -540,6 +540,7 @@ void MidiIo::follow_mtc(Context& c, const MtcReader::Event& e) {
 }
 
 void MidiIo::lost(Context& c) {
+    claim_ledger_.move_all_thru_to_pending();
     claim_ledger_.clear_active();
     c.midi_release_all();
     if (ext_running.exchange(false)) c.send({Type::ExtSync, 0, 0, 4});
@@ -708,12 +709,14 @@ void MidiIo::pump(Context& c, MidiOutput& out, Clock::time_point now) {
         }
     }
     for (unsigned n = 0; n < thru_count; ++n) {
-        if (!send_all(c, out, thru[n].packet, thru[n].dest) &&
-            thru[n].packet.size <= 3 && thru[n].packet.bytes[0] >= 0x80 && thru[n].packet.bytes[0] < 0xf0) {
+        const bool sent = send_all(c, out, thru[n].packet, thru[n].dest);
+        if (thru[n].packet.size <= 3 && thru[n].packet.bytes[0] >= 0x80 && thru[n].packet.bytes[0] < 0xf0) {
             juce::MidiMessage m(thru[n].packet.bytes.data(), int(thru[n].packet.size));
-            if (m.isNoteOff(true)) {
-                claim_ledger_.queue_pending_thru_off(thru[n].dest == MidiDest::AllUsb ? 1u : 0u,
-                                                     unsigned(m.getChannel()), m.getNoteNumber());
+            const unsigned dest_idx = (thru[n].dest == MidiDest::AllUsb) ? 1u : 0u;
+            if (sent && m.isNoteOn()) {
+                claim_ledger_.clear_pending_thru_off(dest_idx, unsigned(m.getChannel()), m.getNoteNumber());
+            } else if (!sent && m.isNoteOff(true)) {
+                claim_ledger_.queue_pending_thru_off(dest_idx, unsigned(m.getChannel()), m.getNoteNumber());
             }
         }
     }
