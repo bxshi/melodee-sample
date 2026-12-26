@@ -1321,9 +1321,8 @@ bool PluginRack::set_param(unsigned entry, unsigned shown_index, int value, std:
     auto* p = h->instance->getParameters()[index];
     float v = std::clamp(value, 0, plugin_param_max) / float(plugin_param_max);
     p->setValue(v);
-    if (text_out) {
-        const float actual = p->getValue();
-        *text_out = tidy(p->getText(actual, 64).trim().toStdString());
+    if (text_out && !dynamic_cast<const Vst2BridgeInstance*>(h->instance.get())) {
+        *text_out = tidy(p->getText(v, 64).trim().toStdString());
     }
     return true;
 }
