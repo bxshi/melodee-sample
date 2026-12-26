@@ -7693,20 +7693,6 @@ void stage() {
         CHECK(is_pad_binding(K::PadAttack) && is_pad_binding(K::PadCutoff));
         CHECK(is_pad_binding(K::LayerLow) && is_pad_binding(K::LayerHigh) && is_pad_binding(K::ZoneTune));
         CHECK(!is_pad_binding(K::Param) && !is_pad_binding(K::Tempo) && !is_pad_binding(K::Level));
-        // Controller-path recorder (record_controller_binding) captures pad for LayerLow/PadCutoff and drops highlight on pad switch.
-        const uint8_t prev_pad = project->tracks[ui.track].last_pad;
-        project->tracks[ui.track].last_pad = 0;
-        const Binding layer_b {K::LayerLow, 0, 0, 127, 0};
-        record_controller_binding(*project, ui, 1, 900, layer_b);
-        CHECK(ui.controller_knob_pad == 0);
-        // Simulate PadCutoff on fader too.
-        const Binding pad_cut_b {K::PadCutoff, 0, 0, 127, 64};
-        record_controller_binding(*project, ui, 6, 900, pad_cut_b);
-        CHECK(ui.controller_knob_pad == 0);
-        // Switch pad within 1500 ms -> controller_knob_card refuses to highlight the new pad's card.
-        project->tracks[ui.track].last_pad = 1;
-        CHECK(controller_knob_card(*project, ui, pattern, 1000) == -1);
-        project->tracks[ui.track].last_pad = prev_pad;
         ui.controller_knob = -1;
         ui.controller_knob_at = 0;
         ui.controller_knob_kind = 0;
@@ -7767,6 +7753,32 @@ void stage() {
     CHECK(key() == "SENDS" && cards(false)[1].kind == K::SendBus);
     stage_go(ui, 2, 3);
     CHECK(key() == "FILTER" && cards(false)[2].kind == K::PadFilterType);
+    {
+        // Matching-page positive/negative pad isolation via record_controller_binding (LAYERS K2 and FILTER fader PadCutoff).
+        const PadSound saved_pad6 = kit.pads[6];
+        kit.pads[6].sample = 0;
+        stage_go(ui, 0, 1); // LAYERS
+        CHECK(key() == "LAYERS" && cards(false)[1].kind == K::LayerLow);
+        kit.last_pad = 5;
+        record_controller_binding(*project, ui, 1, 900, cards(false)[1]);
+        CHECK(ui.controller_knob_pad == 5 && controller_knob_card(*project, ui, pattern, 1000) == 1);
+        kit.last_pad = 6;
+        CHECK(cards(false)[1].kind == K::LayerLow && controller_knob_card(*project, ui, pattern, 1000) == -1);
+
+        stage_go(ui, 2, 3); // FILTER (K1 PadCutoff) with fader feedback index 6
+        CHECK(key() == "FILTER" && cards(false)[0].kind == K::PadCutoff);
+        kit.last_pad = 5;
+        const Binding fader_cut {K::PadCutoff, 0, 0, 100, kit.pads[5].cutoff};
+        record_controller_binding(*project, ui, 6, 950, fader_cut);
+        CHECK(ui.controller_knob_pad == 5 && controller_knob_card(*project, ui, pattern, 1100) == 0);
+        kit.last_pad = 6;
+        CHECK(cards(false)[0].kind == K::PadCutoff && controller_knob_card(*project, ui, pattern, 1100) == -1);
+
+        kit.last_pad = 5;
+        kit.pads[6] = saved_pad6;
+        ui.controller_knob = -1; ui.controller_knob_at = 0; ui.controller_knob_kind = 0;
+        ui.controller_knob_id = 0; ui.controller_knob_track = -1; ui.controller_knob_pad = -1;
+    }
     stage_go(ui, 2, 4);
     CHECK(key() == "FILT ENV" && cards(false)[2].kind == K::PadFAmount);
     CHECK(cards(false)[1].kind == K::PadFRelease && cards(true)[0].kind == K::PadFSustain && cards(true)[1].kind == K::PadDecayFrom
