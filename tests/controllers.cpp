@@ -500,28 +500,164 @@ static void test_host_resilience_and_staging_cleanup(const char* tmp_dir) {
     }
     CHECK(saw_shift_release);
 
-    // actions_ overflow: deduplicates identical release and drops non-release when full of distinct releases.
-    Action rel_shift;
-    rel_shift.kind = Action::Kind::Shift;
-    rel_shift.down = false;
-    rel_shift.source_id = 42;
-    CHECK(host.enqueue_action(rel_shift));
-    for (int i = 1; i < 128; ++i) {
-        Action rel_press;
-        rel_press.kind = Action::Kind::Press;
-        rel_press.down = false;
-        rel_press.source_id = uint32_t(100 + i);
-        std::snprintf(rel_press.control, sizeof(rel_press.control), "play");
-        CHECK(host.enqueue_action(rel_press));
+    // Always-on action release dedup: 1 Shift + 127 duplicate Play + 1 Metronome all survive intact.
+    {
+        Action rel_shift;
+        rel_shift.kind = Action::Kind::Shift;
+        rel_shift.down = false;
+        rel_shift.source_id = 42;
+        CHECK(host.enqueue_action(rel_shift));
+        for (int i = 0; i < 127; ++i) {
+            Action rel_play;
+            rel_play.kind = Action::Kind::Press;
+            rel_play.down = false;
+            rel_play.source_id = 42;
+            std::snprintf(rel_play.control, sizeof(rel_play.control), "play");
+            CHECK(host.enqueue_action(rel_play));
+        }
+        Action rel_metro;
+        rel_metro.kind = Action::Kind::Press;
+        rel_metro.down = false;
+        rel_metro.source_id = 42;
+        std::snprintf(rel_metro.control, sizeof(rel_metro.control), "metronome");
+        CHECK(host.enqueue_action(rel_metro));
+
+        bool got_shift = false, got_play = false, got_metro = false;
+        while (host.pop_action(a)) {
+            if (a.kind == Action::Kind::Shift && !a.down) got_shift = true;
+            if (a.kind == Action::Kind::Press && !a.down && std::string(a.control) == "play") got_play = true;
+            if (a.kind == Action::Kind::Press && !a.down && std::string(a.control) == "metronome") got_metro = true;
+        }
+        CHECK(got_shift && got_play && got_metro);
     }
-    // Duplicate release returns true without evicting anything.
-    CHECK(host.enqueue_action(rel_shift));
-    // Non-release action cannot displace a queue full of distinct releases.
-    Action wheel;
-    wheel.kind = Action::Kind::Wheel;
-    wheel.delta = 1;
-    CHECK(!host.enqueue_action(wheel));
-    while (host.pop_action(a)) {}
+
+    // actions_ overflow with 128 genuinely distinct releases preserves slot 0 and schedules ReleaseAll recovery.
+    {
+        Action rel_shift;
+        rel_shift.kind = Action::Kind::Shift;
+        rel_shift.down = false;
+        rel_shift.source_id = 42;
+        CHECK(host.enqueue_action(rel_shift));
+        for (int i = 1; i < 128; ++i) {
+            Action rel_press;
+            rel_press.kind = Action::Kind::Press;
+            rel_press.down = false;
+            rel_press.source_id = uint32_t(100 + i);
+            std::snprintf(rel_press.control, sizeof(rel_press.control), "play");
+            CHECK(host.enqueue_action(rel_press));
+        }
+        // Non-release action cannot displace a queue full of distinct releases.
+        Action wheel;
+        wheel.kind = Action::Kind::Wheel;
+        wheel.delta = 1;
+        CHECK(!host.enqueue_action(wheel));
+        // 129th distinct release must NOT evict slot 0; it arms ReleaseAll recovery after draining.
+        Action rel_extra;
+        rel_extra.kind = Action::Kind::Press;
+        rel_extra.down = false;
+        rel_extra.source_id = 999;
+        std::snprintf(rel_extra.control, sizeof(rel_extra.control), "metronome");
+        CHECK(host.enqueue_action(rel_extra));
+
+        int popped = 0;
+        bool first_was_shift = false;
+        bool saw_release_all = false;
+        while (host.pop_action(a)) {
+            if (popped == 0 && a.kind == Action::Kind::Shift && !a.down && a.source_id == 42) first_was_shift = true;
+            if (a.kind == Action::Kind::ReleaseAll) saw_release_all = true;
+            ++popped;
+        }
+        CHECK(first_was_shift && saw_release_all && popped == 129);
+    }
+
+    // Always-on inbound release dedup + 256-distinct inbound overflow recovery while Shift is held.
+    {
+        // Hold Shift via inbound MIDI first.
+        CHECK(host.on_midi("hw:1,0,1", make_cc(1, 64, 127)));
+        host.tick(142, nullptr);
+        CHECK(host.pop_action(a) && a.kind == Action::Kind::Shift && a.down);
+
+        // 1 button-CC release + 255 duplicates + 1 distinct Note-Off must fit cleanly via dedup on push.
+        CHECK(host.on_midi("hw:1,0,1", make_cc(1, 64, 0)));
+        for (int i = 0; i < 255; ++i) {
+            CHECK(host.on_midi("hw:1,0,1", make_cc(1, 64, 1)));
+        }
+        CHECK(host.on_midi("hw:1,0,1", make_note(1, 60, 0, false)));
+        host.tick(143, nullptr);
+        bool saw_cc_rel = false;
+        while (host.pop_action(a)) {
+            if (a.kind == Action::Kind::Shift && !a.down) saw_cc_rel = true;
+        }
+        CHECK(saw_cc_rel);
+
+        // Hold Shift again, then fill all 256 inbound slots with distinct Note-Off releases + 257th distinct release.
+        CHECK(host.on_midi("hw:1,0,1", make_cc(1, 64, 127)));
+        host.tick(144, nullptr);
+        CHECK(host.pop_action(a) && a.kind == Action::Kind::Shift && a.down);
+        for (int i = 0; i < 256; ++i) {
+            CHECK(host.on_midi("hw:1,0,1", make_note(uint8_t(1 + (i / 128)), uint8_t(i % 128), 0, false)));
+        }
+        CHECK(host.on_midi("hw:1,0,1", make_note(3, 10, 0, false)));
+        host.tick(145, nullptr);
+        bool recovered_shift = false;
+        while (host.pop_action(a)) {
+            if (a.kind == Action::Kind::Shift && !a.down && a.cleanup_only) recovered_shift = true;
+        }
+        CHECK(recovered_shift);
+    }
+
+    // Shared-port regression: activating a second controller on the SAME input port preserves active holds & releases.
+    {
+        const fs::path cdir_shared = root / "shared_port_aux";
+        fs::remove_all(cdir_shared);
+        fs::create_directories(cdir_shared / "shared-a");
+        fs::create_directories(cdir_shared / "shared-b");
+        {
+            std::ofstream f(cdir_shared / "shared-a" / "controller.yaml");
+            f << "api_version: 1\nid: shared-a\n"
+                 "ports:\n  daw:\n    match: [SharedPort]\n    consume: true\n"
+                 "mappings:\n  - trigger: cc\n    role: daw\n    number: 64\n    action: shift\n";
+        }
+        {
+            std::ofstream f(cdir_shared / "shared-b" / "controller.yaml");
+            f << "api_version: 1\nid: shared-b\n"
+                 "ports:\n  daw:\n    match: [SharedPort]\n    consume: true\n"
+                 "  aux:\n    match: [AuxPort]\n"
+                 "mappings:\n  - trigger: cc\n    role: daw\n    number: 20\n    action: knob_set\n    index: 0\n";
+        }
+        const PortInfo shared_port {"hw:9,0,0", "SharedCard", "SharedPort", "usb", true, true, false};
+        const PortInfo aux_port    {"hw:9,0,1", "SharedCard", "AuxPort", "usb", true, true, false};
+
+        ControllerHost shost;
+        shost.set_controllers_dir(cdir_shared.string());
+        // Step 1: only shared-a is active on hw:9,0,0.
+        shost.update_ports({shared_port}, 1000);
+        CHECK(shost.active_count() == 1);
+        CHECK(shost.on_midi("hw:9,0,0", make_cc(1, 64, 127)));
+        shost.tick(1010, nullptr);
+        Action sa;
+        CHECK(shost.pop_action(sa) && sa.kind == Action::Kind::Shift && sa.down);
+        const uint32_t a_source = sa.source_id;
+
+        // Pre-B packet queued before shared-b activates (B must ignore it).
+        CHECK(shost.on_midi("hw:9,0,0", make_cc(1, 20, 77)));
+
+        // Step 2: AuxPort appears so shared-b activates on the SAME hw:9,0,0 port.
+        shost.update_ports({shared_port, aux_port}, 1020);
+        CHECK(shost.active_count() == 2);
+
+        // Step 3: Shift-up arrives with B's bumped generation -> A must still receive Shift-up!
+        CHECK(shost.on_midi("hw:9,0,0", make_cc(1, 64, 0)));
+        shost.tick(1030, nullptr);
+        bool a_released = false;
+        bool b_saw_pre_activation_cc = false;
+        while (shost.pop_action(sa)) {
+            if (sa.kind == Action::Kind::Shift && !sa.down && sa.source_id == a_source) a_released = true;
+            if (sa.kind == Action::Kind::KnobSet) b_saw_pre_activation_cc = true;
+        }
+        CHECK(a_released && !b_saw_pre_activation_cc);
+        shost.shutdown();
+    }
 
     // Staging failure / bad ELF cleanup leaves staging directory empty (and chmod 000 copy failure for non-root).
     host.update_ports({card_a_keys, card_a_daw, broken_port}, 150);
