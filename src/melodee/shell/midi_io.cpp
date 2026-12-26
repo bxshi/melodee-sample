@@ -230,12 +230,15 @@ void MidiIo::receive(Context& c, const MidiPortInfo& port, const MidiPacket& pac
         const unsigned dest_idx = (config.port == MidiPort::Usb) ? 1u : 0u;
         const MidiDest dest = dest_idx ? MidiDest::AllUsb : MidiDest::External;
         if (thru_count < thru.size()) {
-            thru[thru_count++] = {packet, dest};
+            auto& entry = thru[thru_count++];
+            entry = {packet, dest, {}};
+            const std::string_view addr(port.address);
+            const size_t n = std::min(addr.size(), sizeof(entry.address) - 1);
+            if (n > 0) std::memcpy(entry.address, addr.data(), n);
             if (channel_message) {
                 const unsigned ch = unsigned(m.getChannel());
-                if (m.isNoteOn()) claim_ledger_.record_thru_note_on(port.address, dest_idx, ch, m.getNoteNumber());
-                else if (m.isNoteOff(true)) claim_ledger_.clear_thru_note(port.address, dest_idx, ch, m.getNoteNumber());
-                else if (m.isAllNotesOff() || m.isAllSoundOff()) claim_ledger_.clear_thru_channel(port.address, dest_idx, ch);
+                if (m.isNoteOn()) claim_ledger_.record_thru_note_on(addr, dest_idx, ch, m.getNoteNumber());
+                else if (m.isNoteOff(true)) claim_ledger_.clear_thru_note(addr, dest_idx, ch, m.getNoteNumber());
             }
         } else if (channel_message) {
             const unsigned ch = unsigned(m.getChannel());
@@ -713,10 +716,15 @@ void MidiIo::pump(Context& c, MidiOutput& out, Clock::time_point now) {
         if (thru[n].packet.size <= 3 && thru[n].packet.bytes[0] >= 0x80 && thru[n].packet.bytes[0] < 0xf0) {
             juce::MidiMessage m(thru[n].packet.bytes.data(), int(thru[n].packet.size));
             const unsigned dest_idx = (thru[n].dest == MidiDest::AllUsb) ? 1u : 0u;
+            const unsigned ch = unsigned(m.getChannel());
             if (sent && m.isNoteOn()) {
-                claim_ledger_.clear_pending_thru_off(dest_idx, unsigned(m.getChannel()), m.getNoteNumber());
+                claim_ledger_.clear_pending_thru_off(dest_idx, ch, m.getNoteNumber());
+                claim_ledger_.record_thru_note_on(thru[n].address, dest_idx, ch, m.getNoteNumber());
             } else if (!sent && m.isNoteOff(true)) {
-                claim_ledger_.queue_pending_thru_off(dest_idx, unsigned(m.getChannel()), m.getNoteNumber());
+                claim_ledger_.queue_pending_thru_off(dest_idx, ch, m.getNoteNumber());
+            } else if (m.isAllNotesOff() || m.isAllSoundOff()) {
+                if (sent) claim_ledger_.clear_thru_channel(thru[n].address, dest_idx, ch);
+                else claim_ledger_.move_thru_channel_to_pending(thru[n].address, ch);
             }
         }
     }

@@ -80,6 +80,7 @@ private:
     struct ThruPacket {
         MidiPacket packet {};
         MidiDest dest = MidiDest::Config;
+        char address[64] {};
     };
     std::array<ThruPacket, 32> thru {};  // Thru: what came in, sent on in the next pump
     unsigned thru_count = 0;
