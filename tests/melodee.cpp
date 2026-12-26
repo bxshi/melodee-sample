@@ -7765,11 +7765,18 @@ void stage() {
         kit.last_pad = 6;
         CHECK(cards(false)[1].kind == K::LayerLow && controller_knob_card(*project, ui, pattern, 1000) == -1);
 
-        stage_go(ui, 2, 3); // FILTER (K1 PadCutoff) with fader feedback index 6
+        stage_go(ui, 2, 3); // FILTER (K1 PadCutoff) with fader feedback index 6 via fader_job()
         CHECK(key() == "FILTER" && cards(false)[0].kind == K::PadCutoff);
         kit.last_pad = 5;
-        const Binding fader_cut {K::PadCutoff, 0, 0, 100, kit.pads[5].cutoff};
-        record_controller_binding(*project, ui, 6, 950, fader_cut);
+        const uint8_t saved_fader_target = kit.fader_target;
+        const bool saved_fader_on = kit.fader_on;
+        kit.fader_target = uint8_t(FaderTarget::PadCutoff);
+        kit.fader_on = true;
+        const auto fader_cut = fader_job(*project, ui);
+        CHECK(fader_cut.binding.kind == K::PadCutoff);
+        record_controller_binding(*project, ui, 6, 950, fader_cut.binding);
+        kit.fader_target = saved_fader_target;
+        kit.fader_on = saved_fader_on;
         CHECK(ui.controller_knob_pad == 5 && controller_knob_card(*project, ui, pattern, 1100) == 0);
         kit.last_pad = 6;
         CHECK(cards(false)[0].kind == K::PadCutoff && controller_knob_card(*project, ui, pattern, 1100) == -1);
