@@ -692,6 +692,34 @@ static void test_host_resilience_and_staging_cleanup(const char* tmp_dir) {
         shost.shutdown();
     }
 
+    // Shared-port regression + rel_bin_offset val=0 encoder preservation + failed create() leak guard.
+    {
+        const fs::path cdir_enc = root / "encoder_wheel_ctrl";
+        fs::remove_all(cdir_enc);
+        fs::create_directories(cdir_enc / "wheel-enc");
+        {
+            std::ofstream f(cdir_enc / "wheel-enc" / "controller.yaml");
+            f << "api_version: 1\nid: wheel-enc\n"
+                 "ports:\n  daw:\n    match: [WheelDev]\n    consume: true\n"
+                 "mappings:\n"
+                 "  - trigger: cc\n    role: daw\n    number: 21\n    action: wheel\n    mode: rel_bin_offset\n";
+        }
+        ControllerHost ehost;
+        ehost.set_controllers_dir(cdir_enc.string());
+        const PortInfo wport {"hw:10,0,0", "WheelCard", "WheelDev", "usb", true, true, false};
+        ehost.update_ports({wport}, 2000);
+        CHECK(ehost.active_count() == 1);
+        // Two consecutive CC 21 val=0 (-64 in rel_bin_offset) packets must NOT be deduplicated as button releases.
+        CHECK(ehost.on_midi("hw:10,0,0", make_cc(1, 21, 0)));
+        CHECK(ehost.on_midi("hw:10,0,0", make_cc(1, 21, 0)));
+        ehost.tick(2010, nullptr);
+        Action wa;
+        CHECK(ehost.pop_action(wa) && wa.kind == Action::Kind::Wheel && wa.delta == -64);
+        CHECK(ehost.pop_action(wa) && wa.kind == Action::Kind::Wheel && wa.delta == -64);
+        CHECK(!ehost.pop_action(wa));
+        ehost.shutdown();
+    }
+
     // Staging failure / bad ELF cleanup leaves staging directory empty (and chmod 000 copy failure for non-root).
     host.update_ports({card_a_keys, card_a_daw, broken_port}, 150);
     CHECK(fs::is_empty(stage));
@@ -707,9 +735,44 @@ static void test_host_resilience_and_staging_cleanup(const char* tmp_dir) {
     host.shutdown();
 }
 
+static void test_failed_create_does_not_leak_midi(const char* tmp_dir, const char* null_create_so) {
+    const fs::path root(tmp_dir);
+    const fs::path cdir = root / "null_create_controllers";
+    const fs::path stage = root / "null_create_stage";
+    fs::remove_all(cdir);
+    fs::remove_all(stage);
+    fs::create_directories(cdir / "null-drv");
+    fs::create_directories(stage);
+    fs::copy_file(null_create_so, cdir / "null-drv" / "null.so", fs::copy_options::overwrite_existing);
+    {
+        std::ofstream f(cdir / "null-drv" / "controller.yaml");
+        f << "api_version: 1\nid: null-drv\ndriver: null.so\n"
+             "ports:\n  daw:\n    match: [NullCreate]\n    consume: true\n";
+    }
+
+    int wakes = 0;
+    ControllerHost host;
+    host.set_wake_callback([&]() { ++wakes; });
+    host.set_staging_dir(stage.string());
+    host.set_controllers_dir(cdir.string());
+    const PortInfo port {"hw:11,0,0", "NullCard", "NullCreate", "usb", true, true, false};
+    host.update_ports({port}, 3000);
+    CHECK(host.active_count() == 0);
+    // Only the failure notice may wake the host; zero outbound MIDI or actions from failed create() may appear.
+    OutboundMidi out;
+    Action a;
+    CHECK(!host.pop_outbound(out));
+    CHECK(!host.pop_action(a));
+    Notice note;
+    CHECK(host.pop_notice(note) && std::strstr(note.text, "null-drv") != nullptr);
+    CHECK(wakes == 1);
+    CHECK(fs::is_empty(stage));
+    host.shutdown();
+}
+
 int main(int argc, char** argv) {
     if (argc < 4) {
-        std::cerr << "usage: controllers <tmp_dir> <good_fixture.so> <bad_fixture.so>\n";
+        std::cerr << "usage: controllers <tmp_dir> <good_fixture.so> <bad_fixture.so> [null_create_fixture.so]\n";
         return 2;
     }
     test_claim_ledger();
@@ -717,6 +780,7 @@ int main(int argc, char** argv) {
     test_declarative_host(argv[1]);
     test_native_so_driver(argv[1], argv[2], argv[3]);
     test_host_resilience_and_staging_cleanup(argv[1]);
+    if (argc >= 5) test_failed_create_does_not_leak_midi(argv[1], argv[4]);
     std::cout << "controllers ok (" << g_checks << " checks)\n";
     return 0;
 }

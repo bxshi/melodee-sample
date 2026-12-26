@@ -150,6 +150,10 @@ struct ControllerHost::ActiveController {
     std::vector<std::string> held_controls;
 
     // Optional Phase 4 native C ABI driver (.so staged off noexec SD card).
+    bool initialized = false;
+    bool retiring = false;
+    std::vector<OutboundMidi> deferred_outbound;
+    std::vector<Action> deferred_actions;
     void* dl_handle = nullptr;
     std::string staged_path;
     const MelodeeControllerDriverV1* driver = nullptr;
@@ -178,13 +182,30 @@ namespace {
 
 int c_send_midi(void* ctx, const char* role, const uint8_t* bytes, uint32_t size) {
     auto* ac = static_cast<ControllerHost::ActiveController*>(ctx);
-    if (!ac || !ac->host || !role || !bytes || size == 0 || size > 256) return 0;
+    if (!ac || !ac->host || ac->retiring || !role || !bytes || size == 0 || size > 256) return 0;
     const auto* mp = ac->find_role(role);
     if (!mp || !mp->output || mp->address.empty()) return 0;
     MidiPacket pkt;
     pkt.size = size;
     std::memcpy(pkt.bytes.data(), bytes, size);
+    if (!ac->initialized) {
+        OutboundMidi item {};
+        copy_cstr(item.address, sizeof(item.address), mp->address);
+        item.packet = pkt;
+        item.source_id = ac->source_id;
+        ac->deferred_outbound.push_back(item);
+        return 1;
+    }
     return ac->host->enqueue_outbound(mp->address, pkt, ac->source_id) ? 1 : 0;
+}
+
+int emit_driver_action(ControllerHost::ActiveController* ac, const Action& a) {
+    if (!ac || !ac->host || ac->retiring) return 0;
+    if (!ac->initialized) {
+        ac->deferred_actions.push_back(a);
+        return 1;
+    }
+    return ac->host->enqueue_action(a) ? 1 : 0;
 }
 
 int c_knob_turn(void* ctx, int32_t index, int32_t delta, int32_t fine, const char* layer) {
@@ -197,7 +218,7 @@ int c_knob_turn(void* ctx, int32_t index, int32_t delta, int32_t fine, const cha
     a.fine = (fine != 0);
     a.source_id = ac->source_id;
     if (layer) copy_cstr(a.layer, sizeof(a.layer), layer);
-    return ac->host->enqueue_action(a) ? 1 : 0;
+    return emit_driver_action(ac, a);
 }
 
 int c_knob_set(void* ctx, int32_t index, int32_t value, const char* layer) {
@@ -209,7 +230,7 @@ int c_knob_set(void* ctx, int32_t index, int32_t value, const char* layer) {
     a.value = std::clamp(int(value), 0, 127);
     a.source_id = ac->source_id;
     if (layer) copy_cstr(a.layer, sizeof(a.layer), layer);
-    return ac->host->enqueue_action(a) ? 1 : 0;
+    return emit_driver_action(ac, a);
 }
 
 int c_wheel(void* ctx, int32_t delta, int32_t shift) {
@@ -220,24 +241,24 @@ int c_wheel(void* ctx, int32_t delta, int32_t shift) {
     a.delta = std::clamp(int(delta), -127, 127);
     a.shift = (shift != 0);
     a.source_id = ac->source_id;
-    return ac->host->enqueue_action(a) ? 1 : 0;
+    return emit_driver_action(ac, a);
 }
 
 int c_shift(void* ctx, int32_t down) {
     auto* ac = static_cast<ControllerHost::ActiveController*>(ctx);
-    if (!ac || !ac->host) return 0;
+    if (!ac || !ac->host || ac->retiring) return 0;
     const bool is_down = (down != 0);
     ac->track_held_shift(is_down);
     Action a;
     a.kind = Action::Kind::Shift;
     a.down = is_down;
     a.source_id = ac->source_id;
-    return ac->host->enqueue_action(a) ? 1 : 0;
+    return emit_driver_action(ac, a);
 }
 
 int c_press(void* ctx, const char* control, int32_t down) {
     auto* ac = static_cast<ControllerHost::ActiveController*>(ctx);
-    if (!ac || !ac->host || !control || !is_allowed_control(control)) return 0;
+    if (!ac || !ac->host || ac->retiring || !control || !is_allowed_control(control)) return 0;
     const bool is_down = (down != 0);
     ac->track_held_control(control, is_down);
     Action a;
@@ -245,7 +266,7 @@ int c_press(void* ctx, const char* control, int32_t down) {
     a.down = is_down;
     a.source_id = ac->source_id;
     copy_cstr(a.control, sizeof(a.control), control);
-    return ac->host->enqueue_action(a) ? 1 : 0;
+    return emit_driver_action(ac, a);
 }
 
 void c_notice(void* ctx, const char* text) {
@@ -356,10 +377,23 @@ bool load_native_driver(ControllerHost::ActiveController& ac, const std::string&
 
     ac.instance = drv->create(&ac.host_api);
     if (!ac.instance) {
+        ac.deferred_outbound.clear();
+        ac.deferred_actions.clear();
+        ac.held_shift = false;
+        ac.held_controls.clear();
         error = "driver create() returned null";
         teardown_native_driver(ac);
         return false;
     }
+    ac.initialized = true;
+    for (const auto& m : ac.deferred_outbound) {
+        ac.host->enqueue_outbound(m.address, m.packet, m.source_id);
+    }
+    ac.deferred_outbound.clear();
+    for (const auto& a : ac.deferred_actions) {
+        ac.host->enqueue_action(a);
+    }
+    ac.deferred_actions.clear();
     if (drv->on_connect) drv->on_connect(ac.instance);
     return true;
 }
@@ -627,7 +661,9 @@ void ControllerHost::update_ports(const std::vector<PortInfo>& ports, uint64_t n
             for (const auto& mp : (*it)->ports) {
                 if (mp.input) bump_port_epoch(mp.address);
             }
+            (*it)->retiring = true;
             invalidate_pending_actions((*it)->source_id);
+            purge_outbound((*it)->source_id);
             teardown_native_driver(**it);
             release_held_controls(**it);
             it = active_.erase(it);
@@ -831,6 +867,7 @@ void ControllerHost::shutdown() {
         for (const auto& mp : ac->ports) {
             if (mp.input) bump_port_epoch(mp.address);
         }
+        purge_outbound(ac->source_id);
         teardown_native_driver(*ac);
         release_held_controls(*ac);
     }
@@ -922,6 +959,17 @@ bool ControllerHost::enqueue_outbound(std::string_view address, const MidiPacket
     return true;
 }
 
+void ControllerHost::purge_outbound(uint32_t source_id) {
+    if (source_id == 0) return;
+    std::lock_guard<std::mutex> lock(outbound_lock_);
+    for (size_t i = outbound_.size(); i > 0; --i) {
+        if (outbound_.at_offset(i - 1).source_id == source_id) {
+            outbound_.erase_at(i - 1);
+        }
+    }
+    outbound_pending_.store(!outbound_.empty(), std::memory_order_release);
+}
+
 void ControllerHost::purge_source_queues(uint32_t source_id) {
     if (source_id == 0) return;
     {
@@ -932,15 +980,7 @@ void ControllerHost::purge_source_queues(uint32_t source_id) {
             }
         }
     }
-    {
-        std::lock_guard<std::mutex> lock(outbound_lock_);
-        for (size_t i = outbound_.size(); i > 0; --i) {
-            if (outbound_.at_offset(i - 1).source_id == source_id) {
-                outbound_.erase_at(i - 1);
-            }
-        }
-        outbound_pending_.store(!outbound_.empty(), std::memory_order_release);
-    }
+    purge_outbound(source_id);
 }
 
 bool ControllerHost::enqueue_action(const Action& action) {

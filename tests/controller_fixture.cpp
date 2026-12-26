@@ -12,9 +12,20 @@ struct FixtureState {
 };
 
 void* fixture_create(const MelodeeControllerHostV1* host) {
+#ifdef NULL_CREATE_FIXTURE
+    if (host && host->send_midi) {
+        const uint8_t leaky[] = {0xf0, 0x7d, 0x55, 0xf7};
+        host->send_midi(host->ctx, "daw", leaky, sizeof(leaky));
+    }
+    if (host && host->shift) {
+        host->shift(host->ctx, 1);
+    }
+    return nullptr;
+#else
     auto* st = new FixtureState();
     st->host = *host;
     return st;
+#endif
 }
 
 void fixture_destroy(void* inst) {

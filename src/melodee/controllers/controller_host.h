@@ -192,6 +192,7 @@ public:
     struct ActiveController;
 
 private:
+    void purge_outbound(uint32_t source_id);
     void purge_source_queues(uint32_t source_id);
 
     void rescan_configs();

@@ -23,19 +23,22 @@ class ControllerTests(unittest.TestCase):
             tmp = Path(temp)
             good_so = tmp / "good_fixture.so"
             bad_so = tmp / "bad_fixture.so"
+            null_create_so = tmp / "null_create_fixture.so"
             binary = tmp / "controllers"
 
             subprocess.run([cxx, *flags, "-shared", "-fPIC",
                             str(ROOT / "tests/controller_fixture.cpp"), "-o", str(good_so)], check=True)
             subprocess.run([cxx, *flags, "-shared", "-fPIC", "-DBAD_ABI_FIXTURE",
                             str(ROOT / "tests/controller_fixture.cpp"), "-o", str(bad_so)], check=True)
+            subprocess.run([cxx, *flags, "-shared", "-fPIC", "-DNULL_CREATE_FIXTURE",
+                            str(ROOT / "tests/controller_fixture.cpp"), "-o", str(null_create_so)], check=True)
             subprocess.run([cxx, *flags,
                             str(ROOT / "tests/controllers.cpp"),
                             str(ROOT / "src/melodee/controllers/controller_yaml.cpp"),
                             str(ROOT / "src/melodee/controllers/controller_host.cpp"),
                             "-ldl", "-pthread", "-o", str(binary)], check=True)
 
-            result = subprocess.run([str(binary), str(tmp), str(good_so), str(bad_so)],
+            result = subprocess.run([str(binary), str(tmp), str(good_so), str(bad_so), str(null_create_so)],
                                     capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
             self.assertIn("controllers ok", result.stdout)
