@@ -244,7 +244,10 @@ void draw_controller_knob_header(Paint& p, const Snapshot& s) {
         bipolar = card.bipolar;
     }
 
-    auto c = colour_of(s);
+    const unsigned tag_track = (s.ui.controller_knob_track >= 0)
+                                   ? (unsigned(s.ui.controller_knob_track) % track_count)
+                                   : (s.ui.track % track_count);
+    auto c = ui::track_colour(tag_track);
     Header h = header_of(s);
     h.left.clear();
     juce::String tag = "K" + juce::String(int(s.ui.controller_knob) + 1);
@@ -253,7 +256,7 @@ void draw_controller_knob_header(Paint& p, const Snapshot& s) {
     knob.shorter = "K" + juce::String(int(s.ui.controller_knob) + 1);
     h.left.push_back(knob);
     if (val.isNotEmpty()) h.left.push_back(label(val, colour::text));
-    auto tr = tag_of(s, s.ui.track);
+    auto tr = tag_of(s, tag_track);
     tr.engine = {}; tr.text = {};
     h.right.push_back(tr);
     p.fill(0, zone::header_y, zone::width, zone::header_h, colour::bg);
