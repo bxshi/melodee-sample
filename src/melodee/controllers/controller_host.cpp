@@ -50,6 +50,13 @@ bool is_release_midi(const MidiPacket& p, const std::bitset<128>& button_ccs) {
     return false;
 }
 
+bool same_control_press_action(const Action& existing, const Action& release_action) {
+    if (existing.source_id != release_action.source_id || existing.kind != release_action.kind || !existing.down) {
+        return false;
+    }
+    return existing.kind == Action::Kind::Shift || std::strcmp(existing.control, release_action.control) == 0;
+}
+
 bool same_release_action(const Action& a, const Action& b) {
     if (a.source_id != b.source_id || a.kind != b.kind || a.down != b.down || a.cleanup_only != b.cleanup_only) {
         return false;
@@ -57,13 +64,21 @@ bool same_release_action(const Action& a, const Action& b) {
     return a.kind == Action::Kind::Shift || std::strcmp(a.control, b.control) == 0;
 }
 
-bool same_release_midi(const InboundMidi& a, const InboundMidi& b) {
-    if (!a.release || !b.release || a.generation != b.generation || a.packet.size < 2 || b.packet.size < 2) {
-        return false;
+bool same_control_midi_key(const MidiPacket& a, const MidiPacket& b) {
+    if (a.size < 2 || b.size < 2) return false;
+    const uint8_t ta = a.bytes[0] & 0xf0u;
+    const uint8_t tb = b.bytes[0] & 0xf0u;
+    const bool a_note = (ta == 0x80u || ta == 0x90u);
+    const bool b_note = (tb == 0x80u || tb == 0x90u);
+    if (a_note && b_note) {
+        return (a.bytes[0] & 0x0fu) == (b.bytes[0] & 0x0fu) &&
+               (a.bytes[1] & 0x7fu) == (b.bytes[1] & 0x7fu);
     }
-    return a.packet.bytes[0] == b.packet.bytes[0] &&
-           a.packet.bytes[1] == b.packet.bytes[1] &&
-           std::strcmp(a.address, b.address) == 0;
+    if (ta == 0xb0u && tb == 0xb0u) {
+        return a.bytes[0] == b.bytes[0] &&
+               (a.bytes[1] & 0x7fu) == (b.bytes[1] & 0x7fu);
+    }
+    return false;
 }
 
 } // namespace
@@ -531,9 +546,13 @@ bool ControllerHost::on_midi(std::string_view address, const MidiPacket& packet)
     {
         std::lock_guard<std::mutex> lock(inbound_lock_);
         if (item.release) {
-            for (size_t i = 0; i < inbound_.size(); ++i) {
-                if (same_release_midi(inbound_.at_offset(i), item)) {
-                    inbound_.at_offset(i).packet = item.packet;
+            for (size_t i = inbound_.size(); i > 0; --i) {
+                auto& existing = inbound_.at_offset(i - 1);
+                if (existing.generation == item.generation &&
+                    std::strcmp(existing.address, item.address) == 0 &&
+                    same_control_midi_key(existing.packet, item.packet)) {
+                    if (!existing.release) break;
+                    existing.packet = item.packet;
                     return consume;
                 }
             }
@@ -585,8 +604,10 @@ bool ControllerHost::enqueue_action(const Action& action) {
     {
         std::lock_guard<std::mutex> lock(action_lock_);
         if (is_release_action(stamped) && stamped.kind != Action::Kind::ReleaseAll) {
-            for (size_t i = 0; i < actions_.size(); ++i) {
-                if (same_release_action(actions_.at_offset(i), stamped)) {
+            for (size_t i = actions_.size(); i > 0; --i) {
+                const auto& existing = actions_.at_offset(i - 1);
+                if (same_control_press_action(existing, stamped)) break;
+                if (same_release_action(existing, stamped)) {
                     if (wake_midi_) wake_midi_();
                     return true;
                 }
