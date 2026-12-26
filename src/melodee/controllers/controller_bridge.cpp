@@ -643,20 +643,8 @@ void ControllerBridge::apply_action(Shell& shell, const Action& a, uint32_t now_
                 break;
             }
         }
-        bool blocked = false;
-        bool need_shift = false;
-        shell.view([&](const Context& c) {
-            blocked = external_control_blocked(c.ui);
-            need_shift = a.shift && !c.ui.shift && !ext_shift;
-            return 0;
-        });
-        if (blocked) return;
-        if (need_shift) {
-            send_button(shell, SurfaceButton::Shift, true, now_ms);
-            shell.console(now_ms, [](Context& c) { c.ui.shift_used = true; });
-        }
-        shell.console_wheel(a.delta, now_ms);
-        if (need_shift) send_button(shell, SurfaceButton::Shift, false, now_ms);
+        shell.external_wheel(a.delta, a.shift && !ext_shift, now_ms,
+                             [](const UiState& ui) { return !external_control_blocked(ui); });
         return;
     }
     case Action::Kind::Shift: {

@@ -32,6 +32,7 @@ struct InboundMidi {
     MidiPacket packet {};
     uint32_t generation = 0;
     bool release = false;
+    bool dedup_release = false;
 };
 
 struct OutboundMidi {
@@ -214,6 +215,7 @@ private:
         char address[64] {};
         bool used = false;
         bool consume = false;
+        bool native_driver = false;
         uint32_t generation = 0;
         std::bitset<128> button_ccs {};
     };

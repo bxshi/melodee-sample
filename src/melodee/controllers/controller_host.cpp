@@ -37,17 +37,32 @@ bool is_release_action(const Action& a) {
            a.kind == Action::Kind::ReleaseAll;
 }
 
-bool is_release_midi(const MidiPacket& p, const std::bitset<128>& button_ccs) {
-    if (p.size < 2) return false;
+struct MidiReleaseFlags {
+    bool overflow_protect = false;
+    bool dedup_release = false;
+};
+
+MidiReleaseFlags classify_release_midi(const MidiPacket& p, const std::bitset<128>& button_ccs, bool native_driver) {
+    MidiReleaseFlags out;
+    if (p.size < 2) return out;
     const uint8_t st = p.bytes[0] & 0xf0u;
-    if (st == 0x80u) return true;
-    if (st == 0x90u && p.size >= 3 && (p.bytes[2] & 0x7fu) == 0) return true;
+    if (st == 0x80u || (st == 0x90u && p.size >= 3 && (p.bytes[2] & 0x7fu) == 0)) {
+        out.overflow_protect = true;
+        out.dedup_release = true;
+        return out;
+    }
     if (st == 0xb0u && p.size >= 3) {
         const uint8_t cc = p.bytes[1] & 0x7fu;
         const uint8_t val = p.bytes[2] & 0x7fu;
-        return val == 0 || (button_ccs.test(cc) && val < 64u);
+        if (button_ccs.test(cc) && val < 64u) {
+            out.overflow_protect = true;
+            out.dedup_release = true;
+        } else if (native_driver && val == 0) {
+            out.overflow_protect = true;
+            out.dedup_release = false;
+        }
     }
-    return false;
+    return out;
 }
 
 bool same_control_press_action(const Action& existing, const Action& release_action) {
@@ -260,6 +275,7 @@ void ControllerHost::rebuild_midi_port_tables() {
                 ++n;
             }
             if (slot < next.size()) {
+                next[slot].native_driver = next[slot].native_driver || !ac->config.driver.empty();
                 for (const auto& m : ac->config.mappings) {
                     if (m.trigger == MappingTrigger::Cc && m.role == mp.role &&
                         (m.action == MappingAction::Shift || m.action == MappingAction::Press)) {
@@ -522,7 +538,7 @@ bool ControllerHost::on_midi(std::string_view address, const MidiPacket& packet)
     bool watched = false;
     bool consume = false;
     uint32_t gen = 0;
-    bool release = false;
+    MidiReleaseFlags rel {};
     {
         std::lock_guard<std::mutex> lock(port_table_lock_);
         for (const auto& e : port_table_) {
@@ -531,7 +547,7 @@ bool ControllerHost::on_midi(std::string_view address, const MidiPacket& packet)
                 watched = true;
                 consume = e.consume;
                 gen = e.generation;
-                release = is_release_midi(packet, e.button_ccs);
+                rel = classify_release_midi(packet, e.button_ccs, e.native_driver);
                 break;
             }
         }
@@ -542,10 +558,11 @@ bool ControllerHost::on_midi(std::string_view address, const MidiPacket& packet)
     copy_cstr(item.address, sizeof(item.address), address);
     item.packet = packet;
     item.generation = gen;
-    item.release = release;
+    item.release = rel.overflow_protect;
+    item.dedup_release = rel.dedup_release;
     {
         std::lock_guard<std::mutex> lock(inbound_lock_);
-        if (item.release) {
+        if (item.dedup_release) {
             for (size_t i = inbound_.size(); i > 0; --i) {
                 auto& existing = inbound_.at_offset(i - 1);
                 if (existing.generation == item.generation &&

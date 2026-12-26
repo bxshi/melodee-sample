@@ -185,6 +185,10 @@ void Shell::midi_output(MidiOutput& out, MidiIo::Clock::time_point at, uint32_t 
 
 void Shell::surface(const SurfaceEvent& event, uint32_t now) {
     std::lock_guard<std::mutex> guard(lock);
+    surface_locked(event, now);
+}
+
+void Shell::surface_locked(const SurfaceEvent& event, uint32_t now) {
     ++context_.heavy_serial;
     context_.now = now;
     last_input_ = now; // a hand on the controls: the background save waits (shell/autosave.h)
@@ -247,18 +251,7 @@ void Shell::surface(const SurfaceEvent& event, uint32_t now) {
         if (ui_.lesson && input.pressed && !lesson_takes_button(ui_, Button(idx))) { eaten = true; return; }
         if (input.pressed) hw_buttons_[idx] = true;
         if (ext_buttons_[idx]) return;
-        const bool in_lesson = ui_.lesson && !ui_.menu;
-        auto& mark = usage_marks[idx % usage_marks.size()]; // the usage log: did this press do anything?
-        if (input.pressed && context_.usage.on() && Button(idx) != Button::Shift) {
-            if (!mark) mark = std::make_unique<UsageMark>();
-            usage_mark(*mark);
-        }
-        button(Button(idx), input.pressed);
-        if (!input.pressed && mark && context_.usage.on()) {
-            if (!usage_changed(*mark) && idx < surface_buttons.size()) context_.usage.nojob(now, surface_buttons[idx].name, ui_.page);
-            mark.reset();
-        }
-        if (in_lesson && ui_.lesson) lesson_button(ui_, Button(idx), input.pressed, now);
+        dispatch_button(Button(idx), input.pressed, now);
         return;
     }
     if (input.kind != SurfaceInput::Kind::Control) return;
@@ -313,20 +306,42 @@ void Shell::surface(const SurfaceEvent& event, uint32_t now) {
     }
 }
 
+void Shell::dispatch_button(Button b, bool pressed, uint32_t now) {
+    const unsigned idx = unsigned(b);
+    const bool in_lesson = ui_.lesson && !ui_.menu;
+    auto& mark = usage_marks[idx % usage_marks.size()]; // the usage log: did this press do anything?
+    if (pressed && context_.usage.on() && b != Button::Shift) {
+        if (!mark) mark = std::make_unique<UsageMark>();
+        usage_mark(*mark);
+    }
+    button(b, pressed);
+    if (!pressed && mark && context_.usage.on()) {
+        if (!usage_changed(*mark) && idx < surface_buttons.size()) context_.usage.nojob(now, surface_buttons[idx].name, ui_.page);
+        mark.reset();
+    }
+    if (in_lesson && ui_.lesson) lesson_button(ui_, b, pressed, now);
+}
+
 void Shell::external_button(SurfaceButton b, bool pressed, uint32_t now_ms, bool cancel_only) {
     std::lock_guard<std::mutex> guard(lock);
-    ++context_.heavy_serial;
-    context_.now = now_ms;
-    last_input_ = now_ms;
     const unsigned idx = unsigned(b);
     if (idx >= ext_buttons_.size()) return;
+    const bool held_off = ui_.loading || ui_.update.phase != 0;
     if (pressed) {
+        if (held_off) return;
+        if (ui_.lesson && !lesson_takes_button(ui_, b)) return;
         if (ext_buttons_[idx]) return;
+        ++context_.heavy_serial;
+        context_.now = now_ms;
+        last_input_ = now_ms;
         ext_buttons_[idx] = true;
-        if (!hw_buttons_[idx]) button(b, true);
+        if (!hw_buttons_[idx]) dispatch_button(b, true, now_ms);
         return;
     }
     if (!ext_buttons_[idx]) return;
+    ++context_.heavy_serial;
+    context_.now = now_ms;
+    last_input_ = now_ms;
     ext_buttons_[idx] = false;
     if (hw_buttons_[idx]) return;
     if (cancel_only) {
@@ -351,7 +366,30 @@ void Shell::external_button(SurfaceButton b, bool pressed, uint32_t now_ms, bool
         }
         return;
     }
-    button(b, false);
+    dispatch_button(b, false, now_ms);
+}
+
+void Shell::external_wheel(int delta, bool with_shift, uint32_t now_ms,
+                           const std::function<bool(const UiState&)>& allowed) {
+    if (delta == 0) return;
+    std::lock_guard<std::mutex> guard(lock);
+    if (allowed && !allowed(ui_)) return;
+    const unsigned shift_idx = unsigned(Button::Shift);
+    const bool press_shift = with_shift && !ui_.shift && !hw_buttons_[shift_idx] && !ext_buttons_[shift_idx];
+    if (press_shift) {
+        ext_buttons_[shift_idx] = true;
+        dispatch_button(Button::Shift, true, now_ms);
+        ui_.shift_used = true;
+    }
+    SurfaceEvent ev;
+    ev.input.kind = SurfaceInput::Kind::Control;
+    ev.input.index = uint8_t(SurfaceControl::Wheel);
+    ev.input.delta = delta;
+    surface_locked(ev, now_ms);
+    if (press_shift) {
+        ext_buttons_[shift_idx] = false;
+        if (!hw_buttons_[shift_idx]) dispatch_button(Button::Shift, false, now_ms);
+    }
 }
 
 bool Shell::console_changes(const std::function<void()>& inputs) {
