@@ -48,10 +48,10 @@ static void test_claim_ledger() {
     // Record local note on port A, track 0, ch 1, key 60 (echoed), and track 1, ch 2, key 60 (not echoed).
     ledger.record_local_note_on("hw:1,0,0", 0, 60, 1, true);
     ledger.record_local_note_on("hw:1,0,0", 1, 60, 2, false);
-    ledger.record_thru_note_on("hw:1,0,0", 1, 60);
+    ledger.record_thru_note_on("hw:1,0,0", 0, 1, 60);
     CHECK(ledger.used_slot_count() == 1);
 
-    // Claimed NoteOff on ch 1 must release ONLY track 0 (ch 1) and Thru ch 1, NOT track 1 (ch 2).
+    // Claimed NoteOff on ch 1 must release ONLY track 0 (ch 1) and queue Thru ch 1 release to dest 0.
     bool had_thru = false;
     std::array<uint8_t, track_count> released {};
     CHECK(ledger.take_claimed_note_off("hw:1,0,0", 1, 60, had_thru, released));
@@ -59,16 +59,47 @@ static void test_claim_ledger() {
     CHECK(released[0] == 2u); // owned + echoed
     CHECK(released[1] == 0u); // ch 2 untouched!
 
-    // Claimed AllNotesOff on ch 2 releases track 1 and reclaims the empty slot.
+    // Failed output send must retain pending Thru NoteOff until a subsequent pump succeeds.
+    int drain_calls = 0;
+    ledger.drain_pending_thru_offs([&](unsigned dest_idx, unsigned ch, int k) {
+        CHECK(dest_idx == 0 && ch == 1 && k == 60);
+        ++drain_calls;
+        return false;
+    });
+    CHECK(drain_calls == 1);
+    ledger.drain_pending_thru_offs([&](unsigned dest_idx, unsigned ch, int k) {
+        CHECK(dest_idx == 0 && ch == 1 && k == 60);
+        ++drain_calls;
+        return true;
+    });
+    CHECK(drain_calls == 2);
+    ledger.drain_pending_thru_offs([&](unsigned, unsigned, int) {
+        ++drain_calls;
+        return true;
+    });
+    CHECK(drain_calls == 2);
+
+    // Claimed AllNotesOff on ch 2 releases track 1 and reclaims the empty slot; Thru releases stay scoped to owning port.
+    ledger.record_thru_note_on("hw:1,0,0", 1, 2, 62);
+    ledger.record_thru_note_on("hw:2,0,0", 1, 2, 64);
     int count = 0;
     ledger.take_claimed_all_notes_off("hw:1,0,0", 2, had_thru, [&](unsigned t, int k, bool echoed) {
         CHECK(t == 1 && k == 60 && !echoed);
         ++count;
     });
-    CHECK(count == 1 && !had_thru && ledger.used_slot_count() == 0);
+    CHECK(count == 1 && had_thru && ledger.used_slot_count() == 1); // hw:2,0,0 remains!
+    int off_62 = 0, off_64 = 0;
+    ledger.drain_pending_thru_offs([&](unsigned dest_idx, unsigned ch, int k) {
+        CHECK(dest_idx == 1 && ch == 2);
+        if (k == 62) ++off_62;
+        if (k == 64) ++off_64;
+        return true;
+    });
+    CHECK(off_62 == 1 && off_64 == 0);
+    ledger.clear();
 
     // Invalid channel 0 must be ignored (no underflow to channel 16).
-    ledger.record_thru_note_on("hw:1,0,0", 0, 60);
+    ledger.record_thru_note_on("hw:1,0,0", 0, 0, 60);
     CHECK(ledger.used_slot_count() == 0);
 
     // Long (>63 char) port addresses must normalize consistently without leaking slots.
@@ -177,6 +208,21 @@ mappings:
     CHECK(!parse_controller_yaml(bad_turn, "/tmp", "bad", cfg, err));
     const char* bad_tab = "api_version: 1\nports:\n\tdaw:\n\t\tmatch: [X]\n";
     CHECK(!parse_controller_yaml(bad_tab, "/tmp", "bad", cfg, err));
+
+    // Plain scalars with apostrophes and trailing comments must parse cleanly; unsupported layers must fail.
+    const char* apostrophe_yaml =
+        "api_version: 1\n"
+        "name: Bob's Controller # inline comment\n"
+        "ports:\n"
+        "  daw:\n"
+        "    match: [Bob's DAW, Other]\n";
+    CHECK(parse_controller_yaml(apostrophe_yaml, "/tmp", "bob", cfg, err));
+    CHECK(cfg.name == "Bob's Controller");
+    CHECK(cfg.ports[0].match.size() == 2 && cfg.ports[0].match[0] == "Bob's DAW");
+    const char* bad_layer =
+        "api_version: 1\nports:\n  daw:\n    match: [X]\nmappings:\n"
+        "  - trigger: cc\n    role: daw\n    number: 70\n    action: knob_turn\n    index: 0\n    mode: rel_twos\n    layer: mixre\n";
+    CHECK(!parse_controller_yaml(bad_layer, "/tmp", "bad", cfg, err));
 }
 
 static void test_declarative_host(const fs::path& tmp) {
@@ -259,11 +305,27 @@ static void test_declarative_host(const fs::path& tmp) {
     CHECK(host.pop_action(a) && a.kind == Action::Kind::Press && std::strcmp(a.control, "play") == 0 && a.down);
     CHECK(!host.pop_action(a));
 
-    // Coalescing +2 and -2 must cancel to zero and leave no no-op action.
+    // Opposite-direction encoder deltas (+2 then -2) must stay separate so consumer clamping isn't bypassed.
     CHECK(host.on_midi("hw:1,0,1", make_cc(1, 70, 2)));
     CHECK(host.on_midi("hw:1,0,1", make_cc(1, 70, 126)));
     host.tick(130, nullptr);
+    CHECK(host.pop_action(a) && a.kind == Action::Kind::KnobTurn && a.delta == 2);
+    CHECK(host.pop_action(a) && a.kind == Action::Kind::KnobTurn && a.delta == -2);
     CHECK(!host.pop_action(a));
+
+    // Inbound queue overflow must preserve release edges (Shift is already down from above; release + >256 turns).
+    CHECK(host.on_midi("hw:1,0,1", make_note(1, 10, 0, false))); // release
+    for (int i = 0; i < 270; ++i) CHECK(host.on_midi("hw:1,0,1", make_cc(1, 70, 1)));
+    host.tick(140, nullptr);
+    bool saw_shift_release = false;
+    while (host.pop_action(a)) {
+        if (a.kind == Action::Kind::Shift && !a.down) saw_shift_release = true;
+    }
+    CHECK(saw_shift_release);
+    // Re-press Shift so the directory-unmount check below tests held-control release on shutdown.
+    CHECK(host.on_midi("hw:1,0,1", make_note(1, 10, 127, true)));
+    host.tick(145, nullptr);
+    CHECK(host.pop_action(a) && a.kind == Action::Kind::Shift && a.down);
 
     // Card Access unmount (dir -> "") must tear down active controllers & release held controls.
     host.set_controllers_dir("");
@@ -279,6 +341,14 @@ static void test_declarative_host(const fs::path& tmp) {
     host.set_controllers_dir(cdir.string());
     host.update_ports(ports, 200);
     CHECK(host.active_count() == 1);
+
+    // Queued packets from before a directory switch must be discarded cleanly.
+    CHECK(host.on_midi("hw:1,0,1", make_cc(1, 70, 3)));
+    host.set_controllers_dir("");
+    host.set_controllers_dir(cdir.string());
+    host.update_ports(ports, 210);
+    host.tick(215, nullptr);
+    CHECK(!host.pop_action(a));
 
     // Unplugging must deactivate cleanly.
     host.update_ports({}, 250);
