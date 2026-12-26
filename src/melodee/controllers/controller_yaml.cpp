@@ -44,7 +44,7 @@ bool parse_bool(std::string_view s, bool& out) {
 bool can_start_quote(std::string_view line, size_t i) {
     if (i == 0) return true;
     const char prev = line[i - 1];
-    return prev == ' ' || prev == '\t' || prev == ':' || prev == '-' || prev == '[' || prev == ',';
+    return prev == ' ' || prev == '\t' || prev == ':' || prev == '[' || prev == ',';
 }
 
 // Strip YAML `#` comments outside quotes (only when `#` is at index 0 or preceded by whitespace).
