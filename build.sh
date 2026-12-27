@@ -41,7 +41,7 @@ fi
 export MELODEE_TESTS
 # The tests (tools/run_tests.py) run as many modules at once as there are cores.
 docker run --rm --platform linux/arm64 -v "$PWD:/work" -e MELODEE_VERSION -e MELODEE_TESTS melodee-builder \
-    sh -c 'make -j$(nproc) && make stems && make notes && make iphone && build/melodee --self-test build/test.wav && { [ "$MELODEE_TESTS" = skip ] || { python3 tools/run_tests.py && build/melodee --melodee-monkey && build/melodee --melodee-move-jobs && build/melodee --melodee-record-notes && mkdir -p build/melodee-preview && build/melodee --melodee-preview build/melodee-preview && build/melodee --melodee-move-preview build/melodee-move-preview; }; }'
+    sh -c 'make -j$(nproc) && make stems && make notes && make iphone && build/melodee --self-test build/test.wav && { [ "$MELODEE_TESTS" = skip ] || { python3 tools/run_tests.py && build/melodee --melodee-monkey && build/melodee --melodee-move-jobs && build/melodee --melodee-controller-jobs && build/melodee --melodee-record-notes && mkdir -p build/melodee-preview && build/melodee --melodee-preview build/melodee-preview && build/melodee --melodee-move-preview build/melodee-move-preview; }; }'
 # Passed on a tree that did not change while they ran.
 if [ "$MELODEE_TESTS" = run ] && [ "$(tree)" = "$TREE" ]; then
     printf '%s\n' "$TREE" > build/tests-passed

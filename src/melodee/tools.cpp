@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Kerem Kilic (Ellic Studio)
 #include "melodee/tools.h"
+#include "melodee/controllers/controller_bridge.h"
+#include "melodee/shell/fader_job.h"
 #include "melodee/plugin/clap_instance.h"
 #include "melodee/shell/note_pattern.h"
 #include "melodee/shell/stems.h"
@@ -11598,6 +11600,193 @@ int console_check() {
 
 } // namespace
 
+// --melodee-controller-jobs: exercises ControllerBridge::apply_action() on a real Shell for both knob and fader
+// paths, verifying track and pad feedback identity across pad and track switches within the 1,500 ms window.
+int controller_jobs() {
+    auto owned_host = std::make_unique<EngineHost>();
+    auto& host = *owned_host;
+    auto owned_shell = std::make_unique<Shell>(host);
+    auto& shell = *owned_shell;
+    board_project(shell);
+    load_sound(shell.project().tracks[10], EngineKind::Sampler, 0);
+
+    controllers::ControllerBridge bridge;
+    unsigned failed = 0;
+    auto check = [&](bool ok, const char* what) {
+        if (!ok) {
+            std::printf("CONTROLLER_JOBS failed: %s\n", what);
+            ++failed;
+        }
+    };
+    auto card_at = [&](uint32_t at_ms) {
+        return shell.view([&](const Context& c) {
+            const unsigned tr = c.ui.track % track_count;
+            const auto& pat = c.patterns.at[tr][c.project.tracks[tr].pattern % pattern_count];
+            return controller_knob_card(c.project, c.ui, pat, at_ms);
+        });
+    };
+    auto binding_at = [&](unsigned idx, bool shift) {
+        return shell.view([&](const Context& c) {
+            const unsigned tr = c.ui.track % track_count;
+            const auto& pat = c.patterns.at[tr][c.project.tracks[tr].pattern % pattern_count];
+            return page_bindings(c.project, c.ui, pat, shift)[idx];
+        });
+    };
+
+    uint32_t now = 2000;
+    shell.console(now, [&](Context& c) {
+        c.select_track(10);
+        c.open(PageId::Stage);
+        c.project.samples.edit(0).frames = 44100;
+        auto& kit = c.track();
+        kit.pads[5].sample = 0;
+        kit.pads[6].sample = 0;
+        kit.last_pad = 5;
+        stage_go(c.ui, 0, 1); // LAYERS: K2 is LayerLow
+    });
+    check(binding_at(1, false).kind == Binding::Kind::LayerLow, "LAYERS K2 is LayerLow");
+
+    // 1. KnobTurn (index 1 -> LayerLow on pad 5): highlights pad 5, rejects pad 6 within 1500 ms.
+    {
+        const int before = binding_at(1, false).value;
+        controllers::Action act;
+        act.kind = controllers::Action::Kind::KnobTurn;
+        act.index = 1;
+        act.delta = 4;
+        bridge.apply_action(shell, act, now);
+        check(binding_at(1, false).value != before, "KnobTurn changes LayerLow on pad 5");
+        check(shell.ui().controller_knob == 1 && shell.ui().controller_knob_track == 10 &&
+                  shell.ui().controller_knob_pad == 5,
+              "KnobTurn records track 10 and pad 5");
+        check(card_at(now + 100) == 1, "KnobTurn highlights LAYERS K2 on pad 5");
+        shell.console(now + 100, [](Context& c) { c.track().last_pad = 6; });
+        check(binding_at(1, false).kind == Binding::Kind::LayerLow && card_at(now + 100) == -1,
+              "KnobTurn LayerLow feedback does not highlight pad 6");
+    }
+
+    // 2. KnobSet (index 1 -> LayerLow on pad 5): highlights pad 5, rejects pad 6 within 1500 ms.
+    now += 200;
+    shell.console(now, [](Context& c) { c.track().last_pad = 5; });
+    {
+        controllers::Action act;
+        act.kind = controllers::Action::Kind::KnobSet;
+        act.index = 1;
+        act.value = 80;
+        bridge.apply_action(shell, act, now);
+        check(binding_at(1, false).value == binding_at(1, false).at(80), "KnobSet sets LayerLow on pad 5");
+        check(shell.ui().controller_knob == 1 && shell.ui().controller_knob_track == 10 &&
+                  shell.ui().controller_knob_pad == 5,
+              "KnobSet records track 10 and pad 5");
+        check(card_at(now + 100) == 1, "KnobSet highlights LAYERS K2 on pad 5");
+        shell.console(now + 100, [](Context& c) { c.track().last_pad = 6; });
+        check(binding_at(1, false).kind == Binding::Kind::LayerLow && card_at(now + 100) == -1,
+              "KnobSet LayerLow feedback does not highlight pad 6");
+    }
+
+    // 3. KnobTurn on AMP ENV (index 0 -> PadAttack on pad 5): highlights pad 5, rejects pad 6.
+    now += 200;
+    shell.console(now, [](Context& c) {
+        c.track().last_pad = 5;
+        stage_go(c.ui, 0, 3); // AMP ENV: K1 is PadAttack
+    });
+    check(binding_at(0, false).kind == Binding::Kind::PadAttack, "AMP ENV K1 is PadAttack");
+    {
+        const int before = binding_at(0, false).value;
+        controllers::Action act;
+        act.kind = controllers::Action::Kind::KnobTurn;
+        act.index = 0;
+        act.delta = 4;
+        bridge.apply_action(shell, act, now);
+        check(binding_at(0, false).value != before, "KnobTurn changes PadAttack on pad 5");
+        check(shell.ui().controller_knob == 0 && shell.ui().controller_knob_track == 10 &&
+                  shell.ui().controller_knob_pad == 5,
+              "KnobTurn PadAttack records track 10 and pad 5");
+        check(card_at(now + 100) == 0, "KnobTurn highlights AMP ENV K1 on pad 5");
+        shell.console(now + 100, [](Context& c) { c.track().last_pad = 6; });
+        check(binding_at(0, false).kind == Binding::Kind::PadAttack && card_at(now + 100) == -1,
+              "KnobTurn PadAttack feedback does not highlight pad 6");
+    }
+
+    // 4. Fader path KnobTurn & KnobSet (index 6 -> fader_job PadCutoff on FILTER): highlights pad 5, rejects pad 6.
+    now += 200;
+    shell.console(now, [](Context& c) {
+        c.track().last_pad = 5;
+        assign_fader_target(c.track(), FaderTarget::PadCutoff);
+        stage_go(c.ui, 2, 3); // FILTER: K1 is PadCutoff
+    });
+    check(binding_at(0, false).kind == Binding::Kind::PadCutoff, "FILTER K1 is PadCutoff");
+    check(shell.view([](const Context& c) { return fader_job(c.project, c.ui).binding.kind == Binding::Kind::PadCutoff; }),
+          "fader_job resolves PadCutoff");
+    {
+        const int before = binding_at(0, false).value;
+        controllers::Action act;
+        act.kind = controllers::Action::Kind::KnobTurn;
+        act.index = 6;
+        act.delta = -4;
+        bridge.apply_action(shell, act, now);
+        check(binding_at(0, false).value != before, "KnobTurn fader changes PadCutoff on pad 5");
+        check(shell.ui().controller_knob == 6 && shell.ui().controller_knob_track == 10 &&
+                  shell.ui().controller_knob_pad == 5,
+              "KnobTurn fader records track 10 and pad 5");
+        check(card_at(now + 100) == 0, "KnobTurn fader highlights FILTER K1 on pad 5");
+        shell.console(now + 100, [](Context& c) { c.track().last_pad = 6; });
+        check(binding_at(0, false).kind == Binding::Kind::PadCutoff && card_at(now + 100) == -1,
+              "KnobTurn fader PadCutoff feedback does not highlight pad 6");
+    }
+
+    now += 200;
+    shell.console(now, [](Context& c) { c.track().last_pad = 5; });
+    {
+        controllers::Action act;
+        act.kind = controllers::Action::Kind::KnobSet;
+        act.index = 6;
+        act.value = 32;
+        bridge.apply_action(shell, act, now);
+        check(binding_at(0, false).value == binding_at(0, false).at(32), "KnobSet fader sets PadCutoff on pad 5");
+        check(shell.ui().controller_knob == 6 && shell.ui().controller_knob_track == 10 &&
+                  shell.ui().controller_knob_pad == 5,
+              "KnobSet fader records track 10 and pad 5");
+        check(card_at(now + 100) == 0, "KnobSet fader highlights FILTER K1 on pad 5");
+        shell.console(now + 100, [](Context& c) { c.track().last_pad = 6; });
+        check(binding_at(0, false).kind == Binding::Kind::PadCutoff && card_at(now + 100) == -1,
+              "KnobSet fader PadCutoff feedback does not highlight pad 6");
+    }
+
+    // 5. Track isolation: KnobTurn on track 0 does not highlight track 1 with matching binding kind/id.
+    now += 200;
+    shell.console(now, [](Context& c) {
+        c.select_track(0);
+        c.open(PageId::Stage);
+        stage_go(c.ui, 0, 0);
+    });
+    const auto t0_k1 = binding_at(0, false);
+    {
+        controllers::Action act;
+        act.kind = controllers::Action::Kind::KnobTurn;
+        act.index = 0;
+        act.delta = 2;
+        bridge.apply_action(shell, act, now);
+        check(shell.ui().controller_knob_track == 0 && shell.ui().controller_knob_pad == -1,
+              "KnobTurn on synth track 0 records track 0 and pad -1");
+        check(card_at(now + 100) == 0, "KnobTurn highlights track 0 K1");
+        shell.console(now + 100, [](Context& c) { c.select_track(1); });
+        const auto t1_k1 = binding_at(0, false);
+        check(t1_k1.kind == t0_k1.kind && t1_k1.id == t0_k1.id && card_at(now + 100) == -1,
+              "KnobTurn track 0 feedback does not highlight track 1");
+    }
+
+    // 6. Snapshot / publish_snapshot integration: verify snapshot controller_knob_card stays -1 across track switch.
+    {
+        Snapshot snap;
+        shell.snapshot(snap, now + 100);
+        check(controller_knob_card(snap) == -1, "Snapshot controller_knob_card rejects mismatched track");
+        bridge.publish_snapshot(snap, now + 100);
+    }
+
+    std::printf("CONTROLLER_JOBS failed=%u\n", failed);
+    return failed ? 1 : 0;
+}
+
 std::optional<int> run_tool(int argc, char** argv) {
     // A companion screen's process (sdk/sample-plugin-sdk, sample_host/companion_host.h), started by Melodee itself:
     // first, before anything else. It also loads screens built against Melodee's earlier header (plugin/screen_ids.h).
@@ -11650,6 +11839,7 @@ std::optional<int> run_tool(int argc, char** argv) {
     if (argc == 2 && !std::strcmp(argv[1], "--melodee-console-check")) return console_check();
     if (argc == 2 && !std::strcmp(argv[1], "--melodee-console-jobs")) return console_jobs();
     if (argc == 2 && !std::strcmp(argv[1], "--melodee-move-jobs")) return move_jobs();
+    if (argc == 2 && !std::strcmp(argv[1], "--melodee-controller-jobs")) return controller_jobs();
     if (argc == 2 && !std::strcmp(argv[1], "--melodee-record-notes")) return record_notes_check();
     if (argc == 4 && !std::strcmp(argv[1], "--melodee-get-more")) return get_more_check(argv[2], argv[3]);
     if (argc == 6 && !std::strcmp(argv[1], "--melodee-store")) return store_check(argv[2], argv[3], argv[4], argv[5]);

@@ -280,8 +280,13 @@ inline void mark_controller_knob(UiState& ui, int index, uint32_t now_ms, const 
     ui.controller_knob_track = track;
     ui.controller_knob_pad = pad;
     if (label && *label) {
-        std::snprintf(ui.controller_knob_label, sizeof(ui.controller_knob_label), "%s", label);
-        std::snprintf(ui.controller_knob_value, sizeof(ui.controller_knob_value), "%s", value ? value : "");
+        auto copy_field = [](char* dst, size_t cap, const char* src) {
+            size_t i = 0;
+            for (; i + 1 < cap && src && src[i]; ++i) dst[i] = src[i];
+            dst[i] = '\0';
+        };
+        copy_field(ui.controller_knob_label, sizeof(ui.controller_knob_label), label);
+        copy_field(ui.controller_knob_value, sizeof(ui.controller_knob_value), value);
         ui.controller_knob_fill = std::clamp(fill, 0.0f, 1.0f);
         ui.controller_knob_bipolar = bipolar;
     } else {

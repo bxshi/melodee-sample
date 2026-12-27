@@ -39,6 +39,7 @@
 //                                    and prints its zones, their samples found
 //   --melodee-record-notes           Sample Record on a plug-in, keygroup or MIDI track on a real shell: sound in,
 //                                    a clip of notes out (src/melodee/record_notes_check.cpp)
+//   --melodee-controller-jobs        ControllerBridge::apply_action() knob and fader feedback isolation on a real shell
 //   --melodee-schwung-nav MODULES CODE [OUT [SYNTH]]  a Schwung module's own pages by the MPC's own controls on a
 //                                    real shell, the stand-ins in MODULES (src/melodee/schwung_nav_check.cpp)
 //   --melodee-get-more WORK ARCHIVES             GET MORE on a real shell with the manager, the stand-in catalog's
@@ -52,6 +53,7 @@
 namespace melodee {
 std::optional<int> run_tool(int argc, char** argv);
 int monkey(unsigned first, unsigned seeds, unsigned moves); // --melodee-monkey: seeds first.., the failures' moves printed
+int controller_jobs();   // --melodee-controller-jobs
 int record_notes_check(); // --melodee-record-notes (src/melodee/record_notes_check.cpp)
 // --melodee-schwung-nav (src/melodee/schwung_nav_check.cpp)
 int schwung_nav_check(const std::string& modules, const std::string& code, const std::string& out, const std::string& synth);

@@ -19,6 +19,7 @@ namespace melodee {
 
 class Shell;
 struct Snapshot;
+int controller_jobs();
 
 namespace controllers {
 
@@ -63,6 +64,7 @@ public:
     std::string status() const;
 
 private:
+    friend int melodee::controller_jobs();
     void apply_action(Shell& shell, const Action& action, uint32_t now_ms);
 
     mutable std::mutex host_lock_;
